@@ -46,7 +46,7 @@ type Orchestration struct {
 	mapMu                  sync.RWMutex
 	headers                map[shared.ObjectID]header
 	objects                map[shared.ObjectID]*runtimeObject
-	mapMu                 sync.RWMutex
+	mapMu                  sync.RWMutex
 	root                   *runtimeObject
 	deletionQueue          map[shared.ObjectID]struct{}
 	protectedObjects       map[shared.ObjectID]struct{}
