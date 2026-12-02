@@ -1,0 +1,39 @@
+name: CUE Specification Tests
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "spec/**"
+      - ".github/workflows/cue.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cue:
+    name: Validate CUE specifications
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out pull request or dispatched ref
+        uses: actions/checkout@v6
+        with:
+          ref: \${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Install pinned CUE CLI
+        run: |
+          go install cuelang.org/go/cmd/cue@v0.13.2
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          "$(go env GOPATH)/bin/cue" version
+
+      - name: Validate valid and invalid fixtures
+        run: bash spec/test.sh
