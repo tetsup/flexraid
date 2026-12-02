@@ -24,35 +24,36 @@ package spec
 	layout:        #Layout
 }
 
-#RootDirectory: #HeaderFields & {
+#RootDirectory: close(#HeaderFields & {
 	kind: "Directory"
 	name: ""
-}
+})
 
-#File: #HeaderFields & {
+#File: close(#HeaderFields & {
 	kind: "File"
 	name: string & != ""
 	parentID?: #ObjectID
-}
+})
 
-#Directory: #HeaderFields & {
+#Directory: close(#HeaderFields & {
 	kind: "Directory"
 	name: string & != ""
 	parentID: #ObjectID
-}
+})
 
-#Symlink: #HeaderFields & {
+#Symlink: close(#HeaderFields & {
 	kind: "Symlink"
 	name: string & != ""
 	parentID: #ObjectID
-}
+})
 
-#HardLink: #HeaderFields & {
+#HardLink: close(#HeaderFields & {
 	kind:     "HardLink"
 	name:     string & != ""
 	parentID: #ObjectID
 	targetID: #ObjectID
-}
+	size: 0
+})
 
 #Object: #File | #Directory | #Symlink | #HardLink
 
