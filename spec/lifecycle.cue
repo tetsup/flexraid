@@ -86,3 +86,9 @@ transitions: #TransitionSet & [
 //       Bookkeeping は Release / Releasedir / Forget / Interrupt を含む抽象分類とする。
 // TODO: 未確定 - 状態照会の全 API 名と分類は固定されていない。
 //       状態照会は全 Phase で受理される抽象操作として定義する。
+
+
+#LifecycleFixture: {
+	snapshot: #LifecycleSnapshot
+	transition: #Transition
+}

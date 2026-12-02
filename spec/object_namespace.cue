@@ -57,10 +57,11 @@ package spec
 
 #Object: #File | #Directory | #Symlink | #HardLink
 
-#Namespace: {
+#Namespace: close({
 	root:    #RootDirectory
 	objects: [...#Object]
-}
+})
+
 
 // TODO: 未確定 - ParentID / TargetID の参照先が存在し、ParentID が Directory、TargetID が File であることは
 // Namespace 全体を対象にした参照整合性検証であり、単一 Object の Header スキーマだけでは確定できない。
