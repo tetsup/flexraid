@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cue_bin="${CUE_BIN:-cue}"
+tmp_dir="$(mktemp -d)"
+trap 'rm -rf "$tmp_dir"' EXIT
+
+if ! command -v "$cue_bin" >/dev/null 2>&1; then
+  echo "CUE executable not found: $cue_bin" >&2
+  exit 127
+fi
+
+passed=0
+failed=0
+
+run_case() {
+  local name="$1"
+  local schema="$2"
+  local fixture="$3"
+  local harness="$4"
+  local expectation="$5"
+  local case_dir="$tmp_dir/$name"
+
+  mkdir -p "$case_dir"
+  cp "$repo_root/$schema" "$case_dir/schema.cue"
+  cp "$repo_root/$fixture" "$case_dir/input.json"
+  printf 'package spec\n\n%s\n' "$harness" > "$case_dir/validation.cue"
+
+  echo "::group::$name"
+  if (cd "$case_dir" && "$cue_bin" vet -c schema.cue validation.cue input.json); then
+    if [[ "$expectation" == "pass" ]]; then
+      echo "PASS: $name"
+      ((passed += 1))
+    else
+      echo "FAIL: $name was expected to be rejected by cue vet" >&2
+      ((failed += 1))
+    fi
+  else
+    if [[ "$expectation" == "reject" ]]; then
+      echo "PASS: $name was correctly rejected"
+      ((passed += 1))
+    else
+      echo "FAIL: $name was expected to pass cue vet" >&2
+      ((failed += 1))
+    fi
+  fi
+  echo "::endgroup::"
+}
+
+run_case \
+  "object-namespace-valid" \
+  "spec/object_namespace.cue" \
+  "spec/testdata/object_namespace_valid.json" \
+  "namespace: #Namespace" \
+  "pass"
+
+run_case \
+  "object-namespace-invalid" \
+  "spec/object_namespace.cue" \
+  "spec/testdata/object_namespace_invalid.json" \
+  "namespace: #Namespace" \
+  "reject"
+
+run_case \
+  "lifecycle-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_valid.json" \
+  $'snapshot: #LifecycleSnapshot\ntransition: #Transition' \
+  "pass"
+
+run_case \
+  "lifecycle-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_invalid.json" \
+  "rule: #AdmissionRule" \
+  "reject"
+
+echo "CUE validation: $passed passed, $failed failed."
+if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+  {
+    echo "## CUE validation"
+    echo
+    echo "- Passed: $passed"
+    echo "- Failed: $failed"
+  } >> "$GITHUB_STEP_SUMMARY"
+fi
+
+if (( failed > 0 )); then
+  exit 1
+fi
