@@ -375,6 +375,57 @@ func TestInitializeProtectsObjectsWithInvalidDirectoryParents(t *testing.T) {
 	}
 }
 
+func TestInitializeProtectsHardLinkWithUnavailableFileTarget(t *testing.T) {
+	tests := []struct {
+		name        string
+		deleted     bool
+		invalidName bool
+	}{
+		{name: "deleted target", deleted: true},
+		{name: "target excluded for invalid Name", invalidName: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			rootID := testID("12345678-9abc-4def-8abc-1234567890ab")
+			targetID := testID("22345678-9abc-4def-8abc-1234567890ab")
+			linkID := testID("32345678-9abc-4def-8abc-1234567890ab")
+			root := testHeader(objectKindDirectory, rootID, nil, nil, "")
+			target := testHeader(objectKindFile, targetID, nil, nil, "backing")
+			target.Deleted = test.deleted
+			link := testHeader(objectKindHardLink, linkID, &rootID, &targetID, "link")
+
+			initial := []initialObject{encodeInitial(t, root)}
+			if test.invalidName {
+				initial = append(initial, encodeInitialWithRawName(t, target, []byte("bad/name")))
+			} else {
+				initial = append(initial, encodeInitial(t, target))
+			}
+			initial = append(initial, encodeInitial(t, link))
+
+			layer := &Orchestration{}
+			if err := layer.initialize(initial); err != nil {
+				t.Fatalf("initialize HardLink with unavailable target: %v", err)
+			}
+			if _, exists := layer.root.children["link"]; exists {
+				t.Fatal("HardLink with unavailable File target was exposed")
+			}
+			if _, protected := layer.protectedObjects[linkID]; !protected || !layer.hasInitializationWarning(linkID) {
+				t.Fatal("invalid HardLink was not protected and warned")
+			}
+			if test.deleted {
+				if _, protected := layer.protectedObjects[targetID]; protected || layer.hasInitializationWarning(targetID) {
+					t.Fatal("deleted target was unexpectedly protected or warned")
+				}
+				if _, queued := layer.deletionQueue[targetID]; !queued {
+					t.Fatal("deleted target was not queued for deletion")
+				}
+			} else if _, protected := layer.protectedObjects[targetID]; !protected || !layer.hasInitializationWarning(targetID) {
+				t.Fatal("target excluded for invalid Name was not protected and warned")
+			}
+		})
+	}
+}
+
 func TestInitializeWarnsProtectedFileReferencedByReachableHardLink(t *testing.T) {
 	rootID := testID("12345678-9abc-4def-8abc-1234567890ab")
 	fileID := testID("22345678-9abc-4def-8abc-1234567890ab")
