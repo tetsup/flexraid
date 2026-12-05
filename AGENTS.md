@@ -50,8 +50,16 @@
 - `ObjectID` は有効な UUIDv4 とする。生成・文字列解析・バイナリ解析など、外部入力との境界で検証する。
 - ObjectID のゼロ値を root、未設定、無効値などの特別な識別子として使用しない。
 - nullable な識別子は、ゼロ UUID で代用せず、存在フラグなどで有無を明示する。
-- `ParentID` は nullable。root Directory と Namespace に直接所属しない File は nil を持ち得る。
+- `ParentID` は nullable。root Directory と、Namespace 上の直接名を持たず到達可能な HardLink からのみ参照される File は nil を持ち得る。HardLink から参照されない detached File は Namespace に含めず、Cleanup 対象から保護する。
+- ParentID が設定された Object の参照先は、存在する未削除の Directory でなければならない。親をたどったとき、すべての Namespace entry は root Directory に到達しなければならず、root 以外の Directory の自己参照・循環・root から分離した親子関係を認めない。
 - root は ParentID が nil の唯一の Directory Object として識別する。ParentID が nil の File を root と誤認しない。
+
+### Name
+
+- root Directory だけは Name を空文字とする。それ以外の Object の Name は UTF-8 とし、1〜255 バイトでなければならない。
+- root Directory 以外の Name では、空文字、`.`、`..`、`/`、NUL を禁止する。
+- Name の規則は Orchestration の `validateName` を唯一の正とし、作成・検索・Rename / Link / Unlink 等の入力、Header の書き込み、起動時の Namespace 再構築から共通利用する。呼び出し元ごとに同じ条件を再実装しない。
+- Header のバイナリ読み込みは個別 Object の不正 Name を Namespace 初期化まで保持できるようにする。Deleted Header は Name を含む Namespace 整合性検証より削除フラグを優先し、Name が不正でも保護せず削除待ちキューへ登録する。未削除 Object は起動時に `validateName` で検証し、不正な Object は Namespace から除外し、警告を記録して Cleanup 対象から保護する。不正な root Name は有効な root を復元できないため初期化エラーとする。
 
 ### ObjectKind / HardLink / Symlink
 
@@ -60,6 +68,7 @@
 - File はデータ実体を保持する。直接の Namespace 名を持つ場合は ParentID / Name を持ち、HardLink 経由だけで参照される場合は ParentID が nil になり得る。
 - HardLink は Namespace 上の名前を表す Object で、ParentID と File 実体を直接指す TargetID を持つ。HardLink 自身はデータを保持しない。
 - HardLink の連鎖、Directory / Symlink への HardLink、Directory 自体の HardLink は認めない。
+- 起動時に TargetID が File 以外を指す場合は HardLink だけを Namespace から除外・保護し、参照先 Object 自体は他の整合性条件を満たす限り保持する。Cleanup 保護された未削除 Object は、別の有効な HardLink 経由で到達可能な場合も含め、必ず初期化 warning を記録する。
 - HardLink 名は参照先 File と同じ Runtime ファイル実体・属性・inode identity を共有する。名前の追加・削除・移動は、対象パスの Namespace entry に対して行い、別名を誤って削除しない。
 - File の直接名が削除されても HardLink が残る場合は File 実体を保持する。最後の Namespace 参照がなくなった場合も、open handle が残っていれば handle の寿命が終わるまで実体を利用可能にする。
 - Symlink のリンク先文字列は通常の論理データとして保持し、Header に格納しない。リンク自身の属性はリンク自身の属性として返し、ReadLink は保存されたリンク先文字列を返す。パス追跡・絶対/相対パス解決は POSIX / FUSE のパス解決に委ねる。
@@ -157,14 +166,14 @@ Namespace は独立したツリーやデータベースとして保存せず、�
 - Header の定義・生成・解析・シリアライズ・更新、論理 Object と Namespace、ファイル offset と StripeID / stripe 内 offset の変換、配置方針を担当する。
 - 通常のファイルシステム操作における論理状態の所有者である。Namespace、Header、Object の論理削除状態、open handle、および Deleted Header から再構築する一時的な削除待ちキューを管理する。削除待ちキューは Orchestration が所有し、Management はドライブ単位の許可情報を渡す。Orchestration は Header / Namespace と許可ドライブを照合して削除可能な ObjectID を一括選択し、Distribution に一括削除を依頼する。
 - Management の Lifecycle admission を通じて呼び出される。論理 Object / Namespace の競合制御は Orchestration が Object ロックグループとして所有・実行する。Namespace の内部 map や Runtime 状態を外部へ直接公開しない。
-- 初期化では Header の読み込み・解析・検証、Namespace 構築、HardLink 解決、整合性検査を行う。Deleted Header を持つ ObjectID を一時的な削除待ちキューへ登録し、不整合保護対象はキューから除外する。削除待ちキューは Orchestration 内部に保持し、削除実行時に許可ドライブと Header / Namespace の状態から削除可能な ObjectID を一括選択する。
+- 初期化では Header の読み込み・解析・検証、Namespace 構築、HardLink 解決、整合性検査を行う。Deleted Header を持つ ObjectID は Namespace 整合性検証に優先して一時的な削除待ちキューへ登録し、Name 等の Namespace 不整合を理由に保護しない。未削除 Object の不整合保護対象は削除待ちキューから除外する。削除待ちキューは Orchestration 内部に保持し、削除実行時に許可ドライブと Header / Namespace の状態から削除可能な ObjectID を一括選択する。
 - 論理削除操作では Header の Deleted 状態、Namespace の変更、および削除待ちキューへの登録を担当する。論理削除 Object の物理削除では、Orchestration が Management から受け取った許可ドライブ情報と自身の Header / Namespace 状態を照合し、削除可能な ObjectID をすべて選択して Distribution へ一括要求する。Distribution の ObjectID 単位の削除が完了した後、Orchestration は対象 Object の Runtime 状態と削除待ちキューを確定する。
 - Distribution の API は論理ストライプ単位で利用する。チャンク番号、StripeVersion、物理配置の内部表現を持ち込まない。
 - 通常の書き込みは変更対象ストライプだけを読み取り・変更・書き戻す。通常書き込みのためにファイル全体を RAM に読み込んで再構築しない。
 - ファイルサイズ変更などで配置計画が変わる場合は、必要な既存データを新しいストライプ境界・チャンクサイズへ移行する。サイズを変えない上書きでは配置計画を再計算しない。
 - Stripe 0 の先頭 1 KiB は Header 予約領域。Stripe 0 の物理チャンクサイズは 4 KiB 固定。論理データチャンク数を N とすると Stripe 0 のファイル本体容量は `4 KiB × N - 1 KiB`。
 - Stripe 1 以降のチャンクサイズ C は Stripe 0 の Header に保持し、通常ストライプの論理容量は `C × N`。ファイル offset から StripeID / stripe 内 offset への変換はこの geometry に従う。
-- Namespace 初期化では Header を読み込み・検証し、ParentID / Name からツリーを構築し、HardLink を解決してから全体を検査する。root を一意に復元できない不整合は初期化エラー。一部 Object の不整合は Namespace から除外して warning を記録し、関連データを誤って Cleanup しないよう保護する。
+- Namespace 初期化では Header を読み込み・検証し、ParentID / Name からツリーを構築し、HardLink を解決してから全体を検査する。Header 自体を安全に解析できない場合（形式・ObjectID・必須参照情報等の破損）や root を一意に復元できない場合は初期化エラーとする。解析可能な Header の Namespace 不整合は該当 Object を Namespace から除外して warning を記録し、関連データを誤って Cleanup しないよう保護する。Deleted Header はこの Namespace 整合性検査より優先して削除待ちキューへ登録する。
 - 配置先の選択は容量・利用可能状態・ファイルの配置計画に基づき Orchestration が行う。既存ストライプは Distribution が保持する配置情報を再利用する。
 
 ### Distribution

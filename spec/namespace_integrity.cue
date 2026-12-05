@@ -1,62 +1,140 @@
 package spec
 
-#NamespaceObjectID: =~"(?i)^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-
-// NamespaceObject is the Namespace projection of a persisted Header.
+// NamespaceObject is an active Object in the reconstructed Namespace.
 // ObjectID is represented only by the key in #Namespace.objects.
-#NamespaceObject: {
-	deleted:   bool
+// File content and Symlink target strings are logical payloads, not Namespace fields.
+// NLink is derived from the Namespace and HardLink relationships, not stored here.
+#NamespaceObject: close({
 	kind:      "File" | "Directory" | "Symlink" | "HardLink"
 	name:      string
-	parentID:  #NamespaceObjectID | null
-	targetID?: #NamespaceObjectID
-}
+	parentID:  #ObjectID | null
+	targetID?: #ObjectID
+	_parent?:  _
 
-#NamespaceObjects: close({
-	[=~"(?i)^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"]: #NamespaceObject
+	if kind == "HardLink" {
+		parentID: #ObjectID
+		targetID: #ObjectID
+	}
+	if kind != "HardLink" {
+		targetID?: _|_
+	}
+	if kind == "Directory" && parentID == null {
+		name: ""
+	}
+	if kind != "Directory" || parentID != null {
+		name: #Name
+	}
+	if len(name) > 255 {
+		name: _|_
+	}
 })
 
-// A normal Namespace has one root reference into the ObjectID-keyed map.
-// Every non-root entry has a name; only Files may be detached from the tree.
-#NamespaceIntegrity: {
-	root:    #NamespaceObjectID
+#NamespaceObjects: close({
+	[=~#ObjectIDPattern]: #NamespaceObject
+})
+
+// StructuralIntegrity defines the required Namespace topology and naming rules.
+#StructuralIntegrity: {
+	root:    #ObjectID
 	objects: #NamespaceObjects
 
-	// The root is stored once in objects and is the root Directory.
+	// The declared root is a Directory with no parent.
 	objects: "\(root)": {
-		deleted:  false
 		kind:     "Directory"
 		name:     ""
 		parentID: null
 	}
 
+	// Only a File may be detached from the directory tree.
 	for id, object in objects {
-		if id != root {
-			objects: "\(id)": {name: string & != ""}
-			if object.kind != "File" {
-				objects: "\(id)": {parentID: #NamespaceObjectID}
-			}
+		if id != root && object.kind != "File" {
+			objects: "\(id)": {parentID: #ObjectID}
+		}
+		if object.parentID != null {
+			objects: "\(id)": {name: string & !=""}
 		}
 	}
 
-	// Parent references resolve to live Directory objects.
+	// Every parent reference resolves to a Directory.
+	_directoryIDs: close({
+		for id, object in objects
+		if object.kind == "Directory" {
+			"\(id)": true
+		}
+	})
 	for _, object in objects {
-		if object.deleted == false && object.parentID != null {
-			objects: "\(object.parentID)": {
-				deleted: false
-				kind:    "Directory"
-			}
+		if object.parentID != null {
+			_directoryIDs: "\(object.parentID)": true
 		}
 	}
 
-	// HardLinks resolve directly to live File objects.
+	// Every named Object's parent chain must terminate at the root, excluding cycles
+	// and disconnected parent chains.
 	for id, object in objects {
-		if object.deleted == false && object.kind == "HardLink" {
-			objects: "\(id)": {targetID: #NamespaceObjectID}
-			objects: "\(object.targetID)": {
-				deleted: false
-				kind:    "File"
-			}
+		if object.parentID != null {
+			objects: "\(id)": {_parent: objects[object.parentID]}
+		}
+	}
+
+	// Names are unique within a parent Directory.
+	_nameIndex: {
+		for id, object in objects
+		if object.parentID != null {
+			"\(object.parentID)/\(object.name)": id
 		}
 	}
 }
+
+// SemanticIntegrity defines Kind-specific Object attributes and references.
+#SemanticIntegrity: {
+	root:    #ObjectID
+	objects: #NamespaceObjects
+
+	// The root identifier must designate a Directory, never a detached File.
+	objects: "\(root)": {kind: "Directory"}
+
+	_fileIDs: close({
+		for id, object in objects
+		if object.kind == "File" {
+			"\(id)": true
+		}
+	})
+	for _, object in objects {
+		if object.kind == "HardLink" {
+			_fileIDs: "\(object.targetID)": true
+		}
+	}
+}
+
+// Recoverability defines the conditions under which the active Namespace has
+// an unambiguous recovery root and does not retain an unreferenced detached File.
+#Recoverability: {
+	root:    #ObjectID
+	objects: #NamespaceObjects
+
+	_rootCandidates: close({
+		for id, object in objects
+		if object.kind == "Directory" && object.parentID == null {
+			"\(id)": {name: ""}
+		}
+	})
+	_rootCandidates: close({"\(root)": {name: ""}})
+
+	_detachedFileReferences: close({
+		for _, object in objects
+		if object.kind == "HardLink" {
+			"\(object.targetID)": true
+		}
+	})
+	for id, object in objects {
+		if object.kind == "File" && object.parentID == null {
+			_detachedFileReferences: "\(id)": true
+		}
+	}
+}
+
+// NamespaceSpecification composes the three independent responsibility areas.
+#NamespaceSpecification: #StructuralIntegrity & #SemanticIntegrity & #Recoverability
+
+// Keep the existing validation entry point as an alias to the composed specification.
+#NamespaceIntegrity: #NamespaceSpecification

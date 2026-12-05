@@ -6,14 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"time"
-	"unicode/utf8"
 
 	"github.com/tetsup/flexraid/pkg/shared"
+	"github.com/tetsup/flexraid/pkg/shared/config"
 )
 
 const (
 	headerFormatVersion uint16 = 0
-	maxNameSize                = 255
+	maxNameSize                = int(config.MaxNameLength)
 	headerSize                 = 2 + 1 + 16 + 1 + 16 + 1 + 1 + 16 + 2 + maxNameSize + 4 + 4 + 4 + 8 + 8 + 8 + 8 + 1 + 4 + 2 + 2
 )
 
@@ -81,13 +81,10 @@ func (h header) MarshalBinary() ([]byte, error) {
 	if err := validateHeaderReferences(h.Kind, h.ParentID, h.TargetID); err != nil {
 		return nil, err
 	}
+	if err := validateName(h.Name, h.Kind == objectKindDirectory && h.ParentID == nil); err != nil {
+		return nil, err
+	}
 	name := []byte(h.Name)
-	if len(name) > maxNameSize {
-		return nil, errNameTooLong
-	}
-	if !utf8.Valid(name) {
-		return nil, errInvalidName
-	}
 	if h.Layout.Mode != layoutModeMirror && h.Layout.Mode != layoutModeStripe {
 		return nil, fmt.Errorf("%w: invalid layout mode", errInvalidHeader)
 	}
@@ -169,21 +166,23 @@ func (h *header) UnmarshalBinary(data []byte) error {
 	if err := validateHeaderReferences(objectKind, parentID, targetID); err != nil {
 		return err
 	}
-	if n > maxNameSize {
-		return errInvalidHeader
+	invalidNameLength := int(n) > maxNameSize
+	nameLength := int(n)
+	if invalidNameLength {
+		nameLength = maxNameSize
 	}
 
 	namebuf := make([]byte, maxNameSize)
 	if _, err := r.Read(namebuf); err != nil {
 		return errInvalidHeader
 	}
-	name := namebuf[:n]
-	if !utf8.Valid(name) {
-		return errInvalidName
-	}
-	for _, v := range namebuf[n:] {
-		if v != 0 {
-			return errInvalidHeader
+	name := namebuf[:nameLength]
+	// Name semantics are validated by initialize so malformed Objects can be skipped safely.
+	if !invalidNameLength {
+		for _, v := range namebuf[nameLength:] {
+			if v != 0 {
+				return errInvalidHeader
+			}
 		}
 	}
 	var out header
@@ -209,6 +208,9 @@ func (h *header) UnmarshalBinary(data []byte) error {
 		return errInvalidHeader
 	}
 	*h = out
+	if invalidNameLength {
+		return errInvalidName
+	}
 	return nil
 }
 

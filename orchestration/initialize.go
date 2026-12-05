@@ -1,6 +1,7 @@
 package orchestration
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/tetsup/flexraid/pkg/shared"
@@ -16,28 +17,44 @@ func (layer *Orchestration) initialize(initialObjects []initialObject) error {
 	}
 
 	for _, initial := range initialObjects {
-		objectHeader, err := decodeInitialHeader(initial.objectID, initial.data)
-		if err != nil {
-			return err
+		objectHeader, decodeErr := decodeInitialHeader(initial.objectID, initial.data)
+		if decodeErr != nil && !errors.Is(decodeErr, errInvalidName) {
+			return decodeErr
 		}
 		if _, exists := state.headers[initial.objectID]; exists {
 			return fmt.Errorf("%w: duplicate object ID %s", errInvalidHeader, initial.objectID.String())
 		}
 		state.headers[initial.objectID] = objectHeader
 		object := &runtimeObject{header: objectHeader}
-		if objectHeader.Kind == objectKindSymlink {
-			target, targetErr := decodeSymlinkTarget(initial.data, objectHeader.Size)
-			if targetErr != nil {
-				state.protectedObjects[initial.objectID] = struct{}{}
-				state.addInitializationWarning(initial.objectID, "Symlink target data is incomplete or invalid")
-			} else {
-				object.linkTarget = target
-				object.linkTargetLoaded = true
-			}
-		}
 		state.objects[initial.objectID] = object
 		if objectHeader.Deleted {
 			state.deletionQueue[initial.objectID] = struct{}{}
+			continue
+		}
+
+		isRoot := objectHeader.Kind == objectKindDirectory && objectHeader.ParentID == nil
+		nameErr := validateName(objectHeader.Name, isRoot)
+		if decodeErr != nil && nameErr == nil {
+			nameErr = decodeErr
+		}
+		if nameErr != nil {
+			if isRoot {
+				return fmt.Errorf("%w: root %s has invalid Name: %w", errInvalidNamespace, initial.objectID.String(), nameErr)
+			}
+			state.protectedObjects[initial.objectID] = struct{}{}
+			state.addInitializationWarning(initial.objectID, fmt.Sprintf("Object has invalid Name: %v", nameErr))
+		}
+		if objectHeader.Kind == objectKindSymlink {
+			if _, protected := state.protectedObjects[initial.objectID]; !protected {
+				target, targetErr := decodeSymlinkTarget(initial.data, objectHeader.Size)
+				if targetErr != nil {
+					state.protectedObjects[initial.objectID] = struct{}{}
+					state.addInitializationWarning(initial.objectID, "Symlink target data is incomplete or invalid")
+				} else {
+					object.linkTarget = target
+					object.linkTargetLoaded = true
+				}
+			}
 		}
 	}
 
@@ -63,11 +80,15 @@ func decodeInitialHeader(objectID shared.ObjectID, data []byte) (header, error) 
 	if len(data) < headerSize {
 		return objectHeader, fmt.Errorf("%w: incomplete header for %s", errInvalidHeader, objectID.String())
 	}
-	if err := objectHeader.UnmarshalBinary(data[:headerSize]); err != nil {
-		return header{}, fmt.Errorf("decode object header %s: %w", objectID.String(), err)
+	unmarshalErr := objectHeader.UnmarshalBinary(data[:headerSize])
+	if unmarshalErr != nil && !errors.Is(unmarshalErr, errInvalidName) {
+		return header{}, fmt.Errorf("decode object header %s: %w", objectID.String(), unmarshalErr)
 	}
 	if objectHeader.ObjectID != objectID {
 		return header{}, fmt.Errorf("%w: object ID mismatch for %s", errInvalidHeader, objectID.String())
+	}
+	if unmarshalErr != nil {
+		return objectHeader, fmt.Errorf("decode object header %s: %w", objectID.String(), unmarshalErr)
 	}
 	return objectHeader, nil
 }
