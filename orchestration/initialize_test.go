@@ -218,6 +218,47 @@ func TestInitializeProtectsBrokenHardLinkAndOrphanWithoutFailing(t *testing.T) {
 	}
 }
 
+func TestInitializeExcludesHardLinkWithNonFileTargetOnly(t *testing.T) {
+	rootID := testID("12345678-9abc-4def-8abc-1234567890ab")
+	targetID := testID("22345678-9abc-4def-8abc-1234567890ab")
+	linkID := testID("32345678-9abc-4def-8abc-1234567890ab")
+	childID := testID("42345678-9abc-4def-8abc-1234567890ab")
+
+	root := testHeader(objectKindDirectory, rootID, nil, nil, "")
+	target := testHeader(objectKindDirectory, targetID, &rootID, nil, "target-directory")
+	link := testHeader(objectKindHardLink, linkID, &rootID, &targetID, "invalid-link")
+	child := testHeader(objectKindFile, childID, &targetID, nil, "child-file")
+
+	layer := &Orchestration{}
+	if err := layer.initialize([]initialObject{
+		encodeInitial(t, root), encodeInitial(t, target), encodeInitial(t, link), encodeInitial(t, child),
+	}); err != nil {
+		t.Fatalf("initialize HardLink with non-File target: %v", err)
+	}
+
+	if layer.root.children["target-directory"] != layer.objects[targetID] {
+		t.Fatal("valid Directory target was excluded with the invalid HardLink")
+	}
+	if layer.objects[targetID].children["child-file"] != layer.objects[childID] {
+		t.Fatal("valid descendants of the Directory target were excluded")
+	}
+	if _, exists := layer.root.children["invalid-link"]; exists {
+		t.Fatal("HardLink with non-File target was exposed in Namespace")
+	}
+	if _, protected := layer.protectedObjects[linkID]; !protected {
+		t.Fatal("invalid HardLink was not protected")
+	}
+	if _, protected := layer.protectedObjects[targetID]; protected {
+		t.Fatal("valid non-File target was incorrectly protected")
+	}
+	if !layer.hasInitializationWarning(linkID) {
+		t.Fatal("invalid HardLink did not produce an initialization warning")
+	}
+	if layer.hasInitializationWarning(targetID) {
+		t.Fatal("valid target Directory unexpectedly produced an initialization warning")
+	}
+}
+
 func TestInitializeProtectsObjectsWithInvalidDirectoryParents(t *testing.T) {
 	tests := []struct {
 		name       string

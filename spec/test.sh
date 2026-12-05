@@ -129,6 +129,14 @@ run_case \
   "spec/object_namespace.cue"
 
 run_case \
+  "namespace-integrity-non-file-target-invalid" \
+  "spec/namespace_integrity.cue" \
+  "spec/testdata/namespace_integrity_non_file_target_invalid.json" \
+  "namespace: #NamespaceIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
   "namespace-integrity-directory-cycle-invalid" \
   "spec/namespace_integrity.cue" \
   "spec/testdata/namespace_integrity_directory_cycle_invalid.json" \

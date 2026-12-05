@@ -32,9 +32,6 @@ func buildNamespace(objects map[shared.ObjectID]*runtimeObject, protected map[sh
 		target, exists := objects[targetID]
 		if !exists || target.header.Deleted || target.header.Kind != objectKindFile || target.file == nil {
 			protected[id] = struct{}{}
-			if exists && !target.header.Deleted {
-				protected[targetID] = struct{}{}
-			}
 			continue
 		}
 		object.file = target.file
