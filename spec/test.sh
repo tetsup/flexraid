@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-repo_root="$(cd "$(dirname "\${BASH_SOURCE[0]}")/.." && pwd)"
-cue_bin="\${CUE_BIN:-cue}"
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cue_bin="${CUE_BIN:-cue}"
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
 
@@ -77,7 +77,7 @@ run_case \
   "reject"
 
 echo "CUE validation: $passed passed, $failed failed."
-if [[ -n "\${GITHUB_STEP_SUMMARY:-}" ]]; then
+if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   {
     echo "## CUE validation"
     echo
