@@ -216,9 +216,69 @@ func TestInitializeProtectsBrokenHardLinkAndOrphanWithoutFailing(t *testing.T) {
 		if _, protected := layer.protectedObjects[id]; !protected {
 			t.Errorf("object %s is not protected", id)
 		}
+		if !layer.hasInitializationWarning(id) {
+			t.Errorf("protected object %s did not produce a warning", id)
+		}
 	}
-	if len(layer.warnings) < 2 {
-		t.Fatalf("got %d warnings, want at least 2", len(layer.warnings))
+}
+
+func TestInitializeProtectsAllObjectsWithDuplicateNames(t *testing.T) {
+	rootID := testID("12345678-9abc-4def-8abc-1234567890ab")
+	firstID := testID("22345678-9abc-4def-8abc-1234567890ab")
+	secondID := testID("32345678-9abc-4def-8abc-1234567890ab")
+	healthyID := testID("42345678-9abc-4def-8abc-1234567890ab")
+
+	root := testHeader(objectKindDirectory, rootID, nil, nil, "")
+	first := testHeader(objectKindFile, firstID, &rootID, nil, "duplicate")
+	second := testHeader(objectKindFile, secondID, &rootID, nil, "duplicate")
+	healthy := testHeader(objectKindFile, healthyID, &rootID, nil, "healthy")
+
+	layer := &Orchestration{}
+	if err := layer.initialize([]initialObject{
+		encodeInitial(t, root), encodeInitial(t, first), encodeInitial(t, second), encodeInitial(t, healthy),
+	}); err != nil {
+		t.Fatalf("initialize duplicate Namespace names: %v", err)
+	}
+
+	if layer.root.children["healthy"] != layer.objects[healthyID] {
+		t.Fatal("valid sibling was excluded with duplicate-name Objects")
+	}
+	if _, exists := layer.root.children["duplicate"]; exists {
+		t.Fatal("duplicate Name was exposed in Namespace")
+	}
+	for _, id := range []shared.ObjectID{firstID, secondID} {
+		if _, protected := layer.protectedObjects[id]; !protected {
+			t.Errorf("Object %s with duplicate Name was not protected", id)
+		}
+		if !layer.hasInitializationWarning(id) {
+			t.Errorf("Object %s with duplicate Name did not produce a warning", id)
+		}
+	}
+	if _, protected := layer.protectedObjects[healthyID]; protected || layer.hasInitializationWarning(healthyID) {
+		t.Fatal("valid sibling was unexpectedly protected or warned")
+	}
+}
+
+func TestInitializeProtectsSymlinkWithIncompleteTarget(t *testing.T) {
+	rootID := testID("12345678-9abc-4def-8abc-1234567890ab")
+	symlinkID := testID("22345678-9abc-4def-8abc-1234567890ab")
+	root := testHeader(objectKindDirectory, rootID, nil, nil, "")
+	parentID := rootID
+	symlink := testHeader(objectKindSymlink, symlinkID, &parentID, nil, "broken-link")
+	symlink.Size = 8
+
+	layer := &Orchestration{}
+	if err := layer.initialize([]initialObject{encodeInitial(t, root), encodeInitial(t, symlink)}); err != nil {
+		t.Fatalf("initialize Symlink with incomplete target data: %v", err)
+	}
+	if _, exists := layer.root.children["broken-link"]; exists {
+		t.Fatal("Symlink with incomplete target data was exposed in Namespace")
+	}
+	if _, protected := layer.protectedObjects[symlinkID]; !protected {
+		t.Fatal("Symlink with incomplete target data was not protected")
+	}
+	if !layer.hasInitializationWarning(symlinkID) {
+		t.Fatal("Symlink with incomplete target data did not produce a warning")
 	}
 }
 
