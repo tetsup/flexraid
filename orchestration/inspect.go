@@ -66,6 +66,9 @@ func (layer *Orchestration) inspect() error {
 	}
 
 	for id := range layer.protectedObjects {
+		if object, exists := layer.objects[id]; exists && !object.header.Deleted && !layer.hasInitializationWarning(id) {
+			layer.addInitializationWarning(id, "Object was protected from Cleanup due to an integrity violation")
+		}
 		delete(layer.deletionQueue, id)
 	}
 	layer.root = root

@@ -315,6 +315,34 @@ func TestInitializeProtectsObjectsWithInvalidDirectoryParents(t *testing.T) {
 	}
 }
 
+func TestInitializeWarnsProtectedFileReferencedByReachableHardLink(t *testing.T) {
+	rootID := testID("12345678-9abc-4def-8abc-1234567890ab")
+	fileID := testID("22345678-9abc-4def-8abc-1234567890ab")
+	linkID := testID("32345678-9abc-4def-8abc-1234567890ab")
+	missingParentID := testID("42345678-9abc-4def-8abc-1234567890ab")
+
+	root := testHeader(objectKindDirectory, rootID, nil, nil, "")
+	file := testHeader(objectKindFile, fileID, &missingParentID, nil, "broken-direct-entry")
+	link := testHeader(objectKindHardLink, linkID, &rootID, &fileID, "valid-hard-link")
+
+	layer := &Orchestration{}
+	if err := layer.initialize([]initialObject{
+		encodeInitial(t, root), encodeInitial(t, file), encodeInitial(t, link),
+	}); err != nil {
+		t.Fatalf("initialize File referenced by reachable HardLink: %v", err)
+	}
+
+	if layer.root.children["valid-hard-link"] != layer.objects[linkID] {
+		t.Fatal("valid HardLink was excluded with the File's invalid direct parent")
+	}
+	if _, protected := layer.protectedObjects[fileID]; !protected {
+		t.Fatal("File with invalid direct parent was not protected")
+	}
+	if !layer.hasInitializationWarning(fileID) {
+		t.Fatal("protected File did not produce an initialization warning")
+	}
+}
+
 func TestInitializeProtectsDirectoryParentCyclesAndDescendants(t *testing.T) {
 	rootID := testID("12345678-9abc-4def-8abc-1234567890ab")
 	healthyDirID := testID("22345678-9abc-4def-8abc-1234567890ab")
