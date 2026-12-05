@@ -28,7 +28,7 @@ run_case() {
   printf 'package spec\n\n%s\n' "$harness" > "$case_dir/validation.cue"
 
   echo "::group::$name"
-  if (cd "$case_dir" && "$cue_bin" vet -c .); then
+  if (cd "$case_dir" && "$cue_bin" vet -c schema.cue validation.cue input.json); then
     if [[ "$expectation" == "pass" ]]; then
       echo "PASS: $name"
       ((passed += 1))

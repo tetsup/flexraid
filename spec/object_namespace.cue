@@ -22,6 +22,7 @@ package spec
 	mtimeUnixNano: int
 	ctimeUnixNano: int
 	layout:        #Layout
+	...
 }
 
 #RootDirectory: close(#HeaderFields & {
