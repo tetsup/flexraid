@@ -50,7 +50,7 @@
 - `ObjectID` は有効な UUIDv4 とする。生成・文字列解析・バイナリ解析など、外部入力との境界で検証する。
 - ObjectID のゼロ値を root、未設定、無効値などの特別な識別子として使用しない。
 - nullable な識別子は、ゼロ UUID で代用せず、存在フラグなどで有無を明示する。
-- `ParentID` は nullable。root Directory と Namespace に直接所属しない File は nil を持ち得る。
+- `ParentID` は nullable。root Directory と、Namespace 上の直接名を持たず到達可能な HardLink からのみ参照される File は nil を持ち得る。HardLink から参照されない detached File は Namespace に含めず、Cleanup 対象から保護する。
 - ParentID が設定された Object の参照先は、存在する未削除の Directory でなければならない。親をたどったとき、すべての Namespace entry は root Directory に到達しなければならず、root 以外の Directory の自己参照・循環・root から分離した親子関係を認めない。
 - root は ParentID が nil の唯一の Directory Object として識別する。ParentID が nil の File を root と誤認しない。
 

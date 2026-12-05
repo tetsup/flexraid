@@ -197,18 +197,22 @@ func TestInitializeProtectsBrokenHardLinkAndOrphanWithoutFailing(t *testing.T) {
 	missingTarget := testID("52345678-9abc-4def-8abc-1234567890ab")
 	orphanID := testID("62345678-9abc-4def-8abc-1234567890ab")
 	orphanParent := testID("72345678-9abc-4def-8abc-1234567890ab")
+	detachedID := testID("82345678-9abc-4def-8abc-1234567890ab")
 	root := testHeader(objectKindDirectory, rootID, nil, nil, "")
 	link := testHeader(objectKindHardLink, linkID, &rootID, &missingTarget, "broken")
 	orphan := testHeader(objectKindFile, orphanID, &orphanParent, nil, "orphan")
+	detached := testHeader(objectKindFile, detachedID, nil, nil, "detached")
 
 	layer := &Orchestration{}
-	if err := layer.initialize([]initialObject{encodeInitial(t, root), encodeInitial(t, link), encodeInitial(t, orphan)}); err != nil {
+	if err := layer.initialize([]initialObject{
+		encodeInitial(t, root), encodeInitial(t, link), encodeInitial(t, orphan), encodeInitial(t, detached),
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if _, exists := layer.root.children["broken"]; exists {
 		t.Fatal("broken HardLink was exposed in Namespace")
 	}
-	for _, id := range []shared.ObjectID{linkID, orphanID} {
+	for _, id := range []shared.ObjectID{linkID, orphanID, detachedID} {
 		if _, protected := layer.protectedObjects[id]; !protected {
 			t.Errorf("object %s is not protected", id)
 		}
