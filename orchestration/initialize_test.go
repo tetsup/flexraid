@@ -135,14 +135,14 @@ func TestInitializeProtectsObjectsWithInvalidNames(t *testing.T) {
 			if _, exists := layer.root.children[string(test.nameBytes)]; exists {
 				t.Fatal("invalid Name was exposed in Namespace")
 			}
-			if _, protected := layer.protectedObjects[objectID]; !protected {
-				t.Fatal("invalid Name Object was not protected")
-			}
-			if !layer.hasInitializationWarning(objectID) {
-				t.Fatal("invalid Name Object did not produce an initialization warning")
-			}
-			if _, queued := layer.deletionQueue[objectID]; queued {
-				t.Fatal("invalid Name Object was queued for deletion")
+			_, protected := layer.protectedObjects[objectID]
+			_, queued := layer.deletionQueue[objectID]
+			if test.deleted {
+				if protected || layer.hasInitializationWarning(objectID) || !queued {
+					t.Fatalf("deleted Object state: protected=%v warning=%v queued=%v", protected, layer.hasInitializationWarning(objectID), queued)
+				}
+			} else if !protected || !layer.hasInitializationWarning(objectID) || queued {
+				t.Fatalf("active invalid Name Object state: protected=%v warning=%v queued=%v", protected, layer.hasInitializationWarning(objectID), queued)
 			}
 		})
 	}

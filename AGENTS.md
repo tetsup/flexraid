@@ -59,7 +59,7 @@
 - root Directory だけは Name を空文字とする。それ以外の Object の Name は UTF-8 とし、1〜255 バイトでなければならない。
 - root Directory 以外の Name では、空文字、`.`、`..`、`/`、NUL を禁止する。
 - Name の規則は Orchestration の `validateName` を唯一の正とし、作成・検索・Rename / Link / Unlink 等の入力、Header の書き込み、起動時の Namespace 再構築から共通利用する。呼び出し元ごとに同じ条件を再実装しない。
-- Header のバイナリ読み込みは個別 Object の不正 Name を Namespace 初期化まで保持できるようにし、起動時に `validateName` で検証する。不正な Object は Namespace から除外し、警告を記録して Cleanup 対象から保護する。不正な root Name は有効な root を復元できないため初期化エラーとする。
+- Header のバイナリ読み込みは個別 Object の不正 Name を Namespace 初期化まで保持できるようにする。Deleted Header は Name を含む Namespace 整合性検証より削除フラグを優先し、Name が不正でも保護せず削除待ちキューへ登録する。未削除 Object は起動時に `validateName` で検証し、不正な Object は Namespace から除外し、警告を記録して Cleanup 対象から保護する。不正な root Name は有効な root を復元できないため初期化エラーとする。
 
 ### ObjectKind / HardLink / Symlink
 
@@ -166,7 +166,7 @@ Namespace は独立したツリーやデータベースとして保存せず、�
 - Header の定義・生成・解析・シリアライズ・更新、論理 Object と Namespace、ファイル offset と StripeID / stripe 内 offset の変換、配置方針を担当する。
 - 通常のファイルシステム操作における論理状態の所有者である。Namespace、Header、Object の論理削除状態、open handle、および Deleted Header から再構築する一時的な削除待ちキューを管理する。削除待ちキューは Orchestration が所有し、Management はドライブ単位の許可情報を渡す。Orchestration は Header / Namespace と許可ドライブを照合して削除可能な ObjectID を一括選択し、Distribution に一括削除を依頼する。
 - Management の Lifecycle admission を通じて呼び出される。論理 Object / Namespace の競合制御は Orchestration が Object ロックグループとして所有・実行する。Namespace の内部 map や Runtime 状態を外部へ直接公開しない。
-- 初期化では Header の読み込み・解析・検証、Namespace 構築、HardLink 解決、整合性検査を行う。Deleted Header を持つ ObjectID を一時的な削除待ちキューへ登録し、不整合保護対象はキューから除外する。削除待ちキューは Orchestration 内部に保持し、削除実行時に許可ドライブと Header / Namespace の状態から削除可能な ObjectID を一括選択する。
+- 初期化では Header の読み込み・解析・検証、Namespace 構築、HardLink 解決、整合性検査を行う。Deleted Header を持つ ObjectID は Namespace 整合性検証に優先して一時的な削除待ちキューへ登録し、Name 等の Namespace 不整合を理由に保護しない。未削除 Object の不整合保護対象は削除待ちキューから除外する。削除待ちキューは Orchestration 内部に保持し、削除実行時に許可ドライブと Header / Namespace の状態から削除可能な ObjectID を一括選択する。
 - 論理削除操作では Header の Deleted 状態、Namespace の変更、および削除待ちキューへの登録を担当する。論理削除 Object の物理削除では、Orchestration が Management から受け取った許可ドライブ情報と自身の Header / Namespace 状態を照合し、削除可能な ObjectID をすべて選択して Distribution へ一括要求する。Distribution の ObjectID 単位の削除が完了した後、Orchestration は対象 Object の Runtime 状態と削除待ちキューを確定する。
 - Distribution の API は論理ストライプ単位で利用する。チャンク番号、StripeVersion、物理配置の内部表現を持ち込まない。
 - 通常の書き込みは変更対象ストライプだけを読み取り・変更・書き戻す。通常書き込みのためにファイル全体を RAM に読み込んで再構築しない。

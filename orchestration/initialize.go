@@ -24,7 +24,15 @@ func (layer *Orchestration) initialize(initialObjects []initialObject) error {
 		if _, exists := state.headers[initial.objectID]; exists {
 			return fmt.Errorf("%w: duplicate object ID %s", errInvalidHeader, initial.objectID.String())
 		}
-		isRoot := !objectHeader.Deleted && objectHeader.Kind == objectKindDirectory && objectHeader.ParentID == nil
+		state.headers[initial.objectID] = objectHeader
+		object := &runtimeObject{header: objectHeader}
+		state.objects[initial.objectID] = object
+		if objectHeader.Deleted {
+			state.deletionQueue[initial.objectID] = struct{}{}
+			continue
+		}
+
+		isRoot := objectHeader.Kind == objectKindDirectory && objectHeader.ParentID == nil
 		nameErr := validateName(objectHeader.Name, isRoot)
 		if decodeErr != nil && nameErr == nil {
 			nameErr = decodeErr
@@ -36,8 +44,6 @@ func (layer *Orchestration) initialize(initialObjects []initialObject) error {
 			state.protectedObjects[initial.objectID] = struct{}{}
 			state.addInitializationWarning(initial.objectID, fmt.Sprintf("Object has invalid Name: %v", nameErr))
 		}
-		state.headers[initial.objectID] = objectHeader
-		object := &runtimeObject{header: objectHeader}
 		if objectHeader.Kind == objectKindSymlink {
 			if _, protected := state.protectedObjects[initial.objectID]; !protected {
 				target, targetErr := decodeSymlinkTarget(initial.data, objectHeader.Size)
@@ -49,10 +55,6 @@ func (layer *Orchestration) initialize(initialObjects []initialObject) error {
 					object.linkTargetLoaded = true
 				}
 			}
-		}
-		state.objects[initial.objectID] = object
-		if objectHeader.Deleted {
-			state.deletionQueue[initial.objectID] = struct{}{}
 		}
 	}
 
