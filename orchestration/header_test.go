@@ -77,6 +77,12 @@ func TestHeaderMarshalValidation(t *testing.T) {
 		{"unsupported version", func(h *header) { h.FormatVersion = 1 }, errUnsupportedFormat},
 		{"long name", func(h *header) { h.Name = string(bytes.Repeat([]byte("x"), maxNameSize+1)) }, errNameTooLong},
 		{"invalid utf8", func(h *header) { h.Name = string([]byte{0xff}) }, errInvalidName},
+		{"empty name", func(h *header) { h.Name = "" }, errInvalidName},
+		{"dot name", func(h *header) { h.Name = "." }, errInvalidName},
+		{"dot dot name", func(h *header) { h.Name = ".." }, errInvalidName},
+		{"slash name", func(h *header) { h.Name = "bad/name" }, errInvalidName},
+		{"NUL name", func(h *header) { h.Name = "bad\x00name" }, errInvalidName},
+		{"root non-empty name", func(h *header) { h.Kind = objectKindDirectory; h.ParentID = nil; h.Name = "root" }, errInvalidName},
 		{"unknown kind", func(h *header) { h.Kind = shared.ObjectKind(99) }, errInvalidHeader},
 		{"file with target", func(h *header) {
 			h.TargetID = ptrObjectID(shared.ObjectID{0x21, 0x43, 0x65, 0x87, 0x9a, 0xbc, 0x4d, 0xef, 0x8a, 0xbc, 0x12, 0x34, 0x56, 0x78, 0x90, 0xab})
@@ -97,6 +103,22 @@ func TestHeaderMarshalValidation(t *testing.T) {
 				t.Fatalf("got %v want %v", err, tt.want)
 			}
 		})
+	}
+}
+
+func TestHeaderUnmarshalDefersNameValidationToInitialization(t *testing.T) {
+	data, err := sampleHeader().MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const nameOffset = 2 + 1 + 16 + 1 + 16 + 1 + 1 + 16 + 2
+	data[nameOffset] = 0xff
+	var got header
+	if err := got.UnmarshalBinary(data); err != nil {
+		t.Fatalf("UnmarshalBinary rejected an individually corrupt Name: %v", err)
+	}
+	if err := validateName(got.Name, false); !errors.Is(err, errInvalidName) {
+		t.Fatalf("validateName error = %v, want errInvalidName", err)
 	}
 }
 
@@ -134,6 +156,9 @@ func TestHeaderAllowsNullParentIDForRootAndDetachedFile(t *testing.T) {
 			h := sampleHeader()
 			h.Kind = kind
 			h.ParentID = nil
+			if kind == objectKindDirectory {
+				h.Name = ""
+			}
 			data, err := h.MarshalBinary()
 			if err != nil {
 				t.Fatal(err)

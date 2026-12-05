@@ -6,6 +6,9 @@ func buildNamespace(objects map[shared.ObjectID]*runtimeObject, protected map[sh
 	childrenByParent := make(map[shared.ObjectID]map[string][]*runtimeObject)
 
 	for id, object := range objects {
+		if _, skip := protected[id]; skip {
+			continue
+		}
 		if object.header.Deleted {
 			continue
 		}
@@ -18,6 +21,9 @@ func buildNamespace(objects map[shared.ObjectID]*runtimeObject, protected map[sh
 	}
 
 	for id, object := range objects {
+		if _, skip := protected[id]; skip {
+			continue
+		}
 		h := object.header
 		if h.Deleted || h.Kind != objectKindHardLink {
 			continue
@@ -35,6 +41,9 @@ func buildNamespace(objects map[shared.ObjectID]*runtimeObject, protected map[sh
 	}
 
 	for id, object := range objects {
+		if _, skip := protected[id]; skip {
+			continue
+		}
 		h := object.header
 		if h.Deleted || (h.Kind == objectKindFile && h.ParentID == nil) || (h.Kind == objectKindDirectory && h.ParentID == nil) {
 			continue

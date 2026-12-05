@@ -51,12 +51,16 @@ func (layer *Orchestration) inspect() error {
 			_, referenced := reachableFiles[id]
 			if !directlyReachable && !referenced {
 				layer.protectedObjects[id] = struct{}{}
-				layer.addInitializationWarning(id, "File has neither a reachable parent entry nor a reachable HardLink")
+				if !layer.hasInitializationWarning(id) {
+					layer.addInitializationWarning(id, "File has neither a reachable parent entry nor a reachable HardLink")
+				}
 			}
 		default:
 			if _, exists := reachable[id]; !exists {
 				layer.protectedObjects[id] = struct{}{}
-				layer.addInitializationWarning(id, "Object is not reachable from root or was excluded from Namespace")
+				if !layer.hasInitializationWarning(id) {
+					layer.addInitializationWarning(id, "Object is not reachable from root or was excluded from Namespace")
+				}
 			}
 		}
 	}
@@ -78,4 +82,13 @@ func (layer *Orchestration) addInitializationWarning(id shared.ObjectID, reason 
 	if layer.logger != nil {
 		layer.logger.Warn("orchestration initialization skipped inconsistent object", "object_id", id.String(), "reason", reason)
 	}
+}
+
+func (layer *Orchestration) hasInitializationWarning(id shared.ObjectID) bool {
+	for _, warning := range layer.warnings {
+		if warning.objectID == id {
+			return true
+		}
+	}
+	return false
 }

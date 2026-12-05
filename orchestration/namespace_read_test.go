@@ -48,23 +48,25 @@ func TestLookup(t *testing.T) {
 	if _, err := layer.LookupLocked(LookupRequest{ParentID: fileID, Name: "child"}); !errors.Is(err, errNotDirectory) {
 		t.Fatalf("got %v, want errNotDirectory", err)
 	}
-	if _, err := layer.LookupLocked(LookupRequest{ParentID: rootID, Name: "../docs"}); err == nil {
-		t.Fatal("invalid child name accepted")
+	for _, name := range []string{"", ".", "..", "../docs", "bad\x00name", string([]byte{0xff})} {
+		if _, err := layer.LookupLocked(LookupRequest{ParentID: rootID, Name: name}); err == nil {
+			t.Errorf("Lookup accepted invalid Name %q", name)
+		}
 	}
-	if _, err := layer.LookupLocked(LookupRequest{ParentID: rootID, Name: strings.Repeat("a", int(cfg.MaxNameLength))}); !errors.Is(err, os.ErrNotExist) {
+	if _, err := layer.LookupLocked(LookupRequest{ParentID: rootID, Name: strings.Repeat("a", maxNameSize)}); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("255-byte name: got %v, want os.ErrNotExist", err)
 	}
-	if _, err := layer.LookupLocked(LookupRequest{ParentID: rootID, Name: strings.Repeat("a", int(cfg.MaxNameLength)+1)}); !errors.Is(err, syscall.ENAMETOOLONG) {
+	if _, err := layer.LookupLocked(LookupRequest{ParentID: rootID, Name: strings.Repeat("a", maxNameSize+1)}); !errors.Is(err, syscall.ENAMETOOLONG) {
 		t.Fatalf("256-byte name: got %v, want syscall.ENAMETOOLONG", err)
 	}
-	if _, err := layer.LookupLocked(LookupRequest{ParentID: rootID, Name: strings.Repeat("あ", int(cfg.MaxNameLength)/3)}); !errors.Is(err, os.ErrNotExist) {
+	if _, err := layer.LookupLocked(LookupRequest{ParentID: rootID, Name: strings.Repeat("あ", maxNameSize/3)}); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("255-byte multibyte name: got %v, want os.ErrNotExist", err)
 	}
-	if _, err := layer.LookupLocked(LookupRequest{ParentID: rootID, Name: strings.Repeat("あ", int(cfg.MaxNameLength)/3+1)}); !errors.Is(err, syscall.ENAMETOOLONG) {
+	if _, err := layer.LookupLocked(LookupRequest{ParentID: rootID, Name: strings.Repeat("あ", maxNameSize/3+1)}); !errors.Is(err, syscall.ENAMETOOLONG) {
 		t.Fatalf("258-byte multibyte name: got %v, want syscall.ENAMETOOLONG", err)
 	}
 	missingParent := testID("42345678-9abc-4def-8abc-1234567890ab")
-	if _, err := layer.LookupLocked(LookupRequest{ParentID: missingParent, Name: strings.Repeat("a", int(cfg.MaxNameLength)+1)}); !errors.Is(err, syscall.ENAMETOOLONG) {
+	if _, err := layer.LookupLocked(LookupRequest{ParentID: missingParent, Name: strings.Repeat("a", maxNameSize+1)}); !errors.Is(err, syscall.ENAMETOOLONG) {
 		t.Fatalf("long name with missing parent: got %v, want syscall.ENAMETOOLONG", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -222,7 +224,7 @@ func TestGetAttrDerivesDirectoryAndHardLinkCounts(t *testing.T) {
 	root := testHeader(objectKindDirectory, rootID, nil, nil, "")
 	childDir := testHeader(objectKindDirectory, childDirID, &rootID, nil, "docs")
 	nestedDir := testHeader(objectKindDirectory, nestedDirID, &childDirID, nil, "nested")
-	backing := testHeader(objectKindFile, backingID, nil, nil, "")
+	backing := testHeader(objectKindFile, backingID, nil, nil, "backing-data")
 	linkA := testHeader(objectKindHardLink, linkAID, &rootID, &backingID, "a")
 	linkB := testHeader(objectKindHardLink, linkBID, &childDirID, &backingID, "b")
 

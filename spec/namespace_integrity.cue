@@ -18,6 +18,15 @@ package spec
 	if kind != "HardLink" {
 		targetID?: _|_
 	}
+	if kind == "Directory" && parentID == null {
+		name: ""
+	}
+	if kind != "Directory" || parentID != null {
+		name: #Name
+	}
+	if len(name) > 255 {
+		name: _|_
+	}
 })
 
 #NamespaceObjects: close({
@@ -43,7 +52,7 @@ package spec
 			objects: "\(id)": {parentID: #ObjectID}
 		}
 
-		// Namespace entries have non-empty names. Detached Files are not Namespace entries.
+		// Every non-root Object, including a detached File, retains a valid Name.
 		if object.parentID != null {
 			objects: "\(id)": {name: string & !=""}
 		}
@@ -110,8 +119,3 @@ package spec
 		}
 	}
 }
-
-// TODO: Name component character restrictions are not encoded here yet.
-// Creation rejects empty, ".", "..", slash, and NUL; Lookup differs on NUL, while
-// startup reconstruction currently does not validate these components. AGENTS.md
-// does not yet define one consistent persisted-Name contract.

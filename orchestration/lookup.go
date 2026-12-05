@@ -2,15 +2,14 @@ package orchestration
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
-	"strings"
 	"syscall"
 	"time"
 
 	"github.com/tetsup/flexraid/pkg/shared"
-	"github.com/tetsup/flexraid/pkg/shared/config"
 )
 
 type LookupRequest struct {
@@ -40,11 +39,11 @@ func (layer *Orchestration) lookupLocked(request LookupRequest) (LookupResponse,
 	if err := ctx.Err(); err != nil {
 		return LookupResponse{}, err
 	}
-	if uint64(len(request.Name)) > uint64(config.MaxNameLength) {
-		return LookupResponse{}, syscall.ENAMETOOLONG
-	}
-	if request.Name == "" || request.Name == "." || request.Name == ".." || strings.Contains(request.Name, "/") {
-		return LookupResponse{}, fmt.Errorf("invalid child name %q", request.Name)
+	if err := validateName(request.Name, false); err != nil {
+		if errors.Is(err, errNameTooLong) {
+			return LookupResponse{}, syscall.ENAMETOOLONG
+		}
+		return LookupResponse{}, err
 	}
 	parent, exists := layer.objects[request.ParentID]
 	if !exists || parent.header.Deleted {

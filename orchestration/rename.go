@@ -64,10 +64,10 @@ func (layer *Orchestration) renameLocked(request RenameRequest) (response Rename
 	if err = ctx.Err(); err != nil {
 		return response, err
 	}
-	if err = validateNewObjectName(request.SourceName); err != nil {
+	if err = validateName(request.SourceName, false); err != nil {
 		return response, err
 	}
-	if err = validateNewObjectName(request.DestinationName); err != nil {
+	if err = validateName(request.DestinationName, false); err != nil {
 		return response, err
 	}
 

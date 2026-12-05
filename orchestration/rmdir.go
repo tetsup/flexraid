@@ -43,7 +43,7 @@ func (layer *Orchestration) rmdirLocked(request RmdirRequest) (response RmdirRes
 	if err = ctx.Err(); err != nil {
 		return response, err
 	}
-	if err = validateNewObjectName(request.Name); err != nil {
+	if err = validateName(request.Name, false); err != nil {
 		return response, err
 	}
 

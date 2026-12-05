@@ -161,6 +161,62 @@ run_case \
   "spec/object_namespace.cue"
 
 run_case \
+  "namespace-integrity-name-empty-invalid" \
+  "spec/namespace_integrity.cue" \
+  "spec/testdata/namespace_integrity_name_empty_invalid.json" \
+  "namespace: #NamespaceIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "namespace-integrity-name-dot-invalid" \
+  "spec/namespace_integrity.cue" \
+  "spec/testdata/namespace_integrity_name_dot_invalid.json" \
+  "namespace: #NamespaceIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "namespace-integrity-name-dotdot-invalid" \
+  "spec/namespace_integrity.cue" \
+  "spec/testdata/namespace_integrity_name_dotdot_invalid.json" \
+  "namespace: #NamespaceIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "namespace-integrity-name-slash-invalid" \
+  "spec/namespace_integrity.cue" \
+  "spec/testdata/namespace_integrity_name_slash_invalid.json" \
+  "namespace: #NamespaceIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "namespace-integrity-name-nul-invalid" \
+  "spec/namespace_integrity.cue" \
+  "spec/testdata/namespace_integrity_name_nul_invalid.json" \
+  "namespace: #NamespaceIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "namespace-integrity-name-too-long-invalid" \
+  "spec/namespace_integrity.cue" \
+  "spec/testdata/namespace_integrity_name_too_long_invalid.json" \
+  "namespace: #NamespaceIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "namespace-integrity-name-multibyte-too-long-invalid" \
+  "spec/namespace_integrity.cue" \
+  "spec/testdata/namespace_integrity_name_multibyte_too_long_invalid.json" \
+  "namespace: #NamespaceIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
   "lifecycle-valid" \
   "spec/lifecycle.cue" \
   "spec/testdata/lifecycle_valid.json" \

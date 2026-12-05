@@ -74,16 +74,3 @@ func (layer *Orchestration) persistNewObject(ctx context.Context, objectHeader h
 	}
 	return objectHeader, nil
 }
-
-// validateNewObjectName applies the same component rules used by Lookup.
-func validateNewObjectName(name string) error {
-	if name == "" || name == "." || name == ".." {
-		return fmt.Errorf("invalid child name %q", name)
-	}
-	for _, character := range name {
-		if character == '/' || character == 0 {
-			return fmt.Errorf("invalid child name %q", name)
-		}
-	}
-	return nil
-}

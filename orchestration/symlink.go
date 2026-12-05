@@ -52,7 +52,7 @@ func (layer *Orchestration) symlinkLocked(request SymlinkRequest) (response Syml
 	if err = ctx.Err(); err != nil {
 		return response, err
 	}
-	if err = validateNewObjectName(request.Name); err != nil {
+	if err = validateName(request.Name, false); err != nil {
 		return response, err
 	}
 	if request.Target == "" {

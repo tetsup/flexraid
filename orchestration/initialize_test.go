@@ -1,8 +1,10 @@
 package orchestration
 
 import (
+	"encoding/binary"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/tetsup/flexraid/pkg/shared"
@@ -76,6 +78,86 @@ func TestDecodeInitialHeaderRejectsInvalidInput(t *testing.T) {
 	}
 }
 
+func encodeInitialWithRawName(t *testing.T, h header, name []byte) initialObject {
+	t.Helper()
+	if h.Kind == objectKindDirectory && h.ParentID == nil {
+		h.Name = ""
+	} else {
+		h.Name = "valid-name"
+	}
+	data := mustMarshalHeader(t, h)
+	const nameLengthOffset = 2 + 1 + 16 + 1 + 16 + 1 + 1 + 16
+	const nameOffset = nameLengthOffset + 2
+	binary.BigEndian.PutUint16(data[nameLengthOffset:nameOffset], uint16(len(name)))
+	clear(data[nameOffset : nameOffset+maxNameSize])
+	copy(data[nameOffset:nameOffset+maxNameSize], name)
+	return initialObject{objectID: h.ObjectID, data: data}
+}
+
+func TestInitializeProtectsObjectsWithInvalidNames(t *testing.T) {
+	tests := []struct {
+		name      string
+		nameBytes []byte
+		deleted   bool
+	}{
+		{name: "empty"},
+		{name: "dot", nameBytes: []byte(".")},
+		{name: "dot dot", nameBytes: []byte("..")},
+		{name: "slash", nameBytes: []byte("bad/name")},
+		{name: "NUL", nameBytes: []byte("bad\x00name")},
+		{name: "invalid UTF-8", nameBytes: []byte{0xff}},
+		{name: "256 bytes", nameBytes: []byte(strings.Repeat("x", maxNameSize+1))},
+		{name: "deleted invalid Name", nameBytes: []byte("bad/name"), deleted: true},
+	}
+	for index, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			rootID := testID("12345678-9abc-4def-8abc-1234567890ab")
+			objectID := testID([]string{
+				"22345678-9abc-4def-8abc-1234567890ab",
+				"32345678-9abc-4def-8abc-1234567890ab",
+				"42345678-9abc-4def-8abc-1234567890ab",
+				"52345678-9abc-4def-8abc-1234567890ab",
+				"62345678-9abc-4def-8abc-1234567890ab",
+				"72345678-9abc-4def-8abc-1234567890ab",
+				"82345678-9abc-4def-8abc-1234567890ab",
+				"92345678-9abc-4def-8abc-1234567890ab",
+			}[index])
+			root := testHeader(objectKindDirectory, rootID, nil, nil, "")
+			parentID := rootID
+			file := testHeader(objectKindFile, objectID, &parentID, nil, "valid-name")
+			file.Deleted = test.deleted
+			layer := &Orchestration{}
+			if err := layer.initialize([]initialObject{
+				encodeInitial(t, root), encodeInitialWithRawName(t, file, test.nameBytes),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, exists := layer.root.children[string(test.nameBytes)]; exists {
+				t.Fatal("invalid Name was exposed in Namespace")
+			}
+			if _, protected := layer.protectedObjects[objectID]; !protected {
+				t.Fatal("invalid Name Object was not protected")
+			}
+			if !layer.hasInitializationWarning(objectID) {
+				t.Fatal("invalid Name Object did not produce an initialization warning")
+			}
+			if _, queued := layer.deletionQueue[objectID]; queued {
+				t.Fatal("invalid Name Object was queued for deletion")
+			}
+		})
+	}
+}
+
+func TestInitializeRejectsRootWithNonEmptyName(t *testing.T) {
+	rootID := testID("12345678-9abc-4def-8abc-1234567890ab")
+	root := testHeader(objectKindDirectory, rootID, nil, nil, "root")
+	layer := &Orchestration{}
+	err := layer.initialize([]initialObject{encodeInitialWithRawName(t, root, []byte("root"))})
+	if !errors.Is(err, errInvalidNamespace) {
+		t.Fatalf("initialize error = %v, want errInvalidNamespace", err)
+	}
+}
+
 func TestInitializeBuildsNamespaceAndResolvesHardLinks(t *testing.T) {
 	rootID := testID("12345678-9abc-4def-8abc-1234567890ab")
 	fileID := testID("22345678-9abc-4def-8abc-1234567890ab")
@@ -83,7 +165,7 @@ func TestInitializeBuildsNamespaceAndResolvesHardLinks(t *testing.T) {
 	linkID := testID("42345678-9abc-4def-8abc-1234567890ab")
 	root := testHeader(objectKindDirectory, rootID, nil, nil, "")
 	file := testHeader(objectKindFile, fileID, &rootID, nil, "ordinary")
-	backing := testHeader(objectKindFile, backingID, nil, nil, "")
+	backing := testHeader(objectKindFile, backingID, nil, nil, "backing-data")
 	link := testHeader(objectKindHardLink, linkID, &rootID, &backingID, "linked")
 
 	layer := &Orchestration{}

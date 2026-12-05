@@ -53,6 +53,13 @@
 - `ParentID` は nullable。root Directory と Namespace に直接所属しない File は nil を持ち得る。
 - root は ParentID が nil の唯一の Directory Object として識別する。ParentID が nil の File を root と誤認しない。
 
+### Name
+
+- root Directory だけは Name を空文字とする。それ以外の Object の Name は UTF-8 とし、1〜255 バイトでなければならない。
+- root Directory 以外の Name では、空文字、`.`、`..`、`/`、NUL を禁止する。
+- Name の規則は Orchestration の `validateName` を唯一の正とし、作成・検索・Rename / Link / Unlink 等の入力、Header の書き込み、起動時の Namespace 再構築から共通利用する。呼び出し元ごとに同じ条件を再実装しない。
+- Header のバイナリ読み込みは個別 Object の不正 Name を Namespace 初期化まで保持できるようにし、起動時に `validateName` で検証する。不正な Object は Namespace から除外し、警告を記録して Cleanup 対象から保護する。不正な root Name は有効な root を復元できないため初期化エラーとする。
+
 ### ObjectKind / HardLink / Symlink
 
 - 論理 Object の Kind は Orchestration が所有し、File、Directory、Symlink、HardLink を区別する。

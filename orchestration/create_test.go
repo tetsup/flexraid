@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/tetsup/flexraid/distribution"
@@ -67,7 +68,7 @@ func TestCreateRejectsInvalidRequestsWithoutPublishing(t *testing.T) {
 	if _, err := fixture.layer.CreateLocked(CreateRequest{ParentID: fixture.rootID, Name: "existing", Mode: 0644}); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"", ".", "..", "a/b", "bad\x00name"} {
+	for _, name := range []string{"", ".", "..", "a/b", "bad\x00name", string([]byte{0xff}), strings.Repeat("x", maxNameSize+1)} {
 		t.Run("invalid-name-"+name, func(t *testing.T) {
 			if _, err := fixture.layer.CreateLocked(CreateRequest{ParentID: fixture.rootID, Name: name}); err == nil {
 				t.Fatalf("Create accepted invalid name %q", name)
