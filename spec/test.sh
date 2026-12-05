@@ -137,6 +137,14 @@ run_case \
   "spec/object_namespace.cue"
 
 run_case \
+  "namespace-integrity-directory-self-cycle-invalid" \
+  "spec/namespace_integrity.cue" \
+  "spec/testdata/namespace_integrity_directory_self_cycle_invalid.json" \
+  "namespace: #NamespaceIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
   "namespace-integrity-object-id-in-value-invalid" \
   "spec/namespace_integrity.cue" \
   "spec/testdata/namespace_integrity_object_id_in_value_invalid.json" \

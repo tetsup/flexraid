@@ -218,6 +218,124 @@ func TestInitializeProtectsBrokenHardLinkAndOrphanWithoutFailing(t *testing.T) {
 	}
 }
 
+func TestInitializeProtectsObjectsWithInvalidDirectoryParents(t *testing.T) {
+	tests := []struct {
+		name       string
+		parentKind shared.ObjectKind
+		parentMode string
+	}{
+		{name: "missing parent", parentMode: "missing"},
+		{name: "parent is not a Directory", parentKind: objectKindFile, parentMode: "active"},
+		{name: "parent is deleted", parentKind: objectKindDirectory, parentMode: "deleted"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			rootID := testID("12345678-9abc-4def-8abc-1234567890ab")
+			parentID := testID("22345678-9abc-4def-8abc-1234567890ab")
+			childID := testID("32345678-9abc-4def-8abc-1234567890ab")
+			root := testHeader(objectKindDirectory, rootID, nil, nil, "")
+			childParentID := parentID
+			child := testHeader(objectKindFile, childID, &childParentID, nil, "child")
+			initial := []initialObject{encodeInitial(t, root)}
+
+			if test.parentMode != "missing" {
+				parentParentID := rootID
+				parent := testHeader(test.parentKind, parentID, &parentParentID, nil, "parent")
+				if test.parentMode == "deleted" {
+					parent.Deleted = true
+				}
+				initial = append(initial, encodeInitial(t, parent))
+			}
+			initial = append(initial, encodeInitial(t, child))
+
+			layer := &Orchestration{}
+			if err := layer.initialize(initial); err != nil {
+				t.Fatalf("initialize invalid parent relationship: %v", err)
+			}
+			if _, protected := layer.protectedObjects[childID]; !protected {
+				t.Fatal("Object with invalid Directory parent was not protected")
+			}
+			if !layer.hasInitializationWarning(childID) {
+				t.Fatal("Object with invalid Directory parent did not produce a warning")
+			}
+			if _, exists := layer.root.children["child"]; exists {
+				t.Fatal("Object with invalid Directory parent was exposed in Namespace")
+			}
+			if test.parentMode == "active" {
+				if layer.root.children["parent"] != layer.objects[parentID] {
+					t.Fatal("valid File parent entry was unexpectedly excluded")
+				}
+			}
+		})
+	}
+}
+
+func TestInitializeProtectsDirectoryParentCyclesAndDescendants(t *testing.T) {
+	rootID := testID("12345678-9abc-4def-8abc-1234567890ab")
+	healthyDirID := testID("22345678-9abc-4def-8abc-1234567890ab")
+	healthyFileID := testID("32345678-9abc-4def-8abc-1234567890ab")
+	firstDirID := testID("42345678-9abc-4def-8abc-1234567890ab")
+	secondDirID := testID("52345678-9abc-4def-8abc-1234567890ab")
+	cycleChildID := testID("62345678-9abc-4def-8abc-1234567890ab")
+
+	root := testHeader(objectKindDirectory, rootID, nil, nil, "")
+	healthyDir := testHeader(objectKindDirectory, healthyDirID, &rootID, nil, "healthy")
+	healthyFile := testHeader(objectKindFile, healthyFileID, &healthyDirID, nil, "visible")
+	firstDir := testHeader(objectKindDirectory, firstDirID, &secondDirID, nil, "first")
+	secondDir := testHeader(objectKindDirectory, secondDirID, &firstDirID, nil, "second")
+	cycleChild := testHeader(objectKindFile, cycleChildID, &firstDirID, nil, "hidden")
+
+	layer := &Orchestration{}
+	if err := layer.initialize([]initialObject{
+		encodeInitial(t, root), encodeInitial(t, healthyDir), encodeInitial(t, healthyFile),
+		encodeInitial(t, firstDir), encodeInitial(t, secondDir), encodeInitial(t, cycleChild),
+	}); err != nil {
+		t.Fatalf("initialize cyclic directories: %v", err)
+	}
+
+	if layer.root.children["healthy"] != layer.objects[healthyDirID] {
+		t.Fatal("valid Directory child was not retained")
+	}
+	if layer.objects[healthyDirID].children["visible"] != layer.objects[healthyFileID] {
+		t.Fatal("valid descendant was not retained")
+	}
+	if _, exists := layer.root.children["first"]; exists {
+		t.Fatal("cyclic Directory was exposed from root")
+	}
+	for _, id := range []shared.ObjectID{firstDirID, secondDirID, cycleChildID} {
+		if _, protected := layer.protectedObjects[id]; !protected {
+			t.Errorf("cyclic or unreachable Object %s was not protected", id)
+		}
+		if !layer.hasInitializationWarning(id) {
+			t.Errorf("cyclic or unreachable Object %s did not produce a warning", id)
+		}
+		if _, queued := layer.deletionQueue[id]; queued {
+			t.Errorf("cyclic or unreachable Object %s was queued for deletion", id)
+		}
+	}
+}
+
+func TestInitializeProtectsSelfParentDirectory(t *testing.T) {
+	rootID := testID("12345678-9abc-4def-8abc-1234567890ab")
+	selfParentID := testID("22345678-9abc-4def-8abc-1234567890ab")
+	root := testHeader(objectKindDirectory, rootID, nil, nil, "")
+	selfParent := testHeader(objectKindDirectory, selfParentID, &selfParentID, nil, "self")
+
+	layer := &Orchestration{}
+	if err := layer.initialize([]initialObject{encodeInitial(t, root), encodeInitial(t, selfParent)}); err != nil {
+		t.Fatalf("initialize self-parent Directory: %v", err)
+	}
+	if _, protected := layer.protectedObjects[selfParentID]; !protected {
+		t.Fatal("self-parent Directory was not protected")
+	}
+	if !layer.hasInitializationWarning(selfParentID) {
+		t.Fatal("self-parent Directory did not produce an initialization warning")
+	}
+	if len(layer.root.children) != 0 {
+		t.Fatalf("root children = %v, want empty", layer.root.children)
+	}
+}
+
 func TestInitializeRejectsMissingOrMultipleRoots(t *testing.T) {
 	rootID := testID("12345678-9abc-4def-8abc-1234567890ab")
 	otherRootID := testID("22345678-9abc-4def-8abc-1234567890ab")

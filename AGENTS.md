@@ -51,6 +51,7 @@
 - ObjectID のゼロ値を root、未設定、無効値などの特別な識別子として使用しない。
 - nullable な識別子は、ゼロ UUID で代用せず、存在フラグなどで有無を明示する。
 - `ParentID` は nullable。root Directory と Namespace に直接所属しない File は nil を持ち得る。
+- ParentID が設定された Object の参照先は、存在する未削除の Directory でなければならない。親をたどったとき、すべての Namespace entry は root Directory に到達しなければならず、root 以外の Directory の自己参照・循環・root から分離した親子関係を認めない。
 - root は ParentID が nil の唯一の Directory Object として識別する。ParentID が nil の File を root と誤認しない。
 
 ### Name
