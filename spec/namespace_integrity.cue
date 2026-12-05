@@ -26,9 +26,16 @@ package spec
 
 // Namespace contains only active Objects. Deleted Headers are outside this model.
 // The root is the unique Directory with no parent.
-#NamespaceIntegrity: close({
+#NamespaceIntegrity: {
 	root:    #ObjectID
 	objects: #NamespaceObjects
+
+	// The declared root is the root Directory, not a detached File.
+	objects: "\(root)": {
+		kind:     "Directory"
+		name:     ""
+		parentID: null
+	}
 
 	// Only a File may be detached from the directory tree.
 	for id, object in objects {
@@ -36,7 +43,7 @@ package spec
 			objects: "\(id)": {parentID: #ObjectID}
 		}
 
-		// Namespace entries have non-empty names. A detached File has no entry name.
+		// Namespace entries have non-empty names. Detached Files are not Namespace entries.
 		if object.parentID != null {
 			objects: "\(id)": {name: string & !=""}
 		}
@@ -102,7 +109,7 @@ package spec
 			"\(object.parentID)/\(object.name)": id
 		}
 	}
-})
+}
 
 // TODO: Name component character restrictions are not encoded here yet.
 // Creation rejects empty, ".", "..", slash, and NUL; Lookup differs on NUL, while
