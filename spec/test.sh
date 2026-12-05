@@ -20,15 +20,25 @@ run_case() {
   local fixture="$3"
   local harness="$4"
   local expectation="$5"
+  local dependency="${6:-}"
   local case_dir="$tmp_dir/$name"
 
   mkdir -p "$case_dir"
   cp "$repo_root/$schema" "$case_dir/schema.cue"
+  if [[ -n "$dependency" ]]; then
+    cp "$repo_root/$dependency" "$case_dir/dependency.cue"
+  fi
   cp "$repo_root/$fixture" "$case_dir/input.json"
   printf 'package spec\n\n%s\n' "$harness" > "$case_dir/validation.cue"
 
   echo "::group::$name"
-  if (cd "$case_dir" && "$cue_bin" vet -c schema.cue validation.cue input.json); then
+  if (cd "$case_dir" && {
+    if [[ -n "$dependency" ]]; then
+      "$cue_bin" vet -c schema.cue dependency.cue validation.cue input.json
+    else
+      "$cue_bin" vet -c schema.cue validation.cue input.json
+    fi
+  }); then
     if [[ "$expectation" == "pass" ]]; then
       echo "PASS: $name"
       ((passed += 1))
@@ -67,14 +77,88 @@ run_case \
   "spec/namespace_integrity.cue" \
   "spec/testdata/namespace_integrity_valid.json" \
   "namespace: #NamespaceIntegrity" \
-  "pass"
+  "pass" \
+  "spec/object_namespace.cue"
 
 run_case \
   "namespace-integrity-invalid" \
   "spec/namespace_integrity.cue" \
   "spec/testdata/namespace_integrity_invalid.json" \
   "namespace: #NamespaceIntegrity" \
-  "reject"
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "namespace-integrity-duplicate-name-invalid" \
+  "spec/namespace_integrity.cue" \
+  "spec/testdata/namespace_integrity_duplicate_name_invalid.json" \
+  "namespace: #NamespaceIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "namespace-integrity-detached-file-invalid" \
+  "spec/namespace_integrity.cue" \
+  "spec/testdata/namespace_integrity_detached_file_invalid.json" \
+  "namespace: #NamespaceIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "namespace-integrity-multiple-root-invalid" \
+  "spec/namespace_integrity.cue" \
+  "spec/testdata/namespace_integrity_multiple_root_invalid.json" \
+  "namespace: #NamespaceIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "namespace-integrity-missing-parent-invalid" \
+  "spec/namespace_integrity.cue" \
+  "spec/testdata/namespace_integrity_missing_parent_invalid.json" \
+  "namespace: #NamespaceIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "namespace-integrity-missing-target-invalid" \
+  "spec/namespace_integrity.cue" \
+  "spec/testdata/namespace_integrity_missing_target_invalid.json" \
+  "namespace: #NamespaceIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "namespace-integrity-directory-cycle-invalid" \
+  "spec/namespace_integrity.cue" \
+  "spec/testdata/namespace_integrity_directory_cycle_invalid.json" \
+  "namespace: #NamespaceIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "namespace-integrity-object-id-in-value-invalid" \
+  "spec/namespace_integrity.cue" \
+  "spec/testdata/namespace_integrity_object_id_in_value_invalid.json" \
+  "namespace: #NamespaceIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "namespace-integrity-invalid-object-key-invalid" \
+  "spec/namespace_integrity.cue" \
+  "spec/testdata/namespace_integrity_invalid_object_key_invalid.json" \
+  "namespace: #NamespaceIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "namespace-integrity-parent-not-directory-invalid" \
+  "spec/namespace_integrity.cue" \
+  "spec/testdata/namespace_integrity_parent_not_directory_invalid.json" \
+  "namespace: #NamespaceIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue"
 
 run_case \
   "lifecycle-valid" \

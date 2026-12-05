@@ -1,11 +1,12 @@
 package spec
 
-#ObjectID: =~"(?i)^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+#ObjectIDPattern: "(?i)^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+#ObjectID:        =~#ObjectIDPattern
 
 #Layout: {
-	mode:        "Mirror" | "Stripe"
-	chunkSize:   int & >=1 & <=4294967295
-	dataChunks:  int & >=0 & <=65535
+	mode:         "Mirror" | "Stripe"
+	chunkSize:    int & >=1 & <=4294967295
+	dataChunks:   int & >=0 & <=65535
 	parityChunks: int & >=0 & <=65535
 }
 
@@ -31,38 +32,37 @@ package spec
 })
 
 #File: close(#HeaderFields & {
-	kind: "File"
-	name: string & != ""
+	kind:      "File"
+	name:      string & !=""
 	parentID?: #ObjectID | null
 })
 
 #Directory: close(#HeaderFields & {
-	kind: "Directory"
-	name: string & != ""
+	kind:     "Directory"
+	name:     string & !=""
 	parentID: #ObjectID
 })
 
 #Symlink: close(#HeaderFields & {
-	kind: "Symlink"
-	name: string & != ""
+	kind:     "Symlink"
+	name:     string & !=""
 	parentID: #ObjectID
 })
 
 #HardLink: close(#HeaderFields & {
 	kind:     "HardLink"
-	name:     string & != ""
+	name:     string & !=""
 	parentID: #ObjectID
 	targetID: #ObjectID
-	size: 0
+	size:     0
 })
 
 #Object: #File | #Directory | #Symlink | #HardLink
 
 #Namespace: close({
-	root:    #RootDirectory
+	root: #RootDirectory
 	objects: [...#Object]
 })
-
 
 // TODO: 未確定 - ParentID / TargetID の参照先が存在し、ParentID が Directory、TargetID が File であることは
 // Namespace 全体を対象にした参照整合性検証であり、単一 Object の Header スキーマだけでは確定できない。
