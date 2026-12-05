@@ -33,7 +33,7 @@ package spec
 #File: close(#HeaderFields & {
 	kind: "File"
 	name: string & != ""
-	parentID?: #ObjectID
+	parentID?: #ObjectID | null
 })
 
 #Directory: close(#HeaderFields & {
