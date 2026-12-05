@@ -76,7 +76,7 @@ run_case \
   "namespace-integrity-valid" \
   "spec/namespace_integrity.cue" \
   "spec/testdata/namespace_integrity_valid.json" \
-  "namespace: #NamespaceIntegrity" \
+  "namespace: #NamespaceSpecification" \
   "pass" \
   "spec/object_namespace.cue"
 
@@ -84,7 +84,7 @@ run_case \
   "namespace-integrity-invalid" \
   "spec/namespace_integrity.cue" \
   "spec/testdata/namespace_integrity_invalid.json" \
-  "namespace: #NamespaceIntegrity" \
+  "namespace: #NamespaceSpecification" \
   "reject" \
   "spec/object_namespace.cue"
 
@@ -92,7 +92,7 @@ run_case \
   "namespace-integrity-duplicate-name-invalid" \
   "spec/namespace_integrity.cue" \
   "spec/testdata/namespace_integrity_duplicate_name_invalid.json" \
-  "namespace: #NamespaceIntegrity" \
+  "namespace: #NamespaceSpecification" \
   "reject" \
   "spec/object_namespace.cue"
 
@@ -100,7 +100,7 @@ run_case \
   "namespace-integrity-detached-file-invalid" \
   "spec/namespace_integrity.cue" \
   "spec/testdata/namespace_integrity_detached_file_invalid.json" \
-  "namespace: #NamespaceIntegrity" \
+  "namespace: #NamespaceSpecification" \
   "reject" \
   "spec/object_namespace.cue"
 
@@ -108,7 +108,7 @@ run_case \
   "namespace-integrity-multiple-root-invalid" \
   "spec/namespace_integrity.cue" \
   "spec/testdata/namespace_integrity_multiple_root_invalid.json" \
-  "namespace: #NamespaceIntegrity" \
+  "namespace: #NamespaceSpecification" \
   "reject" \
   "spec/object_namespace.cue"
 
@@ -116,7 +116,7 @@ run_case \
   "namespace-integrity-missing-parent-invalid" \
   "spec/namespace_integrity.cue" \
   "spec/testdata/namespace_integrity_missing_parent_invalid.json" \
-  "namespace: #NamespaceIntegrity" \
+  "namespace: #NamespaceSpecification" \
   "reject" \
   "spec/object_namespace.cue"
 
@@ -124,7 +124,7 @@ run_case \
   "namespace-integrity-missing-target-invalid" \
   "spec/namespace_integrity.cue" \
   "spec/testdata/namespace_integrity_missing_target_invalid.json" \
-  "namespace: #NamespaceIntegrity" \
+  "namespace: #NamespaceSpecification" \
   "reject" \
   "spec/object_namespace.cue"
 
@@ -132,7 +132,7 @@ run_case \
   "namespace-integrity-non-file-target-invalid" \
   "spec/namespace_integrity.cue" \
   "spec/testdata/namespace_integrity_non_file_target_invalid.json" \
-  "namespace: #NamespaceIntegrity" \
+  "namespace: #NamespaceSpecification" \
   "reject" \
   "spec/object_namespace.cue"
 
@@ -140,7 +140,7 @@ run_case \
   "namespace-integrity-directory-cycle-invalid" \
   "spec/namespace_integrity.cue" \
   "spec/testdata/namespace_integrity_directory_cycle_invalid.json" \
-  "namespace: #NamespaceIntegrity" \
+  "namespace: #NamespaceSpecification" \
   "reject" \
   "spec/object_namespace.cue"
 
@@ -148,7 +148,7 @@ run_case \
   "namespace-integrity-directory-self-cycle-invalid" \
   "spec/namespace_integrity.cue" \
   "spec/testdata/namespace_integrity_directory_self_cycle_invalid.json" \
-  "namespace: #NamespaceIntegrity" \
+  "namespace: #NamespaceSpecification" \
   "reject" \
   "spec/object_namespace.cue"
 
@@ -156,7 +156,7 @@ run_case \
   "namespace-integrity-object-id-in-value-invalid" \
   "spec/namespace_integrity.cue" \
   "spec/testdata/namespace_integrity_object_id_in_value_invalid.json" \
-  "namespace: #NamespaceIntegrity" \
+  "namespace: #NamespaceSpecification" \
   "reject" \
   "spec/object_namespace.cue"
 
@@ -164,7 +164,7 @@ run_case \
   "namespace-integrity-invalid-object-key-invalid" \
   "spec/namespace_integrity.cue" \
   "spec/testdata/namespace_integrity_invalid_object_key_invalid.json" \
-  "namespace: #NamespaceIntegrity" \
+  "namespace: #NamespaceSpecification" \
   "reject" \
   "spec/object_namespace.cue"
 
@@ -172,7 +172,7 @@ run_case \
   "namespace-integrity-parent-not-directory-invalid" \
   "spec/namespace_integrity.cue" \
   "spec/testdata/namespace_integrity_parent_not_directory_invalid.json" \
-  "namespace: #NamespaceIntegrity" \
+  "namespace: #NamespaceSpecification" \
   "reject" \
   "spec/object_namespace.cue"
 
@@ -180,7 +180,7 @@ run_case \
   "namespace-integrity-name-empty-invalid" \
   "spec/namespace_integrity.cue" \
   "spec/testdata/namespace_integrity_name_empty_invalid.json" \
-  "namespace: #NamespaceIntegrity" \
+  "namespace: #NamespaceSpecification" \
   "reject" \
   "spec/object_namespace.cue"
 
@@ -188,7 +188,7 @@ run_case \
   "namespace-integrity-name-dot-invalid" \
   "spec/namespace_integrity.cue" \
   "spec/testdata/namespace_integrity_name_dot_invalid.json" \
-  "namespace: #NamespaceIntegrity" \
+  "namespace: #NamespaceSpecification" \
   "reject" \
   "spec/object_namespace.cue"
 
@@ -196,7 +196,7 @@ run_case \
   "namespace-integrity-name-dotdot-invalid" \
   "spec/namespace_integrity.cue" \
   "spec/testdata/namespace_integrity_name_dotdot_invalid.json" \
-  "namespace: #NamespaceIntegrity" \
+  "namespace: #NamespaceSpecification" \
   "reject" \
   "spec/object_namespace.cue"
 
@@ -204,7 +204,7 @@ run_case \
   "namespace-integrity-name-slash-invalid" \
   "spec/namespace_integrity.cue" \
   "spec/testdata/namespace_integrity_name_slash_invalid.json" \
-  "namespace: #NamespaceIntegrity" \
+  "namespace: #NamespaceSpecification" \
   "reject" \
   "spec/object_namespace.cue"
 
@@ -212,7 +212,7 @@ run_case \
   "namespace-integrity-name-nul-invalid" \
   "spec/namespace_integrity.cue" \
   "spec/testdata/namespace_integrity_name_nul_invalid.json" \
-  "namespace: #NamespaceIntegrity" \
+  "namespace: #NamespaceSpecification" \
   "reject" \
   "spec/object_namespace.cue"
 
@@ -220,7 +220,7 @@ run_case \
   "namespace-integrity-name-too-long-invalid" \
   "spec/namespace_integrity.cue" \
   "spec/testdata/namespace_integrity_name_too_long_invalid.json" \
-  "namespace: #NamespaceIntegrity" \
+  "namespace: #NamespaceSpecification" \
   "reject" \
   "spec/object_namespace.cue"
 
@@ -228,7 +228,7 @@ run_case \
   "namespace-integrity-name-multibyte-too-long-invalid" \
   "spec/namespace_integrity.cue" \
   "spec/testdata/namespace_integrity_name_multibyte_too_long_invalid.json" \
-  "namespace: #NamespaceIntegrity" \
+  "namespace: #NamespaceSpecification" \
   "reject" \
   "spec/object_namespace.cue"
 

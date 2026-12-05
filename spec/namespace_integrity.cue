@@ -33,13 +33,12 @@ package spec
 	[=~#ObjectIDPattern]: #NamespaceObject
 })
 
-// Namespace contains only active Objects. Deleted Headers are outside this model.
-// The root is the unique Directory with no parent.
-#NamespaceIntegrity: {
+// StructuralIntegrity defines the required Namespace topology and naming rules.
+#StructuralIntegrity: {
 	root:    #ObjectID
 	objects: #NamespaceObjects
 
-	// The declared root is the root Directory, not a detached File.
+	// The declared root is a Directory with no parent.
 	objects: "\(root)": {
 		kind:     "Directory"
 		name:     ""
@@ -51,23 +50,15 @@ package spec
 		if id != root && object.kind != "File" {
 			objects: "\(id)": {parentID: #ObjectID}
 		}
-
-		// Every non-root Object, including a detached File, retains a valid Name.
 		if object.parentID != null {
 			objects: "\(id)": {name: string & !=""}
 		}
 	}
 
-	// Build closed indexes so references must resolve to existing Objects of the right Kind.
+	// Every parent reference resolves to a Directory.
 	_directoryIDs: close({
 		for id, object in objects
 		if object.kind == "Directory" {
-			"\(id)": true
-		}
-	})
-	_fileIDs: close({
-		for id, object in objects
-		if object.kind == "File" {
 			"\(id)": true
 		}
 	})
@@ -75,20 +66,52 @@ package spec
 		if object.parentID != null {
 			_directoryIDs: "\(object.parentID)": true
 		}
-		if object.kind == "HardLink" {
-			_fileIDs: "\(object.targetID)": true
-		}
 	}
 
-	// Follow each parent reference through the map. A normal directory tree terminates at root;
-	// a disconnected parent chain or cycle cannot satisfy this recursive structure.
+	// Every named Object's parent chain must terminate at the root, excluding cycles
+	// and disconnected parent chains.
 	for id, object in objects {
 		if object.parentID != null {
 			objects: "\(id)": {_parent: objects[object.parentID]}
 		}
 	}
 
-	// Exactly one root candidate exists, and it is the declared root.
+	// Names are unique within a parent Directory.
+	_nameIndex: {
+		for id, object in objects
+		if object.parentID != null {
+			"\(object.parentID)/\(object.name)": id
+		}
+	}
+}
+
+// SemanticIntegrity defines Kind-specific Object attributes and references.
+#SemanticIntegrity: {
+	root:    #ObjectID
+	objects: #NamespaceObjects
+
+	// The root identifier must designate a Directory, never a detached File.
+	objects: "\(root)": {kind: "Directory"}
+
+	_fileIDs: close({
+		for id, object in objects
+		if object.kind == "File" {
+			"\(id)": true
+		}
+	})
+	for _, object in objects {
+		if object.kind == "HardLink" {
+			_fileIDs: "\(object.targetID)": true
+		}
+	}
+}
+
+// Recoverability defines the conditions under which the active Namespace has
+// an unambiguous recovery root and does not retain an unreferenced detached File.
+#Recoverability: {
+	root:    #ObjectID
+	objects: #NamespaceObjects
+
 	_rootCandidates: close({
 		for id, object in objects
 		if object.kind == "Directory" && object.parentID == null {
@@ -97,7 +120,6 @@ package spec
 	})
 	_rootCandidates: close({"\(root)": {name: ""}})
 
-	// A detached File is retained only when a HardLink references it.
 	_detachedFileReferences: close({
 		for _, object in objects
 		if object.kind == "HardLink" {
@@ -109,13 +131,10 @@ package spec
 			_detachedFileReferences: "\(id)": true
 		}
 	}
-
-	// Names are unique within a parent Directory, not across the whole Namespace.
-	// This derived hidden index detects duplicate (ParentID, Name) pairs.
-	_nameIndex: {
-		for id, object in objects
-		if object.parentID != null {
-			"\(object.parentID)/\(object.name)": id
-		}
-	}
 }
+
+// NamespaceSpecification composes the three independent responsibility areas.
+#NamespaceSpecification: #StructuralIntegrity & #SemanticIntegrity & #Recoverability
+
+// Keep the existing validation entry point as an alias to the composed specification.
+#NamespaceIntegrity: #NamespaceSpecification
