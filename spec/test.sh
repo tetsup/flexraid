@@ -63,6 +63,20 @@ run_case \
   "reject"
 
 run_case \
+  "namespace-integrity-valid" \
+  "spec/namespace_integrity.cue" \
+  "spec/testdata/namespace_integrity_valid.json" \
+  "namespace: #NamespaceIntegrity" \
+  "pass"
+
+run_case \
+  "namespace-integrity-invalid" \
+  "spec/namespace_integrity.cue" \
+  "spec/testdata/namespace_integrity_invalid.json" \
+  "namespace: #NamespaceIntegrity" \
+  "reject"
+
+run_case \
   "lifecycle-valid" \
   "spec/lifecycle.cue" \
   "spec/testdata/lifecycle_valid.json" \
