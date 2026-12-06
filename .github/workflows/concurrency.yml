@@ -27,13 +27,13 @@ jobs:
           cache: true
 
       - name: Run concurrent cancellation tests with race detector
-        run: go test -race ./management -run '^TestWorkerGRPCMonitoringConcurrentWithCancelledForegroundOperations$' -count=10
+        run: go test -race ./pkg/management -run '^TestWorkerGRPCMonitoringConcurrentWithCancelledForegroundOperations$' -count=10
 
       - name: Benchmark scheduler with and without monitoring RPCs
         shell: bash
         run: |
           mkdir -p benchmark-results
-          go test ./management \
+          go test ./pkg/management \
             -run '^$' \
             -bench '^BenchmarkManagementMutexWithGRPCMonitoring$' \
             -benchmem \
@@ -72,7 +72,7 @@ jobs:
       - name: Build real Worker and stress runner
         run: |
           mkdir -p bin benchmark-results
-          go build -o bin/flexraid ./main
+          go build -o bin/flexraid ./cmd/flexraid
           go build -o bin/flexraid-stress ./cmd/flexraid-stress
 
       - name: Run actual FUSE and gRPC A/B/C workload on four loopback drives
