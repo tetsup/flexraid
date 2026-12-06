@@ -1,0 +1,17 @@
+{
+  "placement": {
+    "dataSize": 30000,
+    "configuration": {
+      "diskCount": 5,
+      "dataChunks": 4,
+      "parityChunks": 1,
+      "maxChunkSize": 8192
+    },
+    "layout": {
+      "mode": "Stripe",
+      "chunkSize": 8192,
+      "dataChunks": 4,
+      "parityChunks": 1
+    }
+  }
+}

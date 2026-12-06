@@ -1,0 +1,25 @@
+{
+  "object": {
+    "dataSize": 50000,
+    "header": {
+      "mode": "Stripe",
+      "chunkSize": 8192,
+      "dataChunks": 3,
+      "parityChunks": 1
+    },
+    "stripe0FilenameLayout": {
+      "type": "P",
+      "driveCount": 4
+    },
+    "stripes": {
+      "0": {
+        "layout": {"type": "P", "driveCount": 4},
+        "chunkSize": 4096
+      },
+      "1": {
+        "layout": {"type": "M", "driveCount": 2},
+        "chunkSize": 8192
+      }
+    }
+  }
+}
