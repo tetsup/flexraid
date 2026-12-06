@@ -25,14 +25,17 @@ CUE で定義された条件は Go 実装も満たさなければならず、CUE
 
 主要なパッケージは次のとおり。
 
-- `management/`: 外部 API、レイヤー横断の操作調整・排他制御、管理タスク、監視
-- `orchestration/`: Header、論理 Object、Namespace、ファイル offset、配置方針
-- `distribution/`: ストライプ、チャンク、冗長化、復旧、物理配置
-- `io/`: 物理ファイル操作・デバイス監視・OS 依存機能を一元提供する唯一の公開窓口
-- `fuse/`: go-fuse と Management のアダプター
+- `pkg/management/`: 外部 API、レイヤー横断の操作調整・排他制御、管理タスク、監視
+- `pkg/orchestration/`: Header、論理 Object、Namespace、ファイル offset、配置方針
+- `pkg/distribution/`: ストライプ、チャンク、冗長化、復旧、物理配置
+- `pkg/io/`: 物理ファイル操作を一元提供する唯一の公開窓口
+- `pkg/fuse/`: go-fuse と Management のアダプター
+- `pkg/platform/`: OS・物理デバイスに関する基盤機能
+- `pkg/storage/`: 物理保存形式の共通型
 - `pkg/shared/`: レイヤー間で共有する型・定数
-- `storage/`: 物理保存形式の共通型
-- `main/`: 設定読み込みとマウント起動
+- `pkg/benchmark/`: Worker / FUSE の性能測定機能
+- `cmd/flexraid/`: Worker の実行エントリーポイント、設定読み込みとマウント起動
+- `cmd/flexraid-stress/`: ストレステスト用コマンド
 
 - パッケージ境界は責務の境界とする。サブパッケージは明確な責務上の理由がある場合に追加する。
 - ファイル名は小文字とし、必要に応じて単語をアンダースコアで区切る。
@@ -244,10 +247,10 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 
 ### I/O
 
-- `io/` は物理ドライブ操作の唯一の公開窓口であり、物理ドライブ単位の実体を所有する。WWN・物理ファイルシステムの mountpoint・FlexRAID の storage root を対応付ける。物理ドライブへのアクセスは、読み書き・列挙・同期・削除・保全退避を含め、必ず I/O の公開 API を通す。
-- I/O は raw な物理ファイル操作と、OS・実行環境に依存するデバイス機能を同じ公開パッケージで提供する。独立した Platform パッケージや、raw I/O 専用の内部パッケージは設けない。OS 差異は `io/` 内の非公開実装・OS 別ファイルで吸収し、上位層には共通 API と共通の結果型を提供する。
+- `pkg/io/` は物理ファイル操作の唯一の公開窓口であり、物理ドライブ単位のファイル操作を所有する。WWN・物理ファイルシステムの mountpoint・FlexRAID の storage root を対応付ける。物理ドライブへのアクセスは、読み書き・列挙・同期・削除・保全退避を含め、必ず I/O の公開 API を通す。
+- I/O は raw な物理ファイル操作を提供し、OS・物理デバイスに依存する識別・容量取得・電源制御は `pkg/platform/` に委譲する。OS 差異は Platform 内の非公開実装・OS 別ファイルで吸収し、上位層には共通 API と共通の結果型を提供する。
 - 物理ファイル操作 API は `Read` / `Write` / `Delete` / `ScanHeaders` / `ListChunks` / `Preserve` / `Sync` などをドライブ単位で公開し、物理ファイルの内容を Header / Chunk / Stripe として解釈しない。Header 解析、配置方針、パリティ計算、復旧判断は Distribution / Orchestration の責務とする。
-- I/O はファイルシステム容量、物理ドライブ識別・対応付け、デバイス能力・状態の取得、SpinUp / SpinDown 要求なども提供する。OS 固有 API は I/O パッケージ内に閉じ込める。
+- Platform はファイルシステム容量、物理ドライブ識別・対応付け、デバイス能力・状態の取得、SpinUp / SpinDown などの OS 固有 API を提供する。I/O は物理ファイル操作を Platform のデバイス情報と対応付ける。
 - デバイス能力・監視項目の対応可否は Initialization 時に一度プローブして確定する。SSD / 回転媒体の種別、スピンドルの有無、SMART 対応、SMART 全体ヘルス判定、温度取得可否、スピン状態・電源状態など、実際に判別できる情報だけを保持する。取得できない情報を推測で補完しない。SMART はデバイス自身の全体ヘルス判定と温度だけを対象とし、SMART 属性一覧・閾値・エラーログは収集しない。
 - 監視値は取得特性に応じて扱う。要求時に低コストかつ非侵襲的に取得できる値はその都度取得する。ドライブが稼働中でなければ取得できない値は、通常の物理 I/O によりドライブが稼働した機会に取得する。I/O は物理 I/O 活動を把握し、前回取得から 1 分以上経過した対象値を稼働中に更新する監視ループを管理する。監視のために電源状態を先に問い合わせて稼働可否を判定したり、監視だけを目的にスリープ中のドライブへアクセスして起動させたりしない。
 - 監視値には取得元・最終取得時刻・取得状態を付け、未対応・取得不能・未取得を区別する。スピン状態や電源状態を取得できない場合も推測しない。
@@ -276,13 +279,16 @@ Management -> Distribution
 Management -> I/O
 Orchestration -> Distribution
 Distribution -> I/O
+Management -> Platform
+Distribution -> Platform
+I/O -> Platform
  
 ```
 
 - Management は Orchestration と Distribution の双方を統括するが、Orchestration と Distribution の親子関係は維持する。通常のファイルシステム操作は Management -> Orchestration -> Distribution -> I/O の経路を通る。
-- I/O は物理ドライブ操作の唯一の公開窓口であり、Distribution と Management は I/O に依存する。内部 driveio は I/O の実装詳細であり、他レイヤーから見えない。
-- Distribution は I/O から OS 固有のファイルシステム容量・デバイス情報を取得できる。Management は I/O を通じてドライブ状態の観測・制御を行う。I/O はそれらの判断ポリシーを持たない。
-- ファイルシステム容量の取得を含む OS 固有処理は I/O に集約する。物理ファイル操作も I/O の公開 API に統一し、その raw 実装だけを `io/` に隔離する。
+- I/O は物理ファイル操作の唯一の公開窓口であり、Distribution と Management は I/O に依存する。Platform は OS・物理デバイス機能の共通窓口であり、I/O・Distribution・Management から利用する。
+- Distribution と Management は Platform から OS 固有のファイルシステム容量・デバイス情報を取得できる。Management は Platform を通じてドライブ状態の観測・制御を行う。Platform はそれらの判断ポリシーを持たない。
+- OS 固有のデバイス・容量処理は Platform に集約し、物理ファイル操作は I/O の公開 API に統一する。各実装は `pkg/platform/` と `pkg/io/` にそれぞれ隔離する。
 - Management から Distribution への直接呼び出しは、管理タスク・監視など、論理ファイル操作を必要としない責務に限る。通常のファイルデータ操作を Orchestration 経由から迂回させない。
 - 下位層は上位層の型・状態・実装を参照しない。下位層から上位層への callback で依存グラフに逆向きの辺を作らない。結果・統計は下位層の公開 API を通じて上位層が取得する。
 - 依存関係は DAG とし、循環依存を作らない。

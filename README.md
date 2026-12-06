@@ -123,7 +123,7 @@ Mknod は通常ファイル（`S_IFREG`）だけを作成します。ファイ�
 リポジトリのルートで実行します。
 
 ```sh
-go build -o flexraid ./main
+go build -o flexraid ./cmd/flexraid
 ```
 
 ## 設定
