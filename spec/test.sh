@@ -295,6 +295,46 @@ run_case \
   "object: #RecoveredObjectLayout" \
   "reject"
 
+run_case \
+  "distribution-version-ownership-valid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_version_ownership_valid.json" \
+  "ownership: #VersionOwnership" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "distribution-version-ownership-invalid-object-id" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_version_ownership_invalid_object_id.json" \
+  "ownership: #VersionOwnership" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "distribution-version-ownership-invalid-stripe-id" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_version_ownership_invalid_stripe_id.json" \
+  "ownership: #VersionOwnership" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "distribution-version-ownership-invalid-version" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_version_ownership_invalid_version.json" \
+  "ownership: #VersionOwnership" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "distribution-version-ownership-uint64-overflow-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_version_ownership_uint64_overflow_invalid.json" \
+  "ownership: #VersionOwnership" \
+  "reject" \
+  "spec/object_namespace.cue"
+
 echo "CUE validation: $passed passed, $failed failed."
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   {

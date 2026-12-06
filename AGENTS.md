@@ -340,7 +340,7 @@ Distribution -> I/O
 - Distribution は Version 単位の RWMutex を所有し、ロックキーは ObjectID + StripeID + Version とする。この Version ロックは Distribution の内部だけで管理し、Management / Orchestration へ公開しない。Orchestration の Object ロックグループとは独立している。
 - Object ロックグループと Version ロックの間に取得順序・包含関係は設けない。自律 Cleanup は Orchestration の Object ロックを取得せずに Version ロックだけで物理データを保護する。Version ロックは論理 Object の同時実行制御を担わず、その役割は Object ロックグループが担う。
 - 一つの処理が複数の Version ロックを同時に保持してはならない。Version ロックは一つの対象 Version の物理データへのアクセス・変更・削除を保護するために使用し、複数 Version 間の同時実行制御には使用しない。
-- Version は必ず一つの Object の配下に属し、Distribution における Version の識別・参照・操作では、その所有 ObjectID と StripeID の対応を維持する。Version を別の Object のデータとして扱ってはならない。この所属関係はロックの取得順序を定めるものではない。
+- [VersionOwnership] Distribution の Version は ObjectID → StripeID → Version の階層で識別し、各 Version はその一つの Object / Stripe の配下にのみ属する。各階層の識別子は Map key で表し、値に重複して保持しない。この所属関係はロックの取得順序を定めるものではない。
 - Foreground Read / Recovery は対象 Version の共有ロックを物理 Chunk の読み込み・復元など必要な物理アクセスが完了するまで保持する。Foreground Write は新しい Version の作成・公開、および同じ Version を再利用する場合の物理更新について、対象 Version の排他ロックを保持する。
 - 自律 Cleanup は対象 Version の排他ロックを取得してから、その Version が属する Stripe の有効状態を再確認する。ロックを取得でき、かつ対象 Stripe が有効な Stripe ではない場合に限り、対象 Version の物理 Chunk を Delete または Preserve 領域へ Rename する。この2条件が Cleanup 実行の唯一の条件である。
 - Version ロックの registry は、ロックを保持している処理だけでなく、取得待ちの処理も含めて entry の参照寿命を管理する。参照中の entry を削除・置換して同じキーに別の Mutex を生成してはならない。entry の解放・削除は保持者と待機者がいなくなった後に行う。

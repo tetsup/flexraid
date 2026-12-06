@@ -9,6 +9,7 @@ produce, recover, and maintain those states.
 - `object_namespace.cue`: the structure of persisted Object Headers.
 - `namespace_integrity.cue`: cross-Object constraints for a reconstructed Namespace.
 - `layout.cue`: new-placement constraints and persisted stripe-layout integrity.
+- `distribution.cue`: Distribution Object, Stripe, and Version identity ownership.
 - `lifecycle.cue`: Lifecycle phases, admission rules, and transitions.
 - `test.sh`: valid/invalid fixture runner used locally and by CI.
 - `testdata/`: input fixtures for the specifications.
@@ -34,6 +35,16 @@ A specification describes conditions that must hold. It does not describe
 recovery actions such as excluding a corrupt Object, protecting data from
 Cleanup, or emitting a warning. Those actions belong to the corresponding Go
 runtime responsibility.
+
+## Distribution ownership boundary
+
+`#VersionOwnership` describes only the identity hierarchy: ObjectID keys
+contain canonical decimal uint64 StripeID keys, which contain canonical
+decimal uint64 Version keys. This structurally assigns each Version to
+exactly one Object and one Stripe within it, without repeating identifiers
+in values. Lock acquisition, exclusion, cleanup eligibility, and runtime
+registry lifetime remain Go responsibilities; the schema does not represent
+them.
 
 ## Mapping specifications to Go
 
