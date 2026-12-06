@@ -246,6 +246,55 @@ run_case \
   "rule: #AdmissionRule" \
   "reject"
 
+run_case \
+  "layout-new-placement-valid" \
+  "spec/layout.cue" \
+  "spec/testdata/layout_new_placement_valid.json" \
+  "placement: #NewPlacementCandidate" \
+  "pass"
+
+run_case \
+  "layout-recovered-valid" \
+  "spec/layout.cue" \
+  "spec/testdata/layout_recovered_valid.json" \
+  "object: #RecoveredObjectLayout" \
+  "pass"
+
+run_case \
+  "layout-small-mirror-valid" \
+  "spec/layout.cue" \
+  "spec/testdata/layout_small_mirror_valid.json" \
+  "object: #RecoveredObjectLayout" \
+  "pass"
+
+run_case \
+  "layout-stripe-mismatch-invalid" \
+  "spec/layout.cue" \
+  "spec/testdata/layout_stripe_mismatch_invalid.json" \
+  "object: #RecoveredObjectLayout" \
+  "reject"
+
+run_case \
+  "layout-header-mismatch-invalid" \
+  "spec/layout.cue" \
+  "spec/testdata/layout_header_mismatch_invalid.json" \
+  "object: #RecoveredObjectLayout" \
+  "reject"
+
+run_case \
+  "layout-chunk-size-mismatch-invalid" \
+  "spec/layout.cue" \
+  "spec/testdata/layout_chunk_size_mismatch_invalid.json" \
+  "object: #RecoveredObjectLayout" \
+  "reject"
+
+run_case \
+  "layout-size-mode-mismatch-invalid" \
+  "spec/layout.cue" \
+  "spec/testdata/layout_size_mode_mismatch_invalid.json" \
+  "object: #RecoveredObjectLayout" \
+  "reject"
+
 echo "CUE validation: $passed passed, $failed failed."
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   {

@@ -1,0 +1,24 @@
+{
+  "object": {
+    "dataSize": 3072,
+    "header": {
+      "mode": "Mirror",
+      "chunkSize": 4096,
+      "dataChunks": 2,
+      "parityChunks": 0
+    },
+    "stripe0FilenameLayout": {
+      "type": "M",
+      "driveCount": 2
+    },
+    "stripes": {
+      "0": {
+        "layout": {
+          "type": "M",
+          "driveCount": 2
+        },
+        "chunkSize": 4096
+      }
+    }
+  }
+}

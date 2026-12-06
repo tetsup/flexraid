@@ -1,0 +1,98 @@
+# Specifications
+
+This directory contains the machine-checkable specifications for FlexRAID.
+CUE describes valid data and system states; Go implements the operations that
+produce, recover, and maintain those states.
+
+## Files
+
+- `object_namespace.cue`: the structure of persisted Object Headers.
+- `namespace_integrity.cue`: cross-Object constraints for a reconstructed Namespace.
+- `layout.cue`: new-placement constraints and persisted stripe-layout integrity.
+- `lifecycle.cue`: Lifecycle phases, admission rules, and transitions.
+- `test.sh`: valid/invalid fixture runner used locally and by CI.
+- `testdata/`: input fixtures for the specifications.
+
+## Specification identifiers
+
+A named CUE definition (`#DefinitionName`) is the identifier of a specification
+constraint. Keep names stable when practical: Go comments and test comments use
+them as cross-references. Split definitions when they express different
+responsibilities; compose independent constraints with CUE unification (`&`).
+
+A specification describes conditions that must hold. It does not describe
+recovery actions such as excluding a corrupt Object, protecting data from
+Cleanup, or emitting a warning. Those actions belong to the corresponding Go
+runtime responsibility.
+
+## Mapping specifications to Go
+
+Use Go doc comments on the function that owns or enforces a responsibility.
+Add one `@spec` tag for each CUE constraint the function is responsible for:
+
+    // planPlacement determines a permitted layout for new data.
+    //
+    // @spec NewPlacementCandidate
+    func planPlacement(size uint64, overrides ...cfg.Placement) ([]stripePlacement, error) {
+        // implementation
+    }
+
+The tag value is the CUE definition name without the leading `#`. Tags are
+project conventions, not Go language directives. A function may have multiple
+`@spec` tags, and one specification may be implemented by multiple functions.
+Do not add tags merely because a function happens to call another tagged
+function; tag the function that owns the guarantee.
+
+Use the same tag in a test function's comment to identify the specification
+whose behavior the test verifies:
+
+    // TestPlanPlacementMirrorBoundary checks the small-file placement constraint.
+    //
+    // @spec NewPlacementCandidate
+    func TestPlanPlacementMirrorBoundary(t *testing.T) {
+        // test body
+    }
+
+For CUE fixture cases, use the corresponding CUE definition in the harness in
+`test.sh`; give each case a name that describes the condition being exercised.
+
+## Relationship and coverage model
+
+The intended mapping is many-to-many:
+
+- one specification may require several Go functions;
+- one Go function may enforce several specifications;
+- one specification may be verified by several tests;
+- one test may exercise several specifications.
+
+The tags are traceability metadata, not proof of correctness. CUE fixture tests
+check that the constraints accept and reject the intended data. Go tests check
+runtime behavior. CI tooling may later parse these tags and CUE definitions to
+report missing implementation links, missing tests, stale identifiers, and to
+generate specification-to-function-to-test diagrams. Until such tooling exists,
+reviewers must check that each guarantee has meaningful behavioral tests; tag
+presence alone must not be treated as coverage.
+
+## Layout specification boundary
+
+`#NewPlacementCandidate` checks whether a proposed new layout is permitted by
+the data length and the current external placement configuration. It does not
+require a unique chunk size or a unique number of stripes.
+
+`#RecoveredObjectLayout` checks persisted evidence independently of current
+external configuration. The physical redundancy layout is reconstructed from
+the `LayoutID` encoded in chunk filenames. The Header's layout metadata must
+agree with the Stripe 0 filename-derived layout, and every selected recoverable
+stripe in the logical file must use that same physical layout. Stripe 0 uses
+the fixed 4 KiB chunk size; regular stripes use the chunk size stored in the
+Header. Physical stripes beyond the logical EOF are not part of this evidence.
+
+The caller must supply the complete set of selected stripes in the logical
+file. Selecting recoverable Versions and ensuring that the physical scan is
+complete remain Go/Distribution responsibilities. CUE checks consistency of
+the supplied evidence; it does not scan physical files itself.
+
+This separation is intentional: changing the configured disk count or
+placement policy must not, by itself, make previously written data
+unrecoverable. The specification validates recoverability and consistency of
+persisted data rather than requiring old data to match today's settings.
