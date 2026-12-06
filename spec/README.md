@@ -20,6 +20,13 @@ constraint. Keep names stable when practical: Go comments and test comments use
 them as cross-references. Split definitions when they express different
 responsibilities; compose independent constraints with CUE unification (`&`).
 
+Use the same identifier as a bracketed tag in the corresponding normative
+AGENTS.md item and as a comment immediately above the CUE definition, for
+example `[ObjectID]` and `// [ObjectID]`. The tag omits the leading `#` from
+the CUE definition name. Do not tag AGENTS.md rules that are not defined by
+CUE. A CUE-defined condition is also a requirement on the Go implementation;
+Go tests verify that the implementation preserves it.
+
 A specification describes conditions that must hold. It does not describe
 recovery actions such as excluding a corrupt Object, protecting data from
 Cleanup, or emitting a warning. Those actions belong to the corresponding Go

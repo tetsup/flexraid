@@ -4,6 +4,15 @@
 
 仕様の変更や、README とこのファイルの記述に矛盾を見つけた場合は、どちらかを暗黙に優先して実装を進めない。コード・テスト・両ドキュメントを確認し、正しい契約を確定して両方を同じ変更で整合させる。未確定事項は推測で固定せず、未決であることを明示する。
 
+### CUE 仕様タグの凡例
+
+`[DefinitionName]` は `spec/` に定義された CUE 仕様IDを示す。タグの名前は対応する CUE 定義名（先頭の `#` を除く）と完全に一致させる。
+AGENTS.md の項目と CUE 定義のコメントに同じタグを付け、仕様の対応関係を明示する。
+CUE タグの付いていない項目は、現時点で CUE による仕様定義の対象ではない。
+CUE で定義された条件は Go 実装も満たさなければならず、CUE による検証は Go の実装・テストを代替しない。
+
+例：`[ObjectID]` は `spec/object_namespace.cue` の `#ObjectID` を参照する。
+
 ## 1. 基本原則
 
 - レイヤーの責務と依存方向を守る。上位レイヤーは下位レイヤーの公開 API を利用し、下位レイヤーは上位レイヤーの内部実装を知らない。
@@ -47,26 +56,26 @@
 
 ### ObjectID / ParentID
 
-- `ObjectID` は有効な UUIDv4 とする。生成・文字列解析・バイナリ解析など、外部入力との境界で検証する。
+- [ObjectIDPattern] [ObjectID] `ObjectID` は有効な UUIDv4 とする。生成・文字列解析・バイナリ解析など、外部入力との境界で検証する。
 - ObjectID のゼロ値を root、未設定、無効値などの特別な識別子として使用しない。
 - nullable な識別子は、ゼロ UUID で代用せず、存在フラグなどで有無を明示する。
-- `ParentID` は nullable。root Directory と、Namespace 上の直接名を持たず到達可能な HardLink からのみ参照される File は nil を持ち得る。HardLink から参照されない detached File は Namespace に含めず、Cleanup 対象から保護する。
-- ParentID が設定された Object の参照先は、存在する未削除の Directory でなければならない。親をたどったとき、すべての Namespace entry は root Directory に到達しなければならず、root 以外の Directory の自己参照・循環・root から分離した親子関係を認めない。
-- root は ParentID が nil の唯一の Directory Object として識別する。ParentID が nil の File を root と誤認しない。
+- [File] [RootDirectory] [Recoverability] `ParentID` は nullable。root Directory と、Namespace 上の直接名を持たず到達可能な HardLink からのみ参照される File は nil を持ち得る。HardLink から参照されない detached File は Namespace に含めず、Cleanup 対象から保護する。
+- [StructuralIntegrity] ParentID が設定された Object の参照先は、存在する未削除の Directory でなければならない。親をたどったとき、すべての Namespace entry は root Directory に到達しなければならず、root 以外の Directory の自己参照・循環・root から分離した親子関係を認めない。
+- [RootDirectory] [Recoverability] root は ParentID が nil の唯一の Directory Object として識別する。ParentID が nil の File を root と誤認しない。
 
 ### Name
 
-- root Directory だけは Name を空文字とする。それ以外の Object の Name は UTF-8 とし、1〜255 バイトでなければならない。
-- root Directory 以外の Name では、空文字、`.`、`..`、`/`、NUL を禁止する。
+- [RootDirectory] [Name] [HeaderFields] root Directory だけは Name を空文字とする。それ以外の Object の Name は UTF-8 とし、1〜255 バイトでなければならない。
+- [Name] root Directory 以外の Name では、空文字、`.`、`..`、`/`、NUL を禁止する。
 - Name の規則は Orchestration の `validateName` を唯一の正とし、作成・検索・Rename / Link / Unlink 等の入力、Header の書き込み、起動時の Namespace 再構築から共通利用する。呼び出し元ごとに同じ条件を再実装しない。
 - Header のバイナリ読み込みは個別 Object の不正 Name を Namespace 初期化まで保持できるようにする。Deleted Header は Name を含む Namespace 整合性検証より削除フラグを優先し、Name が不正でも保護せず削除待ちキューへ登録する。未削除 Object は起動時に `validateName` で検証し、不正な Object は Namespace から除外し、警告を記録して Cleanup 対象から保護する。不正な root Name は有効な root を復元できないため初期化エラーとする。
 
 ### ObjectKind / HardLink / Symlink
 
-- 論理 Object の Kind は Orchestration が所有し、File、Directory、Symlink、HardLink を区別する。
-- Directory の children は永続化せず、Object の ParentID / Name から起動時にメモリ上へ構築する。
-- File はデータ実体を保持する。直接の Namespace 名を持つ場合は ParentID / Name を持ち、HardLink 経由だけで参照される場合は ParentID が nil になり得る。
-- HardLink は Namespace 上の名前を表す Object で、ParentID と File 実体を直接指す TargetID を持つ。HardLink 自身はデータを保持しない。
+- [Object] [NamespaceObject] 論理 Object の Kind は Orchestration が所有し、File、Directory、Symlink、HardLink を区別する。
+- [Directory] Directory の children は永続化せず、Object の ParentID / Name から起動時にメモリ上へ構築する。
+- [File] File はデータ実体を保持する。直接の Namespace 名を持つ場合は ParentID / Name を持ち、HardLink 経由だけで参照される場合は ParentID が nil になり得る。
+- [HardLink] [SemanticIntegrity] HardLink は Namespace 上の名前を表す Object で、ParentID と File 実体を直接指す TargetID を持つ。HardLink 自身はデータを保持しない。
 - HardLink の連鎖、Directory / Symlink への HardLink、Directory 自体の HardLink は認めない。
 - 起動時に TargetID が File 以外を指す場合は HardLink だけを Namespace から除外・保護し、参照先 Object 自体は他の整合性条件を満たす限り保持する。Cleanup 保護された未削除 Object は、別の有効な HardLink 経由で到達可能な場合も含め、必ず初期化 warning を記録する。
 - HardLink 名は参照先 File と同じ Runtime ファイル実体・属性・inode identity を共有する。名前の追加・削除・移動は、対象パスの Namespace entry に対して行い、別名を誤って削除しない。
@@ -86,20 +95,20 @@
 
 ### 永続化モデルと Namespace の対応
 
-Namespace は独立したツリーやデータベースとして保存せず、各 Object の Header を正として起動時に再構築する。
+[Namespace] [NamespaceObject] [NamespaceObjects] [NamespaceSpecification] [NamespaceIntegrity] Namespace は独立したツリーやデータベースとして保存せず、各 Object の Header を正として起動時に再構築する。
 
 | 論理要素 | 永続化単位 | 永続化する情報 | メモリ上だけに保持する情報 |
 |---|---|---|---|
-| root Directory | 通常の Directory Object | 有効な ObjectID、Kind、ParentID=nil、属性 | children |
-| Directory | Directory Object | ObjectID、Kind、ParentID、Name、属性 | children |
-| File | File Object | ObjectID、Kind、ParentID（直接の名前がなければ nil）、Name、属性、および Distribution が管理するデータストライプ | Runtime 状態、open handle、キャッシュ |
-| HardLink | 独立した HardLink Object | ObjectID、Kind、ParentID、Name、TargetID | TargetID から解決した File Runtime への参照 |
-| Symlink | Symlink Object | ObjectID、Kind、ParentID、Name、属性。リンク先文字列は Header ではなく通常の論理データ | Runtime 状態 |
+| [RootDirectory] [HeaderFields] [Layout] root Directory | 通常の Directory Object | 有効な ObjectID、Kind、ParentID=nil、属性 | children |
+| [Directory] Directory | Directory Object | ObjectID、Kind、ParentID、Name、属性 | children |
+| [File] File | File Object | ObjectID、Kind、ParentID（直接の名前がなければ nil）、Name、属性、および Distribution が管理するデータストライプ | Runtime 状態、open handle、キャッシュ |
+| [HardLink] HardLink | 独立した HardLink Object | ObjectID、Kind、ParentID、Name、TargetID | TargetID から解決した File Runtime への参照 |
+| [Symlink] Symlink | Symlink Object | ObjectID、Kind、ParentID、Name、属性。リンク先文字列は Header ではなく通常の論理データ | Runtime 状態 |
 
-- ObjectID は永続化された Object の識別子であり、Namespace の親子関係は Header の ParentID / Name で表す。
+- [NamespaceObjects] ObjectID は永続化された Object の識別子であり、Namespace の親子関係は Header の ParentID / Name で表す。
 - Directory の children、HardLink の解決済み参照、NLink、Namespace の検索用構造など、永続 Header / データから再構築できる情報を独立した永続データとして重複保存しない。
 - File の実データは File Object に一つだけ保持する。HardLink Object は名前と TargetID のみを保持し、データストライプを複製しない。
-- 起動時は永続 Object を読み込み、Header を検証したうえで ParentID / Name から Directory children を構築し、HardLink の TargetID を File に解決する。構築後の Namespace と Runtime の参照関係が、実行中の論理状態となる。
+- [Namespace] [NamespaceSpecification] [NamespaceIntegrity] 起動時は永続 Object を読み込み、Header を検証したうえで ParentID / Name から Directory children を構築し、HardLink の TargetID を File に解決する。構築後の Namespace と Runtime の参照関係が、実行中の論理状態となる。
 - Namespace の追加・削除・移動では、対象 Object の Header に保持する ParentID / Name 等を更新する。Directory children を永続化したり、親 Directory に子一覧を別途書き込んだりしない。
 - File の属性変更は該当 Header を更新し、ファイル内容の変更は Distribution のストライプ API を通じてデータを更新する。サイズ変更で配置計画が変わる場合の移行規則は Orchestration の責務に従う。
 - HardLink の追加・削除は HardLink Object 自身の永続化・削除と、参照先 File の ParentID / Deleted 状態の更新で表現する。参照先 File のデータを HardLink ごとに複製しない。
@@ -112,7 +121,7 @@ Namespace は独立したツリーやデータベースとして保存せず、�
 
 - FUSE および将来の管理 API に対する、ファイルシステム全体の公開窓口となる。FUSE からの通常操作は Management を経由し、FUSE から Orchestration / Distribution を直接呼び出さない。
 - ファイルシステム操作 API、管理操作 API、監視 API、制御 API を提供する。ファイルシステム操作は同期的な結果・エラーを返し、長時間の Cleanup / Recovery 等はタスクの開始・進捗確認・キャンセルを扱える形にする。
-- **システム全体の実行状態を所有する唯一のレイヤー**となる。Lifecycle は Initializing / Ready / Draining / Maintenance / Failed の5状態とする。停止専用の状態は設けず、Stop は最優先の Exclusive 要求として安全単位の境界で実行する。
+- **システム全体の実行状態を所有する唯一のレイヤー**となる。[LifecyclePhase] Lifecycle は Initializing / Ready / Draining / Maintenance / Failed の5状態とする。停止専用の状態は設けず、Stop は最優先の Exclusive 要求として安全単位の境界で実行する。[Transition] [TransitionSet]
 - Worker の通常 gRPC サーバーは Management が所有し、Management の `Start()` で起動、`Stop()` で停止する。Lifecycle Phase とは独立して常時 RPC を受け付け、Initializing / Ready / Draining / Maintenance / Failed のどの Phase でも接続可能とする。
 - gRPC サーバーはファイルシステム初期化の完了を待たずに起動する。停止時は新規要求の受付を止め、受付済み要求を安全に終了させてから GracefulStop し、期限内に終了しない場合のみ強制停止へ移行する。
 - WorkerService の gRPC transport / handler 実装は Management パッケージ内部に閉じる。外部に公開する契約は Protocol Buffers の service / message 定義と Management の公開 API とし、gRPC 用 handler を Management の別の公開操作層として露出させない。
@@ -120,9 +129,9 @@ Namespace は独立したツリーやデータベースとして保存せず、�
 
 #### Lifecycle StateMachine / State Hooks
 
-- Lifecycle の状態と遷移可否は Management の StateMachine が唯一の正として管理する。StateMachine は現在状態・遷移要求・遷移結果を扱い、外部プロセスの起動停止などの副作用を直接実行しない。
+- [LifecyclePhase] [LifecycleSnapshot] Lifecycle の状態と遷移可否は Management の StateMachine が唯一の正として管理する。StateMachine は現在状態・遷移要求・遷移結果を扱い、外部プロセスの起動停止などの副作用を直接実行しない。
 - 状態ごとに `OnEnter` と `OnExit` の Hook を登録できる。Hook は `context.Context` を受け取り、失敗を error として返す。状態に依存するバックグラウンドプロセスや監視処理などの開始・終了は、呼び出し元が個別に順序制御するのではなく、該当状態の Hook に登録する。
-- 実際の遷移は StateMachine の状態判断と、副作用を実行する Transition Coordinator / Hook Executor を分離して扱う。StateMachine の状態判定ロジックを I/O、goroutine 起動停止、他レイヤー API 呼び出し等に依存させない。
+- [Transition] [TransitionSet] 実際の遷移は StateMachine の状態判断と、副作用を実行する Transition Coordinator / Hook Executor を分離して扱う。StateMachine の状態判定ロジックを I/O、goroutine 起動停止、他レイヤー API 呼び出し等に依存させない。
 - 遷移元の `OnExit` を実行し、成功した後に遷移先の `OnEnter` を実行する。両 Hook が成功した場合に限り、遷移先状態を確定・公開する。Hook の実行中に遷移先状態を先行して公開しない。
 - `OnEnter` が失敗した場合は遷移を成立させず、同じ遷移で既に起動した処理があれば、その処理に対応する終了処理を逆順に実行してロールバックする。ロールバックの失敗も呼び出し元へ伝え、隠さない。
 - `OnExit` が失敗した場合は遷移先へ進まず、遷移失敗として扱う。終了処理が一部だけ成功した可能性を考慮し、状態と実プロセスの不一致を黙って通常運用へ戻さない。必要な復旧または Failed への遷移は、明示的なエラー処理として行う。
@@ -130,7 +139,7 @@ Namespace は独立したツリーやデータベースとして保存せず、�
 - Hook は StateMachine 内部の状態 Mutex を保持したまま実行しない。遷移の直列化は別の仕組みで保証し、Hook から Lifecycle / Management API を呼び出しても状態 Mutex の自己デッドロックを起こさないようにする。
 - Ready に依存する worker は Ready の `OnEnter` で起動し、Ready の `OnExit` で停止する。gRPC サーバーは Ready 依存 worker ではなく、Lifecycle Hook で起動・停止しない。初期化処理は Ready への遷移前に完了させる。main や FUSE mount 処理に worker の個別起動・停止順序を重複して持たせず、main は Management の Lifecycle 開始・停止 API を呼び出す。
 
-- 通常の FUSE / POSIX 操作は Ready でのみ受け付ける。Initializing / Draining / Maintenance では EBUSY、Failed では EIO で拒否する。状態照会は全状態で受け付ける。Release / Releasedir / Forget / Interrupt など、kernel bookkeeping と handle teardown に必要な処理は状態にかかわらず受け付ける。Flush は Release と同一視せず、通常操作として扱う。
+- [OperationClass] [AdmissionRule] [AdmissionMatrix] [Errno] 通常の FUSE / POSIX 操作は Ready でのみ受け付ける。Initializing / Draining / Maintenance では EBUSY、Failed では EIO で拒否する。状態照会は全状態で受け付ける。Release / Releasedir / Forget / Interrupt など、kernel bookkeeping と handle teardown に必要な処理は状態にかかわらず受け付ける。Flush は Release と同一視せず、通常操作として扱う。
 - 操作受付と状態遷移の競合を防ぐため、admission 登録と Lifecycle 遷移を原子的に調停する。実行権の取得待ちを含め、受付済み操作の開始・完了を追跡し、drain 時には新規受付を止めて必要な実行単位の完了を待つ。
 - Orchestration と Distribution の双方を統括する。通常のファイル操作では Orchestration を呼び出し、Orchestration が Distribution を呼び出す親子関係を維持する。
 - Cleanup、Recovery、Scrub 等のレイヤー横断の管理ワークフローでは、必要な論理判断を Orchestration に依頼し、物理ストライプ処理を Distribution に依頼する。意味上 Orchestration を通すべき通常データ操作を、Management から Distribution へ迂回させない。
@@ -171,10 +180,10 @@ Namespace は独立したツリーやデータベースとして保存せず、�
 - Distribution の API は論理ストライプ単位で利用する。チャンク番号、StripeVersion、物理配置の内部表現を持ち込まない。
 - 通常の書き込みは変更対象ストライプだけを読み取り・変更・書き戻す。通常書き込みのためにファイル全体を RAM に読み込んで再構築しない。
 - ファイルサイズ変更などで配置計画が変わる場合は、必要な既存データを新しいストライプ境界・チャンクサイズへ移行する。サイズを変えない上書きでは配置計画を再計算しない。
-- Stripe 0 の先頭 1 KiB は Header 予約領域。Stripe 0 の物理チャンクサイズは 4 KiB 固定。論理データチャンク数を N とすると Stripe 0 のファイル本体容量は `4 KiB × N - 1 KiB`。
-- Stripe 1 以降のチャンクサイズ C は Stripe 0 の Header に保持し、通常ストライプの論理容量は `C × N`。ファイル offset から StripeID / stripe 内 offset への変換はこの geometry に従う。
+- [HeaderLayout] Stripe 0 の先頭 1 KiB は Header 予約領域。Stripe 0 の物理チャンクサイズは 4 KiB 固定。論理データチャンク数を N とすると Stripe 0 のファイル本体容量は `4 KiB × N - 1 KiB`。
+- [HeaderLayout] [Layout] [ActiveStripe] [RecoveredObjectLayout] Stripe 1 以降のチャンクサイズ C は Stripe 0 の Header に保持し、通常ストライプの論理容量は `C × N`。ファイル offset から StripeID / stripe 内 offset への変換はこの geometry に従う。
 - Namespace 初期化では Header を読み込み・検証し、ParentID / Name からツリーを構築し、HardLink を解決してから全体を検査する。Header 自体を安全に解析できない場合（形式・ObjectID・必須参照情報等の破損）や root を一意に復元できない場合は初期化エラーとする。解析可能な Header の Namespace 不整合は該当 Object を Namespace から除外して warning を記録し、関連データを誤って Cleanup しないよう保護する。Deleted Header はこの Namespace 整合性検査より優先して削除待ちキューへ登録する。
-- 配置先の選択は容量・利用可能状態・ファイルの配置計画に基づき Orchestration が行う。既存ストライプは Distribution が保持する配置情報を再利用する。
+- [PlacementConfiguration] [NewPlacementCandidate] 配置先の選択は容量・利用可能状態・ファイルの配置計画に基づき Orchestration が行う。既存ストライプは Distribution が保持する配置情報を再利用する。
 
 ### Distribution
 
@@ -184,7 +193,7 @@ Namespace は独立したツリーやデータベースとして保存せず、�
 - Distribution の WriteStripes は、呼び出し元 Orchestration が Object ロックグループを保持していることを前提に、Stripe 0 の最新 recoverable Version を watermark として Version を一度だけ採番する。watermark より大きい既知の物理残骸を除去できなければ commit を開始しない。全データ Stripe の Chunk を同一 Version で永続化した後、Stripe 0 を最後に永続化する。Stripe 0 が recoverable になった時点で commit とし、更新対象 Stripe の選択済み Version をまとめて公開する。
 - 書き込み途中で失敗した場合、その Version の書き込み済みチャンクは物理的に残り得るが、実行中の Distribution では recoverable ではない候補として扱い、現在選択中の有効 Version を切り替えない。失敗した部分書き込みを成功として返したり、既存 Version を削除したりしない。
 - Version は物理的には Stripe 単位で保存するが、有効性の上限は Stripe 0 の Version watermark で決まる。Stripe 0 自身は最新の recoverable Version を watermark とし、各データ Stripe は watermark 以下で最大の recoverable Version を有効とする。異なるデータ Stripe の有効 Version が異なることは許容する。
-- 起動時は物理チャンクを ObjectID / StripeID / Version ごとに集約し、形式・識別子・重複チャンクなどを検証する。不正な候補 Version は復旧候補から除外する。まず Stripe 0 の候補を検証し、最新の recoverable Version を File の watermark として確定する。その後、各データ Stripe は watermark 以下の候補だけを検証対象とし、その中で最大の recoverable Version を有効とする。watermark より大きい Version は、復元可能であっても未コミットの異常 Version であり、有効化しない。
+- [PhysicalLayout] 起動時はチャンクファイル名に含まれる LayoutID から物理 Layout を復元し、物理チャンクを ObjectID / StripeID / Version ごとに集約して形式・識別子・重複チャンクなどを検証する。不正な候補 Version は復旧候補から除外する。まず Stripe 0 の候補を検証し、最新の recoverable Version を File の watermark として確定する。その後、各データ Stripe は watermark 以下の候補だけを検証対象とし、その中で最大の recoverable Version を有効とする。watermark より大きい Version は、復元可能であっても未コミットの異常 Version であり、有効化しない。
 - データ Stripe の起動時復旧では、watermark を超える Version は復元可能性にかかわらず無効とする。watermark 以下では最大の recoverable Version を選択し、より新しい候補が復元不能なら、その次に新しい recoverable Version へフォールバックする。Stripe 0 自身は最新の recoverable Version が watermark となる。Stripe 0 に recoverable Version が一つもなければ、その File の watermark を確定できず、データ Stripe を通常利用可能として公開しない。
 - Cleanup の Version 分類は Object 全体の一括処理ではなく、ObjectID + StripeID ごとに、その Stripe の最新有効 Version が確定した時点で行う。起動時は全物理チャンクの列挙・Version 集約・復元可能性判定を先に完了させ、各 Stripe の最新有効 Version を確定した後、Stripe ごとに同じ分類処理を実行する。起動時に全 Stripe の分類を一度に行う専用ロジックを設けない。
 - Stripe の分類処理は初期化時と Foreground Write の watermark commit 成功時で共通化する。データ Stripe では watermark より大きい Version を AbnormalVersion、選択された有効 Version より小さい Version を OldVersion とする。Stripe 0 では watermark 自身より小さい Version を OldVersion とする。watermark を確定できない File は分類・Cleanup を保留する。

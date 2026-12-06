@@ -2,6 +2,7 @@ package spec
 
 // #HeaderLayout is the layout metadata persisted in the Object Header.
 // ChunkSize is the regular-stripe chunk size. Stripe 0 always uses 4 KiB.
+// [HeaderLayout]
 #HeaderLayout: {
 	mode:         "Mirror" | "Stripe"
 	chunkSize:    int & >=4096 & <=2097152
@@ -21,6 +22,7 @@ package spec
 // #PhysicalLayout is reconstructed from the LayoutID encoded in chunk filenames.
 // DriveCount includes parity chunks. Mirror stores replicas; Stripe stores data
 // chunks plus one XOR parity chunk.
+// [PhysicalLayout]
 #PhysicalLayout: {
 	type:       "M" | "P"
 	driveCount: int & >=1 & <=9
@@ -31,6 +33,7 @@ package spec
 }
 
 // #PlacementConfiguration is the external policy used when planning new data.
+// [PlacementConfiguration]
 #PlacementConfiguration: {
 	diskCount:    int & >=1 & <=9
 	dataChunks:   int & >=1 & <=8
@@ -44,6 +47,7 @@ package spec
 // #NewPlacementCandidate checks that a proposed layout is permitted by the
 // current data length and external placement configuration. It deliberately
 // does not prescribe one unique chunk size or stripe count.
+// [NewPlacementCandidate]
 #NewPlacementCandidate: {
 	dataSize:      int & >=0 & <=17592186044416
 	configuration: #PlacementConfiguration
@@ -69,6 +73,7 @@ package spec
 
 // #ActiveStripe is the selected recoverable layout for one logical StripeID.
 // The map key in #RecoveredObjectLayout is the StripeID; it is not repeated here.
+// [ActiveStripe]
 #ActiveStripe: {
 	layout:    #PhysicalLayout
 	chunkSize: int & >=4096 & <=2097152
@@ -79,6 +84,7 @@ package spec
 // #RecoveredObjectLayout validates persisted evidence, not today's placement
 // policy. Only selected, recoverable stripes within the logical file are passed
 // in; stale physical stripes beyond EOF are intentionally omitted.
+// [RecoveredObjectLayout]
 #RecoveredObjectLayout: {
 	dataSize: int & >=0 & <=17592186044416
 	header:   #HeaderLayout

@@ -4,6 +4,7 @@ package spec
 // ObjectID is represented only by the key in #Namespace.objects.
 // File content and Symlink target strings are logical payloads, not Namespace fields.
 // NLink is derived from the Namespace and HardLink relationships, not stored here.
+// [NamespaceObject]
 #NamespaceObject: close({
 	kind:      "File" | "Directory" | "Symlink" | "HardLink"
 	name:      string
@@ -29,11 +30,13 @@ package spec
 	}
 })
 
+// [NamespaceObjects]
 #NamespaceObjects: close({
 	[=~#ObjectIDPattern]: #NamespaceObject
 })
 
 // StructuralIntegrity defines the required Namespace topology and naming rules.
+// [StructuralIntegrity]
 #StructuralIntegrity: {
 	root:    #ObjectID
 	objects: #NamespaceObjects
@@ -86,6 +89,7 @@ package spec
 }
 
 // SemanticIntegrity defines Kind-specific Object attributes and references.
+// [SemanticIntegrity]
 #SemanticIntegrity: {
 	root:    #ObjectID
 	objects: #NamespaceObjects
@@ -108,6 +112,7 @@ package spec
 
 // Recoverability defines the conditions under which the active Namespace has
 // an unambiguous recovery root and does not retain an unreferenced detached File.
+// [Recoverability]
 #Recoverability: {
 	root:    #ObjectID
 	objects: #NamespaceObjects
@@ -134,7 +139,9 @@ package spec
 }
 
 // NamespaceSpecification composes the three independent responsibility areas.
+// [NamespaceSpecification]
 #NamespaceSpecification: #StructuralIntegrity & #SemanticIntegrity & #Recoverability
 
 // Keep the existing validation entry point as an alias to the composed specification.
+// [NamespaceIntegrity]
 #NamespaceIntegrity: #NamespaceSpecification
