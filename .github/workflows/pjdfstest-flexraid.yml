@@ -51,7 +51,7 @@ jobs:
           prove --version
 
       - name: Build FlexRAID
-        run: go build -o "$RUNNER_TEMP/flexraid" ./main
+        run: go build -o "$RUNNER_TEMP/flexraid" ./cmd/flexraid
 
       - name: Prepare FUSE storage
         env:
