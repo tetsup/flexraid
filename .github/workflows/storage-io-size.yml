@@ -6,15 +6,17 @@ on:
       - main
     paths:
       - ".github/workflows/storage-io-size.yml"
-      - "benchmark/**"
-      - "main/**"
-      - "management/**"
+      - "pkg/benchmark/**"
+      - "cmd/flexraid/**"
+      - "pkg/management/**"
       - "api/worker/v1/**"
-      - "distribution/**"
-      - "orchestration/**"
-      - "io/**"
-      - "platform/**"
+      - "pkg/distribution/**"
+      - "pkg/orchestration/**"
+      - "pkg/io/**"
+      - "pkg/platform/**"
       - "pkg/shared/**"
+      - "pkg/fuse/**"
+      - "pkg/storage/**"
   workflow_dispatch:
 
 permissions:
@@ -60,7 +62,7 @@ jobs:
       - name: Build Worker
         run: |
           mkdir -p bin benchmark-results
-          go build -o bin/flexraid ./main
+          go build -o bin/flexraid ./cmd/flexraid
 
       - name: Create four independent ext4 loopback drives
         shell: bash
@@ -94,7 +96,7 @@ jobs:
           set -euo pipefail
           output="$GITHUB_WORKSPACE/benchmark-results/raw"
           mkdir -p "$output"
-          python3 benchmark/ci_resource_monitor.py "$output/system.jsonl" &
+          python3 pkg/benchmark/ci_resource_monitor.py "$output/system.jsonl" &
           monitor_pid=$!
           trap 'kill "$monitor_pid" 2>/dev/null || true; wait "$monitor_pid" 2>/dev/null || true' EXIT
           sudo ./bin/flexraid benchmark raw \
@@ -130,7 +132,7 @@ jobs:
           YAML
           output="$GITHUB_WORKSPACE/benchmark-results/flexraid"
           mkdir -p "$output"
-          python3 benchmark/ci_resource_monitor.py "$output/system.jsonl" "$output/worker.pid" "$output/benchmark.pid" &
+          python3 pkg/benchmark/ci_resource_monitor.py "$output/system.jsonl" "$output/worker.pid" "$output/benchmark.pid" &
           monitor_pid=$!
           trap 'kill "$monitor_pid" 2>/dev/null || true; wait "$monitor_pid" 2>/dev/null || true' EXIT
           sudo ./bin/flexraid benchmark \
