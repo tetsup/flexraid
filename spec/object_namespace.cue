@@ -1,10 +1,14 @@
 package spec
 
+// [ObjectIDPattern]
 #ObjectIDPattern: "(?i)^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+// [ObjectID]
 #ObjectID:        =~#ObjectIDPattern
 
+// [Name]
 #Name: string & !="" & !="." & !=".." & !~"[/\\x00]"
 
+// [Layout]
 #Layout: {
 	mode:         "Mirror" | "Stripe"
 	chunkSize:    int & >=1 & <=4294967295
@@ -12,6 +16,7 @@ package spec
 	parityChunks: int & >=0 & <=65535
 }
 
+// [HeaderFields]
 #HeaderFields: {
 	formatVersion: 0
 	deleted:       bool
@@ -29,29 +34,34 @@ package spec
 	...
 }
 
+// [RootDirectory]
 #RootDirectory: close(#HeaderFields & {
 	kind: "Directory"
 	name: ""
 })
 
+// [File]
 #File: close(#HeaderFields & {
 	kind:      "File"
 	name:      #Name
 	parentID?: #ObjectID | null
 })
 
+// [Directory]
 #Directory: close(#HeaderFields & {
 	kind:     "Directory"
 	name:     #Name
 	parentID: #ObjectID
 })
 
+// [Symlink]
 #Symlink: close(#HeaderFields & {
 	kind:     "Symlink"
 	name:     #Name
 	parentID: #ObjectID
 })
 
+// [HardLink]
 #HardLink: close(#HeaderFields & {
 	kind:     "HardLink"
 	name:     #Name
@@ -60,8 +70,10 @@ package spec
 	size:     0
 })
 
+// [Object]
 #Object: #File | #Directory | #Symlink | #HardLink
 
+// [Namespace]
 #Namespace: close({
 	root: #RootDirectory
 	objects: [...#Object]

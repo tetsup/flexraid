@@ -1,11 +1,15 @@
 package spec
 
+// [LifecyclePhase]
 #LifecyclePhase: "Initializing" | "Ready" | "Draining" | "Maintenance" | "Failed"
 
+// [OperationClass]
 #OperationClass: "POSIX" | "StateQuery" | "Bookkeeping"
 
+// [Errno]
 #Errno: "EBUSY" | "EIO"
 
+// [AdmissionRule]
 #AdmissionRule:
 	{phase: "Ready", operation: "POSIX", accepted: true} |
 	{phase: "Initializing", operation: "POSIX", accepted: false, errno: "EBUSY"} |
@@ -15,8 +19,10 @@ package spec
 	{phase: #LifecyclePhase, operation: "StateQuery", accepted: true} |
 	{phase: #LifecyclePhase, operation: "Bookkeeping", accepted: true}
 
+// [AdmissionMatrix]
 #AdmissionMatrix: [...#AdmissionRule]
 
+// [Transition]
 #Transition:
 	{from: "Initializing", to: "Ready", trigger: "InitializationCompleted"} |
 	{from: "Initializing", to: "Failed", trigger: "InitializationFailed"} |
@@ -29,8 +35,10 @@ package spec
 	{from: "Maintenance", to: "Failed", trigger: "FatalError"} |
 	{from: "Failed", to: "Failed", trigger: "StopRequested"}
 
+// [TransitionSet]
 #TransitionSet: [...#Transition]
 
+// [LifecycleSnapshot]
 #LifecycleSnapshot: {
 	phase: #LifecyclePhase
 	activeOperations: [...string]
