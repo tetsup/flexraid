@@ -9,7 +9,7 @@ produce, recover, and maintain those states.
 - `object_namespace.cue`: the structure of persisted Object Headers.
 - `namespace_integrity.cue`: cross-Object constraints for a reconstructed Namespace.
 - `layout.cue`: new-placement constraints and persisted stripe-layout integrity.
-- `distribution.cue`: Distribution Object, Stripe, and Version identity ownership.
+- `distribution.cue`: Distribution Stripe / Chunk structure, Version validity, recoverability, watermark selection, and identity ownership.
 - `lifecycle.cue`: Lifecycle phases, admission rules, and transitions.
 - `test.sh`: valid/invalid fixture runner used locally and by CI.
 - `testdata/`: input fixtures for the specifications.
@@ -38,13 +38,29 @@ runtime responsibility.
 
 ## Distribution ownership boundary
 
-`#VersionOwnership` describes only the identity hierarchy: ObjectID keys
-contain canonical decimal uint64 StripeID keys, which contain canonical
-decimal uint64 Version keys. This structurally assigns each Version to
-exactly one Object and one Stripe within it, without repeating identifiers
-in values. Lock acquisition, exclusion, cleanup eligibility, and runtime
-registry lifetime remain Go responsibilities; the schema does not represent
-them.
+`#VersionOwnership` describes the ObjectID → StripeID → Version identity
+hierarchy using canonical decimal uint64 map keys for StripeID and Version.
+`#StripeDataStructure` describes the per-Stripe Version candidates; Version
+identity remains the canonical decimal uint64 map key, and each value contains
+its physical Layout, ChunkSize, logical data length, and Chunk set.
+`#ChunkStructure` and `#VersionValidity` describe the physical evidence and its
+internal consistency.
+`#StripeRecoverability` distinguishes structurally valid evidence from evidence
+that can reconstruct a complete Stripe. `#LatestVersionSelection` and
+`#VersionConsistency` define the Stripe 0 commit watermark and per-Stripe
+selection rule. The selection definitions use a list projection of recoverable
+candidates so CUE can calculate the numeric maximum without relying on
+lexicographic map-key ordering; this does not change the persisted map identity.
+Version numbers need not match across data Stripes.
+
+The CUE selection model validates the set of recoverable Version candidates
+provided as evidence. A Version contains a physical Layout, ChunkSize, logical
+`dataLength`, and Chunk descriptors. A Chunk descriptor records its LayoutID
+role/index and payload size; the byte-level on-disk encoding of a Chunk is not
+specified by this model. Enumerating physical files and determining whether a
+physical read succeeded remain runtime responsibilities. Lock acquisition,
+exclusion, cleanup eligibility, and runtime registry lifetime also remain Go
+responsibilities; the schema does not represent them.
 
 ## Mapping specifications to Go
 

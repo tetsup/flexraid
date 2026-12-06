@@ -20,25 +20,25 @@ run_case() {
   local fixture="$3"
   local harness="$4"
   local expectation="$5"
-  local dependency="${6:-}"
+  shift 5
+  local dependencies=("$@")
+  local dependency_files=()
   local case_dir="$tmp_dir/$name"
 
   mkdir -p "$case_dir"
   cp "$repo_root/$schema" "$case_dir/schema.cue"
-  if [[ -n "$dependency" ]]; then
-    cp "$repo_root/$dependency" "$case_dir/dependency.cue"
-  fi
+  local dependency_index=0
+  for dependency in "${dependencies[@]}"; do
+    local dependency_file="dependency-${dependency_index}.cue"
+    cp "$repo_root/$dependency" "$case_dir/$dependency_file"
+    dependency_files+=("$dependency_file")
+    ((dependency_index += 1))
+  done
   cp "$repo_root/$fixture" "$case_dir/input.json"
   printf 'package spec\n\n%s\n' "$harness" > "$case_dir/validation.cue"
 
   echo "::group::$name"
-  if (cd "$case_dir" && {
-    if [[ -n "$dependency" ]]; then
-      "$cue_bin" vet -c schema.cue dependency.cue validation.cue input.json
-    else
-      "$cue_bin" vet -c schema.cue validation.cue input.json
-    fi
-  }); then
+  if (cd "$case_dir" && "$cue_bin" vet -c schema.cue "${dependency_files[@]}" validation.cue input.json); then
     if [[ "$expectation" == "pass" ]]; then
       echo "PASS: $name"
       ((passed += 1))
@@ -301,7 +301,8 @@ run_case \
   "spec/testdata/distribution_version_ownership_valid.json" \
   "ownership: #VersionOwnership" \
   "pass" \
-  "spec/object_namespace.cue"
+  "spec/object_namespace.cue" \
+  "spec/layout.cue"
 
 run_case \
   "distribution-version-ownership-invalid-object-id" \
@@ -309,7 +310,8 @@ run_case \
   "spec/testdata/distribution_version_ownership_invalid_object_id.json" \
   "ownership: #VersionOwnership" \
   "reject" \
-  "spec/object_namespace.cue"
+  "spec/object_namespace.cue" \
+  "spec/layout.cue"
 
 run_case \
   "distribution-version-ownership-invalid-stripe-id" \
@@ -317,7 +319,8 @@ run_case \
   "spec/testdata/distribution_version_ownership_invalid_stripe_id.json" \
   "ownership: #VersionOwnership" \
   "reject" \
-  "spec/object_namespace.cue"
+  "spec/object_namespace.cue" \
+  "spec/layout.cue"
 
 run_case \
   "distribution-version-ownership-invalid-version" \
@@ -325,7 +328,8 @@ run_case \
   "spec/testdata/distribution_version_ownership_invalid_version.json" \
   "ownership: #VersionOwnership" \
   "reject" \
-  "spec/object_namespace.cue"
+  "spec/object_namespace.cue" \
+  "spec/layout.cue"
 
 run_case \
   "distribution-version-ownership-uint64-overflow-invalid" \
@@ -333,7 +337,179 @@ run_case \
   "spec/testdata/distribution_version_ownership_uint64_overflow_invalid.json" \
   "ownership: #VersionOwnership" \
   "reject" \
-  "spec/object_namespace.cue"
+  "spec/object_namespace.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "distribution-stripe-structure-valid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_stripe_structure_valid.json" \
+  "stripe: #StripeDataStructure" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "distribution-stripe-structure-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_stripe_structure_invalid.json" \
+  "stripe: #StripeDataStructure" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "distribution-stripe-structure-uint64-overflow-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_stripe_structure_uint64_overflow_invalid.json" \
+  "stripe: #StripeDataStructure" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "distribution-chunk-structure-valid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_chunk_structure_valid.json" \
+  "chunk: #ChunkStructure" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "distribution-chunk-structure-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_chunk_structure_invalid.json" \
+  "chunk: #ChunkStructure" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "distribution-version-validity-valid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_version_validity_valid.json" \
+  "validity: #VersionValidity" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "distribution-version-validity-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_version_validity_invalid.json" \
+  "validity: #VersionValidity" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "distribution-version-validity-empty-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_version_validity_empty_invalid.json" \
+  "validity: #VersionValidity" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "distribution-version-validity-mirror-payload-mismatch-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_version_validity_mirror_payload_mismatch_invalid.json" \
+  "validity: #VersionValidity" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "distribution-stripe-recoverability-valid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_stripe_recoverability_valid.json" \
+  "recoverability: #StripeRecoverability" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "distribution-stripe-recoverability-mirror-valid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_stripe_recoverability_mirror_valid.json" \
+  "recoverability: #StripeRecoverability" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "distribution-stripe-recoverability-all-data-valid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_stripe_recoverability_all_data_valid.json" \
+  "recoverability: #StripeRecoverability" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "distribution-stripe-recoverability-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_stripe_recoverability_invalid.json" \
+  "recoverability: #StripeRecoverability" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "distribution-latest-version-valid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_latest_version_valid.json" \
+  "selection: #LatestVersionSelection" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "distribution-latest-version-duplicate-stripe-id-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_latest_version_duplicate_stripe_id_invalid.json" \
+  "selection: #LatestVersionSelection" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "distribution-latest-version-stripe0-not-max-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_latest_version_stripe0_not_max_invalid.json" \
+  "selection: #LatestVersionSelection" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "distribution-latest-version-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_latest_version_invalid.json" \
+  "selection: #LatestVersionSelection" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "distribution-version-consistency-valid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_version_consistency_valid.json" \
+  "consistency: #VersionConsistency" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "distribution-version-consistency-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_version_consistency_invalid.json" \
+  "consistency: #VersionConsistency" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/layout.cue"
 
 echo "CUE validation: $passed passed, $failed failed."
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
