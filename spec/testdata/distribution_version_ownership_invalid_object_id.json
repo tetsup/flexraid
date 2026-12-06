@@ -1,0 +1,15 @@
+{
+  "ownership": {
+    "objects": {
+      "not-an-object-id": {
+        "stripes": {
+          "0": {
+            "versions": {
+              "0": {}
+            }
+          }
+        }
+      }
+    }
+  }
+}
