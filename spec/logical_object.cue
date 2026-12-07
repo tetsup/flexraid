@@ -10,7 +10,10 @@ package spec
 	layout:       #RecoveredObjectLayout
 	distribution: #DistributionObjectIntegrity
 
-	_stripeCountMatches: true & (layout.stripeCount == len(distribution.stripes))
+	let logicalStripeIDs = {for id, _ in layout.stripes {"\(id)": true}}
+	let distributionStripeIDs = {for id, _ in distribution.stripes {"\(id)": true}}
+	_stripeCountMatches: true & (layout.stripeCount == len(distributionStripeIDs))
+	_stripeIDSetMatches: true & (len(logicalStripeIDs & distributionStripeIDs) == layout.stripeCount)
 
 	_stripe0Selected:         distribution.stripes["0"].versions["\(distribution.selection.watermark)"]
 	_stripe0LayoutMatches:    true & (layout.stripes["0"].layout.type == _stripe0Selected.layout.type && layout.stripes["0"].layout.driveCount == _stripe0Selected.layout.driveCount)
@@ -25,8 +28,7 @@ package spec
 	_selectedDataStripes: {
 		for _, item in distribution.selection.selection.stripes {
 			"\(item.stripeID)": {
-				candidate: [for _, candidate in item.candidates if candidate.version == item.selected {candidate}][0]
-				selected:          distribution.stripes["\(item.stripeID)"].versions["\(item.selected)"] & candidate.data
+				selected:          distribution.stripes["\(item.stripeID)"].versions["\(item.selected)"]
 				active:            layout.stripes["\(item.stripeID)"]
 				_layoutMatches:    true & (active.layout.type == selected.layout.type && active.layout.driveCount == selected.layout.driveCount)
 				_chunkSizeMatches: true & (active.chunkSize == selected.chunkSize)

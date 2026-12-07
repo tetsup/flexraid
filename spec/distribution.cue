@@ -64,9 +64,13 @@ import "list"
 	_driveCountMatches: true & (actual.layout.driveCount == candidate.layout.driveCount)
 	_chunkSizeMatches:  true & (actual.chunkSize == candidate.chunkSize)
 	_dataLengthMatches: true & (actual.dataLength == candidate.dataLength)
-	_chunkCountMatches: true & (len(actual.chunks) == len(candidate.chunks))
-	for i, chunk in actual.chunks {
-		_chunkMatches: true & (chunk.role == candidate.chunks[i].role && chunk.index == candidate.chunks[i].index && chunk.payloadSize == candidate.chunks[i].payloadSize)
+	let actualChunks = {for _, chunk in actual.chunks {"\(chunk.role):\(chunk.index)": chunk}}
+	let candidateChunks = {for _, chunk in candidate.chunks {"\(chunk.role):\(chunk.index)": chunk}}
+	_chunkSetMatches: true & (len(actualChunks) == len(candidateChunks))
+	for id, chunk in actualChunks {
+		_chunkRoleMatches:    true & (chunk.role == candidateChunks[id].role)
+		_chunkIndexMatches:   true & (chunk.index == candidateChunks[id].index)
+		_chunkPayloadMatches: true & (chunk.payloadSize == candidateChunks[id].payloadSize)
 	}
 }
 
@@ -212,17 +216,18 @@ import "list"
 	selection: #VersionConsistency
 
 	let selectedData = {for _, item in selection.selection.stripes {"\(item.stripeID)": item}}
-	let selectedIDs = {for id, _ in selectedData {id: true}}
+	let selectedIDs = {for id, _ in selectedData {"\(id)": true}}
 
 	// The selection must cover exactly the data Stripes present in the Object.
-	let dataStripeIDs = {for id, _ in stripes if id != "0" {id: true}}
+	let dataStripeIDs = {for id, _ in stripes if id != "0" {"\(id)": true}}
 	_dataStripeSetMatches: true & (len(dataStripeIDs & selectedIDs) == len(dataStripeIDs) && len(selectedIDs) == len(dataStripeIDs))
 
 	// Stripe 0's selected watermark must resolve to an owned, recoverable Version.
 	_stripe0SelectedCandidate: [for _, candidate in selection.selection.stripe0.candidates if candidate.version == selection.watermark {candidate}][0]
 	_stripe0VersionKeyExists: true & list.Contains([for key, _ in stripes["0"].versions {key}], "\(selection.watermark)")
-	_stripe0SelectedExists: stripes["0"].versions["\(selection.watermark)"] & _stripe0SelectedCandidate.data
+	_stripe0SelectedExists: stripes["0"].versions["\(selection.watermark)"]
 	_stripe0SelectedRecoverable: #StripeRecoverability & {version: _stripe0SelectedExists}
+	_stripe0SelectedDataMatches: #VersionDataMatch & {actual: _stripe0SelectedExists, candidate: _stripe0SelectedCandidate.data}
 	_watermarkMatchesStripe0: true & (selection.selection.stripe0.selected == selection.watermark)
 
 	selectedVersionKeys: {

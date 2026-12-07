@@ -85,12 +85,14 @@ composes the actual Stripe maps with the selection model: Stripe 0 must be prese
 and every selected Version must exist in its owning Stripe and be recoverable.
 `#DistributionState` closes the ObjectID → StripeID → Version ownership hierarchy
 over the actual physical records. `#LogicalObjectIntegrity` then joins selected
-Version records to `#RecoveredObjectLayout`: every logical Stripe must resolve
-to its selected physical Version, with matching Layout and ChunkSize. It also
-checks exact per-Stripe data lengths: Stripe 0 fills its available data area
-when later Stripes exist, intermediate data Stripes are full, and the final
-Stripe contains exactly the remaining logical data. Capacity boundaries remain
-parameterized by `#RecoveredObjectLayout`; Distribution does not interpret file offsets.
+Version records to `#RecoveredObjectLayout`: the physical and logical Stripe ID
+sets must match exactly (and therefore both be contiguous from zero), and every
+logical Stripe must resolve to its selected physical Version, with matching
+Layout and ChunkSize. It also checks exact per-Stripe data lengths: Stripe 0
+fills its available data area when later Stripes exist, intermediate data
+Stripes are full, and the final Stripe contains exactly the remaining logical
+data. Capacity boundaries remain parameterized by `#RecoveredObjectLayout`;
+Distribution does not interpret file offsets.
 
 The CUE selection model validates the set of recoverable Version candidates
 provided as evidence. A Version contains a physical Layout, ChunkSize, logical

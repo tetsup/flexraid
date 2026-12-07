@@ -1,0 +1,24 @@
+{
+  "recoverability": {
+    "version": {
+      "layout": {
+        "type": "P",
+        "driveCount": 3
+      },
+      "chunkSize": 4096,
+      "chunks": [
+        {
+          "role": "data",
+          "index": 2,
+          "payloadSize": 4096
+        },
+        {
+          "role": "parity",
+          "index": 1,
+          "payloadSize": 4096
+        }
+      ],
+      "dataLength": 7000
+    }
+  }
+}
