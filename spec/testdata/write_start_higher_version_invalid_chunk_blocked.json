@@ -1,0 +1,29 @@
+{
+  "eligibility": {
+    "objectLockAcquired": true,
+    "watermark": 5,
+    "physicalVersions": [
+      {
+        "stripeID": 0,
+        "version": 5,
+        "structurallyValid": true,
+        "recoverable": true
+      },
+      {
+        "stripeID": 1,
+        "version": 6,
+        "structurallyValid": false,
+        "recoverable": false
+      }
+    ],
+    "abandonedVersions": [
+      {
+        "stripeID": 1,
+        "version": 6,
+        "structurallyValid": false,
+        "recoverable": false
+      }
+    ],
+    "canStart": false
+  }
+}

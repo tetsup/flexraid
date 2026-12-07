@@ -62,6 +62,8 @@ Namespace / Header / Runtime の論理状態は Orchestration が所有し、Man
 
 Distribution はストライプ状態を所有し、同一 ObjectID + StripeID の Read / Write / Recovery / Cleanup を直列化する Stripe ロックを所有します。Management / Orchestration はこの内部ロックを直接操作しません。I/O は物理ファイル操作を実行し、上位層の Object / Stripe ロックを管理しません。
 
+Write は Orchestration の Object ロック取得から Distribution の Commit 成立または失敗確定までを一つの処理単位とします。Object ロック取得時点で全 Stripe の通常スキャン対象に残っている Stripe 0 watermark より新しい物理 Version は、Chunk の有効性や復元可能性にかかわらず破損 Version とみなし、Write 自身が削除または保全領域へ退避して通常スキャン対象から除外します。この処理は Cleanup の候補キューや Cleanup 許可設定に依存しません。Cleanup は独立した保守処理として同じ物理状態を参照しますが、Write と Cleanup が同一 Version を操作する場合は Distribution の Version 排他ロックで直列化し、実行時に残存状態を再確認します。Write は更新対象の各 Stripe で新規 Version の最初の物理書き込み前に同じロックを取得し、Stripe 0 の Commit 成立または失敗確定まで保持します。
+
 削除は論理削除と物理削除を分離します。Orchestration は Header の Deleted 状態を永続化し、起動時の整合性検査を通過した削除済み ObjectID の候補一覧を Management へ返します。Management はこの永続状態から再構築可能な一時的削除待ちキューを所有し、Cleanup の実行タイミング・実行量を制御します。Distribution は旧 Version・論理削除 Object の Stripe / Chunk 単位の物理削除候補と処理結果を管理し、有限単位で物理削除します。Object 全体の物理削除では Stripe 0 / Header を最後に処理し、全 Stripe の削除完了後に Management が Orchestration へ Object のメモリ状態の確定を依頼します。
 
 Management と I/O を含む構成は今後の目標アーキテクチャです。現行実装では FUSE が Orchestration を直接呼び出し、Orchestration が mutex と削除待ちキューを所有しており、システム状態による受付制御も Management には集約されていません。また、物理ファイル操作と OS 固有の環境情報取得は I/O に集約し、OS 差異は I/O パッケージ内の非公開実装で吸収します。Management 導入時は、排他制御・削除待ちキュー・システム状態と操作受付判断・初期化ライフサイクルを段階的に移行します。Orchestration のロックやキューを単に削除して整合性を失わせず、永続 Header の Deleted 状態から Management のキューを再構築できるようにします。

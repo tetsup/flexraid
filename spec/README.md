@@ -11,6 +11,7 @@ produce, recover, and maintain those states.
 - `layout.cue`: parameterized placement capacity and persisted stripe-layout integrity.
 - `physical_layout.cue`: physical layout reconstructed from LayoutID.
 - `distribution.cue`: Distribution Stripe / Chunk structure, Version validity, recoverability, watermark selection, and identity ownership.
+- `write.cue`: Write-start eligibility derived from the Object lock observation, watermark, and all recognized physical Versions.
 - `cleanup_recovery.cue`: Stripe recovery states, Version cleanup classification, and runtime cleanup eligibility decisions.
 - `logical_object.cue`: composition of selected Distribution Versions with the recovered logical-file layout.
 - `lifecycle.cue`: Lifecycle phases, admission rules, and transitions.
@@ -100,9 +101,11 @@ provided as evidence. A Version contains a physical Layout, ChunkSize, logical
 `dataLength`, and Chunk descriptors. A Chunk descriptor records its LayoutID
 role/index and payload size; the byte-level on-disk encoding of a Chunk is not
 specified by this model. Enumerating physical files and determining whether a
-physical read succeeded remain runtime responsibilities. Lock acquisition,
-exclusion, cleanup eligibility, and runtime registry lifetime also remain Go
-responsibilities; the schema does not represent them.
+physical read succeeded remain runtime responsibilities. Lock acquisition
+procedures, physical exclusion, cleanup execution, and runtime registry lifetime
+remain Go responsibilities. CUE may accept a lock-acquired
+boolean as an observation at the decision point, just as cleanup eligibility
+uses the observed Version-lock result; it does not model lock mechanics.
 
 ## Cleanup and recovery state model
 
@@ -146,6 +149,35 @@ or a newer recoverable Version exists in the same Stripe. These are the only
 Stripe-safety conditions; the method-specific Drive permission is also
 required. The CUE input `versionLockAcquired` is an observation at the decision
 point, not a model of the lock itself.
+
+## Write-start state model
+
+Write-start handling is independent of the autonomous Cleanup decision. At the
+point an Object lock has been acquired, every recognized physical Version in
+all Stripes above the Stripe 0 watermark is an abandoned/corrupt Version for that Write, whether
+or not its Chunk structure is valid or it is recoverable. `#WriteStartEligibility`
+checks that the Object lock is held and that no such Version remains in the
+ordinary physical scan set. The observation records structural validity and
+recoverability for traceability, but neither attribute changes the abandoned
+classification. The physical Version observation includes all
+recognized filename-derived Versions, including Versions containing invalid
+Chunks; it is not limited to the recoverable candidates used by
+`#LatestVersionSelection`. Write removes or preserves those Versions itself and
+does not consult Cleanup classification, candidate queues, or Cleanup Drive
+permissions. The two responsibilities may inspect the same physical state, but
+neither calls or controls the other. If both attempt to mutate the same Version,
+the runtime serializes them with the same Version-exclusive lock and rechecks
+whether the Version remains in the ordinary scan set after acquiring it. Write
+also holds the newly allocated Version lock from before its first physical write
+through the Stripe 0 commit decision, so a stale Cleanup candidate cannot act on
+a new write reusing the same Version number.
+
+The Object lock is acquired before the Write watermark is observed and remains
+held through the Stripe 0 commit decision. A successful commit advances the
+watermark; a failed or interrupted pre-commit write leaves the previous
+watermark authoritative. Once the lock is released, a later Write takes a new
+watermark observation and treats any still-present higher Version as corrupt.
+This is a transaction ownership rule, not a CUE procedure or lock protocol.
 
 Physical enumeration, malformed physical files, and read error detection
 remain runtime responsibilities. Initialization groups recognized Chunk files

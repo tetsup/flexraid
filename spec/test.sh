@@ -881,6 +881,34 @@ run_case \
   "spec/layout.cue"
 
 run_case \
+  "write-start-higher-version-invalid-chunk-blocked" \
+  "spec/write.cue" \
+  "spec/testdata/write_start_higher_version_invalid_chunk_blocked.json" \
+  "eligibility: #WriteStartEligibility" \
+  "pass"
+
+run_case \
+  "write-start-higher-version-recoverable-blocked" \
+  "spec/write.cue" \
+  "spec/testdata/write_start_higher_version_recoverable_blocked.json" \
+  "eligibility: #WriteStartEligibility" \
+  "pass"
+
+run_case \
+  "write-start-no-higher-versions-valid" \
+  "spec/write.cue" \
+  "spec/testdata/write_start_no_higher_versions_valid.json" \
+  "eligibility: #WriteStartEligibility" \
+  "pass"
+
+run_case \
+  "write-start-without-object-lock-blocked" \
+  "spec/write.cue" \
+  "spec/testdata/write_start_without_object_lock_blocked.json" \
+  "eligibility: #WriteStartEligibility" \
+  "pass"
+
+run_case \
   "cleanup-stripe-classification-valid" \
   "spec/cleanup_recovery.cue" \
   "spec/testdata/cleanup_stripe_classification_valid.json" \
