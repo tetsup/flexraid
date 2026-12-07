@@ -1,0 +1,25 @@
+{
+  "objectCleanup": {
+    "headerReadable": false,
+    "headerDeleted": true,
+    "namespaceProtected": true,
+    "openHandleCount": 0,
+    "requiredDrives": [
+      0,
+      1
+    ],
+    "drivePermissions": [
+      {
+        "deleteAllowed": true,
+        "preserveAllowed": true
+      },
+      {
+        "deleteAllowed": true,
+        "preserveAllowed": true
+      }
+    ],
+    "namespaceProtectionApplies": false,
+    "eligible": false,
+    "effectiveNamespaceProtection": false
+  }
+}

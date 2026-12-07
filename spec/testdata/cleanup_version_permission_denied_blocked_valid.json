@@ -1,0 +1,14 @@
+{
+  "decision": {
+    "classification": "OldVersion",
+    "versionLockAcquired": true,
+    "targetVersionRecoverable": true,
+    "newerRecoverableVersionExists": true,
+    "permission": {
+      "deleteAllowed": false,
+      "preserveAllowed": false
+    },
+    "method": "DeleteOldVersion",
+    "eligible": false
+  }
+}
