@@ -8,7 +8,8 @@ produce, recover, and maintain those states.
 
 - `object_namespace.cue`: the structure of persisted Object Headers.
 - `namespace_integrity.cue`: cross-Object constraints for a reconstructed Namespace.
-- `layout.cue`: new-placement constraints and persisted stripe-layout integrity.
+- `layout.cue`: parameterized placement capacity and persisted stripe-layout integrity.
+- `physical_layout.cue`: physical layout reconstructed from LayoutID.
 - `distribution.cue`: Distribution Stripe / Chunk structure, Version validity, recoverability, watermark selection, and identity ownership.
 - `lifecycle.cue`: Lifecycle phases, admission rules, and transitions.
 - `test.sh`: valid/invalid fixture runner used locally and by CI.
@@ -35,6 +36,31 @@ A specification describes conditions that must hold. It does not describe
 recovery actions such as excluding a corrupt Object, protecting data from
 Cleanup, or emitting a warning. Those actions belong to the corresponding Go
 runtime responsibility.
+
+## Layout and capacity model
+
+`#LayoutConstants` supplies `blockSize`, `stripe0ChunkSize`, and `headerSize` as
+format parameters. `blockSize` is the minimum allocation unit: regular
+`chunkSize` values and the fixed Stripe 0 Chunk size must be aligned to it.
+Stripe 0 always uses the format-defined size; Stripe 1 and later use the
+per-Object `Header.chunkSize`, which may vary between Objects but is identical
+across all regular Stripes of one Object.
+
+`#StripeCapacity` records the capacity boundaries derived for a selected
+layout. Recovered Stripe IDs must form a contiguous sequence starting at zero.
+The derivation is Mirror: `stripe0ChunkSize - headerSize` for Stripe 0 and
+`chunkSize` for each regular Stripe; Parity: `stripe0ChunkSize * dataChunks -
+headerSize` and `chunkSize * dataChunks`, respectively. Physical `driveCount`
+is `dataChunks + parityChunks`. `stripeCount` includes Stripe 0. For one Stripe,
+the valid data-size interval is from zero through the Stripe 0 capacity. For multiple Stripes, `minimumDataSize` is the capacity
+before the final Stripe and `maximumDataSize` is the capacity after it; a valid
+candidate must satisfy `minimumDataSize < dataSize <= maximumDataSize`.
+
+CUE checks alignment, layout compatibility, Stripe count, and the supplied
+capacity interval. The fixture runner also instantiates the capacity formulas
+with concrete fixture values and verifies the derived boundaries. The Go
+placement logic and its tests must independently preserve the same formulas.
+This keeps the specification independent of current numeric constants.
 
 ## Distribution ownership boundary
 

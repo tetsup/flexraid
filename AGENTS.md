@@ -195,13 +195,14 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - Distribution の API は論理ストライプ単位で利用する。チャンク番号、StripeVersion、物理配置の内部表現を持ち込まない。
 - 通常の書き込みは変更対象ストライプだけを読み取り・変更・書き戻す。通常書き込みのためにファイル全体を RAM に読み込んで再構築しない。
 - ファイルサイズ変更などで配置計画が変わる場合は、必要な既存データを新しいストライプ境界・チャンクサイズへ移行する。サイズを変えない上書きでは配置計画を再計算しない。
-- [HeaderLayout] Stripe 0 の先頭 1 KiB は Header 予約領域、物理チャンクサイズは 4 KiB 固定とする。論理データチャンク数を N とすると Stripe 0 のファイル本体容量は `4 KiB × N - 1 KiB`。Stripe 1 以降のチャンクサイズ C は Stripe 0 の Header に保持し、通常ストライプの論理容量は `C × N` とする。
-- [Layout] Header の Layout は mode、chunkSize、dataChunks、parityChunks で構成する。
-- [ActiveStripe] 選択された recoverable Stripe は物理 Layout と chunkSize を持つ。
-- [RecoveredObjectLayout] 復元された Object の各 Stripe は Stripe 0 の Layout と Header の chunkSize に整合しなければならない。
+- [HeaderLayout] Header の `chunkSize` は Stripe 1 以降に共通する ChunkSize とし、設定された `blockSize` の整数倍とする。Stripe 0 の ChunkSize は Header の `chunkSize` とは独立したフォーマット定数 `stripe0ChunkSize` に従う。
+- [Layout] Header の Layout は mode、chunkSize、dataChunks、parityChunks で構成する。Mirror では dataChunks が複製数、Stripe では dataChunks と parityChunks がデータ・パリティの Chunk 数を表す。
+- [ActiveStripe] 選択された recoverable Stripe は物理 Layout と chunkSize を持つ。Stripe 0 の chunkSize は `stripe0ChunkSize`、Stripe 1 以降の chunkSize は Header の `chunkSize` と一致する。
+- [RecoveredObjectLayout] 復元された Object の Stripe 0 はフォーマット定数の `stripe0ChunkSize` を使用し、Stripe 1 以降はすべて Header の `chunkSize` を使用する。全 Stripe の冗長化 Layout は一致し、Stripe ID は 0 から連続しなければならない。実際の Stripe 数と容量境界に対して論理データサイズが収まらなければならない。
 - Namespace 初期化では Header を読み込み・検証し、ParentID / Name からツリーを構築し、HardLink を解決してから全体を検査する。Header 自体を安全に解析できない場合（形式・ObjectID・必須参照情報等の破損）や root を一意に復元できない場合は初期化エラーとする。解析可能な Header の Namespace 不整合は該当 Object を Namespace から除外して warning を記録し、関連データを誤って Cleanup しないよう保護する。Deleted Header はこの Namespace 整合性検査より優先して削除待ちキューへ登録する。
-- [PlacementConfiguration] 新規配置計画の入力には diskCount、dataChunks、parityChunks、maxChunkSize を指定する。
-- [NewPlacementCandidate] 新規配置候補はデータサイズと PlacementConfiguration に適合する Layout でなければならない。
+- [PlacementConfiguration] 新規配置計画の入力には diskCount、blockSize、stripe0ChunkSize、headerSize、minMirrorCopies、dataChunks、parityChunks、maxChunkSize を指定する。blockSize / stripe0ChunkSize / headerSize はフォーマット定数、maxChunkSize / ディスク数 / 冗長化数は配置ポリシーの入力とする。
+- [StripeCapacity] Mirror の Stripe 0 容量は stripe0ChunkSize - headerSize、通常 Stripe 容量は chunkSize とする。Parity の Stripe 0 容量は stripe0ChunkSize × dataChunks - headerSize、通常 Stripe 容量は chunkSize × dataChunks とする。物理 DriveCount は dataChunks + parityChunks とする。stripeCount は Stripe 0 を含み、minimumDataSize は最後の Stripe の直前までの容量、maximumDataSize は最後の Stripe までの容量とする。
+- [NewPlacementCandidate] 新規配置候補は PlacementConfiguration に適合し、論理データサイズが stripeCount に対応する容量区間に収まらなければならない。stripeCount は Stripe 0 を含み、1 Stripe の場合は `0 <= dataSize <= maximumDataSize`、複数 Stripe の場合は `minimumDataSize < dataSize <= maximumDataSize` とする。
 
 ### Distribution
 

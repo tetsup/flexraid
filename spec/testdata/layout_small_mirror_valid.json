@@ -19,6 +19,26 @@
         },
         "chunkSize": 4096
       }
+    },
+    "constants": {
+      "blockSize": 4096,
+      "stripe0ChunkSize": 4096,
+      "headerSize": 1024
+    },
+    "stripeCount": 1,
+    "capacity": {
+      "mode": "Mirror",
+      "stripe0ChunkSize": 4096,
+      "headerSize": 1024,
+      "chunkSize": 4096,
+      "dataChunks": 2,
+      "stripeCount": 1,
+      "stripe0DataCapacity": 3072,
+      "regularStripeCapacity": 4096,
+      "minimumDataSize": 0,
+      "maximumDataSize": 3072,
+      "parityChunks": 0,
+      "driveCount": 2
     }
   }
 }

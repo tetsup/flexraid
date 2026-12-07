@@ -13,17 +13,46 @@
     },
     "stripes": {
       "0": {
-        "layout": {"type": "P", "driveCount": 4},
+        "layout": {
+          "type": "P",
+          "driveCount": 4
+        },
         "chunkSize": 4096
       },
       "1": {
-        "layout": {"type": "P", "driveCount": 4},
+        "layout": {
+          "type": "P",
+          "driveCount": 4
+        },
         "chunkSize": 8192
       },
       "2": {
-        "layout": {"type": "P", "driveCount": 4},
+        "layout": {
+          "type": "P",
+          "driveCount": 4
+        },
         "chunkSize": 8192
       }
+    },
+    "constants": {
+      "blockSize": 4096,
+      "stripe0ChunkSize": 4096,
+      "headerSize": 1024
+    },
+    "stripeCount": 3,
+    "capacity": {
+      "mode": "Stripe",
+      "stripe0ChunkSize": 4096,
+      "headerSize": 1024,
+      "chunkSize": 8192,
+      "dataChunks": 3,
+      "stripeCount": 3,
+      "stripe0DataCapacity": 11264,
+      "regularStripeCapacity": 24576,
+      "minimumDataSize": 35840,
+      "maximumDataSize": 60416,
+      "parityChunks": 1,
+      "driveCount": 4
     }
   }
 }

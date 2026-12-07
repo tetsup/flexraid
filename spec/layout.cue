@@ -1,73 +1,149 @@
 package spec
 
+import "list"
+
+// #LayoutConstants contains format-level sizes. Values are supplied by the
+// format configuration rather than hard-coded into the placement constraints.
+#LayoutConstants: {
+	blockSize:        int & >0
+	stripe0ChunkSize: int & >0
+	headerSize:       int & >=0
+
+	_stripe0Aligned: true & (mod(stripe0ChunkSize, blockSize) == 0)
+	_headerFits:     true & (headerSize < stripe0ChunkSize)
+}
+
 // #HeaderLayout is the layout metadata persisted in the Object Header.
-// ChunkSize is the regular-stripe chunk size. Stripe 0 always uses 4 KiB.
+// chunkSize applies to every regular Stripe (StripeID >= 1); Stripe 0 uses
+// the format-level stripe0ChunkSize instead.
 // [HeaderLayout]
 #HeaderLayout: {
 	mode:         "Mirror" | "Stripe"
-	chunkSize:    int & >=4096 & <=2097152
-	dataChunks:   int & >=1 & <=9
-	parityChunks: int & >=0 & <=1
+	chunkSize:    int & >0
+	dataChunks:   int & >0
+	parityChunks: int & >=0
 
-	_chunkSizeAligned: mod(chunkSize, 4096) == 0
 	if mode == "Mirror" {
+		dataChunks:   int & >=2
 		parityChunks: 0
 	}
 	if mode == "Stripe" {
-		dataChunks:   int & <=8
 		parityChunks: 1
 	}
 }
 
-// #PhysicalLayout is reconstructed from the LayoutID encoded in chunk filenames.
-// DriveCount includes parity chunks. Mirror stores replicas; Stripe stores data
-// chunks plus one XOR parity chunk.
-// [PhysicalLayout]
-#PhysicalLayout: {
-	type:       "M" | "P"
-	driveCount: int & >=1 & <=9
-
-	if type == "P" {
-		driveCount: int & >=2
-	}
-}
-
-// #PlacementConfiguration is the external policy used when planning new data.
+// #PlacementConfiguration is the policy and format input for new placement.
+// Disk counts and sizes are parameters; this definition does not prescribe
+// concrete block, Stripe 0, or maximum Chunk sizes.
 // [PlacementConfiguration]
 #PlacementConfiguration: {
-	diskCount:    int & >=1 & <=9
-	dataChunks:   int & >=1 & <=8
-	parityChunks: 1
-	maxChunkSize: int & >=4096 & <=2097152
+	constants:       #LayoutConstants
+	diskCount:       int & >0
+	minMirrorCopies: int & >=2
+	dataChunks:      int & >0
+	parityChunks:    1
+	maxChunkSize:    int & >=constants.blockSize
 
-	_maxChunkSizeAligned: mod(maxChunkSize, 4096) == 0
-	diskCount:            int & >=(dataChunks + parityChunks)
+	_maxChunkAligned: true & (mod(maxChunkSize, constants.blockSize) == 0)
+	_mirrorFits:      true & (diskCount >= minMirrorCopies)
 }
 
-// #NewPlacementCandidate checks that a proposed layout is permitted by the
-// current data length and external placement configuration. It deliberately
-// does not prescribe one unique chunk size or stripe count.
+// #StripeCapacity carries the capacity boundaries derived by the placement
+// planner from the format constants and selected layout. The derivation is:
+//   Mirror: Stripe0 = stripe0ChunkSize - headerSize; regular = chunkSize.
+//   Stripe: Stripe0 = stripe0ChunkSize * dataChunks - headerSize;
+//           regular = chunkSize * dataChunks.
+// DriveCount is dataChunks + parityChunks. minimumDataSize is the capacity
+// before the final Stripe; maximumDataSize is the capacity after it. These are
+// explicit derived values because CUE cannot symbolically calculate products
+// and sums of unconstrained integer fields.
+// [StripeCapacity]
+#StripeCapacity: {
+	mode:                  "Mirror" | "Stripe"
+	stripe0ChunkSize:      int & >0
+	headerSize:            int & >=0
+	chunkSize:             int & >0
+	dataChunks:            int & >0
+	parityChunks:          int & >=0
+	driveCount:            int & >0
+	stripeCount:           int & >=1
+	stripe0DataCapacity:   int & >0
+	regularStripeCapacity: int & >0
+	minimumDataSize:       int & >=0
+	maximumDataSize:       int & >minimumDataSize
+
+	if stripeCount == 1 {
+		minimumDataSize: 0
+		maximumDataSize: stripe0DataCapacity
+	}
+	if stripeCount > 1 {
+		minimumDataSize: int & >=stripe0DataCapacity
+	}
+}
+
+// #NewPlacementCandidate checks that a proposed layout fits the logical data
+// size and configured resources. Stripe 0 has a format-fixed Chunk size; every
+// regular Stripe uses the same selected, block-aligned Chunk size.
 // [NewPlacementCandidate]
 #NewPlacementCandidate: {
-	dataSize:      int & >=0 & <=17592186044416
+	dataSize:      int & >=0
 	configuration: #PlacementConfiguration
 	layout:        #HeaderLayout
+	stripe0:       #ActiveStripe
+	stripeCount:   int & >=1
+	capacity:      #StripeCapacity
 
-	if dataSize <= 3072 {
-		layout: {
-			mode:         "Mirror"
-			dataChunks:   2
-			parityChunks: 0
-			chunkSize:    4096
+	layout: {
+		chunkSize:     int & >=configuration.constants.blockSize & <=configuration.maxChunkSize
+		_chunkAligned: true & (mod(chunkSize, configuration.constants.blockSize) == 0)
+	}
+	capacity: {
+		mode:                  layout.mode
+		stripe0ChunkSize:      stripe0.chunkSize
+		headerSize:            configuration.constants.headerSize
+		chunkSize:             layout.chunkSize
+		dataChunks:            layout.dataChunks
+		parityChunks:          layout.parityChunks
+		driveCount:            stripe0.layout.driveCount
+		stripeCount:           stripeCount
+		stripe0DataCapacity:   int & >0
+		regularStripeCapacity: int & >0
+		maximumDataSize:       int & >=dataSize
+		if layout.mode == "Mirror" {
+			stripe0DataCapacity:   int & <=stripe0ChunkSize
+			regularStripeCapacity: layout.chunkSize
+		}
+		if layout.mode == "Stripe" {
+			regularStripeCapacity: int & >=layout.chunkSize
 		}
 	}
-	if dataSize > 3072 {
+	stripe0: {
+		chunkSize: configuration.constants.stripe0ChunkSize
+		layout: {driveCount: int & <=configuration.diskCount}
+	}
+
+	if layout.mode == "Mirror" {
 		layout: {
-			mode:         "Stripe"
+			dataChunks:   int & >=configuration.minMirrorCopies & <=configuration.diskCount
+			parityChunks: 0
+		}
+		stripe0: {layout: {type: "M"}}
+	}
+	if layout.mode == "Stripe" {
+		layout: {
 			dataChunks:   configuration.dataChunks
 			parityChunks: configuration.parityChunks
-			chunkSize:    int & <=configuration.maxChunkSize
 		}
+		stripe0: {
+			layout: {type: "P"}
+		}
+	}
+
+	if stripeCount == 1 {
+		dataSize: int & >=capacity.minimumDataSize & <=capacity.maximumDataSize
+	}
+	if stripeCount > 1 {
+		dataSize: int & >capacity.minimumDataSize & <=capacity.maximumDataSize
 	}
 }
 
@@ -76,24 +152,22 @@ package spec
 // [ActiveStripe]
 #ActiveStripe: {
 	layout:    #PhysicalLayout
-	chunkSize: int & >=4096 & <=2097152
-
-	_chunkSizeAligned: mod(chunkSize, 4096) == 0
+	chunkSize: int & >0
 }
 
-// #RecoveredObjectLayout validates persisted evidence, not today's placement
-// policy. Only selected, recoverable stripes within the logical file are passed
-// in; stale physical stripes beyond EOF are intentionally omitted.
+// #RecoveredObjectLayout validates persisted evidence using format constants,
+// not today's placement policy. Stripe 0 has the fixed format Chunk size; every
+// regular Stripe has the same Header-defined Chunk size.
 // [RecoveredObjectLayout]
 #RecoveredObjectLayout: {
-	dataSize: int & >=0 & <=17592186044416
-	header:   #HeaderLayout
+	dataSize:    int & >=0
+	constants:   #LayoutConstants
+	header:      #HeaderLayout
+	stripeCount: int & >=1
+	capacity:    #StripeCapacity
 
-	// The Stripe 0 LayoutID is the authoritative physical-layout evidence.
-	stripe0FilenameLayout: #PhysicalLayout
-
-	// Every entry is a selected recoverable stripe, keyed by its decimal ID.
 	// Stripe 0 is mandatory because it contains the Header and anchors recovery.
+	stripe0FilenameLayout: #PhysicalLayout
 	stripes: close({
 		"0":                 #ActiveStripe
 		[=~"^[1-9][0-9]*$"]: #ActiveStripe
@@ -101,37 +175,53 @@ package spec
 
 	stripes: "0": {
 		layout:    stripe0FilenameLayout
-		chunkSize: 4096
+		chunkSize: constants.stripe0ChunkSize
 	}
 
-	// The file length determines whether Stripe 0 uses Mirror or Parity.
-	if dataSize <= 3072 {
-		stripe0FilenameLayout: {type: "M"}
-		header: {chunkSize: 4096}
-		stripes: close({"0": #ActiveStripe})
-	}
-	if dataSize > 3072 {
-		stripe0FilenameLayout: {type: "P"}
-	}
+	stripeCount: len(stripes)
+	let expectedStripeIDs = {for i in list.Range(0, stripeCount, 1) {"\(i)": true}}
+	let actualStripeIDs = {for id, _ in stripes {"\(id)": true}}
+	_stripeIDsContiguous: true & (len(expectedStripeIDs & actualStripeIDs) == stripeCount)
 
-	// Header metadata and the filename-derived Stripe 0 layout must agree.
-	if stripe0FilenameLayout.type == "M" {
-		header: {
-			mode:         "Mirror"
-			dataChunks:   stripe0FilenameLayout.driveCount
-			parityChunks: 0
+	header: {
+		chunkSize:     int & >0
+		_chunkAligned: true & (mod(chunkSize, constants.blockSize) == 0)
+	}
+	capacity: {
+		mode:                  header.mode
+		stripe0ChunkSize:      constants.stripe0ChunkSize
+		headerSize:            constants.headerSize
+		chunkSize:             header.chunkSize
+		dataChunks:            header.dataChunks
+		parityChunks:          header.parityChunks
+		driveCount:            stripe0FilenameLayout.driveCount
+		stripeCount:           stripeCount
+		stripe0DataCapacity:   int & >0
+		regularStripeCapacity: int & >0
+		maximumDataSize:       int & >=dataSize
+		if header.mode == "Mirror" {
+			stripe0DataCapacity:   int & <=stripe0ChunkSize
+			regularStripeCapacity: header.chunkSize
+		}
+		if header.mode == "Stripe" {
+			regularStripeCapacity: int & >=header.chunkSize
 		}
 	}
-	if stripe0FilenameLayout.type == "P" {
-		header: {
-			mode:         "Stripe"
-			dataChunks:   stripe0FilenameLayout.driveCount - 1
-			parityChunks: 1
-		}
+
+	if stripeCount == 1 {
+		dataSize: int & >=capacity.minimumDataSize & <=capacity.maximumDataSize
+	}
+	if stripeCount > 1 {
+		dataSize: int & >capacity.minimumDataSize & <=capacity.maximumDataSize
 	}
 
-	// All selected recoverable stripes of this Object use the same physical
-	// redundancy layout. Regular stripes use the Header's persisted chunk size.
+	if header.mode == "Mirror" {
+		stripe0FilenameLayout: {type: "M", driveCount: header.dataChunks}
+	}
+	if header.mode == "Stripe" {
+		stripe0FilenameLayout: {type: "P", driveCount: int & >header.dataChunks}
+	}
+
 	for id, stripe in stripes {
 		stripes: "\(id)": {layout: stripe0FilenameLayout}
 		if id != "0" {

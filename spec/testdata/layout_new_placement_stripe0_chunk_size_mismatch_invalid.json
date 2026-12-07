@@ -1,0 +1,45 @@
+{
+  "placement": {
+    "dataSize": 6144,
+    "configuration": {
+      "constants": {
+        "blockSize": 1024,
+        "stripe0ChunkSize": 8192,
+        "headerSize": 2048
+      },
+      "diskCount": 3,
+      "minMirrorCopies": 2,
+      "dataChunks": 2,
+      "parityChunks": 1,
+      "maxChunkSize": 16384
+    },
+    "layout": {
+      "mode": "Mirror",
+      "chunkSize": 1024,
+      "dataChunks": 2,
+      "parityChunks": 0
+    },
+    "stripeCount": 1,
+    "capacity": {
+      "mode": "Mirror",
+      "stripe0ChunkSize": 8192,
+      "headerSize": 2048,
+      "chunkSize": 1024,
+      "dataChunks": 2,
+      "stripeCount": 1,
+      "stripe0DataCapacity": 6144,
+      "regularStripeCapacity": 1024,
+      "minimumDataSize": 0,
+      "maximumDataSize": 6144,
+      "parityChunks": 0,
+      "driveCount": 2
+    },
+    "stripe0": {
+      "layout": {
+        "type": "M",
+        "driveCount": 2
+      },
+      "chunkSize": 4096
+    }
+  }
+}
