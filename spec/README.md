@@ -11,6 +11,7 @@ produce, recover, and maintain those states.
 - `layout.cue`: parameterized placement capacity and persisted stripe-layout integrity.
 - `physical_layout.cue`: physical layout reconstructed from LayoutID.
 - `distribution.cue`: Distribution Stripe / Chunk structure, Version validity, recoverability, watermark selection, and identity ownership.
+- `cleanup_recovery.cue`: Stripe recovery states, Version cleanup classification, and runtime cleanup eligibility decisions.
 - `logical_object.cue`: composition of selected Distribution Versions with the recovered logical-file layout.
 - `lifecycle.cue`: Lifecycle phases, admission rules, and transitions.
 - `test.sh`: valid/invalid fixture runner used locally and by CI.
@@ -102,6 +103,55 @@ specified by this model. Enumerating physical files and determining whether a
 physical read succeeded remain runtime responsibilities. Lock acquisition,
 exclusion, cleanup eligibility, and runtime registry lifetime also remain Go
 responsibilities; the schema does not represent them.
+
+## Cleanup and recovery state model
+
+`cleanup_recovery.cue` models the state classification and the facts needed at
+the execution decision point. It does not model worker loops, queue scheduling,
+lock acquisition procedures, or physical I/O operations.
+
+- `#StripeCleanupClassification` consumes a validated Distribution Object and
+  classifies each Version in one Stripe relative to its selected recoverable
+  Version: the selected Version is `ActiveVersion`, lower Versions are
+  `OldVersion`, and higher Versions are `AbnormalVersion`. A recoverable but
+  uncommitted Version above the watermark is therefore abnormal as well.
+- `#VersionCleanupEligibility` combines that classification with the observed
+  result of acquiring the target Version's exclusive lock, whether the target
+  is recoverable, whether a newer recoverable Version exists, and the relevant
+  Drive permission snapshot. An Old Version requires `DeleteAllowed`; an Abnormal
+  Version requires `PreserveAllowed`. An Abnormal Version that is still recoverable and
+  has no newer recoverable successor is classified but is not yet eligible.
+- `#DriveCleanupPermission` records the independent per-Drive Delete and Preserve permissions.
+- `#CleanupCandidateIdentity` records the queue identity
+  `IOIndex + ObjectID + StripeID + Method`; it intentionally does not snapshot
+  the physical file list.
+- `#DeletedObjectCleanupEligibility` requires a readable Deleted Header, no
+  open handles, and `DeleteAllowed` on every Drive containing the Object's
+  physical data. A Deleted Header takes precedence over per-Object Namespace
+  validation; Namespace-protected undeleted Objects are not reclaimed. Drive
+  permissions are evaluated from the snapshot used when that ObjectID is
+  selected for processing.
+- `#StripeRecoveryState` describes a read observation containing only Chunks
+  that were successfully read and validated. It distinguishes Healthy,
+  Degraded, ReconstructionRequired, and Unrecoverable states, and whether repair
+  is available from the caller-supplied placement. Repair updates the same
+  Version; it is not a new commit.
+- `#CleanupMethod` fixes the two physical cleanup methods: deleting old Versions
+  and preserving abnormal data by moving it into the preservation area.
+
+The Version cleanup decision is deliberately narrower than classification.
+The runtime must have acquired the target Version's exclusive lock, and the
+Stripe must be invalid for that Version: the Version itself is unrecoverable,
+or a newer recoverable Version exists in the same Stripe. These are the only
+Stripe-safety conditions; the method-specific Drive permission is also
+required. The CUE input `versionLockAcquired` is an observation at the decision
+point, not a model of the lock itself.
+
+Physical enumeration, malformed/unassociated Chunk files, orphan-file
+classification, and read error detection remain runtime responsibilities.
+This first state model begins after physical observations have been grouped
+into Version data. It does not detect silent corruption when bytes are
+successfully read, and it does not compare data contents with parity contents.
 
 ## Mapping specifications to Go
 

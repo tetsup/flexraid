@@ -880,6 +880,236 @@ run_case \
   "spec/distribution.cue" \
   "spec/layout.cue"
 
+run_case \
+  "cleanup-stripe-classification-valid" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_stripe_classification_valid.json" \
+  "classification: #StripeCleanupClassification" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-stripe0-classification-valid" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_stripe0_classification_valid.json" \
+  "classification: #StripeCleanupClassification" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-stripe-classification-wrong-selected-invalid" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_stripe_classification_wrong_selected_invalid.json" \
+  "classification: #StripeCleanupClassification" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-active-version-not-candidate-invalid" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_active_version_not_cleanup_candidate_invalid.json" \
+  "decision: #VersionCleanupEligibility" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-version-old-eligible" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_version_old_eligible_valid.json" \
+  "decision: #VersionCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-version-abnormal-recoverable-blocked" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_version_abnormal_recoverable_blocked_valid.json" \
+  "decision: #VersionCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-version-abnormal-with-newer-recoverable-eligible" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_version_abnormal_with_newer_recoverable_eligible_valid.json" \
+  "decision: #VersionCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-version-preserve-permission-denied-blocked" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_version_preserve_permission_denied_blocked_valid.json" \
+  "decision: #VersionCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-version-abnormal-unrecoverable-eligible" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_version_abnormal_unrecoverable_eligible_valid.json" \
+  "decision: #VersionCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-version-without-lock-blocked" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_version_without_lock_blocked_valid.json" \
+  "decision: #VersionCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-version-permission-denied-blocked" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_version_permission_denied_blocked_valid.json" \
+  "decision: #VersionCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-deleted-object-eligible" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_deleted_object_eligible_valid.json" \
+  "objectCleanup: #DeletedObjectCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-deleted-object-open-handle-blocked" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_deleted_object_open_handle_blocked_valid.json" \
+  "objectCleanup: #DeletedObjectCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-deleted-object-drive-denied-blocked" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_deleted_object_drive_denied_blocked_valid.json" \
+  "objectCleanup: #DeletedObjectCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-deleted-object-header-unreadable-blocked" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_deleted_object_header_unreadable_blocked_valid.json" \
+  "objectCleanup: #DeletedObjectCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-undeleted-object-protected" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_undeleted_object_blocked_valid.json" \
+  "objectCleanup: #DeletedObjectCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-recovery-mirror-degraded" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_recovery_mirror_degraded_valid.json" \
+  "recovery: #StripeRecoveryState" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-recovery-parity-data-only" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_recovery_parity_data_only_valid.json" \
+  "recovery: #StripeRecoveryState" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-recovery-parity-reconstruct" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_recovery_parity_reconstruct_valid.json" \
+  "recovery: #StripeRecoveryState" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-recovery-parity-unrecoverable" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_recovery_parity_unrecoverable_valid.json" \
+  "recovery: #StripeRecoveryState" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-recovery-healthy" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_recovery_healthy_valid.json" \
+  "recovery: #StripeRecoveryState" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-candidate-identity-valid" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_candidate_identity_valid.json" \
+  "candidate: #CleanupCandidateIdentity" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-candidate-identity-invalid-method" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_candidate_identity_invalid_method.json" \
+  "candidate: #CleanupCandidateIdentity" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
 echo "CUE validation: $passed passed, $failed failed."
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   {
