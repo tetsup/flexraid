@@ -11,6 +11,7 @@ produce, recover, and maintain those states.
 - `layout.cue`: parameterized placement capacity and persisted stripe-layout integrity.
 - `physical_layout.cue`: physical layout reconstructed from LayoutID.
 - `distribution.cue`: Distribution Stripe / Chunk structure, Version validity, recoverability, watermark selection, and identity ownership.
+- `logical_object.cue`: composition of selected Distribution Versions with the recovered logical-file layout.
 - `lifecycle.cue`: Lifecycle phases, admission rules, and transitions.
 - `test.sh`: valid/invalid fixture runner used locally and by CI.
 - `testdata/`: input fixtures for the specifications.
@@ -64,20 +65,32 @@ This keeps the specification independent of current numeric constants.
 
 ## Distribution ownership boundary
 
-`#VersionOwnership` describes the ObjectID → StripeID → Version identity
-hierarchy using canonical decimal uint64 map keys for StripeID and Version.
-`#StripeDataStructure` describes the per-Stripe Version candidates; Version
-identity remains the canonical decimal uint64 map key, and each value contains
-its physical Layout, ChunkSize, logical data length, and Chunk set.
+`#VersionOwnership` describes the canonical ObjectID → StripeID → Version key
+hierarchy. `#DistributionState` is the concrete physical-state hierarchy: each
+Object owns Stripe maps, each Stripe owns Version maps, and each Version stores
+its physical Layout, ChunkSize, logical data length, and Chunk set through
+`#StripeDataStructure` / `#VersionData`. The identifiers are not duplicated in
+their child values.
 `#ChunkStructure` and `#VersionValidity` describe the physical evidence and its
-internal consistency.
+internal consistency. `#VersionDataMatch` ensures that the selected candidate
+projection agrees field-by-field with the Version record stored in the Stripe map.
 `#StripeRecoverability` distinguishes structurally valid evidence from evidence
 that can reconstruct a complete Stripe. `#LatestVersionSelection` and
 `#VersionConsistency` define the Stripe 0 commit watermark and per-Stripe
 selection rule. The selection definitions use a list projection of recoverable
 candidates so CUE can calculate the numeric maximum without relying on
 lexicographic map-key ordering; this does not change the persisted map identity.
-Version numbers need not match across data Stripes.
+Version numbers need not match across data Stripes. `#DistributionObjectIntegrity`
+composes the actual Stripe maps with the selection model: Stripe 0 must be present, the selection set must cover exactly the data Stripes,
+and every selected Version must exist in its owning Stripe and be recoverable.
+`#DistributionState` closes the ObjectID → StripeID → Version ownership hierarchy
+over the actual physical records. `#LogicalObjectIntegrity` then joins selected
+Version records to `#RecoveredObjectLayout`: every logical Stripe must resolve
+to its selected physical Version, with matching Layout and ChunkSize. It also
+checks exact per-Stripe data lengths: Stripe 0 fills its available data area
+when later Stripes exist, intermediate data Stripes are full, and the final
+Stripe contains exactly the remaining logical data. Capacity boundaries remain
+parameterized by `#RecoveredObjectLayout`; Distribution does not interpret file offsets.
 
 The CUE selection model validates the set of recoverable Version candidates
 provided as evidence. A Version contains a physical Layout, ChunkSize, logical

@@ -41,19 +41,34 @@ import "list"
 // [ChunkStructure]
 #ChunkStructure: close({
 	role:        "data" | "parity"
-	index:       int & >=1 & <=9
+	index:       int & >=1
 	payloadSize: int & >=0
 })
 
 // #VersionData is the physical evidence grouped under one Stripe Version.
 #VersionData: close({
 	layout:    #PhysicalLayout
-	chunkSize: int & >=4096 & <=2097152
+	chunkSize: int & >0
 	// Logical Stripe payload length before redundancy encoding.
 	dataLength: int & >=0
 	chunks: [#ChunkStructure, ...#ChunkStructure]
-	_chunkSizeAligned: true & (mod(chunkSize, 4096) == 0)
 })
+
+// #VersionDataMatch verifies that the selected-version projection describes the
+// same physical Version record stored under its Stripe's Version key.
+// [VersionDataMatch]
+#VersionDataMatch: {
+	actual:             #VersionData
+	candidate:          #VersionData
+	_layoutTypeMatches: true & (actual.layout.type == candidate.layout.type)
+	_driveCountMatches: true & (actual.layout.driveCount == candidate.layout.driveCount)
+	_chunkSizeMatches:  true & (actual.chunkSize == candidate.chunkSize)
+	_dataLengthMatches: true & (actual.dataLength == candidate.dataLength)
+	_chunkCountMatches: true & (len(actual.chunks) == len(candidate.chunks))
+	for i, chunk in actual.chunks {
+		_chunkMatches: true & (chunk.role == candidate.chunks[i].role && chunk.index == candidate.chunks[i].index && chunk.payloadSize == candidate.chunks[i].payloadSize)
+	}
+}
 
 // #VersionValidity checks structural and metadata consistency of a candidate.
 // It does not compare payload contents or detect silent corruption.
@@ -61,7 +76,7 @@ import "list"
 #VersionValidity: {
 	version: #VersionData
 	let v = version
-	_dataChunkCount: v.layout.driveCount - 1
+	let dataSlots = v.layout.driveCount - 1
 
 	for i, left in v.chunks {
 		for j, right in v.chunks {
@@ -71,27 +86,37 @@ import "list"
 		}
 	}
 
+	_dataCount: len([for _, chunk in v.chunks if chunk.role == "data" {chunk}])
+	_parityCount: len([for _, chunk in v.chunks if chunk.role == "parity" {chunk}])
+	_dataCountMin: true & (_dataCount >= 1)
+
 	for _, chunk in v.chunks {
 		if v.layout.type == "M" {
-			_mirrorChunk: true & (chunk.role == "data" && chunk.index <= v.layout.driveCount && chunk.payloadSize <= v.chunkSize && chunk.payloadSize >= v.dataLength && chunk.payloadSize == v.chunks[0].payloadSize)
+			_mirrorChunk:       true & (chunk.role == "data" && chunk.index <= v.layout.driveCount && chunk.payloadSize >= v.dataLength && chunk.payloadSize <= v.chunkSize)
+			_mirrorPayloadSize: true & (chunk.payloadSize == v.chunks[0].payloadSize)
 		}
 		if v.layout.type == "P" {
-			_parityDataChunk: true & (chunk.role != "data" || (chunk.index <= _dataChunkCount && chunk.payloadSize == v.chunkSize))
+			_parityDataChunk: true & (chunk.role != "data" || (chunk.index <= dataSlots && chunk.payloadSize == v.chunkSize))
 			_parityChunk:     true & (chunk.role != "parity" || (chunk.index == 1 && chunk.payloadSize == v.chunkSize))
 		}
 	}
 
 	if v.layout.type == "M" {
-		_mirrorLengthBound: true & (v.dataLength <= v.chunkSize)
+		_mirrorDataCountBound: true & (_dataCount <= v.layout.driveCount)
+		_parityAbsent:         true & (_parityCount == 0)
+		_mirrorLengthBound:    true & (v.dataLength <= v.chunkSize)
 	}
 	if v.layout.type == "P" {
-		_stripeLengthBound: true & (v.dataLength <= v.chunkSize*(v.layout.driveCount-1))
+		_parityDataCountBound: true & (_dataCount <= dataSlots)
+		_parityCountBound:     true & (_parityCount <= 1)
+		_stripeLengthBound:    true & (v.dataLength <= v.chunkSize*dataSlots)
 	}
 }
 
 // #StripeRecoverability defines when structurally valid Chunk evidence can
-// reconstruct the complete Stripe. Mirror needs one data replica. XOR 1-parity
-// needs all data Chunks, or all but one data Chunk plus the parity Chunk.
+// reconstruct the complete Stripe. Mirror needs one data replica. The
+// supported Parity layout has one XOR parity Chunk and can tolerate one missing
+// data Chunk.
 // [StripeRecoverability]
 #StripeRecoverability: {
 	version: #VersionData
@@ -170,3 +195,57 @@ import "list"
 		_sameWatermark: true & (stripe.watermark == watermark)
 	}
 }
+
+// #DistributionObjectIntegrity composes the physical hierarchy and the
+// per-Stripe commit selection into one coherent Distribution Object. The
+// selected candidate must exist in that Stripe's owned Version map and itself
+// be recoverable. The Stripe map is the complete physical Stripe set supplied
+// for the Object; Stripe 0 is mandatory. Logical contiguity is checked when this
+// physical state is composed with the recovered logical-file layout.
+// [DistributionObjectIntegrity]
+#DistributionObjectIntegrity: {
+	let uint64Key = #Uint64DecimalPattern
+	stripes: close({
+		"0":           #StripeDataStructure
+		[=~uint64Key]: #StripeDataStructure
+	})
+	selection: #VersionConsistency
+
+	let selectedData = {for _, item in selection.selection.stripes {"\(item.stripeID)": item}}
+	let selectedIDs = {for id, _ in selectedData {id: true}}
+
+	// The selection must cover exactly the data Stripes present in the Object.
+	let dataStripeIDs = {for id, _ in stripes if id != "0" {id: true}}
+	_dataStripeSetMatches: true & (len(dataStripeIDs & selectedIDs) == len(dataStripeIDs) && len(selectedIDs) == len(dataStripeIDs))
+
+	// Stripe 0's selected watermark must resolve to an owned, recoverable Version.
+	_stripe0SelectedCandidate: [for _, candidate in selection.selection.stripe0.candidates if candidate.version == selection.watermark {candidate}][0]
+	_stripe0VersionKeyExists: true & list.Contains([for key, _ in stripes["0"].versions {key}], "\(selection.watermark)")
+	_stripe0SelectedExists: stripes["0"].versions["\(selection.watermark)"] & _stripe0SelectedCandidate.data
+	_stripe0SelectedRecoverable: #StripeRecoverability & {version: _stripe0SelectedExists}
+	_watermarkMatchesStripe0: true & (selection.selection.stripe0.selected == selection.watermark)
+
+	selectedVersionKeys: {
+		for _, item in selection.selection.stripes {
+			"\(item.stripeID)": true & list.Contains([for key, _ in stripes["\(item.stripeID)"].versions {key}], "\(item.selected)")
+		}
+	}
+	selectedVersionDataMatches: {
+		for _, item in selection.selection.stripes {
+			"\(item.stripeID)": #VersionDataMatch & {
+				actual: stripes["\(item.stripeID)"].versions["\(item.selected)"]
+				candidate: [for _, candidate in item.candidates if candidate.version == item.selected {candidate.data}][0]
+			}
+		}
+	}
+}
+
+// #DistributionState is the complete in-memory physical-state model keyed by
+// ObjectID. Each Object value owns its Stripe maps, which in turn own Version
+// maps; Chunk descriptors remain inside their Version values.
+// [DistributionState]
+#DistributionState: close({
+	objects: close({
+		[=~#ObjectIDPattern]: #DistributionObjectIntegrity
+	})
+})

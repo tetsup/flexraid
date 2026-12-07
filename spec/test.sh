@@ -537,6 +537,27 @@ run_case \
   "spec/physical_layout.cue"
 
 run_case \
+  "physical-layout-mirror-drive-count-invalid" \
+  "spec/physical_layout.cue" \
+  "spec/testdata/physical_layout_mirror_drive_count_invalid.json" \
+  "layout: #PhysicalLayout" \
+  "reject"
+
+run_case \
+  "physical-layout-parity-drive-count-minimum-valid" \
+  "spec/physical_layout.cue" \
+  "spec/testdata/physical_layout_parity_drive_count_minimum_valid.json" \
+  "layout: #PhysicalLayout" \
+  "pass"
+
+run_case \
+  "physical-layout-parity-drive-count-invalid" \
+  "spec/physical_layout.cue" \
+  "spec/testdata/physical_layout_parity_drive_count_invalid.json" \
+  "layout: #PhysicalLayout" \
+  "reject"
+
+run_case \
   "distribution-version-validity-valid" \
   "spec/distribution.cue" \
   "spec/testdata/distribution_version_validity_valid.json" \
@@ -661,6 +682,84 @@ run_case \
   "reject" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue"
+
+run_case \
+  "distribution-object-integrity-valid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_object_integrity_valid.json" \
+  "object: #DistributionObjectIntegrity" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-object-integrity-missing-selected-version-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_object_integrity_missing_selected_version_invalid.json" \
+  "object: #DistributionObjectIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-object-integrity-stripe-id-overflow-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_object_integrity_stripe_id_overflow_invalid.json" \
+  "object: #DistributionObjectIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-state-valid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_state_valid.json" \
+  "state: #DistributionState" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-state-invalid-object-id" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_state_invalid_object_id.json" \
+  "state: #DistributionState" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-logical-object-integrity-valid" \
+  "spec/logical_object.cue" \
+  "spec/testdata/distribution_logical_object_integrity_valid.json" \
+  "object: #LogicalObjectIntegrity" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "distribution-logical-object-integrity-chunk-size-mismatch-invalid" \
+  "spec/logical_object.cue" \
+  "spec/testdata/distribution_logical_object_integrity_chunk_size_mismatch_invalid.json" \
+  "object: #LogicalObjectIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "distribution-logical-object-integrity-last-length-invalid" \
+  "spec/logical_object.cue" \
+  "spec/testdata/distribution_logical_object_integrity_last_length_invalid.json" \
+  "object: #LogicalObjectIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue" \
+  "spec/layout.cue"
 
 echo "CUE validation: $passed passed, $failed failed."
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then

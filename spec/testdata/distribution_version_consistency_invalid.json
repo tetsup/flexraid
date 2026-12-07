@@ -5,13 +5,13 @@
       "stripe0": {
         "selected": 5,
         "candidates": [
-          {"version": 5, "data": {"layout": {"type": "M", "driveCount": 1}, "chunkSize": 4096, "dataLength": 10, "chunks": [{"role": "data", "index": 1, "payloadSize": 10}]}}
+          {"version": 5, "data": {"layout": {"type": "M", "driveCount": 2}, "chunkSize": 4096, "dataLength": 10, "chunks": [{"role": "data", "index": 1, "payloadSize": 10}]}}
         ]
       },
       "stripes": [
         {"stripeID": 1, "watermark": 4, "selected": 4, "candidates": [
-          {"version": 2, "data": {"layout": {"type": "M", "driveCount": 1}, "chunkSize": 4096, "dataLength": 10, "chunks": [{"role": "data", "index": 1, "payloadSize": 10}]}},
-          {"version": 4, "data": {"layout": {"type": "M", "driveCount": 1}, "chunkSize": 4096, "dataLength": 10, "chunks": [{"role": "data", "index": 1, "payloadSize": 10}]}}
+          {"version": 2, "data": {"layout": {"type": "M", "driveCount": 2}, "chunkSize": 4096, "dataLength": 10, "chunks": [{"role": "data", "index": 1, "payloadSize": 10}]}},
+          {"version": 4, "data": {"layout": {"type": "M", "driveCount": 2}, "chunkSize": 4096, "dataLength": 10, "chunks": [{"role": "data", "index": 1, "payloadSize": 10}]}}
         ]}
       ]
     }

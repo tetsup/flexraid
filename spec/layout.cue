@@ -28,6 +28,7 @@ import "list"
 		parityChunks: 0
 	}
 	if mode == "Stripe" {
+		dataChunks:   int & >=2
 		parityChunks: 1
 	}
 }
@@ -40,7 +41,7 @@ import "list"
 	constants:       #LayoutConstants
 	diskCount:       int & >0
 	minMirrorCopies: int & >=2
-	dataChunks:      int & >0
+	dataChunks:      int & >=2
 	parityChunks:    1
 	maxChunkSize:    int & >=constants.blockSize
 
@@ -117,6 +118,7 @@ import "list"
 			regularStripeCapacity: int & >=layout.chunkSize
 		}
 	}
+	let selectedLayout = layout
 	stripe0: {
 		chunkSize: configuration.constants.stripe0ChunkSize
 		layout: {driveCount: int & <=configuration.diskCount}
@@ -127,7 +129,7 @@ import "list"
 			dataChunks:   int & >=configuration.minMirrorCopies & <=configuration.diskCount
 			parityChunks: 0
 		}
-		stripe0: {layout: {type: "M"}}
+		stripe0: {layout: {type: "M", driveCount: selectedLayout.dataChunks}}
 	}
 	if layout.mode == "Stripe" {
 		layout: {
@@ -135,7 +137,7 @@ import "list"
 			parityChunks: configuration.parityChunks
 		}
 		stripe0: {
-			layout: {type: "P"}
+			layout: {type: "P", driveCount: selectedLayout.dataChunks + selectedLayout.parityChunks}
 		}
 	}
 
@@ -219,7 +221,7 @@ import "list"
 		stripe0FilenameLayout: {type: "M", driveCount: header.dataChunks}
 	}
 	if header.mode == "Stripe" {
-		stripe0FilenameLayout: {type: "P", driveCount: int & >header.dataChunks}
+		stripe0FilenameLayout: {type: "P", driveCount: header.dataChunks + header.parityChunks}
 	}
 
 	for id, stripe in stripes {
