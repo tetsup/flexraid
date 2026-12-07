@@ -1,0 +1,19 @@
+{
+  "validity": {
+    "version": {
+      "layout": {
+        "type": "M",
+        "driveCount": 2
+      },
+      "chunkSize": 4096,
+      "chunks": [
+        {
+          "role": "data",
+          "index": 3,
+          "payloadSize": 1000
+        }
+      ],
+      "dataLength": 1000
+    }
+  }
+}

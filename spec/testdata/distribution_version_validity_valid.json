@@ -1,0 +1,34 @@
+{
+  "validity": {
+    "version": {
+      "layout": {
+        "type": "P",
+        "driveCount": 4
+      },
+      "chunkSize": 4096,
+      "chunks": [
+        {
+          "role": "data",
+          "index": 1,
+          "payloadSize": 4096
+        },
+        {
+          "role": "data",
+          "index": 2,
+          "payloadSize": 4096
+        },
+        {
+          "role": "data",
+          "index": 3,
+          "payloadSize": 4096
+        },
+        {
+          "role": "parity",
+          "index": 1,
+          "payloadSize": 4096
+        }
+      ],
+      "dataLength": 10000
+    }
+  }
+}

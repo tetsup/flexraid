@@ -2,8 +2,9 @@ package spec
 
 // [ObjectIDPattern]
 #ObjectIDPattern: "(?i)^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+
 // [ObjectID]
-#ObjectID:        =~#ObjectIDPattern
+#ObjectID: =~#ObjectIDPattern
 
 // [Name]
 #Name: string & !="" & !="." & !=".." & !~"[/\\x00]"
@@ -11,9 +12,17 @@ package spec
 // [Layout]
 #Layout: {
 	mode:         "Mirror" | "Stripe"
-	chunkSize:    int & >=1 & <=4294967295
-	dataChunks:   int & >=0 & <=65535
-	parityChunks: int & >=0 & <=65535
+	chunkSize:    int & >0
+	dataChunks:   int & >0
+	parityChunks: int & >=0
+
+	if mode == "Mirror" {
+		dataChunks:   int & >=2
+		parityChunks: 0
+	}
+	if mode == "Stripe" {
+		parityChunks: 1
+	}
 }
 
 // [HeaderFields]

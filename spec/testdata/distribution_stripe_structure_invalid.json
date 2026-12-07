@@ -1,0 +1,15 @@
+{
+  "stripe": {
+    "versions": {
+      "04": {
+        "layout": {
+          "type": "M",
+          "driveCount": 2
+        },
+        "chunkSize": 4096,
+        "chunks": [],
+        "dataLength": 10
+      }
+    }
+  }
+}

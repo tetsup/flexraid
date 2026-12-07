@@ -20,25 +20,73 @@ run_case() {
   local fixture="$3"
   local harness="$4"
   local expectation="$5"
-  local dependency="${6:-}"
+  shift 5
+  local dependencies=("$@")
+  local dependency_files=()
   local case_dir="$tmp_dir/$name"
 
   mkdir -p "$case_dir"
   cp "$repo_root/$schema" "$case_dir/schema.cue"
-  if [[ -n "$dependency" ]]; then
-    cp "$repo_root/$dependency" "$case_dir/dependency.cue"
-  fi
+  local dependency_index=0
+  for dependency in "${dependencies[@]}"; do
+    local dependency_file="dependency-${dependency_index}.cue"
+    cp "$repo_root/$dependency" "$case_dir/$dependency_file"
+    dependency_files+=("$dependency_file")
+    ((dependency_index += 1))
+  done
   cp "$repo_root/$fixture" "$case_dir/input.json"
   printf 'package spec\n\n%s\n' "$harness" > "$case_dir/validation.cue"
+  case "$harness" in
+    "placement: #NewPlacementCandidate")
+      cat >> "$case_dir/validation.cue" <<'CUE'
+let c = placement.capacity
+capacityFormula: c & {
+	if c.mode == "Mirror" {
+		stripe0DataCapacity: c.stripe0ChunkSize - c.headerSize
+		regularStripeCapacity: c.chunkSize
+	}
+	if c.mode == "Stripe" {
+		stripe0DataCapacity: c.stripe0ChunkSize*c.dataChunks - c.headerSize
+		regularStripeCapacity: c.chunkSize*c.dataChunks
+	}
+	driveCount: c.dataChunks + c.parityChunks
+	if c.stripeCount == 1 {
+		minimumDataSize: 0
+	}
+	if c.stripeCount > 1 {
+		minimumDataSize: c.stripe0DataCapacity + (c.stripeCount-2)*c.regularStripeCapacity
+	}
+	maximumDataSize: c.stripe0DataCapacity + (c.stripeCount-1)*c.regularStripeCapacity
+}
+CUE
+      ;;
+    "object: #RecoveredObjectLayout")
+      cat >> "$case_dir/validation.cue" <<'CUE'
+let c = object.capacity
+capacityFormula: c & {
+	if c.mode == "Mirror" {
+		stripe0DataCapacity: c.stripe0ChunkSize - c.headerSize
+		regularStripeCapacity: c.chunkSize
+	}
+	if c.mode == "Stripe" {
+		stripe0DataCapacity: c.stripe0ChunkSize*c.dataChunks - c.headerSize
+		regularStripeCapacity: c.chunkSize*c.dataChunks
+	}
+	driveCount: c.dataChunks + c.parityChunks
+	if c.stripeCount == 1 {
+		minimumDataSize: 0
+	}
+	if c.stripeCount > 1 {
+		minimumDataSize: c.stripe0DataCapacity + (c.stripeCount-2)*c.regularStripeCapacity
+	}
+	maximumDataSize: c.stripe0DataCapacity + (c.stripeCount-1)*c.regularStripeCapacity
+}
+CUE
+      ;;
+  esac
 
   echo "::group::$name"
-  if (cd "$case_dir" && {
-    if [[ -n "$dependency" ]]; then
-      "$cue_bin" vet -c schema.cue dependency.cue validation.cue input.json
-    else
-      "$cue_bin" vet -c schema.cue validation.cue input.json
-    fi
-  }); then
+  if (cd "$case_dir" && "$cue_bin" vet -c schema.cue "${dependency_files[@]}" validation.cue input.json); then
     if [[ "$expectation" == "pass" ]]; then
       echo "PASS: $name"
       ((passed += 1))
@@ -251,49 +299,152 @@ run_case \
   "spec/layout.cue" \
   "spec/testdata/layout_new_placement_valid.json" \
   "placement: #NewPlacementCandidate" \
-  "pass"
+  "pass" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "layout-new-placement-minimum-mirror-valid" \
+  "spec/layout.cue" \
+  "spec/testdata/layout_new_placement_minimum_mirror_valid.json" \
+  "placement: #NewPlacementCandidate" \
+  "pass" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "layout-new-placement-custom-block-valid" \
+  "spec/layout.cue" \
+  "spec/testdata/layout_new_placement_custom_block_valid.json" \
+  "placement: #NewPlacementCandidate" \
+  "pass" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "layout-new-placement-variable-chunk-valid" \
+  "spec/layout.cue" \
+  "spec/testdata/layout_new_placement_variable_chunk_valid.json" \
+  "placement: #NewPlacementCandidate" \
+  "pass" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "layout-new-placement-stripe0-chunk-size-mismatch-invalid" \
+  "spec/layout.cue" \
+  "spec/testdata/layout_new_placement_stripe0_chunk_size_mismatch_invalid.json" \
+  "placement: #NewPlacementCandidate" \
+  "reject" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "layout-new-placement-stripe0-unaligned-invalid" \
+  "spec/layout.cue" \
+  "spec/testdata/layout_new_placement_stripe0_unaligned_invalid.json" \
+  "placement: #NewPlacementCandidate" \
+  "reject" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "layout-new-placement-unaligned-chunk-invalid" \
+  "spec/layout.cue" \
+  "spec/testdata/layout_new_placement_unaligned_chunk_invalid.json" \
+  "placement: #NewPlacementCandidate" \
+  "reject" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "layout-new-placement-trailing-empty-stripe-invalid" \
+  "spec/layout.cue" \
+  "spec/testdata/layout_new_placement_trailing_empty_stripe_invalid.json" \
+  "placement: #NewPlacementCandidate" \
+  "reject" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "layout-new-placement-drive-count-invalid" \
+  "spec/layout.cue" \
+  "spec/testdata/layout_new_placement_drive_count_invalid.json" \
+  "placement: #NewPlacementCandidate" \
+  "reject" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "layout-new-placement-capacity-invalid" \
+  "spec/layout.cue" \
+  "spec/testdata/layout_new_placement_capacity_invalid.json" \
+  "placement: #NewPlacementCandidate" \
+  "reject" \
+  "spec/physical_layout.cue"
 
 run_case \
   "layout-recovered-valid" \
   "spec/layout.cue" \
   "spec/testdata/layout_recovered_valid.json" \
   "object: #RecoveredObjectLayout" \
-  "pass"
+  "pass" \
+  "spec/physical_layout.cue"
 
 run_case \
   "layout-small-mirror-valid" \
   "spec/layout.cue" \
   "spec/testdata/layout_small_mirror_valid.json" \
   "object: #RecoveredObjectLayout" \
-  "pass"
+  "pass" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "layout-stripe0-chunk-size-mismatch-invalid" \
+  "spec/layout.cue" \
+  "spec/testdata/layout_stripe0_chunk_size_mismatch_invalid.json" \
+  "object: #RecoveredObjectLayout" \
+  "reject" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "layout-stripe-id-gap-invalid" \
+  "spec/layout.cue" \
+  "spec/testdata/layout_stripe_id_gap_invalid.json" \
+  "object: #RecoveredObjectLayout" \
+  "reject" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "layout-stripe-count-mismatch-invalid" \
+  "spec/layout.cue" \
+  "spec/testdata/layout_stripe_count_mismatch_invalid.json" \
+  "object: #RecoveredObjectLayout" \
+  "reject" \
+  "spec/physical_layout.cue"
 
 run_case \
   "layout-stripe-mismatch-invalid" \
   "spec/layout.cue" \
   "spec/testdata/layout_stripe_mismatch_invalid.json" \
   "object: #RecoveredObjectLayout" \
-  "reject"
+  "reject" \
+  "spec/physical_layout.cue"
 
 run_case \
   "layout-header-mismatch-invalid" \
   "spec/layout.cue" \
   "spec/testdata/layout_header_mismatch_invalid.json" \
   "object: #RecoveredObjectLayout" \
-  "reject"
+  "reject" \
+  "spec/physical_layout.cue"
 
 run_case \
   "layout-chunk-size-mismatch-invalid" \
   "spec/layout.cue" \
   "spec/testdata/layout_chunk_size_mismatch_invalid.json" \
   "object: #RecoveredObjectLayout" \
-  "reject"
+  "reject" \
+  "spec/physical_layout.cue"
 
 run_case \
-  "layout-size-mode-mismatch-invalid" \
+  "layout-data-size-below-capacity-range-invalid" \
   "spec/layout.cue" \
-  "spec/testdata/layout_size_mode_mismatch_invalid.json" \
+  "spec/testdata/layout_data_size_below_capacity_range_invalid.json" \
   "object: #RecoveredObjectLayout" \
-  "reject"
+  "reject" \
+  "spec/physical_layout.cue"
 
 run_case \
   "distribution-version-ownership-valid" \
@@ -301,7 +452,8 @@ run_case \
   "spec/testdata/distribution_version_ownership_valid.json" \
   "ownership: #VersionOwnership" \
   "pass" \
-  "spec/object_namespace.cue"
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
 
 run_case \
   "distribution-version-ownership-invalid-object-id" \
@@ -309,7 +461,8 @@ run_case \
   "spec/testdata/distribution_version_ownership_invalid_object_id.json" \
   "ownership: #VersionOwnership" \
   "reject" \
-  "spec/object_namespace.cue"
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
 
 run_case \
   "distribution-version-ownership-invalid-stripe-id" \
@@ -317,7 +470,8 @@ run_case \
   "spec/testdata/distribution_version_ownership_invalid_stripe_id.json" \
   "ownership: #VersionOwnership" \
   "reject" \
-  "spec/object_namespace.cue"
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
 
 run_case \
   "distribution-version-ownership-invalid-version" \
@@ -325,7 +479,8 @@ run_case \
   "spec/testdata/distribution_version_ownership_invalid_version.json" \
   "ownership: #VersionOwnership" \
   "reject" \
-  "spec/object_namespace.cue"
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
 
 run_case \
   "distribution-version-ownership-uint64-overflow-invalid" \
@@ -333,7 +488,397 @@ run_case \
   "spec/testdata/distribution_version_ownership_uint64_overflow_invalid.json" \
   "ownership: #VersionOwnership" \
   "reject" \
-  "spec/object_namespace.cue"
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-stripe-structure-valid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_stripe_structure_valid.json" \
+  "stripe: #StripeDataStructure" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-stripe-structure-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_stripe_structure_invalid.json" \
+  "stripe: #StripeDataStructure" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-stripe-structure-uint64-overflow-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_stripe_structure_uint64_overflow_invalid.json" \
+  "stripe: #StripeDataStructure" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-chunk-structure-valid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_chunk_structure_valid.json" \
+  "chunk: #ChunkStructure" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-chunk-structure-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_chunk_structure_invalid.json" \
+  "chunk: #ChunkStructure" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "physical-layout-mirror-drive-count-invalid" \
+  "spec/physical_layout.cue" \
+  "spec/testdata/physical_layout_mirror_drive_count_invalid.json" \
+  "layout: #PhysicalLayout" \
+  "reject"
+
+run_case \
+  "physical-layout-parity-drive-count-minimum-valid" \
+  "spec/physical_layout.cue" \
+  "spec/testdata/physical_layout_parity_drive_count_minimum_valid.json" \
+  "layout: #PhysicalLayout" \
+  "pass"
+
+run_case \
+  "physical-layout-parity-drive-count-invalid" \
+  "spec/physical_layout.cue" \
+  "spec/testdata/physical_layout_parity_drive_count_invalid.json" \
+  "layout: #PhysicalLayout" \
+  "reject"
+
+run_case \
+  "distribution-version-validity-valid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_version_validity_valid.json" \
+  "validity: #VersionValidity" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-version-validity-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_version_validity_invalid.json" \
+  "validity: #VersionValidity" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-version-validity-empty-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_version_validity_empty_invalid.json" \
+  "validity: #VersionValidity" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-version-validity-mirror-payload-mismatch-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_version_validity_mirror_payload_mismatch_invalid.json" \
+  "validity: #VersionValidity" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-version-validity-data-index-out-of-range-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_version_validity_data_index_out_of_range_invalid.json" \
+  "validity: #VersionValidity" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-version-validity-parity-index-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_version_validity_parity_index_invalid.json" \
+  "validity: #VersionValidity" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-version-validity-mirror-index-out-of-range-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_version_validity_mirror_index_out_of_range_invalid.json" \
+  "validity: #VersionValidity" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-version-data-match-reordered-valid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_version_data_match_reordered_valid.json" \
+  "match: #VersionDataMatch" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-version-data-match-payload-mismatch-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_version_data_match_payload_mismatch_invalid.json" \
+  "match: #VersionDataMatch" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-stripe-recoverability-valid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_stripe_recoverability_valid.json" \
+  "recoverability: #StripeRecoverability" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-stripe-recoverability-mirror-valid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_stripe_recoverability_mirror_valid.json" \
+  "recoverability: #StripeRecoverability" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-stripe-recoverability-all-data-valid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_stripe_recoverability_all_data_valid.json" \
+  "recoverability: #StripeRecoverability" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-stripe-recoverability-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_stripe_recoverability_invalid.json" \
+  "recoverability: #StripeRecoverability" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-stripe-recoverability-three-drive-one-missing-valid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_stripe_recoverability_three_drive_one_missing_valid.json" \
+  "recoverability: #StripeRecoverability" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-stripe-recoverability-five-drive-all-data-valid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_stripe_recoverability_five_drive_all_data_valid.json" \
+  "recoverability: #StripeRecoverability" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-stripe-recoverability-five-drive-one-missing-valid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_stripe_recoverability_five_drive_one_missing_valid.json" \
+  "recoverability: #StripeRecoverability" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-stripe-recoverability-five-drive-two-missing-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_stripe_recoverability_five_drive_two_missing_invalid.json" \
+  "recoverability: #StripeRecoverability" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-latest-version-valid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_latest_version_valid.json" \
+  "selection: #LatestVersionSelection" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-latest-version-duplicate-stripe-id-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_latest_version_duplicate_stripe_id_invalid.json" \
+  "selection: #LatestVersionSelection" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-latest-version-stripe0-not-max-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_latest_version_stripe0_not_max_invalid.json" \
+  "selection: #LatestVersionSelection" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-latest-version-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_latest_version_invalid.json" \
+  "selection: #LatestVersionSelection" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-version-consistency-valid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_version_consistency_valid.json" \
+  "consistency: #VersionConsistency" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-version-consistency-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_version_consistency_invalid.json" \
+  "consistency: #VersionConsistency" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-object-integrity-valid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_object_integrity_valid.json" \
+  "object: #DistributionObjectIntegrity" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-object-integrity-missing-selected-stripe-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_object_integrity_missing_selected_stripe_invalid.json" \
+  "object: #DistributionObjectIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-object-integrity-data-stripe-candidate-mismatch-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_object_integrity_data_stripe_candidate_mismatch_invalid.json" \
+  "object: #DistributionObjectIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-object-integrity-stripe0-candidate-mismatch-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_object_integrity_stripe0_candidate_mismatch_invalid.json" \
+  "object: #DistributionObjectIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-object-integrity-missing-selected-version-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_object_integrity_missing_selected_version_invalid.json" \
+  "object: #DistributionObjectIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-object-integrity-stripe-id-overflow-invalid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_object_integrity_stripe_id_overflow_invalid.json" \
+  "object: #DistributionObjectIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-state-valid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_state_valid.json" \
+  "state: #DistributionState" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-state-invalid-object-id" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_state_invalid_object_id.json" \
+  "state: #DistributionState" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "distribution-logical-object-integrity-valid" \
+  "spec/logical_object.cue" \
+  "spec/testdata/distribution_logical_object_integrity_valid.json" \
+  "object: #LogicalObjectIntegrity" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "distribution-logical-object-integrity-chunk-size-mismatch-invalid" \
+  "spec/logical_object.cue" \
+  "spec/testdata/distribution_logical_object_integrity_chunk_size_mismatch_invalid.json" \
+  "object: #LogicalObjectIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "distribution-logical-object-integrity-last-length-invalid" \
+  "spec/logical_object.cue" \
+  "spec/testdata/distribution_logical_object_integrity_last_length_invalid.json" \
+  "object: #LogicalObjectIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "distribution-logical-object-integrity-noncontiguous-stripe-id-invalid" \
+  "spec/logical_object.cue" \
+  "spec/testdata/distribution_logical_object_integrity_noncontiguous_stripe_id_invalid.json" \
+  "object: #LogicalObjectIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue" \
+  "spec/layout.cue"
 
 echo "CUE validation: $passed passed, $failed failed."
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then

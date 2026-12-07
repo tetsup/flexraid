@@ -1,11 +1,11 @@
 {
   "object": {
-    "dataSize": 50000,
+    "dataSize": 30000,
     "header": {
       "mode": "Stripe",
       "chunkSize": 8192,
       "dataChunks": 2,
-      "parityChunks": 1
+      "parityChunks": 0
     },
     "stripe0FilenameLayout": {
       "type": "P",
@@ -33,6 +33,26 @@
         },
         "chunkSize": 8192
       }
+    },
+    "constants": {
+      "blockSize": 4096,
+      "stripe0ChunkSize": 4096,
+      "headerSize": 1024
+    },
+    "stripeCount": 3,
+    "capacity": {
+      "mode": "Stripe",
+      "stripe0ChunkSize": 4096,
+      "headerSize": 1024,
+      "chunkSize": 8192,
+      "dataChunks": 2,
+      "stripeCount": 3,
+      "stripe0DataCapacity": 7168,
+      "regularStripeCapacity": 16384,
+      "minimumDataSize": 23552,
+      "maximumDataSize": 39936,
+      "parityChunks": 0,
+      "driveCount": 4
     }
   }
 }

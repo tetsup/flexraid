@@ -1,0 +1,54 @@
+{
+  "match": {
+    "actual": {
+      "layout": {
+        "type": "P",
+        "driveCount": 4
+      },
+      "chunkSize": 4096,
+      "dataLength": 8192,
+      "chunks": [
+        {
+          "role": "data",
+          "index": 1,
+          "payloadSize": 4096
+        },
+        {
+          "role": "data",
+          "index": 2,
+          "payloadSize": 4096
+        },
+        {
+          "role": "parity",
+          "index": 1,
+          "payloadSize": 4096
+        }
+      ]
+    },
+    "candidate": {
+      "layout": {
+        "type": "P",
+        "driveCount": 4
+      },
+      "chunkSize": 4096,
+      "dataLength": 8192,
+      "chunks": [
+        {
+          "role": "parity",
+          "index": 1,
+          "payloadSize": 2048
+        },
+        {
+          "role": "data",
+          "index": 2,
+          "payloadSize": 4096
+        },
+        {
+          "role": "data",
+          "index": 1,
+          "payloadSize": 4096
+        }
+      ]
+    }
+  }
+}

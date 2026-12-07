@@ -1,0 +1,12 @@
+{
+  "stripe": {
+    "versions": {
+      "18446744073709551616": {
+        "layout": {"type": "M", "driveCount": 2},
+        "chunkSize": 4096,
+        "dataLength": 8,
+        "chunks": [{"role": "data", "index": 1, "payloadSize": 8}]
+      }
+    }
+  }
+}

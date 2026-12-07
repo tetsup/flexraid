@@ -8,8 +8,10 @@ produce, recover, and maintain those states.
 
 - `object_namespace.cue`: the structure of persisted Object Headers.
 - `namespace_integrity.cue`: cross-Object constraints for a reconstructed Namespace.
-- `layout.cue`: new-placement constraints and persisted stripe-layout integrity.
-- `distribution.cue`: Distribution Object, Stripe, and Version identity ownership.
+- `layout.cue`: parameterized placement capacity and persisted stripe-layout integrity.
+- `physical_layout.cue`: physical layout reconstructed from LayoutID.
+- `distribution.cue`: Distribution Stripe / Chunk structure, Version validity, recoverability, watermark selection, and identity ownership.
+- `logical_object.cue`: composition of selected Distribution Versions with the recovered logical-file layout.
 - `lifecycle.cue`: Lifecycle phases, admission rules, and transitions.
 - `test.sh`: valid/invalid fixture runner used locally and by CI.
 - `testdata/`: input fixtures for the specifications.
@@ -36,15 +38,70 @@ recovery actions such as excluding a corrupt Object, protecting data from
 Cleanup, or emitting a warning. Those actions belong to the corresponding Go
 runtime responsibility.
 
+## Layout and capacity model
+
+`#LayoutConstants` supplies `blockSize`, `stripe0ChunkSize`, and `headerSize` as
+format parameters. `blockSize` is the minimum allocation unit: regular
+`chunkSize` values and the fixed Stripe 0 Chunk size must be aligned to it.
+Stripe 0 always uses the format-defined size; Stripe 1 and later use the
+per-Object `Header.chunkSize`, which may vary between Objects but is identical
+across all regular Stripes of one Object.
+
+`#StripeCapacity` records the capacity boundaries derived for a selected
+layout. Recovered Stripe IDs must form a contiguous sequence starting at zero.
+The derivation is Mirror: `stripe0ChunkSize - headerSize` for Stripe 0 and
+`chunkSize` for each regular Stripe; Parity: `stripe0ChunkSize * dataChunks -
+headerSize` and `chunkSize * dataChunks`, respectively. Physical `driveCount`
+is `dataChunks + parityChunks`. `stripeCount` includes Stripe 0. For one Stripe,
+the valid data-size interval is from zero through the Stripe 0 capacity. For multiple Stripes, `minimumDataSize` is the capacity
+before the final Stripe and `maximumDataSize` is the capacity after it; a valid
+candidate must satisfy `minimumDataSize < dataSize <= maximumDataSize`.
+
+CUE checks alignment, layout compatibility, Stripe count, and the supplied
+capacity interval. The fixture runner also instantiates the capacity formulas
+with concrete fixture values and verifies the derived boundaries. The Go
+placement logic and its tests must independently preserve the same formulas.
+This keeps the specification independent of current numeric constants.
+
 ## Distribution ownership boundary
 
-`#VersionOwnership` describes only the identity hierarchy: ObjectID keys
-contain canonical decimal uint64 StripeID keys, which contain canonical
-decimal uint64 Version keys. This structurally assigns each Version to
-exactly one Object and one Stripe within it, without repeating identifiers
-in values. Lock acquisition, exclusion, cleanup eligibility, and runtime
-registry lifetime remain Go responsibilities; the schema does not represent
-them.
+`#VersionOwnership` describes the canonical ObjectID → StripeID → Version key
+hierarchy. `#DistributionState` is the concrete physical-state hierarchy: each
+Object owns Stripe maps, each Stripe owns Version maps, and each Version stores
+its physical Layout, ChunkSize, logical data length, and Chunk set through
+`#StripeDataStructure` / `#VersionData`. The identifiers are not duplicated in
+their child values.
+`#ChunkStructure` and `#VersionValidity` describe the physical evidence and its
+internal consistency. `#VersionDataMatch` ensures that the selected candidate
+projection agrees field-by-field with the Version record stored in the Stripe map.
+`#StripeRecoverability` distinguishes structurally valid evidence from evidence
+that can reconstruct a complete Stripe. `#LatestVersionSelection` and
+`#VersionConsistency` define the Stripe 0 commit watermark and per-Stripe
+selection rule. The selection definitions use a list projection of recoverable
+candidates so CUE can calculate the numeric maximum without relying on
+lexicographic map-key ordering; this does not change the persisted map identity.
+Version numbers need not match across data Stripes. `#DistributionObjectIntegrity`
+composes the actual Stripe maps with the selection model: Stripe 0 must be present, the selection set must cover exactly the data Stripes,
+and every selected Version must exist in its owning Stripe and be recoverable.
+`#DistributionState` closes the ObjectID → StripeID → Version ownership hierarchy
+over the actual physical records. `#LogicalObjectIntegrity` then joins selected
+Version records to `#RecoveredObjectLayout`: the physical and logical Stripe ID
+sets must match exactly (and therefore both be contiguous from zero), and every
+logical Stripe must resolve to its selected physical Version, with matching
+Layout and ChunkSize. It also checks exact per-Stripe data lengths: Stripe 0
+fills its available data area when later Stripes exist, intermediate data
+Stripes are full, and the final Stripe contains exactly the remaining logical
+data. Capacity boundaries remain parameterized by `#RecoveredObjectLayout`;
+Distribution does not interpret file offsets.
+
+The CUE selection model validates the set of recoverable Version candidates
+provided as evidence. A Version contains a physical Layout, ChunkSize, logical
+`dataLength`, and Chunk descriptors. A Chunk descriptor records its LayoutID
+role/index and payload size; the byte-level on-disk encoding of a Chunk is not
+specified by this model. Enumerating physical files and determining whether a
+physical read succeeded remain runtime responsibilities. Lock acquisition,
+exclusion, cleanup eligibility, and runtime registry lifetime also remain Go
+responsibilities; the schema does not represent them.
 
 ## Mapping specifications to Go
 
