@@ -147,11 +147,12 @@ Stripe-safety conditions; the method-specific Drive permission is also
 required. The CUE input `versionLockAcquired` is an observation at the decision
 point, not a model of the lock itself.
 
-Physical enumeration, malformed/unassociated Chunk files, orphan-file
-classification, and read error detection remain runtime responsibilities.
-This first state model begins after physical observations have been grouped
-into Version data. It does not detect silent corruption when bytes are
-successfully read, and it does not compare data contents with parity contents.
+Physical enumeration, malformed physical files, and read error detection
+remain runtime responsibilities. Initialization groups recognized Chunk files
+into their Object / Stripe / Version state. This first state model begins after
+physical observations have been grouped into Version data. It does not detect
+silent corruption when bytes are successfully read, and it does not compare data
+contents with parity contents.
 
 ## Mapping specifications to Go
 
