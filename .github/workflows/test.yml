@@ -38,3 +38,5 @@ jobs:
             echo "Coverage profile was not generated."
           fi
           exit "$test_status"
+      - name: Test benchmark dashboard generator
+        run: python3 -m unittest discover -s pkg/benchmark -p 'test_*.py' -v
