@@ -1,4 +1,4 @@
-name: pjdfstest FlexRAID
+name: Test / POSIX compatibility (FlexRAID)
 
 on:
   pull_request:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   pjdfstest:
-    name: FlexRAID pjdfstest cleanup mode ${{ matrix.cleanup_mode }}
+    name: FlexRAID POSIX compatibility cleanup mode ${{ matrix.cleanup_mode }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -254,7 +254,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: pjdfstest-flexraid-${{ matrix.cleanup_mode }}-results
+          name: test-posix-flexraid-${{ matrix.cleanup_mode }}
           path: |
             pjdfstest-build.log
             ${{ runner.temp }}/pjdfstest-flexraid/

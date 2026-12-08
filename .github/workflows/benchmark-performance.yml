@@ -1,11 +1,11 @@
-name: Storage I/O Size Comparison
+name: Benchmark / I/O performance and resource usage
 
 on:
   pull_request:
     branches:
       - main
     paths:
-      - ".github/workflows/storage-io-size.yml"
+      - ".github/workflows/benchmark-performance.yml"
       - "pkg/benchmark/**"
       - "cmd/flexraid/**"
       - "pkg/management/**"
@@ -24,7 +24,7 @@ permissions:
 
 jobs:
   compare:
-    name: Raw ext4 vs FlexRAID FUSE (${{ matrix.io_size }})
+    name: I/O benchmark raw ext4 vs FlexRAID FUSE (${{ matrix.io_size }})
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -150,7 +150,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: storage-io-size-comparison-${{ matrix.io_size }}
+          name: benchmark-performance-${{ matrix.io_size }}
           path: benchmark-results/
           if-no-files-found: error
           retention-days: 30
@@ -170,7 +170,7 @@ jobs:
             while IFS= read -r loop; do sudo losetup -d "$loop"; done < "$RUNNER_TEMP/flexraid-bench-loops"
           fi
   dashboard:
-    name: Aggregate benchmark dashboard
+    name: Build combined benchmark dashboard
     runs-on: ubuntu-latest
     needs: compare
     if: always()
@@ -181,7 +181,7 @@ jobs:
       - name: Download all I/O size results
         uses: actions/download-artifact@v6
         with:
-          pattern: storage-io-size-comparison-*
+          pattern: benchmark-performance-*
           path: benchmark-results
           merge-multiple: false
 
@@ -191,7 +191,7 @@ jobs:
       - name: Upload combined dashboard
         uses: actions/upload-artifact@v6
         with:
-          name: storage-io-size-dashboard
+          name: benchmark-performance-dashboard
           path: benchmark-results/index.html
           if-no-files-found: error
           retention-days: 30
