@@ -33,18 +33,19 @@ import "list"
 	mode:     "shared" | "exclusive"
 })
 
-// #LockNode describes an explicit dependency between locks. Separate domains
-// represent independent lock systems; a node has at most one parent.
+// #LockNode describes an explicit dependency between lock classes. The
+// Object -> Stripe -> Version chain is one dependency domain; a node has at
+// most one parent. Child locks may still be acquired without their parents.
 #LockNode: close({
 	id:       string & !=""
 	domain:   string & !=""
 	parentID: string | null
-	layer:    int & >=0
+	layer:    int & >=0 & <=2
 	orderKey: string & !=""
 })
 
-// #LockPathIntegrity validates a forest of lock dependencies. Parent links
-// must stay within a domain and strictly increase priority, preventing cycles.
+// #LockPathIntegrity validates the three-level Object -> Stripe -> Version
+// lock forest. Parent links stay within a domain and advance exactly one layer.
 // [LockPathIntegrity]
 #LockPathIntegrity: close({
 	nodes: [...#LockNode]
@@ -57,8 +58,9 @@ import "list"
 	let invalidParents = [
 		for _, child in nodes
 		if child.parentID != null
-		if len([for _, parent in nodes if parent.id == child.parentID && parent.domain == child.domain && (parent.layer < child.layer || (parent.layer == child.layer && parent.orderKey < child.orderKey)) {true}]) != 1 {true},
+		if len([for _, parent in nodes if parent.id == child.parentID && parent.domain == child.domain && parent.layer+1 == child.layer {true}]) != 1 {true},
 	]
+	let invalidRoots = [for _, node in nodes if node.parentID == null && node.layer != 0 {true}]
 	let duplicateOrderKeys = [
 		for i, left in nodes
 		for j, right in nodes
@@ -66,16 +68,18 @@ import "list"
 	]
 	duplicateIDCount:       len(duplicateIDs)
 	invalidParentCount:     len(invalidParents)
+	invalidRootCount:       len(invalidRoots)
 	duplicateOrderKeyCount: len(duplicateOrderKeys)
 	_uniqueIDs:             true & (len(duplicateIDs) == 0)
 	_validParents:          true & (len(invalidParents) == 0)
+	_validRoots:            true & (len(invalidRoots) == 0)
 	_uniqueOrderKeys:       true & (len(duplicateOrderKeys) == 0)
 })
 
 // #LockAcquisitionOrder validates new acquisitions against locks still held.
-// Within a domain, acquire lower layer numbers first and orderKey ascending
-// within a layer. Supplying the post-release held set permits partial
-// release/reacquisition without violating the order.
+// Within a domain, acquire parent/lower layer first and orderKey ascending
+// within a layer. A child may be acquired without its parent. Supplying the
+// post-release held set permits partial release/reacquisition.
 // [LockAcquisitionOrder]
 #LockAcquisitionOrder: close({
 	nodes: [...#LockNode]
@@ -110,9 +114,9 @@ import "list"
 	_ordered:            true & (len(inversions) == 0)
 })
 
-// #LockReleaseOrder validates a partial release. Children are released before
-// parents, and a parent cannot be released while a descendant remains held.
-// Independent children may be released separately.
+// #LockReleaseOrder validates a partial release. In the three-level
+// Object -> Stripe -> Version forest, descendants are released before parents.
+// Sibling locks may be released separately.
 // [LockReleaseOrder]
 #LockReleaseOrder: close({
 	nodes: [...#LockNode]
@@ -143,9 +147,10 @@ import "list"
 	]
 	let parentReleasedEarly = [
 		for _, parentID in releasing
-		for _, child in nodes
-		if child.parentID == parentID && len([for _, id in held if id == child.id {true}]) == 1
-		if len([for _, id in releasing if id == child.id {true}]) == 0 {true},
+		for _, descendant in nodes
+		if descendant.parentID == parentID || len([for _, parent in nodes if parent.id == descendant.parentID && parent.parentID == parentID {true}]) > 0
+		if len([for _, id in held if id == descendant.id {true}]) == 1
+		if len([for _, id in releasing if id == descendant.id {true}]) == 0 {true},
 	]
 	let inversions = [
 		for i, leftID in releasing
@@ -172,12 +177,22 @@ import "list"
 	_reverseOrder:            true & (len(inversions) == 0)
 })
 
+// [SingleVersionLock]
+#SingleVersionLock: close({
+	locks: [...#LockClaim]
+
+	let versionLocks = [for _, claim in locks if claim.resource.scope == "Version" {true}]
+	versionLockCount:  len(versionLocks)
+	singleVersionLock: true & (versionLockCount <= 1)
+})
+
 // #OperationAccess declares the state a concurrent operation may mutate and
 // the locks it holds while doing so. Every mutation requires an exclusive lock
 // on its exact resource or an ancestor resource in the data hierarchy.
 #OperationAccess: close({
 	mutations: [...#ResourceScope]
 	locks: [...#LockClaim]
+	singleVersionLock: #SingleVersionLock & {locks: locks}
 
 	let unprotectedMutations = [
 		for _, mutation in mutations

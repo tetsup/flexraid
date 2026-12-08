@@ -125,21 +125,27 @@ identity.
 
 `#LockPathIntegrity` describes an explicit lock-dependency forest. Each node has
 at most one parent; parent links stay within a domain and must move to a
-strictly later priority, which excludes cycles. Separate domains represent
-independent lock systems; data ownership alone does not create a lock dependency.
+strictly later priority, which excludes cycles. The logical data lock chain is
+Object → Stripe → Version: an Object lock is the parent of its Stripe locks,
+and a Stripe lock is the parent of its Version locks. Object locks are ordered
+by ObjectID; Stripe locks are ordered by (ObjectID, StripeID). This lock
+dependency is explicit and is not inferred from data ownership alone.
 
 `#LockAcquisitionOrder` checks new acquisitions against locks still held:
 within one domain, acquire parent / higher-priority locks first, then lower
 layers, with ascending keys within a layer. A child lock may be acquired alone
-when its parent is not held. After a partial release, supply the remaining held
-locks before validating reacquisition. `#LockReleaseOrder` checks
-the inverse order and prevents releasing a parent while a held child remains;
-independent children may be released separately.
+when its parent is not held; autonomous Version Cleanup uses this rule to lock
+only its target Version. After a partial release, supply the remaining held
+locks before validating reacquisition. `#LockReleaseOrder` checks the inverse
+order and prevents releasing a parent while a held child remains; sibling
+locks may be released separately.
 
-`#ConcurrentMutationSafety` checks two operation declarations. If they may run
-concurrently and their mutation scopes overlap, their lock claims must include
-at least one common lock identity where one side is exclusive. An ancestor lock
-does not automatically exclude a separately acquired descendant lock.
+`#SingleVersionLock` limits one operation to at most one Version lock at a time;
+`#OperationAccess` composes this constraint with mutation coverage. `#ConcurrentMutationSafety` checks two
+operation declarations. If they may run concurrently and their mutation scopes
+overlap, their lock claims must include at least one common lock identity where
+one side is exclusive. An ancestor lock does not automatically exclude a
+separately acquired descendant lock.
 
 ## Cleanup and recovery state model
 

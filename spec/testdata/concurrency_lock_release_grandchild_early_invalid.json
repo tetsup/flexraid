@@ -1,0 +1,1 @@
+{"analysis":{"nodes":[{"id":"object-A","domain":"filesystem","parentID":null,"layer":0,"orderKey":"A"},{"id":"stripe-A1","domain":"filesystem","parentID":"object-A","layer":1,"orderKey":"A/1"},{"id":"version-A1","domain":"filesystem","parentID":"stripe-A1","layer":2,"orderKey":"A/1/5"}],"held":["object-A","version-A1"],"releasing":["object-A"]}}

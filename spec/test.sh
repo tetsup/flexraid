@@ -1163,6 +1163,22 @@ run_case \
   "spec/object_namespace.cue"
 
 run_case \
+  "concurrency-lock-version-only-acquisition" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_lock_version_only_acquisition_valid.json" \
+  "analysis: #LockAcquisitionOrder" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-lock-acquisition-parent-after-child" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_lock_acquisition_parent_after_child_invalid.json" \
+  "analysis: #LockAcquisitionOrder" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
   "concurrency-lock-acquisition-inversion" \
   "spec/concurrency.cue" \
   "spec/testdata/concurrency_lock_acquisition_inversion_invalid.json" \
@@ -1176,6 +1192,14 @@ run_case \
   "spec/testdata/concurrency_lock_release_partial_valid.json" \
   "analysis: #LockReleaseOrder" \
   "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-lock-release-grandchild-early" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_lock_release_grandchild_early_invalid.json" \
+  "analysis: #LockReleaseOrder" \
+  "reject" \
   "spec/object_namespace.cue"
 
 run_case \
@@ -1199,6 +1223,22 @@ run_case \
   "spec/concurrency.cue" \
   "spec/testdata/concurrency_lock_release_parent_early_invalid.json" \
   "analysis: #LockReleaseOrder" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-single-version-lock" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_single_version_lock_valid.json" \
+  "analysis: #SingleVersionLock" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-multiple-version-locks" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_multiple_version_locks_invalid.json" \
+  "analysis: #SingleVersionLock" \
   "reject" \
   "spec/object_namespace.cue"
 
