@@ -179,7 +179,7 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Download all I/O size results
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v7
         with:
           pattern: benchmark-performance-*
           path: benchmark-results
