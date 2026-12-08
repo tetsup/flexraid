@@ -10,7 +10,9 @@ import (
 
 // cacheStripeLocked loads and validates the selected latest version. The
 // caller must hold mapMu and the stripe mutex, in that order.
-func (d *Distribution) cacheStripeLocked(ctx context.Context, key stripeIDKey) error {
+func (d *Distribution) cacheStripeLocked(ctx context.Context, key stripeIDKey) (resultErr error) {
+	finishCache := d.startTraceSpan("StripeCacheLoad")
+	defer func() { finishCache(resultErr) }()
 	info := d.objects[key.objectID][key.stripeID]
 	if info == nil {
 		return nil
@@ -36,7 +38,9 @@ func (d *Distribution) cacheStripeLocked(ctx context.Context, key stripeIDKey) e
 				}
 				continue
 			}
+			finishDecode := d.startTraceSpan("ChunkDecode")
 			total, payload, err := decodeChunk(read.Data)
+			finishDecode(err)
 			if err != nil {
 				continue
 			}
@@ -56,10 +60,13 @@ func (d *Distribution) cacheStripeLocked(ctx context.Context, key stripeIDKey) e
 			distributionMethod: method, chunkNo: no, data: location.data, totalLength: location.totalLength,
 		})
 	}
-	if _, err := restoreStripe(chunks); err != nil {
+	finishRestore := d.startTraceSpan("StripeRestore")
+	_, restoreErr := restoreStripe(chunks)
+	finishRestore(restoreErr)
+	if restoreErr != nil {
 		info.corrupted = true
 		d.recordIntegrityError()
-		return fmt.Errorf("%w: latest stripe version %d is not recoverable: %v", ErrDataCorrupted, version, err)
+		return fmt.Errorf("%w: latest stripe version %d is not recoverable: %v", ErrDataCorrupted, version, restoreErr)
 	}
 	return nil
 }

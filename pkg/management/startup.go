@@ -75,6 +75,7 @@ func (layer *Management) SetOrchestration(orchestrationLayer *orchestration.Orch
 	if err := orchestrationLayer.SetCleanupPermissionStore(layer.cleanupPermissionStore); err != nil {
 		return err
 	}
+	orchestrationLayer.SetTraceRecorder(layer.trace)
 	layer.orchestration = orchestrationLayer
 	return nil
 }

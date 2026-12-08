@@ -65,17 +65,25 @@ func (d *Distribution) WriteStripe(request WriteStripeRequest) (response WriteSt
 	if method.distributionType == distributionParity && len(request.IOIndexes) < required {
 		return response, errInsufficientChunks
 	}
+	finishVersion := d.startTraceSpan("StripeVersionAllocate")
 	d.mapMu.Lock()
 	version := d.nextVersion(key)
 	d.mapMu.Unlock()
+	finishVersion(nil)
 	chunks := make(map[chunkNo][]byte, required)
 	if method.distributionType == distributionMirror {
+		finishCopy := d.startTraceSpan("MirrorChunkCopy")
 		for i := uint8(0); i < method.numChunks; i++ {
 			chunks[chunkNo(i)] = append([]byte(nil), request.Data...)
 		}
+		finishCopy(nil)
 	} else {
+		finishSplit := d.startTraceSpan("StripeSplit")
 		chunks = splitStripeWithSize(request.Data, method.numChunks, int(request.ChunkSize))
+		finishSplit(nil)
+		finishParity := d.startTraceSpan("ParityGenerate")
 		chunks[parityFlag] = generateParity(orderedDataChunks(chunks, method.numChunks))
+		finishParity(nil)
 	}
 	written := make(map[chunkNo]chunkLocation, len(chunks))
 	savePartial := func() {
@@ -101,7 +109,9 @@ func (d *Distribution) WriteStripe(request WriteStripeRequest) (response WriteSt
 			ioIndex = request.IOIndexes[int(method.numChunks)]
 		}
 		fileKey := storage.FileKey{ObjectID: request.ObjectID, StripeVersion: version, LayoutID: layoutFor(method, no), StripeID: request.StripeID}
+		finishEncode := d.startTraceSpan("ChunkEncode")
 		encoded := encodeChunk(uint64(len(request.Data)), chunks[no])
+		finishEncode(nil)
 		_, writeErr := d.ios[ioIndex].Write(physicalio.WriteRequest{Context: request.Context, Key: fileKey, Data: encoded, Sync: request.Sync})
 		d.recordChunkOperation("Write", writeErr)
 		if writeErr != nil {
@@ -112,6 +122,8 @@ func (d *Distribution) WriteStripe(request WriteStripeRequest) (response WriteSt
 		}
 		written[no] = chunkLocation{ioIndex: ioIndex, key: fileKey, data: append([]byte(nil), chunks[no]...), totalLength: uint64(len(request.Data)), sizeBytes: uint64(len(encoded))}
 	}
+	finishPublish := d.startTraceSpan("StripeVersionPublish")
+	defer func() { finishPublish(err) }()
 	d.mapMu.Lock()
 	defer d.mapMu.Unlock()
 	versions := d.versions[key]

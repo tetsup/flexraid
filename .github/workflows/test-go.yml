@@ -1,4 +1,4 @@
-name: Go Tests
+name: Test / Go
 
 on:
   pull_request:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   test:
-    name: Test
+    name: Go unit and integration tests
     runs-on: ubuntu-latest
     steps:
       - name: Check out pull request or dispatched ref
@@ -38,3 +38,5 @@ jobs:
             echo "Coverage profile was not generated."
           fi
           exit "$test_status"
+      - name: Test benchmark dashboard generator
+        run: python3 -m unittest discover -s pkg/benchmark -p 'test_*.py' -v

@@ -1,4 +1,4 @@
-name: CUE Specification Tests
+name: Spec / CUE validation
 
 on:
   pull_request:

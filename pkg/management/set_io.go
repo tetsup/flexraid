@@ -25,5 +25,8 @@ func (layer *Management) SetIOs(ios []*physicalio.IO) error {
 		return fmt.Errorf("I/O layers are already set")
 	}
 	layer.ios = append([]*physicalio.IO(nil), ios...)
+	for _, device := range layer.ios {
+		device.SetTraceRecorder(layer.trace)
+	}
 	return nil
 }

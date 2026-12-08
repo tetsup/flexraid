@@ -1,4 +1,4 @@
-name: FUSE and gRPC Concurrency
+name: Test / Concurrency and gRPC
 
 on:
   pull_request:
@@ -43,7 +43,7 @@ jobs:
       - name: Upload scheduler benchmark
         uses: actions/upload-artifact@v6
         with:
-          name: scheduler-grpc-overhead
+          name: benchmark-concurrency-scheduler
           path: benchmark-results/scheduler-grpc-overhead.txt
           if-no-files-found: error
           retention-days: 30
@@ -158,7 +158,7 @@ jobs:
       - name: Upload real FUSE and gRPC benchmark
         uses: actions/upload-artifact@v6
         with:
-          name: fuse-grpc-concurrency-benchmark
+          name: benchmark-concurrency-fuse-grpc
           path: benchmark-results/fuse-grpc-ab-report.*
           if-no-files-found: error
           retention-days: 30

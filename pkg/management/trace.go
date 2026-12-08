@@ -5,10 +5,11 @@ import (
 	"errors"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
-const traceSpanLimit = 100_000
+const traceSpanLimit = 500_000
 
 // TraceSpan records one completed layer operation using monotonic offsets.
 type TraceSpan struct {
@@ -21,18 +22,20 @@ type TraceSpan struct {
 }
 
 type TraceSnapshot struct {
-	Enabled bool        `json:"enabled"`
-	Dropped uint64      `json:"dropped"`
-	Spans   []TraceSpan `json:"spans"`
+	StartedAtUnixNS int64       `json:"started_at_unix_ns"`
+	Enabled         bool        `json:"enabled"`
+	Dropped         uint64      `json:"dropped"`
+	Spans           []TraceSpan `json:"spans"`
 }
 
 type traceRecorder struct {
-	mu      sync.Mutex
-	enabled bool
-	origin  time.Time
-	nextID  uint64
-	dropped uint64
-	spans   []TraceSpan
+	mu           sync.Mutex
+	enabled      atomic.Bool
+	origin       time.Time
+	originUnixNS int64
+	nextID       uint64
+	dropped      uint64
+	spans        []TraceSpan
 }
 
 func newTraceRecorder() *traceRecorder { return &traceRecorder{} }
@@ -44,19 +47,27 @@ func (r *traceRecorder) start() {
 	r.dropped = 0
 	r.nextID = 0
 	r.origin = time.Now()
-	r.enabled = true
+	r.originUnixNS = r.origin.UnixNano()
+	r.enabled.Store(true)
 }
 
 func (r *traceRecorder) stop() {
 	r.mu.Lock()
-	r.enabled = false
+	r.enabled.Store(false)
 	r.mu.Unlock()
 }
 
+func (r *traceRecorder) IsEnabled() bool {
+	return r.enabled.Load()
+}
+
 func (r *traceRecorder) Record(operation string, started time.Time, err error) {
+	if !r.enabled.Load() {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.enabled {
+	if !r.enabled.Load() {
 		return
 	}
 	if len(r.spans) >= traceSpanLimit {
@@ -99,7 +110,7 @@ func (r *traceRecorder) snapshot() TraceSnapshot {
 		}
 		stack = append(stack, index)
 	}
-	return TraceSnapshot{Enabled: r.enabled, Dropped: r.dropped, Spans: spans}
+	return TraceSnapshot{StartedAtUnixNS: r.originUnixNS, Enabled: r.enabled.Load(), Dropped: r.dropped, Spans: spans}
 }
 
 type StartTraceRequest struct{ Context context.Context }

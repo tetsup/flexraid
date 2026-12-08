@@ -1,6 +1,7 @@
 package benchmark
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -224,5 +225,24 @@ func TestSelectIOSizes(t *testing.T) {
 	}
 	if _, err := selectIOSizes("invalid"); err == nil {
 		t.Fatal("selectIOSizes accepted an unknown size")
+	}
+}
+
+func TestAppendPhaseEventWritesTimestampedJSONL(t *testing.T) {
+	output := t.TempDir()
+	event := phaseEvent{Filesystem: "flexraid", IOSizeLabel: "4KiB", Direction: "write", StartedAtUnixNS: 100, FinishedAtUnixNS: 200, Status: "completed"}
+	if err := appendPhaseEvent(output, event); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(output, "phase-timeline.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got phaseEvent
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got != event {
+		t.Fatalf("phase event = %+v, want %+v", got, event)
 	}
 }

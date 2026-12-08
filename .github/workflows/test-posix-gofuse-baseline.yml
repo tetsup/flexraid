@@ -1,4 +1,4 @@
-name: pjdfstest go-fuse Baseline
+name: Test / POSIX compatibility baseline (go-fuse)
 
 on:
   workflow_dispatch:
@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   pjdfstest:
-    name: go-fuse pjdfstest shard ${{ matrix.shard }}
+    name: go-fuse POSIX baseline shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -167,7 +167,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: pjdfstest-gofuse-shard-${{ matrix.shard }}-results
+          name: test-posix-gofuse-baseline-shard-${{ matrix.shard }}
           path: |
             pjdfstest-build.log
             ${{ runner.temp }}/pjdfstest-gofuse/logs/

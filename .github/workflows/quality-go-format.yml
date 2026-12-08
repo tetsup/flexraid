@@ -1,4 +1,4 @@
-name: Format Go code
+name: Quality / Go formatting
 
 on:
   pull_request:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   format:
-    name: Format Go code
+    name: Check Go formatting
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
