@@ -12,6 +12,8 @@ produce, recover, and maintain those states.
 - `physical_layout.cue`: physical layout reconstructed from LayoutID.
 - `distribution.cue`: Distribution Stripe / Chunk structure, Version validity, recoverability, watermark selection, and identity ownership.
 - `write.cue`: Write-start eligibility derived from the Object lock observation, watermark, and all recognized physical Versions.
+- `durability.cue`: Fsync durability required to reconstruct the same logical file state through ordinary Read after cache loss.
+- `cache_lifecycle.cue`: Runtime Object Cache eviction eligibility and the implementation-independent memory bound.
 - `concurrency.cue`: lock-dependency forests, acquisition / release order, mutation overlap, and concurrent mutation safety.
 - `cleanup_recovery.cue`: Stripe recovery states, Version cleanup classification (including retained physical Stripes outside the latest logical Stripe count), and runtime cleanup eligibility decisions.
 - `logical_object.cue`: composition of selected Distribution Versions with the recovered logical-file layout.
@@ -148,6 +150,19 @@ lock.
 `#WriteCommitOrder` requires every updated data Stripe to be successfully
 written and recoverable at `watermark + 1` before Stripe 0 writing can start;
 Stripe 0 becoming recoverable at that Version is the commit point.
+
+## Fsync durability and cache lifecycle
+
+`#FsyncDurability` defines the postcondition of a successful Fsync: after all
+Orchestration cache entries are lost, ordinary Read must reconstruct the same
+logical file state, using all data required for that reconstruction from
+persistent storage. The specification defines the observable guarantee, not
+the physical write set or write algorithm.
+
+`#CacheEvictionEligibility` permits cache release only when the entry is clean
+and its Object is not locked. `#CacheMemoryBound` requires cache management to
+keep memory usage within an implementation-defined limit. Eviction order,
+policy, and scheduling remain implementation choices.
 
 ## Cleanup and recovery state model
 

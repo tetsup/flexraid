@@ -1,0 +1,7 @@
+{
+  "memory": {
+    "memoryUsageBytes": 4096,
+    "memoryLimitBytes": 8192,
+    "memoryWithinLimit": true
+  }
+}

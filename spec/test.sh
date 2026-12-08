@@ -941,6 +941,62 @@ run_case \
   "reject"
 
 run_case \
+  "fsync-durability-after-cache-loss-valid" \
+  "spec/durability.cue" \
+  "spec/testdata/fsync_durability_after_cache_loss_valid.json" \
+  "durability: #FsyncDurability" \
+  "pass"
+
+run_case \
+  "fsync-durability-missing-required-data-invalid" \
+  "spec/durability.cue" \
+  "spec/testdata/fsync_durability_missing_required_data_invalid.json" \
+  "durability: #FsyncDurability" \
+  "reject"
+
+run_case \
+  "fsync-durability-read-state-mismatch-invalid" \
+  "spec/durability.cue" \
+  "spec/testdata/fsync_durability_read_state_mismatch_invalid.json" \
+  "durability: #FsyncDurability" \
+  "reject"
+
+run_case \
+  "cache-eviction-clean-unlocked-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_eviction_clean_unlocked_valid.json" \
+  "eligibility: #CacheEvictionEligibility" \
+  "pass"
+
+run_case \
+  "cache-eviction-dirty-invalid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_eviction_dirty_invalid.json" \
+  "eligibility: #CacheEvictionEligibility" \
+  "reject"
+
+run_case \
+  "cache-eviction-locked-invalid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_eviction_locked_invalid.json" \
+  "eligibility: #CacheEvictionEligibility" \
+  "reject"
+
+run_case \
+  "cache-memory-within-bound-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_memory_within_bound_valid.json" \
+  "memory: #CacheMemoryBound" \
+  "pass"
+
+run_case \
+  "cache-memory-over-bound-invalid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_memory_over_bound_invalid.json" \
+  "memory: #CacheMemoryBound" \
+  "reject"
+
+run_case \
   "cleanup-stripe-classification-valid" \
   "spec/cleanup_recovery.cue" \
   "spec/testdata/cleanup_stripe_classification_valid.json" \
