@@ -56,6 +56,16 @@ type options struct {
 
 var runtimeMetricsFileMu sync.Mutex
 
+type phaseEvent struct {
+	Filesystem       string `json:"filesystem"`
+	IOSizeLabel      string `json:"io_size_label"`
+	Direction        string `json:"direction"`
+	StartedAtUnixNS  int64  `json:"started_at_unix_ns"`
+	FinishedAtUnixNS int64  `json:"finished_at_unix_ns"`
+	Status           string `json:"status"`
+	Error            string `json:"error,omitempty"`
+}
+
 type sample struct {
 	Filesystem string
 	IOSize     int64
@@ -770,6 +780,7 @@ func runCase(opts options, filesystem string, paths []string, blockSize int64, l
 		return sample{}, nil, fmt.Errorf("drop filesystem caches before %s: %w", direction, err)
 	}
 	fmt.Printf("Cache cleared before %s %s (sync + /proc/sys/vm/drop_caches=3)\n", filesystem, direction)
+	phaseStarted := time.Now()
 	var bytes, operations int64
 	var elapsed time.Duration
 	var generated []string
@@ -784,11 +795,21 @@ func runCase(opts options, filesystem string, paths []string, blockSize int64, l
 	default:
 		return sample{}, nil, fmt.Errorf("unknown benchmark direction %q", direction)
 	}
+	phaseFinished := time.Now()
+	if err == nil && elapsed <= 0 {
+		err = errors.New("measurement elapsed time is zero")
+	}
+	event := phaseEvent{Filesystem: filesystem, IOSizeLabel: label, Direction: direction, StartedAtUnixNS: phaseStarted.UnixNano(), FinishedAtUnixNS: phaseFinished.UnixNano(), Status: "completed"}
 	if err != nil {
+		event.Status = "failed"
+		event.Error = err.Error()
+		if writeErr := appendPhaseEvent(opts.outputDir, event); writeErr != nil {
+			err = errors.Join(err, fmt.Errorf("write phase timeline: %w", writeErr))
+		}
 		return sample{}, nil, err
 	}
-	if elapsed <= 0 {
-		return sample{}, nil, errors.New("measurement elapsed time is zero")
+	if writeErr := appendPhaseEvent(opts.outputDir, event); writeErr != nil {
+		return sample{}, nil, fmt.Errorf("write phase timeline: %w", writeErr)
 	}
 	result := sample{Filesystem: filesystem, IOSize: blockSize, Label: label, Direction: direction, Bytes: bytes, Operations: operations, Elapsed: elapsed}
 	result.BWBytes = float64(bytes) / elapsed.Seconds()
@@ -799,6 +820,16 @@ func runCase(opts options, filesystem string, paths []string, blockSize int64, l
 	}
 	fmt.Printf("Completed %-8s %-10s %-9s elapsed=%s operations=%d bytes=%d (%.2f MiB) bandwidth=%.2f MiB/s IOPS=%.2f files=%d\n", direction, filesystem, label, elapsed.Round(time.Millisecond), operations, bytes, float64(bytes)/(1024*1024), result.BWBytes/(1024*1024), result.IOPS, measuredFileCount)
 	return result, generated, nil
+}
+
+func appendPhaseEvent(outputDir string, event phaseEvent) error {
+	file, err := os.OpenFile(filepath.Join(outputDir, "phase-timeline.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+	if err != nil {
+		return err
+	}
+	encodeErr := json.NewEncoder(file).Encode(event)
+	closeErr := file.Close()
+	return errors.Join(encodeErr, closeErr)
 }
 
 func selectIOSizes(label string) ([]struct {

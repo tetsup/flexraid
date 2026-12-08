@@ -76,6 +76,9 @@ func TestTraceSnapshotInfersNestedParent(t *testing.T) {
 	recorder.Record("Management.Write", parentStarted, nil)
 
 	snapshot := recorder.snapshot()
+	if snapshot.StartedAtUnixNS <= 0 {
+		t.Fatalf("trace origin timestamp = %d, want a Unix timestamp", snapshot.StartedAtUnixNS)
+	}
 	if len(snapshot.Spans) != 2 {
 		t.Fatalf("got %d spans, want 2", len(snapshot.Spans))
 	}
