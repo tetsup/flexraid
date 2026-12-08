@@ -44,6 +44,15 @@ class DashboardGenerationTest(unittest.TestCase):
                 self.assertIn(f'"started_at_unix_ns":{timestamp}', item["html"])
                 self.assertNotIn("{{DATA}}", item["html"])
 
+    def test_dashboard_timeline_ranges_and_large_array_safe_extrema(self):
+        template = Path(__file__).with_name("dashboard_template.html").read_text(encoding="utf-8")
+        self.assertIn('data-timeline-range="all"', template)
+        self.assertIn('data-timeline-range="write"', template)
+        self.assertIn('data-timeline-range="overwrite"', template)
+        self.assertIn('data-timeline-range="read"', template)
+        self.assertIn("function minMax(values)", template)
+        self.assertNotRegex(template, r"Math\.(?:min|max)\(\.\.\.")
+
     def test_jsonl_reports_invalid_line_number(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "broken.jsonl"
