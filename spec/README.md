@@ -140,12 +140,21 @@ locks before validating reacquisition. `#LockReleaseOrder` checks the inverse
 order and prevents releasing a parent while a held child remains; sibling
 locks may be released separately.
 
-`#SingleVersionLock` limits one operation to at most one Version lock at a time;
-`#OperationAccess` composes this constraint with mutation coverage. `#ConcurrentMutationSafety` checks two
-operation declarations. If they may run concurrently and their mutation scopes
-overlap, their lock claims must include at least one common lock identity where
-one side is exclusive. An ancestor lock does not automatically exclude a
-separately acquired descendant lock.
+`#DataConsistencyConcurrency` declares the complete lock set held while an
+operation mutates data and verifies that each mutation is protected by an
+exclusive lock on its exact resource or an ancestor. Multiple Version locks may
+be held at once; their acquisition and release order follows the same dependency
+and key ordering rules as every other lock. `#OperationAccess` is its operation-
+level view. `#ConcurrentMutationSafety` checks two operation declarations. If
+they may run concurrently and their mutation scopes overlap, their lock claims
+must include at least one common lock identity where one side is exclusive. An
+ancestor lock does not automatically exclude a separately acquired descendant
+lock.
+
+`write.cue` keeps write-start eligibility separate from commit ordering.
+`#WriteCommitOrder` requires every updated data Stripe to be successfully
+written and recoverable at `watermark + 1` before Stripe 0 writing can start;
+Stripe 0 becoming recoverable at that Version is the commit point.
 
 ## Cleanup and recovery state model
 

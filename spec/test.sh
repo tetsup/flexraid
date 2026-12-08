@@ -909,6 +909,27 @@ run_case \
   "pass"
 
 run_case \
+  "write-commit-data-before-stripe0-valid" \
+  "spec/write.cue" \
+  "spec/testdata/write_commit_data_before_stripe0_valid.json" \
+  "commit: #WriteCommitOrder" \
+  "pass"
+
+run_case \
+  "write-commit-stripe0-before-data-invalid" \
+  "spec/write.cue" \
+  "spec/testdata/write_commit_stripe0_before_data_invalid.json" \
+  "commit: #WriteCommitOrder" \
+  "reject"
+
+run_case \
+  "write-commit-watermark-version-mismatch-invalid" \
+  "spec/write.cue" \
+  "spec/testdata/write_commit_watermark_version_mismatch_invalid.json" \
+  "commit: #WriteCommitOrder" \
+  "reject"
+
+run_case \
   "cleanup-stripe-classification-valid" \
   "spec/cleanup_recovery.cue" \
   "spec/testdata/cleanup_stripe_classification_valid.json" \
@@ -1187,6 +1208,22 @@ run_case \
   "spec/object_namespace.cue"
 
 run_case \
+  "concurrency-version-lock-order-valid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_version_lock_order_valid.json" \
+  "analysis: #LockAcquisitionOrder" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-version-lock-order-invalid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_version_lock_order_invalid.json" \
+  "analysis: #LockAcquisitionOrder" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
   "concurrency-lock-release-partial" \
   "spec/concurrency.cue" \
   "spec/testdata/concurrency_lock_release_partial_valid.json" \
@@ -1227,18 +1264,18 @@ run_case \
   "spec/object_namespace.cue"
 
 run_case \
-  "concurrency-single-version-lock" \
+  "concurrency-multiple-version-locks" \
   "spec/concurrency.cue" \
-  "spec/testdata/concurrency_single_version_lock_valid.json" \
-  "analysis: #SingleVersionLock" \
+  "spec/testdata/concurrency_multiple_version_locks_valid.json" \
+  "analysis: #DataConsistencyConcurrency" \
   "pass" \
   "spec/object_namespace.cue"
 
 run_case \
-  "concurrency-multiple-version-locks" \
+  "concurrency-mutation-without-lock-invalid" \
   "spec/concurrency.cue" \
-  "spec/testdata/concurrency_multiple_version_locks_invalid.json" \
-  "analysis: #SingleVersionLock" \
+  "spec/testdata/concurrency_mutation_without_lock_invalid.json" \
+  "analysis: #DataConsistencyConcurrency" \
   "reject" \
   "spec/object_namespace.cue"
 

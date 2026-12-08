@@ -237,7 +237,7 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - `WriteStripes` は一つの Object に対する更新対象 Stripe の集合を受け取り、各 Stripe の Layout / ChunkSize / I/O 配置方針に従ってチャンクへ分割し、必要な冗長データを生成して永続化する。ファイル内 offset の分割や既存ストライプとのマージは行わない。要求には Stripe 0 を必ず含め、単独 Stripe の永続化 API は公開しない。
 - ストライプのバージョン・チャンク・物理配置情報を管理し、起動時に I/O の全件列挙結果からメモリ上へ再構築する。永続インデックスを別途持たない。
 - [WriteStartEligibility] WriteStripes は、呼び出し元 Orchestration が Object ロックグループを取得した後、そのロックを保持したまま Stripe 0 の最新 recoverable Version を watermark として確定する。ロック取得時点で Object の全 Stripe の通常物理スキャン対象に存在する Version のうち watermark より大きいものは、Chunk の構造的有効性・recoverability にかかわらずすべて破損 Version とみなし、Write 自身が削除または保全領域へ退避して通常スキャン対象から除外する。対象 Version が残っている間は新しい書き込みを開始しない。除外処理は Cleanup の候補キュー・分類・許可設定に依存しない。CUE の WriteStartEligibility はこの開始条件を表す。
-- WriteStripes は watermark + 1 の Version を一度だけ採番し、全データ Stripe の Chunk を同一 Version で永続化した後、Stripe 0 を最後に永続化する。Stripe 0 が recoverable になった時点で commit とし、更新対象 Stripe の選択済み Version をまとめて公開する。Object ロックは watermark 確定前に取得し、commit 成立または失敗確定まで保持する。ロック解放後の次の書き込みは、Stripe 0 から改めて watermark を確定する。
+- [WriteCommitOrder] WriteStripes は watermark + 1 の Version を一度だけ採番し、更新対象の全データ Stripe を同一 Version で先に永続化する。すべての対象データ Stripe の書き込みが成功し、recoverable であることを確認してから Stripe 0 を最後に永続化する。Stripe 0 の当該 Version が recoverable になった時点を commit とし、更新対象 Stripe の選択済み Version をまとめて公開する。Stripe 0 の書き込み開始前に対象データ Stripe の成功を確認できない場合、commit してはならない。Object ロックは watermark 確定前に取得し、commit 成立または失敗確定まで保持する。ロック解放後の次の書き込みは、Stripe 0 から改めて watermark を確定する。CUE の WriteCommitOrder はこの commit 条件を表す。
 - 書き込み途中で失敗した場合、その Version の書き込み済みチャンクは物理的に残り得るが、実行中の Distribution では recoverable ではない候補として扱い、現在選択中の有効 Version を切り替えない。失敗した部分書き込みを成功として返したり、既存 Version を削除したりしない。
 - [StripeDataStructure] Distribution は ObjectID → StripeID → Version の階層で Stripe の物理状態を保持する。各 Stripe は Version 候補の集合を持ち、各 Version は物理 Layout、ChunkSize、Chunk 集合から構成する。Version 番号は Stripe 内で識別し、Version 値に ObjectID / StripeID / Version を重複保持しない。
 - [ChunkStructure] 各 Chunk は LayoutID の Role / Index で識別し、ChunkSize に対する payload の大きさを持つ。Chunk のバイト列への符号化方式はこのデータモデルでは規定しない。
@@ -267,7 +267,7 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - Distribution の map は物理状態の索引であり、論理ファイルの Stripe payload cache ではない。通常の索引には FileKey / Version / Chunk / 配置 / 長さ等のメタデータを保持し、全 Chunk payload を常時保持しない。物理読み込み時の payload は Stripe 単位のローカルバッファで復元し、呼び出し元へ返した後に Distribution が不要な payload を保持し続けない。
 - Distribution の Stripe ロックは、選択中 Version の確定、Stripe の状態変更・commit、および複数 Version にまたがる判断など、同一 Stripe の状態整合性を保護する。個別 Version の物理 Chunk へのアクセスは Version ロックでも保護する。異なる ObjectID + StripeID の処理は、共有 map ロックやデバイス側の制約がない限り並行可能とする。
 - [ConcurrentMutationSafety] 同時実行可能な処理ペアが同じ物理状態範囲を変更する場合、両処理が取得するロックは同時保持できない関係でなければならない。変更対象の重複は Object → Stripe → Version の包含関係で判定し、異なるロック識別子は同じデータを保護しているとはみなさない。
-- Write が既存の watermark 超過 Version を除外するときは対象 Version の排他ロックを取得してから通常スキャン対象への残存を再確認し、削除または退避する。更新対象の各 Stripe では、新規 Version の物理書き込み前にその Version の排他ロックを取得し、物理書き込みと通常スキャン対象への登録が確定したら解放してから次の Version を処理する。複数 Version のロックを commit まで同時保持しない。Object ロックは Stripe 0 の commit 成立または失敗確定まで保持する。自律 Cleanup も同じ Version 排他ロックを使用し、取得後に最新の Stripe 分類と物理残存を再確認する。これにより Cleanup queue に残る古い候補が、同じ Version 番号で再利用された書き込み中データを処理しない。
+- Write が既存の watermark 超過 Version を除外するときは対象 Version の排他ロックを取得してから通常スキャン対象への残存を再確認し、削除または退避する。Foreground Write は Object ロックを保持した状態で Stripe 0 を含む更新対象 Stripe のロックを取得し、さらに書き換える全 Version の排他ロックを同時に取得してから物理更新を開始する。Stripe ロックは (ObjectID, StripeID)、Version ロックは (ObjectID, StripeID, Version) の昇順で取得し、共通の LockAcquisitionOrder / LockReleaseOrder に従う。これらのロックは Stripe 0 の commit 成立または失敗確定まで保持する。自律 Cleanup も同じ Version 排他ロックを使用し、取得後に最新の Stripe 分類と物理残存を再確認する。これにより Cleanup queue に残る古い候補が、同じ Version 番号で再利用された書き込み中データを処理しない。
 - Foreground の Read / Write / Recovery は Stripe 0 watermark を基準にする。ReadStripe は Distribution が選択済みの最新 recoverable Version を返し、Distribution 自身がその Version を watermark 以下に制限する。WriteStripes は全更新 Stripe を同一 Version で保存し、Stripe 0 の commit 完了前に選択済み Version 索引を変更しない。commit 成功後、Distribution は Object 内の各 Stripe の選択済み Version を watermark 以下の最大 recoverable Version に揃える。読み込みで選択中 Version が復元不能と判明した場合は、同じ watermark 以下のより古い recoverable Version へ再選択する。途中失敗時は従来の watermark と有効 Version 選択を維持する。
 
 - Cleanup には、Distribution が自律実行する不要 Version 等の物理 Cleanup と、Orchestration が対象 ObjectID を選択する論理削除 Object の物理 Cleanup の2種類がある。候補の所有者・実行制御・削除順序を混同しない。不要 Version 等は Distribution のバックグラウンドループが Stripe 単位で選択・処理する。論理削除 Object は Orchestration が削除可能な ObjectID を一括選択し、Distribution に ObjectID 単位で削除を依頼する。Management は両方に Drive 単位の許可情報を与えるだけで、ObjectID / StripeID / Chunk の選択や個別削除の dispatch を行わない。
@@ -350,6 +350,7 @@ I/O -> Platform
 - [LockPathIntegrity] ロック依存関係は木または森とし、各ロックの親は高々一つとする。依存関係は明示し、データの所有・包含関係だけから推定しない。FlexRAID の論理データ保護では Object ロックを Stripe ロックの親、Stripe ロックを Version ロックの親とする。
 - [LockAcquisitionOrder] 同じ依存関係内では親から子へ取得し、同一階層では一意なキーの昇順で取得する。親を保持せず子だけを取得してよい。部分解放後の再取得も、保持中のロックと新規取得分を合わせた順序を守る。
 - [LockReleaseOrder] 同じ依存関係内では子から親へ解放し、同一階層では一意なキーの降順で解放する。親ロックは配下の保持中ロックをすべて解放した後に解放する。子ロックは個別に解放してよい。
+- [DataConsistencyConcurrency] データの整合性を判断・変更する処理は、その整合性に必要な状態を保護するロックをすべて取得してから変更を開始し、整合性が確定するまで必要なロックを同時に保持する。必要な保護範囲は処理ごとに定め、無関係なロックの取得は要求しない。ロックの取得・解放順序は本節の共通規則に従う。
 
 ### Object ロックグループ
 
@@ -389,9 +390,8 @@ I/O -> Platform
 - 論理削除 Object の削除では Orchestration が Object ロックグループの保護下で削除可能な ObjectID を選び、Distribution が ObjectID 単位で物理削除する。Distribution は ObjectID の処理中に Orchestration の Object ロックグループを取得しない。ObjectID の削除完了後に Orchestration が論理 Object のメモリ状態を確定する。
 - Distribution は Version 単位の RWMutex を所有し、ロックキーは ObjectID + StripeID + Version とする。この Version ロックは Distribution の内部だけで管理し、Management / Orchestration へ公開しない。同じ ObjectID + StripeID の Stripe ロックに従属する。
 - Object ロック、Stripe ロック、Version ロックはそれぞれ異なる範囲を保護するが、依存関係は Object → Stripe → Version の順とする。Foreground 操作が複数階層を保持する場合はこの順序に従う。自律 Cleanup は Orchestration の Object ロックや Foreground の Stripe ロックを取得せず、Version ロックだけで対象物理データを保護してよい。Version ロックは論理 Object 全体の同時実行制御を担わない。
-- [SingleVersionLock] 一つの処理が同時に保持できる Version ロックは一つまでとする。Version ロックは一つの対象 Version の物理データへのアクセス・変更・削除を保護し、複数 Version 間の同時実行制御には使用しない。
 - [VersionOwnership] Distribution の Version は ObjectID → StripeID → Version の階層で識別し、各 Version はその一つの Object / Stripe の配下にのみ属する。各階層の識別子は Map key で表し、値に重複して保持しない。この所属関係とロック依存関係は別の概念であり、ロック依存関係は Object → Stripe → Version として別途定義する。
-- Foreground Read / Recovery は対象 Version の共有ロックを物理 Chunk の読み込み・復元など必要な物理アクセスが完了するまで保持する。Foreground Write は新しい Version の作成・物理 Chunk の書き込み、および同じ Version を再利用する場合の物理更新について、対象 Version の排他ロックを保持する。物理更新と通常スキャン対象への登録が完了したら Version ロックを解放し、選択済み Version の公開・commit は Object / Stripe ロックで保護する。
+- Foreground Read / Recovery は対象 Version の共有ロックを物理 Chunk の読み込み・復元など必要な物理アクセスが完了するまで保持する。Foreground Write は新しい Version の作成・物理 Chunk の書き込み、および同じ Version を再利用する場合の物理更新について、対象 Version の排他ロックを保持する。書き込み対象が複数ある場合は必要な Version ロックを同時に保持し、物理更新と Stripe 0 の commit が成立または失敗確定するまで解放しない。選択済み Version の公開は commit 成立後に行う。
 - 自律 Cleanup は対象 Version の排他ロックを取得してから、その Version が属する Stripe の有効状態を再確認する。ロックを取得でき、かつ対象 Stripe が有効な Stripe ではない場合に限り、対象 Version の物理 Chunk を Delete または Preserve 領域へ Rename する。この2条件が Cleanup 実行の唯一の条件である。
 - Version ロックの registry は、ロックを保持している処理だけでなく、取得待ちの処理も含めて entry の参照寿命を管理する。参照中の entry を削除・置換して同じキーに別の Mutex を生成してはならない。entry の解放・削除は保持者と待機者がいなくなった後に行う。
 - Version ロック取得待ちの間、Distribution の map RWMutex / Cleanup queue mutex を保持しない。Stripe の有効状態確認に必要な map ロックは短時間だけ取得し、物理 I/O 中は保持しない。

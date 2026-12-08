@@ -1,0 +1,23 @@
+{
+  "commit": {
+    "watermark": 10,
+    "targetVersion": 11,
+    "dataStripes": [
+      {
+        "stripeID": 1,
+        "version": 11,
+        "writeSucceeded": true,
+        "recoverable": true
+      },
+      {
+        "stripeID": 3,
+        "version": 11,
+        "writeSucceeded": false,
+        "recoverable": false
+      }
+    ],
+    "stripe0WriteStarted": true,
+    "stripe0Version": 11,
+    "stripe0Recoverable": false
+  }
+}

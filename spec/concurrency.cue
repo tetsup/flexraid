@@ -35,7 +35,8 @@ import "list"
 
 // #LockNode describes an explicit dependency between lock classes. The
 // Object -> Stripe -> Version chain is one dependency domain; a node has at
-// most one parent. Child locks may still be acquired without their parents.
+// most one parent. orderKey is an order-preserving canonical encoding of the
+// lock key. Child locks may still be acquired without their parents.
 #LockNode: close({
 	id:       string & !=""
 	domain:   string & !=""
@@ -177,30 +178,24 @@ import "list"
 	_reverseOrder:            true & (len(inversions) == 0)
 })
 
-// [SingleVersionLock]
-#SingleVersionLock: close({
-	locks: [...#LockClaim]
-
-	let versionLocks = [for _, claim in locks if claim.resource.scope == "Version" {true}]
-	versionLockCount:  len(versionLocks)
-	singleVersionLock: true & (versionLockCount <= 1)
-})
-
-// #OperationAccess declares the state a concurrent operation may mutate and
-// the locks it holds while doing so. Every mutation requires an exclusive lock
-// on its exact resource or an ancestor resource in the data hierarchy.
-#OperationAccess: close({
+// [DataConsistencyConcurrency]
+// #DataConsistencyConcurrency declares the complete lock set held while an
+// operation mutates data. Every mutation requires an exclusive lock on its
+// exact resource or an ancestor in the data hierarchy.
+#DataConsistencyConcurrency: close({
 	mutations: [...#ResourceScope]
 	locks: [...#LockClaim]
-	singleVersionLock: #SingleVersionLock & {locks: locks}
 
 	let unprotectedMutations = [
 		for _, mutation in mutations
 		if len([for _, claim in locks if claim.mode == "exclusive" && claim.resource.objectID == mutation.objectID && (claim.resource.scope == "Object" || (claim.resource.scope == "Stripe" && mutation.scope != "Object" && claim.resource.stripeID == mutation.stripeID) || (claim.resource.scope == "Version" && mutation.scope == "Version" && claim.resource.stripeID == mutation.stripeID && claim.resource.version == mutation.version)) {true}]) == 0 {true},
 	]
 	unprotectedMutationCount: len(unprotectedMutations)
-	_allMutationsProtected:   len(unprotectedMutations) == 0
+	_allMutationsProtected:   true & (len(unprotectedMutations) == 0)
 })
+
+// #OperationAccess is the operation-level view used by concurrency checks.
+#OperationAccess: #DataConsistencyConcurrency
 
 // #ConcurrentMutationSafety verifies that two operations which may run
 // concurrently cannot mutate overlapping graph nodes while holding only
