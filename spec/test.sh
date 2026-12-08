@@ -774,11 +774,11 @@ run_case \
   "spec/physical_layout.cue"
 
 run_case \
-  "distribution-object-integrity-missing-selected-stripe-invalid" \
+  "distribution-object-integrity-unselected-physical-stripe-valid" \
   "spec/distribution.cue" \
-  "spec/testdata/distribution_object_integrity_missing_selected_stripe_invalid.json" \
+  "spec/testdata/distribution_object_integrity_unselected_physical_stripe_valid.json" \
   "object: #DistributionObjectIntegrity" \
-  "reject" \
+  "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue"
 
@@ -840,6 +840,17 @@ run_case \
   "distribution-logical-object-integrity-valid" \
   "spec/logical_object.cue" \
   "spec/testdata/distribution_logical_object_integrity_valid.json" \
+  "object: #LogicalObjectIntegrity" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "distribution-logical-object-integrity-retained-physical-stripe-valid" \
+  "spec/logical_object.cue" \
+  "spec/testdata/distribution_logical_object_integrity_retained_physical_stripe_valid.json" \
   "object: #LogicalObjectIntegrity" \
   "pass" \
   "spec/object_namespace.cue" \
@@ -940,6 +951,16 @@ run_case \
   "spec/distribution.cue"
 
 run_case \
+  "cleanup-out-of-range-stripe-old-version-valid" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_out_of_range_stripe_old_version_valid.json" \
+  "classification: #StripeCleanupClassification" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
   "cleanup-stripe0-classification-valid" \
   "spec/cleanup_recovery.cue" \
   "spec/testdata/cleanup_stripe0_classification_valid.json" \
@@ -1003,6 +1024,16 @@ run_case \
   "cleanup-version-preserve-permission-denied-blocked" \
   "spec/cleanup_recovery.cue" \
   "spec/testdata/cleanup_version_preserve_permission_denied_blocked_valid.json" \
+  "decision: #VersionCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-out-of-range-stripe-old-cleanup-eligible" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_out_of_range_stripe_old_cleanup_eligible_valid.json" \
   "decision: #VersionCleanupEligibility" \
   "pass" \
   "spec/object_namespace.cue" \

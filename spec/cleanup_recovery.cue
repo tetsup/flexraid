@@ -19,39 +19,53 @@ package spec
 
 // [StripeCleanupClassification]
 #StripeCleanupClassification: {
-	distribution:    #DistributionObjectIntegrity
-	stripeID:        int & >=0
-	selectedVersion: int & >=0 & <=18446744073709551615
-	versionNumbers:  [int, ...int & >=0 & <=18446744073709551615]
+	distribution: #DistributionObjectIntegrity
+	stripeID:     int & >=0
+	// Stripe count recovered from the latest Header selected by Stripe 0's watermark.
+	logicalStripeCount: int & >=1
+	selectedVersion?:   int & >=0 & <=18446744073709551615
+	versionNumbers: [int, ...int & >=0 & <=18446744073709551615]
 
 	let stripe = distribution.stripes["\(stripeID)"]
 	let versionNumberSet = {for _, version in versionNumbers {"\(version)": true}}
-	_versionNumbersUnique: len(versionNumberSet) == len(versionNumbers)
+	_versionNumbersUnique:   len(versionNumberSet) == len(versionNumbers)
 	_versionNumbersCoverMap: len(versionNumberSet) == len(stripe.versions)
 	_versionRecords: {for _, version in versionNumbers {"\(version)": stripe.versions["\(version)"]}}
-	_selectedVersionExists: stripe.versions["\(selectedVersion)"]
-
-	if stripeID == 0 {
-		selectedVersion: distribution.selection.watermark
+	if stripeID < logicalStripeCount {
+		if stripeID == 0 {
+			selectedVersion: distribution.selection.watermark
+		}
+		if stripeID > 0 {
+			let selectedItems = [for _, item in distribution.selection.selection.stripes if item.stripeID == stripeID {item}]
+			selectedVersion: selectedItems[0].selected
+		}
+		_selectedVersionExists: stripe.versions["\(selectedVersion)"]
 	}
-	if stripeID > 0 {
-		let selectedItems = [for _, item in distribution.selection.selection.stripes if item.stripeID == stripeID {item}]
-		selectedVersion: selectedItems[0].selected
-	}
 
-	// The distribution selection model supplies the selected recoverable Version.
-	// Versions below it are old; every higher Version is abnormal, including a
-	// recoverable but uncommitted Version above the Object watermark.
+	// Logical Stripes use the selected Version as their ActiveVersion. A
+	// physical Stripe beyond the latest Header's Stripe count is classified as follows:
+	// Versions below the Object watermark are OldVersion, not read candidates.
+	// Versions at or above the watermark remain AbnormalVersion.
 	classification: {
 		for _, version in versionNumbers {
-			if version == selectedVersion {
-				"\(version)": "ActiveVersion"
+			if stripeID < logicalStripeCount {
+				if version == selectedVersion {
+					"\(version)": "ActiveVersion"
+				}
+				if version < selectedVersion {
+					"\(version)": "OldVersion"
+				}
+				if version > selectedVersion {
+					"\(version)": "AbnormalVersion"
+				}
 			}
-			if version < selectedVersion {
-				"\(version)": "OldVersion"
-			}
-			if version > selectedVersion {
-				"\(version)": "AbnormalVersion"
+			if stripeID >= logicalStripeCount {
+				if version < distribution.selection.watermark {
+					"\(version)": "OldVersion"
+				}
+				if version >= distribution.selection.watermark {
+					"\(version)": "AbnormalVersion"
+				}
 			}
 		}
 	}
@@ -60,47 +74,53 @@ package spec
 // [VersionCleanupEligibility]
 #VersionCleanupEligibility: {
 	classification: "OldVersion" | "AbnormalVersion"
-	versionLockAcquired: bool
-	targetVersionRecoverable: bool
+	stripeID:       int & >=0
+	// Stripe count recovered from the latest Header selected by Stripe 0's watermark.
+	logicalStripeCount:            int & >=1
+	versionLockAcquired:           bool
+	targetVersionRecoverable:      bool
 	newerRecoverableVersionExists: bool
-	permission: #DriveCleanupPermission
+	permission:                    #DriveCleanupPermission
 
-	if classification == "OldVersion" {
+	let outsideLogicalRange = stripeID >= logicalStripeCount
+	if classification == "OldVersion" && !outsideLogicalRange {
 		newerRecoverableVersionExists: true
+	}
+	if classification == "OldVersion" {
 		method: "DeleteOldVersion"
 	}
 	if classification == "AbnormalVersion" {
 		method: "PreserveAbnormal"
 	}
-	stripeInvalid: !targetVersionRecoverable || newerRecoverableVersionExists
-	eligible: versionLockAcquired && stripeInvalid && ((classification == "OldVersion" && permission.deleteAllowed) || (classification == "AbnormalVersion" && permission.preserveAllowed))
+	stripeInvalid: !targetVersionRecoverable || newerRecoverableVersionExists || (classification == "OldVersion" && outsideLogicalRange)
+	eligible:      versionLockAcquired && stripeInvalid && ((classification == "OldVersion" && permission.deleteAllowed) || (classification == "AbnormalVersion" && permission.preserveAllowed))
 }
 
 // [DeletedObjectCleanupEligibility]
 #DeletedObjectCleanupEligibility: {
-	headerReadable: bool
-	headerDeleted:  bool
+	headerReadable:     bool
+	headerDeleted:      bool
 	namespaceProtected: bool
-	openHandleCount: int & >=0
+	openHandleCount:    int & >=0
 	requiredDrives: [int & >=0, ...int & >=0]
 	drivePermissions: [#DriveCleanupPermission, ...#DriveCleanupPermission]
 
 	let requiredDriveSet = {for _, drive in requiredDrives {"\(drive)": true}}
 	let requiredDrivePermissionRecords = [for _, drive in requiredDrives {drivePermissions[drive]}]
 	let deniedDrives = [for _, drive in requiredDrives if !drivePermissions[drive].deleteAllowed {drive}]
-	_requiredDrivesUnique: len(requiredDriveSet) == len(requiredDrives)
-	_requiredDrivesNonEmpty: len(requiredDrives) > 0
+	_requiredDrivesUnique:          len(requiredDriveSet) == len(requiredDrives)
+	_requiredDrivesNonEmpty:        len(requiredDrives) > 0
 	_requiredDrivePermissionsExist: requiredDrivePermissionRecords
 	// A Deleted Header takes precedence over Namespace validation. For an
 	// undeleted Object, a Namespace-protected state must never be reclaimed.
-	namespaceProtectionApplies: !headerDeleted
+	namespaceProtectionApplies:   !headerDeleted
 	effectiveNamespaceProtection: namespaceProtected && !headerDeleted
-	eligible: headerReadable && headerDeleted && openHandleCount == 0 && len(deniedDrives) == 0 && !effectiveNamespaceProtection
+	eligible:                     headerReadable && headerDeleted && openHandleCount == 0 && len(deniedDrives) == 0 && !effectiveNamespaceProtection
 }
 
 // [StripeRecoveryState]
 #StripeRecoveryState: {
-	version: #VersionData
+	version:                  #VersionData
 	repairPlacementAvailable: bool
 	let v = version
 	let dataCount = len([for _, chunk in v.chunks if chunk.role == "data" {chunk}])
@@ -110,7 +130,7 @@ package spec
 	_versionValidity: #VersionValidity & {version: v}
 
 	if v.layout.type == "M" && dataCount == v.layout.driveCount {
-		status: "Healthy"
+		status:       "Healthy"
 		repairStatus: "NotRequired"
 	}
 	if v.layout.type == "M" && dataCount < v.layout.driveCount {
@@ -119,7 +139,7 @@ package spec
 		if !repairPlacementAvailable {repairStatus: "Deferred"}
 	}
 	if v.layout.type == "P" && dataCount == dataSlots && parityCount == 1 {
-		status: "Healthy"
+		status:       "Healthy"
 		repairStatus: "NotRequired"
 	}
 	if v.layout.type == "P" && dataCount == dataSlots && parityCount == 0 {
@@ -133,7 +153,7 @@ package spec
 		if !repairPlacementAvailable {repairStatus: "Deferred"}
 	}
 	if v.layout.type == "P" && (dataCount < dataSlots-1 || (dataCount == dataSlots-1 && parityCount == 0)) {
-		status: "Unrecoverable"
+		status:       "Unrecoverable"
 		repairStatus: "Impossible"
 	}
 }

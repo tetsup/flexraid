@@ -212,6 +212,7 @@
     ],
     "classification": {
       "5": "ActiveVersion"
-    }
+    },
+    "logicalStripeCount": 3
   }
 }

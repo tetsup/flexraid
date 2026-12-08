@@ -13,7 +13,7 @@ produce, recover, and maintain those states.
 - `distribution.cue`: Distribution Stripe / Chunk structure, Version validity, recoverability, watermark selection, and identity ownership.
 - `write.cue`: Write-start eligibility derived from the Object lock observation, watermark, and all recognized physical Versions.
 - `concurrency.cue`: lock-dependency forests, acquisition / release order, mutation overlap, and concurrent mutation safety.
-- `cleanup_recovery.cue`: Stripe recovery states, Version cleanup classification, and runtime cleanup eligibility decisions.
+- `cleanup_recovery.cue`: Stripe recovery states, Version cleanup classification (including retained physical Stripes outside the latest logical Stripe count), and runtime cleanup eligibility decisions.
 - `logical_object.cue`: composition of selected Distribution Versions with the recovered logical-file layout.
 - `lifecycle.cue`: Lifecycle phases, admission rules, and transitions.
 - `test.sh`: valid/invalid fixture runner used locally and by CI.
@@ -84,14 +84,7 @@ selection rule. The selection definitions use a list projection of recoverable
 candidates so CUE can calculate the numeric maximum without relying on
 lexicographic map-key ordering; this does not change the persisted map identity.
 Version numbers need not match across data Stripes. `#DistributionObjectIntegrity`
-composes the actual Stripe maps with the selection model: Stripe 0 must be present, the selection set must cover exactly the data Stripes,
-and every selected Version must exist in its owning Stripe and be recoverable.
-`#DistributionState` closes the ObjectID → StripeID → Version ownership hierarchy
-over the actual physical records. `#LogicalObjectIntegrity` then joins selected
-Version records to `#RecoveredObjectLayout`: the physical and logical Stripe ID
-sets must match exactly (and therefore both be contiguous from zero), and every
-logical Stripe must resolve to its selected physical Version, with matching
-Layout and ChunkSize. It also checks exact per-Stripe data lengths: Stripe 0
+composes the actual Stripe maps with the selection model: Stripe 0 must be present, every selected data Stripe must physically exist, and every selected Version must exist in its owning Stripe and be recoverable. Physical Stripes may remain beyond the current logical layout after shrink. `#StripeCleanupClassification` classifies Versions on those extra Stripes below the Object watermark as `OldVersion`; `#VersionCleanupEligibility` allows such an OldVersion to be deleted even when it is the newest recoverable Version local to that physical Stripe. `#DistributionState` closes the ObjectID → StripeID → Version ownership hierarchy over the actual physical records. `#LogicalObjectIntegrity` then joins selected Version records to `#RecoveredObjectLayout`: every logical Stripe must exist physically and have a selected Version, while extra physical Stripes are permitted. The logical Stripe set must consist of Stripe 0 plus exactly the selected data-Stripe set, and remain contiguous from zero. Each selected logical Version must match its logical Stripe's Layout and ChunkSize. It also checks exact per-Stripe data lengths: Stripe 0
 fills its available data area when later Stripes exist, intermediate data
 Stripes are full, and the final Stripe contains exactly the remaining logical
 data. Capacity boundaries remain parameterized by `#RecoveredObjectLayout`;

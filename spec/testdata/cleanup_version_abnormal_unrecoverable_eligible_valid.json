@@ -9,6 +9,8 @@
       "preserveAllowed": true
     },
     "method": "PreserveAbnormal",
-    "eligible": true
+    "eligible": true,
+    "stripeID": 1,
+    "logicalStripeCount": 3
   }
 }

@@ -216,6 +216,7 @@
       "2": "OldVersion",
       "4": "ActiveVersion",
       "6": "AbnormalVersion"
-    }
+    },
+    "logicalStripeCount": 3
   }
 }

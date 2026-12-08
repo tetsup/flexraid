@@ -216,11 +216,13 @@ import "list"
 	selection: #VersionConsistency
 
 	let selectedData = {for _, item in selection.selection.stripes {"\(item.stripeID)": item}}
-	let selectedIDs = {for id, _ in selectedData {"\(id)": true}}
 
-	// The selection must cover exactly the data Stripes present in the Object.
-	let dataStripeIDs = {for id, _ in stripes if id != "0" {"\(id)": true}}
-	_dataStripeSetMatches: true & (len(dataStripeIDs & selectedIDs) == len(dataStripeIDs) && len(selectedIDs) == len(dataStripeIDs))
+	// Every selected data Stripe must physically exist. Physical Stripes may
+	// outlive the logical layout after an Object shrink; logical membership is
+	// checked when this physical state is composed with the recovered Header.
+	for id, _ in selectedData {
+		_selectedStripeExists: list.Contains([for stripeID, _ in stripes {stripeID}], id)
+	}
 
 	// Stripe 0's selected watermark must resolve to an owned, recoverable Version.
 	_stripe0SelectedCandidate: [for _, candidate in selection.selection.stripe0.candidates if candidate.version == selection.watermark {candidate}][0]
