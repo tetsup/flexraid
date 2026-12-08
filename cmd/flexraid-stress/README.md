@@ -103,6 +103,6 @@ sudo ./bin/flexraid-stress \
 
 ## GitHub Actions
 
-`.github/workflows/concurrency.yml` の `fuse-grpc-integration` job は、4つの一時ファイルを loopback block device として接続し、それぞれに ext4 を作成して実行します。WWN 用 symlink を用意するだけで、Worker、IO、Distribution、Orchestration、FUSE、gRPC は実装そのものを使います。FUSE / Distribution 経路をモックには置き換えません。
+`.github/workflows/test-concurrency-grpc.yml` の `fuse-grpc-integration` job は、4つの一時ファイルを loopback block device として接続し、それぞれに ext4 を作成して実行します。WWN 用 symlink を用意するだけで、Worker、IO、Distribution、Orchestration、FUSE、gRPC は実装そのものを使います。FUSE / Distribution 経路をモックには置き換えません。
 
 この CI は FUSE と gRPC の並行動作・データ整合性、および loopback ストレージ上での相対的な性能差を検証します。実 HDD / SSD の性能、電源制御、実デバイス障害時の挙動を測定するものではありません。実ディスク性能の評価には専用環境を使用してください。

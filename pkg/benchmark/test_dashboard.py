@@ -10,7 +10,7 @@ class DashboardGenerationTest(unittest.TestCase):
     def test_generates_combined_offline_dashboard_with_embedded_data(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for label, timestamp in (("storage-io-size-comparison-4KiB", 123), ("storage-io-size-comparison-64KiB", 456)):
+            for label, timestamp in (("benchmark-performance-4KiB", 123), ("benchmark-performance-64KiB", 456)):
                 dataset = root / label
                 for name in ("raw", "flexraid"):
                     (dataset / name).mkdir(parents=True)
