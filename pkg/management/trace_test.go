@@ -11,15 +11,24 @@ func TestTraceRecorderIsDisabledByDefaultAndCanBeToggled(t *testing.T) {
 	recorder := newTraceRecorder()
 	started := time.Now()
 	recorder.Record("ignored", started, nil)
+	if recorder.IsEnabled() {
+		t.Fatal("trace unexpectedly enabled by default")
+	}
 	if got := recorder.snapshot(); got.Enabled || len(got.Spans) != 0 {
 		t.Fatalf("default trace snapshot = %+v, want disabled and empty", got)
 	}
 
 	recorder.start()
+	if !recorder.IsEnabled() {
+		t.Fatal("trace not enabled after start")
+	}
 	started = time.Now()
 	time.Sleep(time.Millisecond)
 	recorder.Record("Create", started, errors.New("test failure"))
 	recorder.stop()
+	if recorder.IsEnabled() {
+		t.Fatal("trace still enabled after stop")
+	}
 	snapshot := recorder.snapshot()
 	if snapshot.Enabled {
 		t.Fatal("trace remained enabled after stop")

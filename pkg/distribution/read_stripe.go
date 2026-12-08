@@ -83,7 +83,9 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 				missing = append(missing, no)
 				continue
 			}
+			finishDecode := d.startTraceSpan("ChunkDecode")
 			total, payload, decodeErr := decodeChunk(read.Data)
+			finishDecode(decodeErr)
 			if decodeErr != nil {
 				d.recordIntegrityError()
 				d.markChunkMissing(key, info.version, no)
@@ -122,7 +124,9 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 			return response, ErrDataCorrupted
 		}
 	}
+	finishRestore := d.startTraceSpan("StripeRestore")
 	restored, restoreErr := restoreStripe(chunks)
+	finishRestore(restoreErr)
 	if restoreErr != nil {
 		info.corrupted = true
 		d.mapMu.Lock()
@@ -199,13 +203,19 @@ func (d *Distribution) repairStripe(request ReadStripeRequest, info *stripeInfo,
 	}
 	chunkData := make(map[chunkNo][]byte)
 	if info.method.distributionType == distributionMirror {
+		finishCopy := d.startTraceSpan("MirrorChunkCopy")
 		for _, no := range missing {
 			chunkData[no] = append([]byte(nil), data...)
 		}
+		finishCopy(nil)
 	} else {
+		finishSplit := d.startTraceSpan("StripeSplit")
 		chunkData = splitStripe(data, info.method.numChunks)
+		finishSplit(nil)
 		if containsChunk(missing, parityFlag) {
+			finishParity := d.startTraceSpan("ParityGenerate")
 			chunkData[parityFlag] = generateParity(orderedDataChunks(chunkData, info.method.numChunks))
+			finishParity(nil)
 		}
 	}
 	next := 0
@@ -227,7 +237,10 @@ func (d *Distribution) repairStripe(request ReadStripeRequest, info *stripeInfo,
 		for next < len(request.RepairIOIndexes) {
 			index := request.RepairIOIndexes[next]
 			next++
-			_, err := d.ios[index].Write(physicalio.WriteRequest{Context: request.Context, Key: fileKey, Data: encodeChunk(uint64(len(data)), payload)})
+			finishEncode := d.startTraceSpan("ChunkEncode")
+			encoded := encodeChunk(uint64(len(data)), payload)
+			finishEncode(nil)
+			_, err := d.ios[index].Write(physicalio.WriteRequest{Context: request.Context, Key: fileKey, Data: encoded})
 			d.recordChunkOperation("Write", err)
 			if err == nil {
 				location := chunkLocation{ioIndex: index, key: fileKey, data: payload, totalLength: uint64(len(data))}

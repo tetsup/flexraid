@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -28,7 +29,7 @@ type TraceSnapshot struct {
 
 type traceRecorder struct {
 	mu      sync.Mutex
-	enabled bool
+	enabled atomic.Bool
 	origin  time.Time
 	nextID  uint64
 	dropped uint64
@@ -44,19 +45,26 @@ func (r *traceRecorder) start() {
 	r.dropped = 0
 	r.nextID = 0
 	r.origin = time.Now()
-	r.enabled = true
+	r.enabled.Store(true)
 }
 
 func (r *traceRecorder) stop() {
 	r.mu.Lock()
-	r.enabled = false
+	r.enabled.Store(false)
 	r.mu.Unlock()
 }
 
+func (r *traceRecorder) IsEnabled() bool {
+	return r.enabled.Load()
+}
+
 func (r *traceRecorder) Record(operation string, started time.Time, err error) {
+	if !r.enabled.Load() {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.enabled {
+	if !r.enabled.Load() {
 		return
 	}
 	if len(r.spans) >= traceSpanLimit {
@@ -99,7 +107,7 @@ func (r *traceRecorder) snapshot() TraceSnapshot {
 		}
 		stack = append(stack, index)
 	}
-	return TraceSnapshot{Enabled: r.enabled, Dropped: r.dropped, Spans: spans}
+	return TraceSnapshot{Enabled: r.enabled.Load(), Dropped: r.dropped, Spans: spans}
 }
 
 type StartTraceRequest struct{ Context context.Context }
