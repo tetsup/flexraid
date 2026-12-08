@@ -11,11 +11,13 @@
     "drivePermissions": [
       {
         "deleteAllowed": true,
-        "preserveAllowed": true
+        "preserveAllowed": true,
+        "deleteLogicalObjectsAllowed": true
       },
       {
         "deleteAllowed": true,
-        "preserveAllowed": true
+        "preserveAllowed": true,
+        "deleteLogicalObjectsAllowed": true
       }
     ],
     "namespaceProtectionApplies": true,

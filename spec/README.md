@@ -18,6 +18,7 @@ produce, recover, and maintain those states.
 - `cleanup_recovery.cue`: Stripe recovery states, Version cleanup classification (including retained physical Stripes outside the latest logical Stripe count), and runtime cleanup eligibility decisions.
 - `logical_object.cue`: composition of selected Distribution Versions with the recovered logical-file layout.
 - `lifecycle.cue`: Lifecycle phases, admission rules, transitions, and phase-specific Snapshot integrity (initialization, foreground/background execution, and exclusive execution must agree with the current phase).
+- `drive_state.cue`: per-drive physical observations, observation certainty, and derived I/O / Cleanup control permissions.
 - `test.sh`: valid/invalid fixture runner used locally and by CI.
 - `testdata/`: input fixtures for the specifications.
 
@@ -178,15 +179,16 @@ lock acquisition procedures, or physical I/O operations.
 - `#VersionCleanupEligibility` combines that classification with the observed
   result of acquiring the target Version's exclusive lock, whether the target
   is recoverable, whether a newer recoverable Version exists, and the relevant
-  Drive permission snapshot. An Old Version requires `DeleteAllowed`; an Abnormal
-  Version requires `PreserveAllowed`. An Abnormal Version that is still recoverable and
+  Drive permission snapshot. An Old Version requires `deleteAllowed`; an Abnormal
+  Version requires `preserveAllowed`. Deleted Objects use the separate
+  `deleteLogicalObjectsAllowed` permission. An Abnormal Version that is still recoverable and
   has no newer recoverable successor is classified but is not yet eligible.
-- `#DriveCleanupPermission` records the independent per-Drive Delete and Preserve permissions.
+- `#DriveCleanupPermission` records the effective per-Drive permissions separately for old-Version deletion, abnormal-data preservation, and logical-Object deletion. `#DriveControlState` derives these permissions from the current operational state and the corresponding Management policy flags.
 - `#CleanupCandidateIdentity` records the queue identity
   `IOIndex + ObjectID + StripeID + Method`; it intentionally does not snapshot
   the physical file list.
 - `#DeletedObjectCleanupEligibility` requires a readable Deleted Header, no
-  open handles, and `DeleteAllowed` on every Drive containing the Object's
+  open handles, and `DeleteLogicalObjectsAllowed` on every Drive containing the Object's
   physical data. A Deleted Header takes precedence over per-Object Namespace
   validation; Namespace-protected undeleted Objects are not reclaimed. Drive
   permissions are evaluated from the snapshot used when that ObjectID is
@@ -309,3 +311,28 @@ This separation is intentional: changing the configured disk count or
 placement policy must not, by itself, make previously written data
 unrecoverable. The specification validates recoverability and consistency of
 persisted data rather than requiring old data to match today's settings.
+
+
+## Drive runtime and control state
+
+`#DriveRuntimeObservation` keeps the smallest independently collected facts
+separate: physical-device status and identity availability, filesystem-capacity query
+availability and values, model, media type, spindle presence, SMART health,
+temperature, spin state, power state, probe capabilities, and the three
+independent Cleanup policy permissions. `#DriveObservationState`
+distinguishes unknown, supported, unsupported, and unavailable observations;
+missing telemetry is not interpreted as a healthy or failed device.
+
+`#DriveControlState` derives `operationalState` as Available only when physical-
+device status, resolved identity, and filesystem-capacity observations are all
+available. The placement capacity projection is the observed `AvailableBytes`
+only in that state, and zero otherwise. Each Cleanup action permission is
+derived from that state and additionally requires its corresponding Management
+policy flag. This is an admission precondition, not a guarantee that an
+individual I/O operation will succeed. `smartHealthAssessment` reports SMART
+health as advisory information. SMART failure, unsupported telemetry, and a
+standby power state do not by themselves disable I/O. Capacity is retained as
+an observation, but no generic free-space threshold is invented: the actual
+operation must still handle insufficient space and I/O errors. The derived
+Cleanup permission shape is consumed by `cleanup_recovery.cue`, keeping the
+policy-to-control mapping consistent with the execution eligibility rules.

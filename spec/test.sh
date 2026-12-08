@@ -1018,6 +1018,59 @@ run_case \
   "reject"
 
 run_case \
+  "drive-control-state-valid" \
+  "spec/drive_state.cue" \
+  "spec/testdata/drive_control_state_valid.json" \
+  "control: #DriveControlState" \
+  "pass"
+
+run_case \
+  "drive-control-state-device-unavailable-valid" \
+  "spec/drive_state.cue" \
+  "spec/testdata/drive_control_state_device_unavailable_valid.json" \
+  "control: #DriveControlState" \
+  "pass"
+
+run_case \
+  "drive-control-state-filesystem-unavailable-valid" \
+  "spec/drive_state.cue" \
+  "spec/testdata/drive_control_state_filesystem_unavailable_valid.json" \
+  "control: #DriveControlState" \
+  "pass"
+
+run_case \
+  "drive-control-state-advisory-valid" \
+  "spec/drive_state.cue" \
+  "spec/testdata/drive_control_state_advisory_valid.json" \
+  "control: #DriveControlState" \
+  "pass"
+
+run_case \
+  "drive-control-state-smart-failed-valid" \
+  "spec/drive_state.cue" \
+  "spec/testdata/drive_control_state_smart_failed_valid.json" \
+  "control: #DriveControlState" \
+  "pass"
+
+run_case \
+  "drive-control-state-unavailable-invalid" \
+  "spec/drive_state.cue" \
+  "spec/testdata/drive_control_state_unavailable_invalid.json" \
+  "control: #DriveControlState" \
+  "reject"
+
+run_case \
+  "drive-control-state-cleanup-integration-valid" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/drive_control_state_cleanup_integration_valid.json" \
+  $'control: #DriveControlState\nversion: #VersionCleanupEligibility & {permission: control.cleanupPermission}\nobjectCleanup: #DeletedObjectCleanupEligibility & {drivePermissions: [control.cleanupPermission]}' \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
+
+run_case \
   "cleanup-stripe-classification-valid" \
   "spec/cleanup_recovery.cue" \
   "spec/testdata/cleanup_stripe_classification_valid.json" \
@@ -1025,7 +1078,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-out-of-range-stripe-old-version-valid" \
@@ -1035,7 +1089,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-stripe0-classification-valid" \
@@ -1045,7 +1100,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-stripe-classification-wrong-selected-invalid" \
@@ -1055,7 +1111,8 @@ run_case \
   "reject" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-active-version-not-candidate-invalid" \
@@ -1065,7 +1122,8 @@ run_case \
   "reject" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-version-old-eligible" \
@@ -1075,7 +1133,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-version-abnormal-recoverable-blocked" \
@@ -1085,7 +1144,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-version-abnormal-with-newer-recoverable-eligible" \
@@ -1095,7 +1155,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-version-preserve-permission-denied-blocked" \
@@ -1105,7 +1166,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-out-of-range-stripe-old-cleanup-eligible" \
@@ -1115,7 +1177,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-version-abnormal-unrecoverable-eligible" \
@@ -1125,7 +1188,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-version-without-lock-blocked" \
@@ -1135,7 +1199,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-version-permission-denied-blocked" \
@@ -1145,7 +1210,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-deleted-object-eligible" \
@@ -1155,7 +1221,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-deleted-object-open-handle-blocked" \
@@ -1165,7 +1232,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-deleted-object-drive-denied-blocked" \
@@ -1175,7 +1243,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-deleted-object-header-unreadable-blocked" \
@@ -1185,7 +1254,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-undeleted-object-protected" \
@@ -1195,7 +1265,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-recovery-mirror-degraded" \
@@ -1205,7 +1276,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-recovery-parity-data-only" \
@@ -1215,7 +1287,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-recovery-parity-reconstruct" \
@@ -1225,7 +1298,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-recovery-parity-unrecoverable" \
@@ -1235,7 +1309,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-recovery-healthy" \
@@ -1245,7 +1320,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-candidate-identity-valid" \
@@ -1255,7 +1331,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-candidate-identity-invalid-method" \
@@ -1265,7 +1342,8 @@ run_case \
   "reject" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "concurrency-lock-path-valid" \
