@@ -12,7 +12,7 @@ produce, recover, and maintain those states.
 - `physical_layout.cue`: physical layout reconstructed from LayoutID.
 - `distribution.cue`: Distribution Stripe / Chunk structure, Version validity, recoverability, watermark selection, and identity ownership.
 - `write.cue`: Write-start eligibility derived from the Object lock observation, watermark, and all recognized physical Versions.
-- `concurrency.cue`: mutation overlap across the Object → Stripe → Version graph and whether operation lock claims prevent concurrent mutation.
+- `concurrency.cue`: lock-dependency forests, acquisition / release order, mutation overlap, and concurrent mutation safety.
 - `cleanup_recovery.cue`: Stripe recovery states, Version cleanup classification, and runtime cleanup eligibility decisions.
 - `logical_object.cue`: composition of selected Distribution Versions with the recovered logical-file layout.
 - `lifecycle.cue`: Lifecycle phases, admission rules, and transitions.
@@ -104,9 +104,10 @@ role/index and payload size; the byte-level on-disk encoding of a Chunk is not
 specified by this model. Enumerating physical files and determining whether a
 physical read succeeded remain runtime responsibilities. Lock acquisition
 procedures, physical exclusion, cleanup execution, and runtime registry lifetime
-remain Go responsibilities. CUE may accept a lock-acquired
-boolean as an observation at the decision point, just as cleanup eligibility
-uses the observed Version-lock result; it does not model lock mechanics.
+remain Go responsibilities. CUE validates abstract dependency, acquisition,
+and release constraints, but does not model mutex calls, waiting, cancellation,
+or runtime lock-registry lifetime. It may accept a lock-acquired boolean as an
+observation at the decision point, as cleanup eligibility does.
 
 ## Concurrent mutation and lock-scope model
 
@@ -115,18 +116,30 @@ Stripe's Versions. A broader mutation scope overlaps every descendant in the
 same Object. `#OperationAccess` declares mutation targets and the exact lock
 instances held by an operation, and requires each mutation target to be covered
 by one of that operation’s locks or an ancestor-scope lock. A lock identity
-consists of its resource scope and Object / Stripe / Version identifiers.
+consists of its resource scope and Object / Stripe / Version identifiers. This
+data-scope hierarchy is separate from the explicit lock-dependency forest.
 Different lock identities may be held simultaneously even when their protected
 data scopes overlap. Shared locks
 may coexist, while an exclusive claim conflicts with any claim on the same lock
 identity.
 
+`#LockPathIntegrity` describes an explicit lock-dependency forest. Each node has
+at most one parent; parent links stay within a domain and must move to a
+strictly later priority, which excludes cycles. Separate domains represent
+independent lock systems; data ownership alone does not create a lock dependency.
+
+`#LockAcquisitionOrder` checks new acquisitions against locks still held:
+within one domain, acquire parent / higher-priority locks first, then lower
+layers, with ascending keys within a layer. A child lock may be acquired alone
+when its parent is not held. After a partial release, supply the remaining held
+locks before validating reacquisition. `#LockReleaseOrder` checks
+the inverse order and prevents releasing a parent while a held child remains;
+independent children may be released separately.
+
 `#ConcurrentMutationSafety` checks two operation declarations. If they may run
 concurrently and their mutation scopes overlap, their lock claims must include
-at least one common lock identity where one side is exclusive. This deliberately
-does not assume that an Object lock automatically excludes a separately
-acquired Version lock. The model therefore makes the lock hierarchy and the
-mutation hierarchy distinct and testable.
+at least one common lock identity where one side is exclusive. An ancestor lock
+does not automatically exclude a separately acquired descendant lock.
 
 ## Cleanup and recovery state model
 

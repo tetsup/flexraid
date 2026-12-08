@@ -1139,6 +1139,70 @@ run_case \
   "spec/distribution.cue"
 
 run_case \
+  "concurrency-lock-path-valid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_lock_path_valid.json" \
+  "analysis: #LockPathIntegrity" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-lock-dependency-cycle" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_lock_dependency_cycle_invalid.json" \
+  "analysis: #LockPathIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-lock-acquisition-partial-reacquire" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_lock_acquisition_partial_reacquire_valid.json" \
+  "analysis: #LockAcquisitionOrder" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-lock-acquisition-inversion" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_lock_acquisition_inversion_invalid.json" \
+  "analysis: #LockAcquisitionOrder" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-lock-release-partial" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_lock_release_partial_valid.json" \
+  "analysis: #LockReleaseOrder" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-lock-release-not-held" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_lock_release_not_held_invalid.json" \
+  "analysis: #LockReleaseOrder" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-lock-release-order-inversion" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_lock_release_order_inversion_invalid.json" \
+  "analysis: #LockReleaseOrder" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-lock-release-parent-early" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_lock_release_parent_early_invalid.json" \
+  "analysis: #LockReleaseOrder" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
   "concurrency-write-cleanup-same-version-shared-lock" \
   "spec/concurrency.cue" \
   "spec/testdata/concurrency_write_cleanup_same_version_shared_lock_valid.json" \
