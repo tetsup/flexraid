@@ -23,6 +23,45 @@ func hasOutput[T LifecycleOutput](outputs []LifecycleOutput) bool {
 	return false
 }
 
+// LifecycleSnapshotIntegrity verifies that reducer transitions preserve the
+// phase-specific execution-state constraints defined by the lifecycle model.
+func TestLifecycleSnapshotIntegrity(t *testing.T) {
+	check := func(state LifecycleState) {
+		t.Helper()
+		if state.InitializationStarted && state.Phase != LifecycleInitializing {
+			t.Errorf("initialization active outside Initializing: %+v", state)
+		}
+		if state.Phase == LifecycleInitializing && (len(state.ActiveOperations) != 0 || state.BackgroundUnit != "") {
+			t.Errorf("Initializing contains other execution units: %+v", state)
+		}
+		if state.Phase == LifecycleMaintenance && (state.InitializationStarted || len(state.ActiveOperations) != 0 || state.BackgroundUnit != "") {
+			t.Errorf("Maintenance contains non-exclusive execution units: %+v", state)
+		}
+		if state.RunningExclusive != nil && state.Phase != LifecycleMaintenance && state.Phase != LifecycleFailed {
+			t.Errorf("exclusive execution is invalid in phase %v: %+v", state.Phase, state)
+		}
+	}
+
+	state := LifecycleState{Phase: LifecycleInitializing}
+	check(state)
+	state, _ = transition(t, state, InitializationStarted{})
+	check(state)
+	state, _ = transition(t, state, InitializationUnitCompleted{})
+	check(state)
+	state, _ = transition(t, state, BackgroundUnitRequested{TaskID: "background"})
+	check(state)
+	state, _ = transition(t, state, NormalOperationRequested{ID: "foreground"})
+	check(state)
+	state, _ = transition(t, state, ExclusiveRequested{Request: ExclusiveRequest{ID: "maintenance", Kind: ExclusiveMaintenance}})
+	check(state)
+	state, _ = transition(t, state, BackgroundUnitCompleted{TaskID: "background"})
+	check(state)
+	state, _ = transition(t, state, NormalOperationCompleted{ID: "foreground"})
+	check(state)
+	state, _ = transition(t, state, FatalError{Reason: "test"})
+	check(state)
+}
+
 func TestLifecycleInitialization(t *testing.T) {
 	state := LifecycleState{Phase: LifecycleInitializing}
 	state, outputs := transition(t, state, InitializationStarted{})

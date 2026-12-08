@@ -166,7 +166,8 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 
 #### Lifecycle StateMachine / State Hooks
 
-- [LifecycleSnapshot] Lifecycle の現在状態・遷移要求・遷移結果を StateMachine が管理する。
+- Lifecycle の現在状態・遷移要求・遷移結果を StateMachine が管理する。
+- [LifecycleSnapshotIntegrity] Lifecycle Snapshot は現在状態と実行単位を保持する。Initializing 中は初期化以外の実行単位を保持せず、Maintenance 中は初期化・Foreground・Background の実行単位を保持しない。実行中の Exclusive は Maintenance または Failed の Phase に属する。
 - 状態ごとに `OnEnter` と `OnExit` の Hook を登録できる。Hook は `context.Context` を受け取り、失敗を error として返す。状態に依存するバックグラウンドプロセスや監視処理などの開始・終了は、呼び出し元が個別に順序制御するのではなく、該当状態の Hook に登録する。
 - StateMachine の状態判定ロジックを I/O、goroutine 起動停止、他レイヤー API 呼び出し等に依存させない。
 - 遷移元の `OnExit` を実行し、成功した後に遷移先の `OnEnter` を実行する。両 Hook が成功した場合に限り、遷移先状態を確定・公開する。Hook の実行中に遷移先状態を先行して公開しない。

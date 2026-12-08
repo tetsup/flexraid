@@ -17,7 +17,7 @@ produce, recover, and maintain those states.
 - `concurrency.cue`: lock-dependency forests, acquisition / release order, mutation overlap, and concurrent mutation safety.
 - `cleanup_recovery.cue`: Stripe recovery states, Version cleanup classification (including retained physical Stripes outside the latest logical Stripe count), and runtime cleanup eligibility decisions.
 - `logical_object.cue`: composition of selected Distribution Versions with the recovered logical-file layout.
-- `lifecycle.cue`: Lifecycle phases, admission rules, and transitions.
+- `lifecycle.cue`: Lifecycle phases, admission rules, transitions, and phase-specific Snapshot integrity (initialization, foreground/background execution, and exclusive execution must agree with the current phase).
 - `test.sh`: valid/invalid fixture runner used locally and by CI.
 - `testdata/`: input fixtures for the specifications.
 

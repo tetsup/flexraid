@@ -38,10 +38,10 @@ package spec
 // [TransitionSet]
 #TransitionSet: [...#Transition]
 
-// [LifecycleSnapshot]
-#LifecycleSnapshot: {
+// [LifecycleSnapshotIntegrity]
+#LifecycleSnapshotIntegrity: {
 	phase: #LifecyclePhase
-	activeOperations: [...string]
+	activeOperations: [...(string & != "")]
 	exclusiveQueue: [...{
 		id: string & != ""
 		kind: "Maintenance" | "Stop"
@@ -53,7 +53,25 @@ package spec
 	stopRequested: bool
 	backgroundUnit: string
 	initializationStarted: bool
+
+	if initializationStarted {
+		phase: "Initializing"
+	}
+	if phase == "Initializing" {
+		activeOperations: []
+		backgroundUnit: ""
+	}
+	if phase == "Maintenance" {
+		initializationStarted: false
+		activeOperations: []
+		backgroundUnit: ""
+	}
+	if runningExclusive != _|_ {
+		phase: "Maintenance" | "Failed"
+	}
 }
+
+#LifecycleSnapshot: #LifecycleSnapshotIntegrity
 
 admissionMatrix: #AdmissionMatrix & [
 	{phase: "Initializing", operation: "POSIX", accepted: false, errno: "EBUSY"},

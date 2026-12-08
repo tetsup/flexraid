@@ -284,8 +284,29 @@ run_case \
   "lifecycle-valid" \
   "spec/lifecycle.cue" \
   "spec/testdata/lifecycle_valid.json" \
-  $'snapshot: #LifecycleSnapshot\ntransition: #Transition' \
+  $'snapshot: #LifecycleSnapshotIntegrity\ntransition: #Transition' \
   "pass"
+
+run_case \
+  "lifecycle-snapshot-initializing-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_snapshot_initializing_invalid.json" \
+  "snapshot: #LifecycleSnapshotIntegrity" \
+  "reject"
+
+run_case \
+  "lifecycle-snapshot-maintenance-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_snapshot_maintenance_invalid.json" \
+  "snapshot: #LifecycleSnapshotIntegrity" \
+  "reject"
+
+run_case \
+  "lifecycle-snapshot-exclusive-phase-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_snapshot_exclusive_phase_invalid.json" \
+  "snapshot: #LifecycleSnapshotIntegrity" \
+  "reject"
 
 run_case \
   "lifecycle-invalid" \

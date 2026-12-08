@@ -1,0 +1,10 @@
+{
+  "snapshot": {
+    "phase": "Ready",
+    "activeOperations": [],
+    "exclusiveQueue": [],
+    "stopRequested": false,
+    "backgroundUnit": "",
+    "initializationStarted": true
+  }
+}\n
