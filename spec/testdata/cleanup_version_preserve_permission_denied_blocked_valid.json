@@ -1,0 +1,16 @@
+{
+  "decision": {
+    "classification": "AbnormalVersion",
+    "versionLockAcquired": true,
+    "targetVersionRecoverable": true,
+    "newerRecoverableVersionExists": true,
+    "permission": {
+      "deleteAllowed": true,
+      "preserveAllowed": false
+    },
+    "method": "PreserveAbnormal",
+    "eligible": false,
+    "stripeID": 1,
+    "logicalStripeCount": 3
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "recovery": {
+    "version": {
+      "layout": {
+        "type": "M",
+        "driveCount": 2
+      },
+      "chunkSize": 4096,
+      "dataLength": 4096,
+      "chunks": [
+        {
+          "role": "data",
+          "index": 1,
+          "payloadSize": 4096
+        }
+      ]
+    },
+    "repairPlacementAvailable": true,
+    "status": "Degraded",
+    "repairStatus": "Available"
+  }
+}

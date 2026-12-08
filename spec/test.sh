@@ -774,11 +774,11 @@ run_case \
   "spec/physical_layout.cue"
 
 run_case \
-  "distribution-object-integrity-missing-selected-stripe-invalid" \
+  "distribution-object-integrity-unselected-physical-stripe-valid" \
   "spec/distribution.cue" \
-  "spec/testdata/distribution_object_integrity_missing_selected_stripe_invalid.json" \
+  "spec/testdata/distribution_object_integrity_unselected_physical_stripe_valid.json" \
   "object: #DistributionObjectIntegrity" \
-  "reject" \
+  "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue"
 
@@ -848,6 +848,17 @@ run_case \
   "spec/layout.cue"
 
 run_case \
+  "distribution-logical-object-integrity-retained-physical-stripe-valid" \
+  "spec/logical_object.cue" \
+  "spec/testdata/distribution_logical_object_integrity_retained_physical_stripe_valid.json" \
+  "object: #LogicalObjectIntegrity" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue" \
+  "spec/layout.cue"
+
+run_case \
   "distribution-logical-object-integrity-chunk-size-mismatch-invalid" \
   "spec/logical_object.cue" \
   "spec/testdata/distribution_logical_object_integrity_chunk_size_mismatch_invalid.json" \
@@ -879,6 +890,465 @@ run_case \
   "spec/physical_layout.cue" \
   "spec/distribution.cue" \
   "spec/layout.cue"
+
+run_case \
+  "write-start-higher-version-invalid-chunk-blocked" \
+  "spec/write.cue" \
+  "spec/testdata/write_start_higher_version_invalid_chunk_blocked.json" \
+  "eligibility: #WriteStartEligibility" \
+  "pass"
+
+run_case \
+  "write-start-higher-version-recoverable-blocked" \
+  "spec/write.cue" \
+  "spec/testdata/write_start_higher_version_recoverable_blocked.json" \
+  "eligibility: #WriteStartEligibility" \
+  "pass"
+
+run_case \
+  "write-start-no-higher-versions-valid" \
+  "spec/write.cue" \
+  "spec/testdata/write_start_no_higher_versions_valid.json" \
+  "eligibility: #WriteStartEligibility" \
+  "pass"
+
+run_case \
+  "write-start-without-object-lock-blocked" \
+  "spec/write.cue" \
+  "spec/testdata/write_start_without_object_lock_blocked.json" \
+  "eligibility: #WriteStartEligibility" \
+  "pass"
+
+run_case \
+  "write-commit-data-before-stripe0-valid" \
+  "spec/write.cue" \
+  "spec/testdata/write_commit_data_before_stripe0_valid.json" \
+  "commit: #WriteCommitOrder" \
+  "pass"
+
+run_case \
+  "write-commit-stripe0-before-data-invalid" \
+  "spec/write.cue" \
+  "spec/testdata/write_commit_stripe0_before_data_invalid.json" \
+  "commit: #WriteCommitOrder" \
+  "reject"
+
+run_case \
+  "write-commit-watermark-version-mismatch-invalid" \
+  "spec/write.cue" \
+  "spec/testdata/write_commit_watermark_version_mismatch_invalid.json" \
+  "commit: #WriteCommitOrder" \
+  "reject"
+
+run_case \
+  "cleanup-stripe-classification-valid" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_stripe_classification_valid.json" \
+  "classification: #StripeCleanupClassification" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-out-of-range-stripe-old-version-valid" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_out_of_range_stripe_old_version_valid.json" \
+  "classification: #StripeCleanupClassification" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-stripe0-classification-valid" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_stripe0_classification_valid.json" \
+  "classification: #StripeCleanupClassification" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-stripe-classification-wrong-selected-invalid" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_stripe_classification_wrong_selected_invalid.json" \
+  "classification: #StripeCleanupClassification" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-active-version-not-candidate-invalid" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_active_version_not_cleanup_candidate_invalid.json" \
+  "decision: #VersionCleanupEligibility" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-version-old-eligible" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_version_old_eligible_valid.json" \
+  "decision: #VersionCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-version-abnormal-recoverable-blocked" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_version_abnormal_recoverable_blocked_valid.json" \
+  "decision: #VersionCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-version-abnormal-with-newer-recoverable-eligible" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_version_abnormal_with_newer_recoverable_eligible_valid.json" \
+  "decision: #VersionCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-version-preserve-permission-denied-blocked" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_version_preserve_permission_denied_blocked_valid.json" \
+  "decision: #VersionCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-out-of-range-stripe-old-cleanup-eligible" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_out_of_range_stripe_old_cleanup_eligible_valid.json" \
+  "decision: #VersionCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-version-abnormal-unrecoverable-eligible" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_version_abnormal_unrecoverable_eligible_valid.json" \
+  "decision: #VersionCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-version-without-lock-blocked" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_version_without_lock_blocked_valid.json" \
+  "decision: #VersionCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-version-permission-denied-blocked" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_version_permission_denied_blocked_valid.json" \
+  "decision: #VersionCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-deleted-object-eligible" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_deleted_object_eligible_valid.json" \
+  "objectCleanup: #DeletedObjectCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-deleted-object-open-handle-blocked" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_deleted_object_open_handle_blocked_valid.json" \
+  "objectCleanup: #DeletedObjectCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-deleted-object-drive-denied-blocked" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_deleted_object_drive_denied_blocked_valid.json" \
+  "objectCleanup: #DeletedObjectCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-deleted-object-header-unreadable-blocked" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_deleted_object_header_unreadable_blocked_valid.json" \
+  "objectCleanup: #DeletedObjectCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-undeleted-object-protected" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_undeleted_object_blocked_valid.json" \
+  "objectCleanup: #DeletedObjectCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-recovery-mirror-degraded" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_recovery_mirror_degraded_valid.json" \
+  "recovery: #StripeRecoveryState" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-recovery-parity-data-only" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_recovery_parity_data_only_valid.json" \
+  "recovery: #StripeRecoveryState" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-recovery-parity-reconstruct" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_recovery_parity_reconstruct_valid.json" \
+  "recovery: #StripeRecoveryState" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-recovery-parity-unrecoverable" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_recovery_parity_unrecoverable_valid.json" \
+  "recovery: #StripeRecoveryState" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-recovery-healthy" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_recovery_healthy_valid.json" \
+  "recovery: #StripeRecoveryState" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-candidate-identity-valid" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_candidate_identity_valid.json" \
+  "candidate: #CleanupCandidateIdentity" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "cleanup-candidate-identity-invalid-method" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_candidate_identity_invalid_method.json" \
+  "candidate: #CleanupCandidateIdentity" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue"
+
+run_case \
+  "concurrency-lock-path-valid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_lock_path_valid.json" \
+  "analysis: #LockPathIntegrity" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-lock-dependency-cycle" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_lock_dependency_cycle_invalid.json" \
+  "analysis: #LockPathIntegrity" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-lock-acquisition-partial-reacquire" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_lock_acquisition_partial_reacquire_valid.json" \
+  "analysis: #LockAcquisitionOrder" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-lock-version-only-acquisition" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_lock_version_only_acquisition_valid.json" \
+  "analysis: #LockAcquisitionOrder" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-lock-acquisition-parent-after-child" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_lock_acquisition_parent_after_child_invalid.json" \
+  "analysis: #LockAcquisitionOrder" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-lock-acquisition-inversion" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_lock_acquisition_inversion_invalid.json" \
+  "analysis: #LockAcquisitionOrder" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-version-lock-order-valid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_version_lock_order_valid.json" \
+  "analysis: #LockAcquisitionOrder" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-version-lock-order-invalid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_version_lock_order_invalid.json" \
+  "analysis: #LockAcquisitionOrder" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-lock-release-partial" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_lock_release_partial_valid.json" \
+  "analysis: #LockReleaseOrder" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-lock-release-grandchild-early" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_lock_release_grandchild_early_invalid.json" \
+  "analysis: #LockReleaseOrder" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-lock-release-not-held" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_lock_release_not_held_invalid.json" \
+  "analysis: #LockReleaseOrder" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-lock-release-order-inversion" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_lock_release_order_inversion_invalid.json" \
+  "analysis: #LockReleaseOrder" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-lock-release-parent-early" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_lock_release_parent_early_invalid.json" \
+  "analysis: #LockReleaseOrder" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-multiple-version-locks" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_multiple_version_locks_valid.json" \
+  "analysis: #DataConsistencyConcurrency" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-mutation-without-lock-invalid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_mutation_without_lock_invalid.json" \
+  "analysis: #DataConsistencyConcurrency" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-write-cleanup-same-version-shared-lock" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_write_cleanup_same_version_shared_lock_valid.json" \
+  "analysis: #ConcurrentMutationSafety" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-write-cleanup-object-lock-only" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_write_cleanup_object_lock_only_invalid.json" \
+  "analysis: #ConcurrentMutationSafety" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-stripe-scope-contains-version" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_stripe_scope_contains_version_invalid.json" \
+  "analysis: #ConcurrentMutationSafety" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-object-scope-contains-version" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_object_scope_contains_version_invalid.json" \
+  "analysis: #ConcurrentMutationSafety" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-distinct-versions" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_distinct_versions_valid.json" \
+  "analysis: #ConcurrentMutationSafety" \
+  "pass" \
+  "spec/object_namespace.cue"
 
 echo "CUE validation: $passed passed, $failed failed."
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then

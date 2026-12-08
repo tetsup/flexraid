@@ -1,0 +1,16 @@
+{
+  "decision": {
+    "classification": "OldVersion",
+    "versionLockAcquired": true,
+    "targetVersionRecoverable": true,
+    "newerRecoverableVersionExists": true,
+    "permission": {
+      "deleteAllowed": true,
+      "preserveAllowed": true
+    },
+    "method": "DeleteOldVersion",
+    "eligible": true,
+    "stripeID": 1,
+    "logicalStripeCount": 3
+  }
+}

@@ -1,5 +1,7 @@
 package spec
 
+import "list"
+
 // #LogicalObjectIntegrity composes Distribution's selected physical evidence
 // with the recovered logical-file layout. Every logical Stripe resolves to the
 // Version selected by the Object watermark, and that Version's physical Layout
@@ -11,9 +13,18 @@ package spec
 	distribution: #DistributionObjectIntegrity
 
 	let logicalStripeIDs = {for id, _ in layout.stripes {"\(id)": true}}
-	let distributionStripeIDs = {for id, _ in distribution.stripes {"\(id)": true}}
-	_stripeCountMatches: true & (layout.stripeCount == len(distributionStripeIDs))
-	_stripeIDSetMatches: true & (len(logicalStripeIDs & distributionStripeIDs) == layout.stripeCount)
+	let selectedStripeIDs = {"0": true, for _, item in distribution.selection.selection.stripes {"\(item.stripeID)": true}}
+
+	// The logical layout is authoritative. Physical Stripes may remain after
+	// shrink, but every logical data Stripe must have a selected Version.
+	_selectedStripeCountMatches: len(selectedStripeIDs) == layout.stripeCount
+	let physicalStripeIDs = [for id, _ in distribution.stripes {id}]
+	for id, _ in logicalStripeIDs {
+		_physicalStripeExists: list.Contains(physicalStripeIDs, id)
+	}
+	for id, _ in selectedStripeIDs {
+		_selectedStripeIsLogical: layout.stripes[id]
+	}
 
 	_stripe0Selected:         distribution.stripes["0"].versions["\(distribution.selection.watermark)"]
 	_stripe0LayoutMatches:    true & (layout.stripes["0"].layout.type == _stripe0Selected.layout.type && layout.stripes["0"].layout.driveCount == _stripe0Selected.layout.driveCount)
@@ -40,8 +51,5 @@ package spec
 				}
 			}
 		}
-	}
-	for id, _ in distribution.stripes {
-		_layoutStripeExists: layout.stripes[id]
 	}
 }

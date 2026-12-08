@@ -11,6 +11,9 @@ produce, recover, and maintain those states.
 - `layout.cue`: parameterized placement capacity and persisted stripe-layout integrity.
 - `physical_layout.cue`: physical layout reconstructed from LayoutID.
 - `distribution.cue`: Distribution Stripe / Chunk structure, Version validity, recoverability, watermark selection, and identity ownership.
+- `write.cue`: Write-start eligibility derived from the Object lock observation, watermark, and all recognized physical Versions.
+- `concurrency.cue`: lock-dependency forests, acquisition / release order, mutation overlap, and concurrent mutation safety.
+- `cleanup_recovery.cue`: Stripe recovery states, Version cleanup classification (including retained physical Stripes outside the latest logical Stripe count), and runtime cleanup eligibility decisions.
 - `logical_object.cue`: composition of selected Distribution Versions with the recovered logical-file layout.
 - `lifecycle.cue`: Lifecycle phases, admission rules, and transitions.
 - `test.sh`: valid/invalid fixture runner used locally and by CI.
@@ -81,14 +84,7 @@ selection rule. The selection definitions use a list projection of recoverable
 candidates so CUE can calculate the numeric maximum without relying on
 lexicographic map-key ordering; this does not change the persisted map identity.
 Version numbers need not match across data Stripes. `#DistributionObjectIntegrity`
-composes the actual Stripe maps with the selection model: Stripe 0 must be present, the selection set must cover exactly the data Stripes,
-and every selected Version must exist in its owning Stripe and be recoverable.
-`#DistributionState` closes the ObjectID → StripeID → Version ownership hierarchy
-over the actual physical records. `#LogicalObjectIntegrity` then joins selected
-Version records to `#RecoveredObjectLayout`: the physical and logical Stripe ID
-sets must match exactly (and therefore both be contiguous from zero), and every
-logical Stripe must resolve to its selected physical Version, with matching
-Layout and ChunkSize. It also checks exact per-Stripe data lengths: Stripe 0
+composes the actual Stripe maps with the selection model: Stripe 0 must be present, every selected data Stripe must physically exist, and every selected Version must exist in its owning Stripe and be recoverable. Physical Stripes may remain beyond the current logical layout after shrink. `#StripeCleanupClassification` classifies Versions on those extra Stripes below the Object watermark as `OldVersion`; `#VersionCleanupEligibility` allows such an OldVersion to be deleted even when it is the newest recoverable Version local to that physical Stripe. `#DistributionState` closes the ObjectID → StripeID → Version ownership hierarchy over the actual physical records. `#LogicalObjectIntegrity` then joins selected Version records to `#RecoveredObjectLayout`: every logical Stripe must exist physically and have a selected Version, while extra physical Stripes are permitted. The logical Stripe set must consist of Stripe 0 plus exactly the selected data-Stripe set, and remain contiguous from zero. Each selected logical Version must match its logical Stripe's Layout and ChunkSize. It also checks exact per-Stripe data lengths: Stripe 0
 fills its available data area when later Stripes exist, intermediate data
 Stripes are full, and the final Stripe contains exactly the remaining logical
 data. Capacity boundaries remain parameterized by `#RecoveredObjectLayout`;
@@ -99,9 +95,133 @@ provided as evidence. A Version contains a physical Layout, ChunkSize, logical
 `dataLength`, and Chunk descriptors. A Chunk descriptor records its LayoutID
 role/index and payload size; the byte-level on-disk encoding of a Chunk is not
 specified by this model. Enumerating physical files and determining whether a
-physical read succeeded remain runtime responsibilities. Lock acquisition,
-exclusion, cleanup eligibility, and runtime registry lifetime also remain Go
-responsibilities; the schema does not represent them.
+physical read succeeded remain runtime responsibilities. Lock acquisition
+procedures, physical exclusion, cleanup execution, and runtime registry lifetime
+remain Go responsibilities. CUE validates abstract dependency, acquisition,
+and release constraints, but does not model mutex calls, waiting, cancellation,
+or runtime lock-registry lifetime. It may accept a lock-acquired boolean as an
+observation at the decision point, as cleanup eligibility does.
+
+## Concurrent mutation and lock-scope model
+
+`#ResourceScope` identifies an Object, one of its Stripes, or one of a
+Stripe's Versions. A broader mutation scope overlaps every descendant in the
+same Object. `#OperationAccess` declares mutation targets and the exact lock
+instances held by an operation, and requires each mutation target to be covered
+by one of that operation’s locks or an ancestor-scope lock. A lock identity
+consists of its resource scope and Object / Stripe / Version identifiers. This
+data-scope hierarchy is separate from the explicit lock-dependency forest.
+Different lock identities may be held simultaneously even when their protected
+data scopes overlap. Shared locks
+may coexist, while an exclusive claim conflicts with any claim on the same lock
+identity.
+
+`#LockPathIntegrity` describes an explicit lock-dependency forest. Each node has
+at most one parent; parent links stay within a domain and must move to a
+strictly later priority, which excludes cycles. The logical data lock chain is
+Object → Stripe → Version: an Object lock is the parent of its Stripe locks,
+and a Stripe lock is the parent of its Version locks. Object locks are ordered
+by ObjectID; Stripe locks are ordered by (ObjectID, StripeID). This lock
+dependency is explicit and is not inferred from data ownership alone.
+
+`#LockAcquisitionOrder` checks new acquisitions against locks still held:
+within one domain, acquire parent / higher-priority locks first, then lower
+layers, with ascending keys within a layer. A child lock may be acquired alone
+when its parent is not held; autonomous Version Cleanup uses this rule to lock
+only its target Version. After a partial release, supply the remaining held
+locks before validating reacquisition. `#LockReleaseOrder` checks the inverse
+order and prevents releasing a parent while a held child remains; sibling
+locks may be released separately.
+
+`#DataConsistencyConcurrency` declares the complete lock set held while an
+operation mutates data and verifies that each mutation is protected by an
+exclusive lock on its exact resource or an ancestor. Multiple Version locks may
+be held at once; their acquisition and release order follows the same dependency
+and key ordering rules as every other lock. `#OperationAccess` is its operation-
+level view. `#ConcurrentMutationSafety` checks two operation declarations. If
+they may run concurrently and their mutation scopes overlap, their lock claims
+must include at least one common lock identity where one side is exclusive. An
+ancestor lock does not automatically exclude a separately acquired descendant
+lock.
+
+`write.cue` keeps write-start eligibility separate from commit ordering.
+`#WriteCommitOrder` requires every updated data Stripe to be successfully
+written and recoverable at `watermark + 1` before Stripe 0 writing can start;
+Stripe 0 becoming recoverable at that Version is the commit point.
+
+## Cleanup and recovery state model
+
+`cleanup_recovery.cue` models the state classification and the facts needed at
+the execution decision point. It does not model worker loops, queue scheduling,
+lock acquisition procedures, or physical I/O operations.
+
+- `#StripeCleanupClassification` consumes a validated Distribution Object and
+  classifies each Version in one Stripe relative to its selected recoverable
+  Version: the selected Version is `ActiveVersion`, lower Versions are
+  `OldVersion`, and higher Versions are `AbnormalVersion`. A recoverable but
+  uncommitted Version above the watermark is therefore abnormal as well.
+- `#VersionCleanupEligibility` combines that classification with the observed
+  result of acquiring the target Version's exclusive lock, whether the target
+  is recoverable, whether a newer recoverable Version exists, and the relevant
+  Drive permission snapshot. An Old Version requires `DeleteAllowed`; an Abnormal
+  Version requires `PreserveAllowed`. An Abnormal Version that is still recoverable and
+  has no newer recoverable successor is classified but is not yet eligible.
+- `#DriveCleanupPermission` records the independent per-Drive Delete and Preserve permissions.
+- `#CleanupCandidateIdentity` records the queue identity
+  `IOIndex + ObjectID + StripeID + Method`; it intentionally does not snapshot
+  the physical file list.
+- `#DeletedObjectCleanupEligibility` requires a readable Deleted Header, no
+  open handles, and `DeleteAllowed` on every Drive containing the Object's
+  physical data. A Deleted Header takes precedence over per-Object Namespace
+  validation; Namespace-protected undeleted Objects are not reclaimed. Drive
+  permissions are evaluated from the snapshot used when that ObjectID is
+  selected for processing.
+- `#StripeRecoveryState` describes a read observation containing only Chunks
+  that were successfully read and validated. It distinguishes Healthy,
+  Degraded, ReconstructionRequired, and Unrecoverable states, and whether repair
+  is available from the caller-supplied placement. Repair updates the same
+  Version; it is not a new commit.
+- `#CleanupMethod` fixes the two physical cleanup methods: deleting old Versions
+  and preserving abnormal data by moving it into the preservation area.
+
+The Version cleanup decision is deliberately narrower than classification.
+The runtime must have acquired the target Version's exclusive lock, and the
+Stripe must be invalid for that Version: the Version itself is unrecoverable,
+or a newer recoverable Version exists in the same Stripe. These are the only
+Stripe-safety conditions; the method-specific Drive permission is also
+required. The CUE input `versionLockAcquired` is an observation at the decision
+point, not a model of the lock itself.
+
+## Write-start state model
+
+Write-start handling is independent of the autonomous Cleanup decision. At the
+point an Object lock has been acquired, every recognized physical Version in
+all Stripes above the Stripe 0 watermark is an abandoned/corrupt Version for that Write, whether
+or not its Chunk structure is valid or it is recoverable. `#WriteStartEligibility`
+checks that the Object lock is held and that no such Version remains in the
+ordinary physical scan set. The observation records structural validity and
+recoverability for traceability, but neither attribute changes the abandoned
+classification. The physical Version observation includes all
+recognized filename-derived Versions, including Versions containing invalid
+Chunks; it is not limited to the recoverable candidates used by
+`#LatestVersionSelection`. Write removes or preserves those Versions itself and
+does not consult Cleanup classification, candidate queues, or Cleanup Drive
+permissions. The two responsibilities may inspect the same physical state, but
+neither calls or controls the other. The lock-scope relationship between these operations is checked by `#ConcurrentMutationSafety` in `concurrency.cue`.
+
+The Object lock is acquired before the Write watermark is observed and remains
+held through the Stripe 0 commit decision. A successful commit advances the
+watermark; a failed or interrupted pre-commit write leaves the previous
+watermark authoritative. Once the lock is released, a later Write takes a new
+watermark observation and treats any still-present higher Version as corrupt.
+This is a transaction ownership rule, not a CUE procedure or lock protocol.
+
+Physical enumeration, malformed physical files, and read error detection
+remain runtime responsibilities. Initialization groups recognized Chunk files
+into their Object / Stripe / Version state. This first state model begins after
+physical observations have been grouped into Version data. It does not detect
+silent corruption when bytes are successfully read, and it does not compare data
+contents with parity contents.
 
 ## Mapping specifications to Go
 
