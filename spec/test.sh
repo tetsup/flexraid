@@ -1505,6 +1505,167 @@ run_case \
   "pass" \
   "spec/object_namespace.cue"
 
+run_case \
+  "placement-drive-unavailable-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_drive_unavailable_invalid.json" \
+  "placement: #StripePlacementCapacity" \
+  "reject" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-zero-capacity-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_zero_capacity_invalid.json" \
+  "placement: #StripePlacementCapacity" \
+  "reject" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-insufficient-capacity-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_insufficient_capacity_invalid.json" \
+  "placement: #StripePlacementCapacity" \
+  "reject" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-capacity-with-reservation-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_capacity_with_reservation_valid.json" \
+  "placement: #StripePlacementCapacity" \
+  "pass" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-old-version-retained-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_old_version_retained_valid.json" \
+  "plan: #VersionPlacementPlan" \
+  "pass" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-aggregate-capacity-understated-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_aggregate_capacity_understated_invalid.json" \
+  "plan: #VersionPlacementPlan" \
+  "reject" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-old-version-released-before-commit-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_old_version_released_before_commit_invalid.json" \
+  "plan: #VersionPlacementPlan" \
+  "reject" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-write-failure-distinct-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_write_failure_distinct_valid.json" \
+  "outcome: #PlacementWriteOutcome" \
+  "pass" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+
+run_case \
+  "placement-aborted-partial-write-reservation-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_aborted_partial_write_reservation_valid.json" \
+  "plan: #VersionPlacementPlan" \
+  "pass" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-aborted-old-version-released-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_aborted_old_version_released_invalid.json" \
+  "plan: #VersionPlacementPlan" \
+  "reject" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-capacity-rejected-before-write-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_capacity_rejected_before_write_valid.json" \
+  "outcome: #PlacementWriteOutcome" \
+  "pass" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-committed-version-unchanged-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_committed_version_unchanged_valid.json" \
+  "comparison: #CommittedVersionPlacementImmutable" \
+  "pass" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-committed-write-capacity-unaccounted-reservation-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_committed_write_capacity_unaccounted_reservation_valid.json" \
+  "comparison: #CommittedVersionPlacementImmutable" \
+  "pass" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-committed-write-capacity-unaccounted-reservation-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_committed_write_capacity_unaccounted_reservation_invalid.json" \
+  "comparison: #CommittedVersionPlacementImmutable" \
+  "reject" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-committed-version-changed-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_committed_version_changed_invalid.json" \
+  "comparison: #CommittedVersionPlacementImmutable" \
+  "reject" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-new-version-new-drive-set-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_new_version_new_drive_set_valid.json" \
+  "comparison: #CommittedVersionPlacementImmutable" \
+  "pass" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
 echo "CUE validation: $passed passed, $failed failed."
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   {

@@ -19,6 +19,7 @@ produce, recover, and maintain those states.
 - `logical_object.cue`: composition of selected Distribution Versions with the recovered logical-file layout.
 - `lifecycle.cue`: Lifecycle phases, admission rules, transitions, and phase-specific Snapshot integrity (initialization, foreground/background execution, and exclusive execution must agree with the current phase).
 - `drive_state.cue`: per-drive physical observations, observation certainty, and derived I/O / Cleanup control permissions.
+- `placement.cue`: Object placement policy, per-Stripe physical placement capacity checks, per-Version capacity reservations, and write outcome separation.
 - `test.sh`: valid/invalid fixture runner used locally and by CI.
 - `testdata/`: input fixtures for the specifications.
 
@@ -164,6 +165,52 @@ the physical write set or write algorithm.
 and its Object is not locked. `#CacheMemoryBound` requires cache management to
 keep memory usage within an implementation-defined limit. Eviction order,
 policy, and scheduling remain implementation choices.
+
+## Placement and capacity model
+
+`placement.cue` separates the Object-wide placement policy from the physical
+Drive assignment of each Stripe and the capacity reservation for a Version.
+`#DrivePlacementCapacity` derives allocatable capacity from the observed
+AvailableBytes and outstanding reservations. An Unavailable Drive contributes
+zero placement capacity; a Drive with zero allocatable bytes cannot satisfy a
+positive allocation. A concrete Stripe placement must name only Available
+Drives and must fit each Drive's unreserved capacity. Capacity is checked
+against the physical bytes required by the placement, not merely against
+whether a Drive has nonzero free space or its relative size ranking.
+
+`#ObjectPlacementPolicy` defines the Object-wide layout and redundancy policy.
+`#ObjectPlacementPlan` defines its contiguous logical Stripe layout, including
+mandatory Stripe 0 and the common regular-Stripe ChunkSize; it does not select
+physical Drives. `#VersionPlacementPlan` maps each Stripe to its physical Drive
+set and allows a new Version to use a placement distinct from earlier Versions.
+The aggregate per-Drive requirement must equal the sum of that Version's
+per-Stripe physical requirements. `#CommittedVersionPlacementImmutable` prevents changing
+the Object layout or Stripe-to-Drive assignments of an already committed
+Version while allowing a new Version number to use a different Drive set. The
+aggregate per-Drive requirement is reserved while
+the Version is Reserved or Writing, so concurrent plans cannot spend the same
+observed free capacity. The reservation ledger must be updated atomically with
+plan admission; a stale capacity observation alone is not a reservation. The
+capacity values embedded in a placement plan are the evidence snapshot used
+when that plan was evaluated, not a live Drive status feed.
+
+The previous committed Version remains retained while a new Version is planned,
+reserved, or written. It may be released only after the new Version commits.
+Existing committed Version placement is immutable: changing its physical Drive
+assignment is a separate relocation lifecycle, not an in-place plan mutation.
+After commit, the reservation remains held until the new physical allocation
+is reflected in a fresh AvailableBytes observation; it is then transferred from
+reserved capacity to observed used capacity. On abort, unused reservations
+may be released. If partial physical writes remain, their reservation must stay
+held until those bytes are removed or their consumption is reflected in a
+fresh capacity observation; they must never become allocatable twice.
+
+Planning-time insufficient capacity and execution-time write failure are
+different outcomes. A plan that does not fit must be rejected before writing.
+A later I/O failure may still abort a capacity-valid plan because availability
+can change or the storage path can fail after planning; it must not be reported
+as a planning-capacity rejection. Drive ranking / balancing is a policy choice
+among feasible candidates and cannot replace the capacity feasibility check.
 
 ## Cleanup and recovery state model
 

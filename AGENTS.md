@@ -202,6 +202,7 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - [DriveObservationState] 物理ドライブの個別観測値は unknown / supported / unsupported / unavailable を区別し、未観測・非対応・観測失敗を正常値や故障値として扱わない。
 - [DriveRuntimeObservation] Drive Runtime Observation は WWN に対応する物理デバイス状態取得可否・識別、保存領域容量の取得可否・数値、モデル・媒体種別・回転有無・SMART・温度・回転状態・電源状態と各 probe capability、および3種類のCleanup許可ポリシーを独立して保持する。
 - [DriveControlState] Drive の I/O 経路が観測上利用可能である条件は、物理デバイス状態取得・識別と保存領域の双方が利用可能なこととする。配置候補へ渡す AvailableBytes はこの状態が Available の場合のみ実測値を使用し、それ以外は0とする。SMART・回転・電源状態は単独でI/O経路を無効化しない。Cleanupの各実行許可は I/O 経路の観測可否と対応する個別ポリシーの論理積から導出する。これは実行前提の判定であり、個別I/Oの成功や必要容量を保証しない。
+- [DrivePlacementCapacity] 配置に使える容量は DriveControlState が Available の場合の観測 AvailableBytes から、実行中の配置予約容量を差し引いて求める。Unavailable は0とし、予約容量が観測値以上の場合も配置可能容量は0とする。予約の取得・解放は並行する配置計画間で原子的に管理する。
 - 初期実装に学習、適応的な効率推定、複雑な最適化アルゴリズムを持ち込まない。効率計算・アルゴリズム比較は外部シミュレータで行う。Policy は差し替え可能にし、判断入力・Plan・実行結果を観測できるようにする。
 
 - 起動・初期化・停止のライフサイクルを統括する。下位レイヤーの初期化を適切な順序で実行し、Orchestration に Header の読み込み・検証、Namespace 構築・整合性検査を行わせる。Orchestration は Deleted Header と整合性検査結果から自身の一時的な削除待ちキューを再構築する。Management は `CleanupPermissionStore` の同一インスタンスを Orchestration と Distribution に共有し、更新だけを行う。削除候補の選択・削除ワークフローは各所有レイヤーに委ね、Management は削除キューや ObjectID / StripeID の候補を複製しない。全レイヤーの初期化と整合性確認が成功するまで外部操作を Ready として受け付けず、途中失敗時は部分初期化状態を公開しない。初期化完了後に Lifecycle が Ready へ遷移し、その後 Management が Distribution の自律物理 Cleanup worker と Orchestration の論理削除 Cleanup worker の両方を明示的に起動する。停止時および起動途中の失敗時は、起動済み worker を逆順に停止する。バックグラウンドプロセスの起動が完了するまでは FUSE mount を行わず、外部操作を受け付けない。
@@ -234,6 +235,8 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - [PlacementConfiguration] 新規配置計画の入力には diskCount、blockSize、stripe0ChunkSize、headerSize、minMirrorCopies、dataChunks、parityChunks、maxChunkSize を指定する。blockSize / stripe0ChunkSize / headerSize はフォーマット定数、maxChunkSize / ディスク数 / 冗長化数は配置ポリシーの入力とする。
 - [StripeCapacity] Mirror の Stripe 0 容量は stripe0ChunkSize - headerSize、通常 Stripe 容量は chunkSize とする。Parity の Stripe 0 容量は stripe0ChunkSize × dataChunks - headerSize、通常 Stripe 容量は chunkSize × dataChunks とする。物理 DriveCount は dataChunks + parityChunks とする。stripeCount は Stripe 0 を含み、minimumDataSize は最後の Stripe の直前までの容量、maximumDataSize は最後の Stripe までの容量とする。
 - [NewPlacementCandidate] 新規配置候補は PlacementConfiguration に適合し、論理データサイズが stripeCount に対応する容量区間に収まらなければならない。stripeCount は Stripe 0 を含み、1 Stripe の場合は `0 <= dataSize <= maximumDataSize`、複数 Stripe の場合は `minimumDataSize < dataSize <= maximumDataSize` とする。
+- [ObjectPlacementPolicy] Object の配置方針は Orchestration が所有し、Layout・冗長化数・ChunkSize 上限など Object 全体で維持する制約を定める。Drive の選択順位や負荷分散方式は実装可能な候補の中から選ぶ方針であり、容量充足判定の代替にはしない。
+- [ObjectPlacementPlan] Object の配置計画は必須の Stripe 0 を含む連続した Stripe 集合を持つ。各 Stripe の物理 Layout と ChunkSize は Object 全体の配置方針に従う。実際の Drive 集合は VersionPlacementPlan が Stripe ごとに決定する。
 
 ### Distribution
 
@@ -242,6 +245,10 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - ストライプのバージョン・チャンク・物理配置情報を管理し、起動時に I/O の全件列挙結果からメモリ上へ再構築する。永続インデックスを別途持たない。
 - [WriteStartEligibility] WriteStripes は、呼び出し元 Orchestration が Object ロックグループを取得した後、そのロックを保持したまま Stripe 0 の最新 recoverable Version を watermark として確定する。ロック取得時点で Object の全 Stripe の通常物理スキャン対象に存在する Version のうち watermark より大きいものは、Chunk の構造的有効性・recoverability にかかわらずすべて破損 Version とみなし、Write 自身が削除または保全領域へ退避して通常スキャン対象から除外する。対象 Version が残っている間は新しい書き込みを開始しない。除外処理は Cleanup の候補キュー・分類・許可設定に依存しない。CUE の WriteStartEligibility はこの開始条件を表す。
 - [WriteCommitOrder] WriteStripes は watermark + 1 の Version を一度だけ採番し、更新対象の全データ Stripe を同一 Version で先に永続化する。すべての対象データ Stripe の書き込みが成功し、recoverable であることを確認してから Stripe 0 を最後に永続化する。Stripe 0 の当該 Version が recoverable になった時点を commit とし、更新対象 Stripe の選択済み Version をまとめて公開する。Stripe 0 の書き込み開始前に対象データ Stripe の成功を確認できない場合、commit してはならない。Object ロックは watermark 確定前に取得し、commit 成立または失敗確定まで保持する。ロック解放後の次の書き込みは、Stripe 0 から改めて watermark を確定する。CUE の WriteCommitOrder はこの commit 条件を表す。
+- [StripePlacementCapacity] Stripe の物理配置は、選択した各 Drive が Available であり、その Drive の配置可能容量が当該 Stripe の物理割当要求量以上である場合にのみ成立する。Unavailable・0容量・要求量未満の Drive は、その配置計画の候補にできない。
+- [VersionPlacementPlan] Version ごとに独立した物理配置計画を持てる。各 Stripe の物理配置は ObjectPlacementPlan の Layout / ChunkSize と整合し、Version 全体の Drive 別必要容量は各 Stripe の要求量の合計とする。Version 全体の Drive 別必要容量を予約し、Reserved / Writing の間は予約を保持する。Commit 後も新規データの容量消費が最新の AvailableBytes に反映されるまでは予約を保持し、反映後に予約から実使用量へ移す。Aborted でも部分書き込みが残り、その容量が物理空き容量へ反映されていない間は予約を保持する。新 Version の commit 前に旧 Version のデータを解放してはならず、旧 Version の配置は既存 Version の有効期間中変更しない。旧 Version の解放は新 Version の commit 後に限り、既存 Version の再配置は別のライフサイクルとする。
+- [CommittedVersionPlacementImmutable] commit 済み Version の Object Layout と Stripe ごとの物理 Drive 配置は不変とする。同じ Version 番号の配置を更新してはならない。新しい Version 番号では新しい物理配置を選択できる。
+- [PlacementWriteOutcome] 配置計画時の容量不足は書き込み開始前に拒否する。容量条件を満たした計画でも、その後の容量変化や物理 I/O 障害で書き込みが失敗することはあり、これは配置計画時の容量不足とは別の実行結果として扱う。中断時に物理データが残った場合、その実容量は削除・保全などで解消されるまで容量管理に反映する。
 - 書き込み途中で失敗した場合、その Version の書き込み済みチャンクは物理的に残り得るが、実行中の Distribution では recoverable ではない候補として扱い、現在選択中の有効 Version を切り替えない。失敗した部分書き込みを成功として返したり、既存 Version を削除したりしない。
 - [StripeDataStructure] Distribution は ObjectID → StripeID → Version の階層で Stripe の物理状態を保持する。各 Stripe は Version 候補の集合を持ち、各 Version は物理 Layout、ChunkSize、Chunk 集合から構成する。Version 番号は Stripe 内で識別し、Version 値に ObjectID / StripeID / Version を重複保持しない。
 - [ChunkStructure] 各 Chunk は LayoutID の Role / Index で識別し、ChunkSize に対する payload の大きさを持つ。Chunk のバイト列への符号化方式はこのデータモデルでは規定しない。
