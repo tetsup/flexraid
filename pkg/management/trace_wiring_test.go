@@ -54,6 +54,9 @@ func TestTraceRecorderPropagatesToLayersPublishedDuringInitialization(t *testing
 	if _, err := distributed.Layer.ListObjects(distribution.ListObjectsRequest{Context: ctx}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := root.Layer.GetAttrLocked(orchestration.GetAttrRequest{Context: ctx, ObjectID: root.RootID}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := ioLayers[0].ListChunks(physicalio.ListChunksRequest{
 		Context: ctx, Callback: func(physicalio.ScanEntry) error { return nil },
 	}); err != nil {
@@ -65,7 +68,7 @@ func TestTraceRecorderPropagatesToLayersPublishedDuringInitialization(t *testing
 	for _, span := range spans {
 		found[span.Operation] = true
 	}
-	for _, operation := range []string{"Distribution.ListObjects", "IO.ListChunks"} {
+	for _, operation := range []string{"Distribution.ListObjects", "Orchestration.GetAttr", "IO.ListChunks"} {
 		if !found[operation] {
 			t.Errorf("trace missing %q; recorded spans: %+v", operation, spans)
 		}
