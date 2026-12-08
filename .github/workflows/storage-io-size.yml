@@ -146,10 +146,6 @@ jobs:
           done
           sudo chown -R "$USER:$USER" benchmark-results
 
-      - name: Generate benchmark dashboard
-        if: always()
-        run: python3 pkg/benchmark/dashboard.py --input benchmark-results --output benchmark-results/index.html
-
       - name: Upload benchmark results and summary
         if: always()
         uses: actions/upload-artifact@v6
@@ -173,3 +169,29 @@ jobs:
           if [[ -f "$RUNNER_TEMP/flexraid-bench-loops" ]]; then
             while IFS= read -r loop; do sudo losetup -d "$loop"; done < "$RUNNER_TEMP/flexraid-bench-loops"
           fi
+  dashboard:
+    name: Aggregate benchmark dashboard
+    runs-on: ubuntu-latest
+    needs: compare
+    if: always()
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Download all I/O size results
+        uses: actions/download-artifact@v6
+        with:
+          pattern: storage-io-size-comparison-*
+          path: benchmark-results
+          merge-multiple: false
+
+      - name: Generate combined offline dashboard
+        run: python3 pkg/benchmark/dashboard.py --input benchmark-results --output benchmark-results/index.html
+
+      - name: Upload combined dashboard
+        uses: actions/upload-artifact@v6
+        with:
+          name: storage-io-size-dashboard
+          path: benchmark-results/index.html
+          if-no-files-found: error
+          retention-days: 30
