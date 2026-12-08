@@ -1138,6 +1138,46 @@ run_case \
   "spec/physical_layout.cue" \
   "spec/distribution.cue"
 
+run_case \
+  "concurrency-write-cleanup-same-version-shared-lock" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_write_cleanup_same_version_shared_lock_valid.json" \
+  "analysis: #ConcurrentMutationSafety" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-write-cleanup-object-lock-only" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_write_cleanup_object_lock_only_invalid.json" \
+  "analysis: #ConcurrentMutationSafety" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-stripe-scope-contains-version" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_stripe_scope_contains_version_invalid.json" \
+  "analysis: #ConcurrentMutationSafety" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-object-scope-contains-version" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_object_scope_contains_version_invalid.json" \
+  "analysis: #ConcurrentMutationSafety" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-distinct-versions" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_distinct_versions_valid.json" \
+  "analysis: #ConcurrentMutationSafety" \
+  "pass" \
+  "spec/object_namespace.cue"
+
 echo "CUE validation: $passed passed, $failed failed."
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   {

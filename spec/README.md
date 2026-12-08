@@ -12,6 +12,7 @@ produce, recover, and maintain those states.
 - `physical_layout.cue`: physical layout reconstructed from LayoutID.
 - `distribution.cue`: Distribution Stripe / Chunk structure, Version validity, recoverability, watermark selection, and identity ownership.
 - `write.cue`: Write-start eligibility derived from the Object lock observation, watermark, and all recognized physical Versions.
+- `concurrency.cue`: mutation overlap across the Object → Stripe → Version graph and whether operation lock claims prevent concurrent mutation.
 - `cleanup_recovery.cue`: Stripe recovery states, Version cleanup classification, and runtime cleanup eligibility decisions.
 - `logical_object.cue`: composition of selected Distribution Versions with the recovered logical-file layout.
 - `lifecycle.cue`: Lifecycle phases, admission rules, and transitions.
@@ -107,6 +108,26 @@ remain Go responsibilities. CUE may accept a lock-acquired
 boolean as an observation at the decision point, just as cleanup eligibility
 uses the observed Version-lock result; it does not model lock mechanics.
 
+## Concurrent mutation and lock-scope model
+
+`#ResourceScope` identifies an Object, one of its Stripes, or one of a
+Stripe's Versions. A broader mutation scope overlaps every descendant in the
+same Object. `#OperationAccess` declares mutation targets and the exact lock
+instances held by an operation, and requires each mutation target to be covered
+by one of that operation’s locks or an ancestor-scope lock. A lock identity
+consists of its resource scope and Object / Stripe / Version identifiers.
+Different lock identities may be held simultaneously even when their protected
+data scopes overlap. Shared locks
+may coexist, while an exclusive claim conflicts with any claim on the same lock
+identity.
+
+`#ConcurrentMutationSafety` checks two operation declarations. If they may run
+concurrently and their mutation scopes overlap, their lock claims must include
+at least one common lock identity where one side is exclusive. This deliberately
+does not assume that an Object lock automatically excludes a separately
+acquired Version lock. The model therefore makes the lock hierarchy and the
+mutation hierarchy distinct and testable.
+
 ## Cleanup and recovery state model
 
 `cleanup_recovery.cue` models the state classification and the facts needed at
@@ -165,12 +186,7 @@ Chunks; it is not limited to the recoverable candidates used by
 `#LatestVersionSelection`. Write removes or preserves those Versions itself and
 does not consult Cleanup classification, candidate queues, or Cleanup Drive
 permissions. The two responsibilities may inspect the same physical state, but
-neither calls or controls the other. If both attempt to mutate the same Version,
-the runtime serializes them with the same Version-exclusive lock and rechecks
-whether the Version remains in the ordinary scan set after acquiring it. Write
-also holds the newly allocated Version lock from before its first physical write
-through the Stripe 0 commit decision, so a stale Cleanup candidate cannot act on
-a new write reusing the same Version number.
+neither calls or controls the other. The lock-scope relationship between these operations is checked by `#ConcurrentMutationSafety` in `concurrency.cue`.
 
 The Object lock is acquired before the Write watermark is observed and remains
 held through the Stripe 0 commit decision. A successful commit advances the

@@ -1,0 +1,25 @@
+{
+  "analysis": {
+    "mayRunConcurrently": true,
+    "first": {
+      "mutations": [
+        {"objectID": "11111111-1111-4111-8111-111111111111", "scope": "Object", "stripeID": null, "version": null}
+      ],
+      "locks": [
+        {"resource": {"objectID": "11111111-1111-4111-8111-111111111111", "scope": "Object", "stripeID": null, "version": null}, "mode": "exclusive"}
+      ]
+    },
+    "second": {
+      "mutations": [
+        {"objectID": "11111111-1111-4111-8111-111111111111", "scope": "Version", "stripeID": 2, "version": 6}
+      ],
+      "locks": [
+        {"resource": {"objectID": "11111111-1111-4111-8111-111111111111", "scope": "Version", "stripeID": 2, "version": 6}, "mode": "exclusive"}
+      ]
+    },
+    "overlappingMutationCount": 1,
+    "conflictingLockPairCount": 0,
+    "locksCanCoexist": true,
+    "safe": false
+  }
+}
