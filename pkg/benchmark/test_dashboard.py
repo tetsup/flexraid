@@ -7,29 +7,42 @@ import dashboard
 
 
 class DashboardGenerationTest(unittest.TestCase):
-    def test_generates_self_contained_dashboard_with_trace_and_metrics(self):
+    def test_generates_combined_offline_dashboard_with_embedded_data(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for name in ("raw", "flexraid"):
-                (root / name).mkdir()
-            (root / "flexraid" / "trace.json").write_text(
-                json.dumps({"Trace": {"started_at_unix_ns": 123, "spans": []}}),
-                encoding="utf-8",
-            )
-            (root / "flexraid" / "go-runtime-metrics.jsonl").write_text(
-                '{"unix_time_ns":123,"worker_metrics":{}}\n', encoding="utf-8"
-            )
-            (root / "flexraid" / "phase-timeline.jsonl").write_text(
-                '{"direction":"write","started_at_unix_ns":123}\n', encoding="utf-8"
-            )
+            for label, timestamp in (("storage-io-size-comparison-4KiB", 123), ("storage-io-size-comparison-64KiB", 456)):
+                dataset = root / label
+                for name in ("raw", "flexraid"):
+                    (dataset / name).mkdir(parents=True)
+                (dataset / "flexraid" / "summary.csv").write_text(
+                    "filesystem,direction,label,elapsed_seconds\nflexraid,write," + label.rsplit("-", 1)[-1] + ",1.0\n",
+                    encoding="utf-8",
+                )
+                (dataset / "flexraid" / "trace.json").write_text(
+                    json.dumps({"Trace": {"started_at_unix_ns": timestamp, "spans": []}}),
+                    encoding="utf-8",
+                )
+                (dataset / "flexraid" / "go-runtime-metrics.jsonl").write_text(
+                    json.dumps({"unix_time_ns": timestamp, "worker_metrics": {}}) + "\n", encoding="utf-8"
+                )
+                (dataset / "flexraid" / "phase-timeline.jsonl").write_text(
+                    json.dumps({"direction": "write", "started_at_unix_ns": timestamp}) + "\n", encoding="utf-8"
+                )
             output = root / "index.html"
             dashboard.generate(root, output)
             rendered = output.read_text(encoding="utf-8")
             self.assertIn('id="dashboard-data"', rendered)
-            self.assertIn('"started_at_unix_ns":123', rendered)
-            self.assertIn('"direction":"write"', rendered)
-            self.assertIn("Execution timeline", rendered)
-            self.assertNotIn("{{DATA}}", rendered)
+            self.assertIn("All measurements embedded", rendered)
+            self.assertIn("frame.srcdoc=item.html", rendered)
+            self.assertNotIn("fetch(", rendered)
+            start = rendered.index('<script id="dashboard-data" type="application/json">') + len('<script id="dashboard-data" type="application/json">')
+            end = rendered.index("</script>", start)
+            datasets = json.loads(rendered[start:end])
+            self.assertEqual([item["label"] for item in datasets], ["4KiB", "64KiB"])
+            for item, timestamp in zip(datasets, (123, 456)):
+                self.assertIn('id="dashboard-data"', item["html"])
+                self.assertIn(f'"started_at_unix_ns":{timestamp}', item["html"])
+                self.assertNotIn("{{DATA}}", item["html"])
 
     def test_jsonl_reports_invalid_line_number(self):
         with tempfile.TemporaryDirectory() as directory:

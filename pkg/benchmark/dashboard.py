@@ -52,13 +52,47 @@ def build_data(root):
     }
 
 
+def _sort_key(item):
+    import re
+
+    match = re.match(r"(\d+)(KiB|MiB)", item["label"])
+    if not match:
+        return (2, item["label"])
+    return (0, int(match.group(1)) * (1024 if match.group(2) == "MiB" else 1), item["label"])
+
+
+def _embedded_json(value):
+    return (
+        json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+    )
+
+
+def discover_datasets(root):
+    roots = [root] if (root / "raw").is_dir() or (root / "flexraid").is_dir() else sorted(
+        path for path in root.iterdir() if path.is_dir()
+    )
+    datasets = []
+    for dataset_root in roots:
+        if not (dataset_root / "raw").is_dir() and not (dataset_root / "flexraid").is_dir():
+            continue
+        data = build_data(dataset_root)
+        label = data["io_size"] or dataset_root.name
+        datasets.append({"label": label, "data": data})
+    return sorted(datasets, key=_sort_key)
+
+
 def generate(root, output):
-    template_path = Path(__file__).with_name("dashboard_template.html")
-    template = template_path.read_text(encoding="utf-8")
-    payload = json.dumps(build_data(root), ensure_ascii=False, separators=(",", ":"))
-    payload = payload.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    dashboard_template = Path(__file__).with_name("dashboard_template.html").read_text(encoding="utf-8")
+    index_template = Path(__file__).with_name("dashboard_index_template.html").read_text(encoding="utf-8")
+    rendered = []
+    for dataset in discover_datasets(root):
+        html = dashboard_template.replace("{{DATA}}", _embedded_json(dataset["data"]))
+        rendered.append({"label": dataset["label"], "html": html})
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(template.replace("{{DATA}}", payload), encoding="utf-8")
+    output.write_text(index_template.replace("{{DATASETS}}", _embedded_json(rendered)), encoding="utf-8")
     return output
 
 
