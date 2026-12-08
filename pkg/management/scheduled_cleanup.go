@@ -23,6 +23,7 @@ func (layer *Management) SetDistribution(distributed *distribution.Distribution)
 	if err := distributed.SetCleanupPermissionStore(layer.cleanupPermissionStore); err != nil {
 		return err
 	}
+	distributed.SetTraceRecorder(layer.trace)
 	layer.distribution = distributed
 	if err := layer.publishCleanupPermissionsLocked(); err != nil {
 		layer.distribution = nil
