@@ -3,14 +3,13 @@ package management
 import (
 	"context"
 	"errors"
-	"math/rand"
 	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
 )
 
-const traceSpanLimit = 100_000
+const traceSpanLimit = 500_000
 
 // TraceSpan records one completed layer operation using monotonic offsets.
 type TraceSpan struct {
@@ -36,7 +35,6 @@ type traceRecorder struct {
 	originUnixNS int64
 	nextID       uint64
 	dropped      uint64
-	total        uint64
 	spans        []TraceSpan
 }
 
@@ -47,7 +45,6 @@ func (r *traceRecorder) start() {
 	defer r.mu.Unlock()
 	r.spans = nil
 	r.dropped = 0
-	r.total = 0
 	r.nextID = 0
 	r.origin = time.Now()
 	r.originUnixNS = r.origin.UnixNano()
@@ -73,24 +70,16 @@ func (r *traceRecorder) Record(operation string, started time.Time, err error) {
 	if !r.enabled.Load() {
 		return
 	}
-	r.total++
+	if len(r.spans) >= traceSpanLimit {
+		r.dropped++
+		return
+	}
 	r.nextID++
 	span := TraceSpan{ID: r.nextID, Operation: operation, StartNS: started.Sub(r.origin).Nanoseconds(), DurationNS: time.Since(started).Nanoseconds()}
 	if err != nil {
 		span.Error = err.Error()
 	}
-	if len(r.spans) < traceSpanLimit {
-		r.spans = append(r.spans, span)
-		return
-	}
-
-	// Reservoir sampling keeps a representative sample from the entire run
-	// instead of retaining only the first operations that finish.
-	r.dropped++
-	index := rand.Int63n(int64(r.total))
-	if index < traceSpanLimit {
-		r.spans[index] = span
-	}
+	r.spans = append(r.spans, span)
 }
 
 func (r *traceRecorder) snapshot() TraceSnapshot {

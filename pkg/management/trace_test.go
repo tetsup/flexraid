@@ -96,7 +96,7 @@ func TestTraceSnapshotInfersNestedParent(t *testing.T) {
 	}
 }
 
-func TestTraceRecorderSamplesAcrossTheWholeRun(t *testing.T) {
+func TestTraceRecorderStopsRecordingAtLimit(t *testing.T) {
 	recorder := newTraceRecorder()
 	recorder.start()
 	started := time.Now()
@@ -114,16 +114,9 @@ func TestTraceRecorderSamplesAcrossTheWholeRun(t *testing.T) {
 	if snapshot.Dropped != 1_000 {
 		t.Fatalf("dropped count = %d, want 1000", snapshot.Dropped)
 	}
-	var writes, reads int
 	for _, span := range snapshot.Spans {
-		switch span.Operation {
-		case "Write":
-			writes++
-		case "Read":
-			reads++
+		if span.Operation != "Write" {
+			t.Fatalf("recorded operation %q after reaching trace limit", span.Operation)
 		}
-	}
-	if writes == 0 || reads == 0 {
-		t.Fatalf("sample does not represent the whole run: writes=%d reads=%d", writes, reads)
 	}
 }
