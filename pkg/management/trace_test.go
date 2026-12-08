@@ -95,3 +95,35 @@ func TestTraceSnapshotInfersNestedParent(t *testing.T) {
 		t.Fatalf("parent=%+v child=%+v; want child parent ID %d", parent, child, parent.ID)
 	}
 }
+
+func TestTraceRecorderSamplesAcrossTheWholeRun(t *testing.T) {
+	recorder := newTraceRecorder()
+	recorder.start()
+	started := time.Now()
+	for range traceSpanLimit {
+		recorder.Record("Write", started, nil)
+	}
+	for range 1_000 {
+		recorder.Record("Read", started, nil)
+	}
+
+	snapshot := recorder.snapshot()
+	if len(snapshot.Spans) != traceSpanLimit {
+		t.Fatalf("retained %d spans, want %d", len(snapshot.Spans), traceSpanLimit)
+	}
+	if snapshot.Dropped != 1_000 {
+		t.Fatalf("dropped count = %d, want 1000", snapshot.Dropped)
+	}
+	var writes, reads int
+	for _, span := range snapshot.Spans {
+		switch span.Operation {
+		case "Write":
+			writes++
+		case "Read":
+			reads++
+		}
+	}
+	if writes == 0 || reads == 0 {
+		t.Fatalf("sample does not represent the whole run: writes=%d reads=%d", writes, reads)
+	}
+}
