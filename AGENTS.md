@@ -303,7 +303,9 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - regular file の Read / Write は有効な Management 経由の FileHandle を必須とする。独立した Open ごとに handle を作り、dup は同じ open-file description / handle を共有する。
 - Read / Write の offset は kernel から渡された値を正とし、handle 内の cursor を位置の正として扱わない。
 - Dirty stripe cache は FileHandle ごとではなく Runtime file 実体ごとに共有し、HardLink 間でも同じ cache を参照する。キャッシュの所有者は論理ファイル状態を管理する Orchestration とし、Management / FUSE が独自の複製を持たない。
-- Flush は複数回呼ばれ得るため反復可能とし、handle を解放しない。Fsync は pending dirty data の永続化を保証する。Release は最終的な handle cleanup とし、失敗し得る永続化を Release だけに依存させない。
+- Flush は複数回呼ばれ得るため反復可能とし、handle を解放しない。
+- [FsyncDurability] Fsync 成功後は、Orchestration のキャッシュがすべて失われても、特別な復旧操作を介さず通常の Read だけで Fsync 完了時点と同じ論理ファイル状態を復元できなければならない。その復元に必要なデータをすべて永続化し、復元に不要なデータまで永続化することは要件としない。
+- Release は最終的な handle cleanup とし、失敗し得る永続化を Release だけに依存させない。
 - FUSE の `default_permissions` に OS の権限判定を委ねる。FlexRAID 独自の permission 判定を重複実装しない。
 - Advisory lock forwarding、Direct I/O、KEEP_CACHE、ExplicitDataCacheControl、parallel direct writes は、対応する整合性契約とテストが揃うまで有効化しない。
 
@@ -372,6 +374,8 @@ I/O -> Platform
 ### Orchestration の Runtime Object Cache
 
 - Runtime Object Cache は ObjectID をキーとする共有 Map とし、Map 構造の同期と各 Object の論理的な排他を分離する。Map 構造は専用の RWMutex で保護し、Map 要素の内容・更新競合・削除との競合は対象 ObjectID を含む Object ロックグループで保護する。
+- [CacheEvictionEligibility] キャッシュは dirty ではなく、かつ対象 Object がロックされていない場合に限り、解放可能とする。解放可否の判定と解放は、Object の利用・ロック取得との競合で使用中のキャッシュを解放しないよう同期する。
+- [CacheMemoryBound] Runtime Object Cache のメモリ使用量は実装で定める上限を超えてはならず、上限を超えないよう解放可能なキャッシュを適宜解放する。解放方式・順序・タイミングの具体的なアルゴリズムは規定しない。
 - Cache の Get / Put / Delete を含む各操作は、対象 ObjectID の Object ロックグループを先に取得してから Map ロックを取得する。ロック順序は常に Object ロックグループ → Map RWMutex とし、Map ロックを保持したまま Object ロックグループの取得を待たない。
 - Get は Map の読み取りロックを取得し、存在確認と Object 全体の独立した複製を行ってから Map ロックを解放する。呼び出し元は複製した Object を読み書きし、Map 内に登録された Object を直接変更しない。
 - Put は Map の排他ロックを短時間取得し、Map 内の Object pointer を新しい Object インスタンスの pointer で丸ごと置き換える。取得時の Object と書き戻す Object の pointer 同一性を前提にしない。Object の内部フィールド単位の部分更新ではなく、Object 全体の置き換えを更新単位とする。

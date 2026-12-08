@@ -1,0 +1,13 @@
+{
+  "durability": {
+    "observation": {
+      "fsyncSucceeded": true,
+      "allRequiredDataPersisted": true,
+      "durableDataSufficient": true,
+      "cacheRetained": false,
+      "ordinaryReadCanReconstruct": true,
+      "logicalStateAtFsync": "file-state-A",
+      "logicalStateAfterCacheLoss": "file-state-B"
+    }
+  }
+}
