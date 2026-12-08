@@ -202,6 +202,7 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - [DriveObservationState] 物理ドライブの個別観測値は unknown / supported / unsupported / unavailable を区別し、未観測・非対応・観測失敗を正常値や故障値として扱わない。
 - [DriveRuntimeObservation] Drive Runtime Observation は WWN に対応する物理デバイス状態取得可否・識別、保存領域容量の取得可否・数値、モデル・媒体種別・回転有無・SMART・温度・回転状態・電源状態と各 probe capability、および3種類のCleanup許可ポリシーを独立して保持する。
 - [DriveControlState] Drive の I/O 経路が観測上利用可能である条件は、物理デバイス状態取得・識別と保存領域の双方が利用可能なこととする。配置候補へ渡す AvailableBytes はこの状態が Available の場合のみ実測値を使用し、それ以外は0とする。SMART・回転・電源状態は単独でI/O経路を無効化しない。Cleanupの各実行許可は I/O 経路の観測可否と対応する個別ポリシーの論理積から導出する。これは実行前提の判定であり、個別I/Oの成功や必要容量を保証しない。
+- [DrivePlacementProjection] DriveControlState は配置判定用に operationalState と placementAvailableBytes を公開し、配置計画はこの projection のみを利用する。
 - [DrivePlacementCapacity] 配置に使える容量は DriveControlState が Available の場合の観測 AvailableBytes から、実行中の配置予約容量を差し引いて求める。Unavailable は0とし、予約容量が観測値以上の場合も配置可能容量は0とする。予約の取得・解放は並行する配置計画間で原子的に管理する。
 - 初期実装に学習、適応的な効率推定、複雑な最適化アルゴリズムを持ち込まない。効率計算・アルゴリズム比較は外部シミュレータで行う。Policy は差し替え可能にし、判断入力・Plan・実行結果を観測できるようにする。
 

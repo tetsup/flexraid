@@ -4,7 +4,7 @@ import "list"
 
 // [DrivePlacementCapacity]
 #DrivePlacementCapacity: close({
-	control:       #DriveControlState
+	control:       #DrivePlacementProjection
 	reservedBytes: int & >=0
 
 	// Use the projection from DriveControlState as the sole availability source.

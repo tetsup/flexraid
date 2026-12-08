@@ -41,8 +41,15 @@ package spec
 	deleteLogicalObjectsAllowed: bool
 })
 
+// [DrivePlacementProjection]
+#DrivePlacementProjection: {
+	operationalState:       "Available" | "Unavailable"
+	placementAvailableBytes: int & >=0
+}
+
 // [DriveControlState]
 #DriveControlState: {
+	#DrivePlacementProjection
 	observation: #DriveRuntimeObservation
 
 	// Availability requires successful device-status observation, a resolved

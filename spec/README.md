@@ -170,8 +170,9 @@ policy, and scheduling remain implementation choices.
 
 `placement.cue` separates the Object-wide placement policy from the physical
 Drive assignment of each Stripe and the capacity reservation for a Version.
-`#DrivePlacementCapacity` derives allocatable capacity from the observed
-AvailableBytes and outstanding reservations. An Unavailable Drive contributes
+`#DrivePlacementCapacity` consumes the `#DrivePlacementProjection` exposed by
+`#DriveControlState` and derives allocatable capacity from its
+`placementAvailableBytes` and outstanding reservations. An Unavailable Drive contributes
 zero placement capacity; a Drive with zero allocatable bytes cannot satisfy a
 positive allocation. A concrete Stripe placement must name only Available
 Drives and must fit each Drive's unreserved capacity. Capacity is checked
