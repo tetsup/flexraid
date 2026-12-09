@@ -106,6 +106,8 @@ CUE
   echo "::endgroup::"
 }
 
+admission_harness=$'rule: #AdmissionRule\ncheck: true & (rule.accepted == admissionMatrix[rule.phase][rule.operation])'
+
 run_case \
   "object-namespace-valid" \
   "spec/object_namespace.cue" \
@@ -354,70 +356,119 @@ run_case \
   "lifecycle-admission-failed-observation-valid" \
   "spec/lifecycle.cue" \
   "spec/testdata/lifecycle_admission_failed_observation_valid.json" \
-  "rule: #AdmissionRule" \
+  "$admission_harness" \
   "pass"
 
 run_case \
   "lifecycle-admission-failed-bookkeeping-valid" \
   "spec/lifecycle.cue" \
   "spec/testdata/lifecycle_admission_failed_bookkeeping_valid.json" \
-  "rule: #AdmissionRule" \
+  "$admission_harness" \
   "pass"
 
 run_case \
   "lifecycle-admission-failed-audit-valid" \
   "spec/lifecycle.cue" \
   "spec/testdata/lifecycle_admission_failed_audit_valid.json" \
-  "rule: #AdmissionRule" \
+  "$admission_harness" \
   "pass"
 
 run_case \
   "lifecycle-admission-draining-audit-invalid" \
   "spec/lifecycle.cue" \
   "spec/testdata/lifecycle_admission_draining_audit_invalid.json" \
-  "rule: #AdmissionRule" \
+  "$admission_harness" \
   "reject"
 
 run_case \
   "lifecycle-admission-maintenance-reinitialize-valid" \
   "spec/lifecycle.cue" \
   "spec/testdata/lifecycle_admission_maintenance_reinitialize_valid.json" \
-  "rule: #AdmissionRule" \
+  "$admission_harness" \
   "pass"
 
 run_case \
   "lifecycle-admission-ready-reinitialize-invalid" \
   "spec/lifecycle.cue" \
   "spec/testdata/lifecycle_admission_ready_reinitialize_invalid.json" \
-  "rule: #AdmissionRule" \
+  "$admission_harness" \
   "reject"
 
 run_case \
   "lifecycle-admission-failed-cleanup-invalid" \
   "spec/lifecycle.cue" \
   "spec/testdata/lifecycle_admission_failed_cleanup_invalid.json" \
-  "rule: #AdmissionRule" \
+  "$admission_harness" \
   "reject"
+
+run_case \
+  "lifecycle-admission-maintenance-cleanup-denied-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_maintenance_cleanup_denied_valid.json" \
+  "$admission_harness" \
+  "pass"
 
 run_case \
   "lifecycle-admission-failed-policy-mutation-valid" \
   "spec/lifecycle.cue" \
   "spec/testdata/lifecycle_admission_failed_policy_mutation_valid.json" \
-  "rule: #AdmissionRule" \
+  "$admission_harness" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-failed-task-control-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_failed_task_control_valid.json" \
+  "$admission_harness" \
   "pass"
 
 run_case \
   "lifecycle-admission-failed-maintenance-request-valid" \
   "spec/lifecycle.cue" \
   "spec/testdata/lifecycle_admission_failed_maintenance_request_valid.json" \
-  "rule: #AdmissionRule" \
+  "$admission_harness" \
   "pass"
+
+run_case \
+  "lifecycle-operation-observation-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_operation_observation_valid.json" \
+  "definition: #OperationDefinition" \
+  "pass"
+
+run_case \
+  "lifecycle-operation-recovery-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_operation_recovery_valid.json" \
+  "definition: #OperationDefinition" \
+  "pass"
+
+run_case \
+  "lifecycle-operation-recovery-ready-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_operation_recovery_ready_invalid.json" \
+  "definition: #OperationDefinition" \
+  "reject"
+
+run_case \
+  "lifecycle-operation-background-cleanup-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_operation_background_cleanup_valid.json" \
+  "definition: #OperationDefinition" \
+  "pass"
+
+run_case \
+  "lifecycle-operation-background-response-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_operation_background_response_invalid.json" \
+  "definition: #OperationDefinition" \
+  "reject"
 
 run_case \
   "lifecycle-invalid" \
   "spec/lifecycle.cue" \
   "spec/testdata/lifecycle_invalid.json" \
-  "rule: #AdmissionRule" \
+  "$admission_harness" \
   "reject"
 
 run_case \

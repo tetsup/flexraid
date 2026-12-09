@@ -1,0 +1,10 @@
+{
+  "definition": {
+    "nature": "DistributionCleanup",
+    "execution": {
+      "condition": ["Ready"],
+      "mode": "Background",
+      "response": "Task"
+    }
+  }
+}

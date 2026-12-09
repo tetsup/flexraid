@@ -1,0 +1,7 @@
+{
+  "rule": {
+    "phase": "Failed",
+    "operation": "TaskControl",
+    "accepted": true
+  }
+}

@@ -153,7 +153,7 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 ### Management
 
 - FUSE および将来の管理 API に対する、ファイルシステム全体の公開窓口となる。FUSE からの通常操作は Management を経由し、FUSE から Orchestration / Distribution を直接呼び出さない。
-- ファイルシステム操作 API、管理操作 API、監視 API、制御 API を提供する。ファイルシステム操作は同期的な結果・エラーを返し、長時間の Cleanup / Recovery 等はタスクの開始・進捗確認・キャンセルを扱える形にする。
+- ファイルシステム操作 API、管理操作 API、監視 API、制御 API を提供する。Foreground の OneShot 操作は同期応答し、長時間の Foreground Workflow は Task として開始・進捗確認・キャンセルを扱う。Cleanup は各所有レイヤーの Background worker が実行し、Task として二重管理しない。
 - **システム全体の実行状態を所有する唯一のレイヤー**となる。
 - [LifecyclePhase] Lifecycle は Initializing / Ready / Draining / Maintenance / Failed の5状態とする。
 - [LifecycleDriveFailure] Management が観測する `DriveControlState.operationalState == Available` の Drive が0台になった場合に Failed とする。1台以上残っている限り、Drive 数の減少や冗長性の低下だけでは Failed としない。
@@ -171,7 +171,7 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 #### Lifecycle StateMachine / State Hooks
 
 - Lifecycle の現在状態・遷移要求・遷移結果を StateMachine が管理する。
-- [LifecycleSnapshotIntegrity] Lifecycle Snapshot は現在状態と実行単位を保持する。Initializing 中は初期化以外の実行単位を保持せず、Maintenance 中は初期化・Foreground・Background の実行単位を保持しない。実行中の Exclusive は Maintenance または Failed の Phase に属する。
+- [LifecycleSnapshotIntegrity] Lifecycle Snapshot は現在状態と実行単位を保持する。Initializing 中は初期化以外の実行単位を保持しない。Maintenance 中は通常の active operation と Background worker を保持しないが、Maintenance 専用 Foreground Task は `runningExclusive.kind == Maintenance` として実行できる。実行中の Exclusive は Maintenance または Failed の Phase に属する。
 - 状態ごとに `OnEnter` と `OnExit` の Hook を登録できる。Hook は `context.Context` を受け取り、失敗を error として返す。状態に依存するバックグラウンドプロセスや監視処理などの開始・終了は、呼び出し元が個別に順序制御するのではなく、該当状態の Hook に登録する。
 - StateMachine の状態判定ロジックを I/O、goroutine 起動停止、他レイヤー API 呼び出し等に依存させない。
 - 遷移元の `OnExit` を実行し、成功した後に遷移先の `OnEnter` を実行する。両 Hook が成功した場合に限り、遷移先状態を確定・公開する。Hook の実行中に遷移先状態を先行して公開しない。
@@ -181,21 +181,34 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - Hook は StateMachine 内部の状態 Mutex を保持したまま実行しない。遷移の直列化は別の仕組みで保証し、Hook から Lifecycle / Management API を呼び出しても状態 Mutex の自己デッドロックを起こさないようにする。
 - Ready に依存する worker は Ready の `OnEnter` で起動し、Ready の `OnExit` で停止する。gRPC サーバーは Ready 依存 worker ではなく、Lifecycle Hook で起動・停止しない。初期化処理は Ready への遷移前に完了させる。main や FUSE mount 処理に worker の個別起動・停止順序を重複して持たせず、main は Management の Lifecycle 開始・停止 API を呼び出す。
 
-- [OperationClass] 操作は効果と安全境界で POSIX / Bookkeeping / Observation / Audit / MaintenanceRequest / Reinitialize / Stop / CleanupExecution / CleanupPolicyMutation に分類する。各分類に含める操作と例外は spec/lifecycle.cue の OperationClassScope を正とする。
-- [AdmissionRule] 操作分類ごとに Lifecycle Phase の受付可否を定義する。通常の FUSE / POSIX 操作は Ready のみ、Bookkeeping と Observation は全 Phase で受け付ける。Audit は Ready / Maintenance / Failed、CleanupExecution は Ready / Maintenance のみとする。
-- [AdmissionMatrix] Lifecycle Phase と操作分類の全組み合わせを spec/lifecycle.cue に列挙し、追加操作分類時は全 Phase の規則を追加する。
-- [Errno] 拒否時の errno は AdmissionRule に定義する。一般に遷移・実行中の拒否は EBUSY、Failed による通常操作・Cleanup 拒否は EIO とする。
+- [OperationNature] 操作の性質は、処理効果と安全境界に基づいて分類する。Nature の集合は `spec/lifecycle.cue` の `#OperationNature` を正とする。
+- [OperationProfiles] 各 Nature に対応する実行 Profile は一つだけとし、`spec/lifecycle.cue` の `#OperationProfiles` を正とする。
+- [OperationCatalog] 個々の業務と Nature の対応は `spec/lifecycle.cue` の `#OperationCatalog` を正とし、一つの業務に複数の Nature を割り当てない。
+- [ExecutionProfile] 各 OperationNature は `condition` と `mode` を並列に持つ。`condition` は実行可能 Lifecycle Phase、`mode` は Background / Foreground。Foreground の `response` は Synchronous / Task のいずれかであり、Background に要求単位の response / Task は持たせない。
+- [OperationDefinition] 個々の業務は Nature のみを宣言し、実行条件・実行形態は Nature に対応する Profile から導出する。業務ごとに同じ条件・形態を重複記述しない。
+- [AdmissionMatrix] Phase × OperationNature の受付可否は ExecutionProfile の `condition` から `spec/lifecycle.cue` 内で導出する。Admission と実行条件に別々の許可 Phase を定義しない。
+- [ExecutionMode] Background は Initialize 済みの Ready 中に継続・反復実行する処理。Foreground は明示要求による一回の処理であり、短い OneShot も長時間 Task も同じ Foreground に属する。
+- [ExecutionResponse] Foreground / Synchronous は要求内で結果を返す。Foreground / Task は Task ID を返し、進捗・完了・キャンセルを別途管理する。Task は ExecutionMode ではなく応答・管理方式である。
+- TaskControl: Recovery / Scrub の進捗照会は Observation、キャンセル要求は TaskControl として扱う。TaskControl は Foreground / Synchronous で全 Phase から受け付け、安全な実行境界でキャンセルを反映する。Worker Stop とは別操作とする。
+- Recovery: 明示的な全体 Recovery workflow は Foreground / Task かつ Maintenance 専用とする。Distribution Read 中の Stripe 再構築・同一 Version 内 repair は通常 Read の一部であり、この Recovery workflow とは区別する。Ready からの要求で自動的に Maintenance へ遷移させず、MaintenanceRequest と Reinitialize を明示的に別操作として扱う。
+- Scrub: Scrub は現時点では保守的に Foreground / Task かつ Maintenance 専用とする。走査・修復の詳細と通常 I/O との排他要件が確定し、安全な共存を証明できた場合にのみ condition を Ready へ広げる。Ready からの要求で自動的に Maintenance へ遷移させない。
+- DistributionCleanup: Distribution の物理 Cleanup は Background として Ready 中に実行し、候補・queue・処理判断を Distribution が所有する。
+- LogicalObjectCleanup: Orchestration の論理削除 Object Cleanup は Background として Ready 中に実行し、候補・queue・処理判断を Orchestration が所有する。
+- ManagementBackgroundWork: Management 所有の Background work は Ready 中に実行する。`MaintenancePolicy` / `MaintenanceExecutor` は Lifecycle の Maintenance Phase と同義ではない。
+- CleanupExecution: `cleanup run` は Ready 中に所有レイヤーへ Cleanup cycle を要求する Foreground / Synchronous 操作であり、Cleanup worker や候補選択を Management の Task に置き換えない。Ready 依存 worker が停止する Maintenance 中は受け付けない。進捗は Cleanup worker の状態として観測する。
+- [Errno] Admission 拒否時に使用する errno の集合は `spec/lifecycle.cue` の `#Errno` を正とする。
+- [AdmissionRule] 拒否時の errno は AdmissionRule に定義する。一般に遷移・実行中の拒否は EBUSY、Failed による通常操作・Cleanup 拒否は EIO とする。
 - 操作受付と状態遷移の競合を防ぐため、admission 登録と Lifecycle 遷移を原子的に調停する。実行権の取得待ちを含め、受付済み操作の開始・完了を追跡し、drain 時には新規受付を止めて必要な実行単位の完了を待つ。
 - Orchestration と Distribution の双方を統括する。通常のファイル操作では Orchestration を呼び出し、Orchestration が Distribution を呼び出す親子関係を維持する。
 - Cleanup、Recovery、Scrub 等のレイヤー横断の管理ワークフローでは、必要な論理判断を Orchestration に依頼し、物理ストライプ処理を Distribution に依頼する。意味上 Orchestration を通すべき通常データ操作を、Management から Distribution へ迂回させない。
 - Orchestration / Distribution の内部状態を直接変更しない。各レイヤーが公開する API を通じて操作し、状態の所有者と排他制御の所有者を分離する。
 - Management は Lifecycle / Scheduler による受付可否・優先順位・drain を調停する。通常のファイルシステム操作を一つのグローバル実行ロックで直列化しない。論理状態の競合は Orchestration が所有する Object ロックグループで保護し、FUSE callback 自身は排他ロックを取得しない。Exclusive / Stop 等は新規操作の受付を止め、実行中の操作が Object ロックグループを解放して完了するのを待つ。
 - Management 自身の操作メトリクスは Management が所有・集計する。監視 API の応答を構成するときは、Orchestration・Distribution・I/O がそれぞれ所有するメトリクス snapshot を各層の公開取得 API から直接取得する。下位層のメトリクスを別の下位層へ渡して再集計させない。Management は表示・集約の窓口であり、各層の統計の所有者にはならない。
-- Management が Scheduler / MaintenanceExecutor を通じて実行する Background 作業は、Foreground との優先順位を Scheduler の admission / 実行枠で調停する。通常のファイルシステム操作をグローバルロックで直列化せず、論理 Object の競合は Orchestration の Object ロックグループで保護する。一方、Distribution の自律 Cleanup は Management の Background WorkItem として実行しない。Management は Distribution の物理 Cleanup ループと Orchestration の論理削除 Object Cleanup ループの起動・停止、および Drive ごとの許可情報更新を行う。各ループの処理判断と候補管理は所有レイヤーが行う。Orchestration worker は Management の公開 Cleanup 経路を通じて実行し、Object ロックグループの規則を迂回しない。Cleanup の進捗は永続化せず、起動時・再開時に各所有レイヤーが状態から候補を再構築する。
+- Management が Scheduler / MaintenanceExecutor を通じて実行する Background 作業は、Ready 中に Foreground との優先順位を Scheduler の admission / 実行枠で調停する。通常のファイルシステム操作をグローバルロックで直列化せず、論理 Object の競合は Orchestration の Object ロックグループで保護する。一方、Distribution の自律 Cleanup は Management の Background WorkItem として実行しない。Management は Distribution の物理 Cleanup ループと Orchestration の論理削除 Object Cleanup ループの起動・停止、および Drive ごとの許可情報更新を行う。各ループの処理判断と候補管理は所有レイヤーが行う。Orchestration worker は Management の公開 Cleanup 経路を通じて実行し、Object ロックグループの規則を迂回しない。Cleanup の進捗は永続化せず、起動時・再開時に各所有レイヤーが状態から候補を再構築する。
 
 #### Maintenance Policy / Executor
 
-- Management 内で Maintenance として実行する最適化処理は、実行判断を行う `MaintenancePolicy` と、判断された作業を実行する `MaintenanceExecutor` に分離する。Maintenance は Background 全般の別名ではなく、Management が実行主体となる保守作業を対象とする。Distribution の自律 Cleanup はこの Policy / Executor の対象外とする。
+- Management が Background として実行する最適化処理は、実行判断を行う `MaintenancePolicy` と、判断された作業を実行する `MaintenanceExecutor` に分離する。Maintenance は Background 全般の別名ではなく、Management が実行主体となる保守作業を対象とする。Distribution の自律 Cleanup はこの Policy / Executor の対象外とする。
 - `MaintenancePolicy` は、各 `MaintenanceWorkProvider` が提示する作業候補、Management が候補情報から集計したメトリクス、I/O から取得したドライブ状態、Foreground の受付・実行状況などの Snapshot を入力とし、`MaintenancePlan` を決定する。候補一覧は作業の出所であり、メトリクスは候補の量・物理的な負荷・実行可能性などを集計した判断材料である。Policy は作業の具体的な実行方法を持たず、Executor は省電力・優先度などの判断ロジックを持たない。Distribution Cleanup の候補選定・実行判断は Management の Policy に持ち込まない。
 - `MaintenanceWorkProvider` は自レイヤーが所有する状態から、作業候補と計画・実行に必要な情報を読み取り専用 Snapshot として提供する。Management は候補の所有者にならず、候補一覧やレイヤー内部状態を独立した正として複製しない。候補情報と下位レイヤーの物理情報からメトリクスを集計するのは Management の責務とし、実行時には所有レイヤーの公開 API を使用する。
 - `MaintenancePlan` は順序付きの `MaintenanceBatch` と `MaintenanceWorkItem` で構成する。Batch は Policy が決めた作業のグルーピングであり、ロック範囲ではない。WorkItem は Provider ID、Provider が識別する Work ID、および Policy が判断に使った Disk ID 情報を保持する。
@@ -506,7 +519,7 @@ CUE で定義された条件は Go 実装も満たさなければならず、CUE
 
 - Worker は Unix Domain Socket 上で通常の gRPC サーバーを提供する。CLI の `frcon` と常駐 `frcon serve` は gRPC クライアントとして WorkerService を呼び出す。
 - RPC のメッセージ形式には Protocol Buffers を使用する。RPC 契約は Protocol Buffers の service / message 定義を正とし、Go の RPC コードは定義から生成する。生成コードを手編集しない。
-- WorkerService は `GetStatus` / `GetDetailedStatus` / `Inspect` による状態監視・診断、`SpinUp` / `SpinDown` によるドライブ電源制御、Drive ごとの Cleanup 許可情報の取得・更新を提供する。ファイルの作成・削除・内容変更など、ユーザーデータを直接操作する API は公開しない。
+- WorkerService は `GetStatus` / `GetDetailedStatus` / `Inspect` による状態監視・診断、`SpinUp` / `SpinDown` によるドライブ電源制御、Drive ごとの Cleanup 許可情報の取得・更新を提供する。Lifecycle MaintenanceRequest / Reinitialize と Recovery / Scrub の RPC はまだ定義されていない。追加時も同じ WorkerService / UDS / frcon 経路を使用し、別の制御経路を設けない。ファイルの作成・削除・内容変更など、ユーザーデータを直接操作する API は公開しない。
 - Status と Inspect は用途を分けた RPC とする。簡易状態、詳細状態、完全監査の情報を一つの RPC のフラグで切り替えない。
 - `frcon` は Worker 名から接続先 UDS を解決し、対象 Worker の WorkerService を呼び出す。Worker の UDS は内部 RPC 用であり、Web ブラウザから直接接続させない。
 - Worker の UDS パスは必須設定 `grpc_socket_path` から Management の `GRPCSocketPath` に渡す。親ディレクトリは必要に応じて作成し、Socket は `0600` で作成する。起動時に同じパスの Socket が存在する場合は接続を試み、接続可能なら既存 Worker として起動を拒否する。接続拒否を確認できた stale Socket だけを削除して再作成する。通常ファイルやシンボリックリンクは削除しない。PID ファイルの存在だけで Worker の稼働を断定しない。
@@ -625,7 +638,9 @@ frcon
 - `drive start <drive_name>` / `drive stop <drive_name>`: 指定論理ドライブの Worker を起動・停止する。
 - `cleanup status <drive_name>`: Cleanup の実行状態・進捗を取得する。Cleanup Schedule は Status / Inspect に含め、独立した CLI コマンドは設けない。
 - `cleanup policy show <drive_name>` / `cleanup policy set <drive_name> ...`: Cleanup の実行ポリシーを取得・変更する。
-- `cleanup run <drive_name>`: 指定論理ドライブで Cleanup を手動実行する。
+- `cleanup run <drive_name>`: 指定論理ドライブの所有 Cleanup worker に cycle を要求する。要求応答は同期的に返し、実際の処理は所有レイヤーの Background worker が行う。Task ID を発行せず、進捗は `cleanup status` で観測する。
+- 未命名の管理操作: Lifecycle MaintenanceRequest / Reinitialize、および Recovery / Scrub の start / status / cancel は操作契約として定義するが、CLI サブコマンド名・引数・RPC method 名は未確定とする。Recovery / Scrub は事前に Maintenance へ明示遷移してから開始し、完了後も自動で Ready へ戻さない。
+- 共通 `task` CLI 名前空間を設けるか、Recovery / Scrub ごとのコマンドにするかは未決定。現時点でコマンド名を先行して固定しない。
 - `config show` / `config validate` / `config reload`: Controller が扱う統合設定を表示・検証・再読み込みする。
 
 コマンド名と実行ファイル名は次のとおりとする。

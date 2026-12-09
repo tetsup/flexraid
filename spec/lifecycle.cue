@@ -1,52 +1,178 @@
 package spec
 
+import "list"
+
 // [LifecyclePhase]
 #LifecyclePhase: "Initializing" | "Ready" | "Draining" | "Maintenance" | "Failed"
 
-// [OperationClass]
-// Groups are based on the operation's effect and safety boundary, not its CLI prefix.
-#OperationClass: "POSIX" | "Bookkeeping" | "Observation" | "Audit" | "MaintenanceRequest" | "Reinitialize" | "Stop" | "CleanupExecution" | "CleanupPolicyMutation"
+// [OperationNature]
+// The nature of work is the canonical key for execution requirements and admission.
+#OperationNature: "POSIX" | "Bookkeeping" | "Observation" | "Audit" | "MaintenanceRequest" | "Reinitialize" | "Stop" | "CleanupExecution" | "CleanupPolicyMutation" | "TaskControl" | "DistributionCleanup" | "LogicalObjectCleanup" | "ManagementBackgroundWork" | "Recovery" | "Scrub"
+
+// [ExecutionMode]
+#ExecutionMode: "Background" | "Foreground"
+
+// [ExecutionResponse]
+// Foreground work completes synchronously or is managed as a Task.
+#ExecutionResponse: "Synchronous" | "Task"
+
+// [ExecutionProfile]
+// `condition` is the single source for both execution eligibility and admission.
+// Background work has no request-scoped response or Task; Foreground work does.
+#ExecutionProfile: close({
+	condition: [...#LifecyclePhase]
+	mode:      #ExecutionMode
+	response?: #ExecutionResponse
+	if mode == "Foreground" {response: #ExecutionResponse}
+	if mode == "Background" {response?: _|_}
+})
+
+// [OperationProfiles]
+// Every nature has exactly one execution profile; operations inherit it through their nature.
+#OperationProfiles: close({
+	POSIX: #ExecutionProfile & {
+		condition: ["Ready"]
+		mode:     "Foreground"
+		response: "Synchronous"
+	}
+	Bookkeeping: #ExecutionProfile & {
+		condition: ["Initializing", "Ready", "Draining", "Maintenance", "Failed"]
+		mode:     "Foreground"
+		response: "Synchronous"
+	}
+	Observation: #ExecutionProfile & {
+		condition: ["Initializing", "Ready", "Draining", "Maintenance", "Failed"]
+		mode:     "Foreground"
+		response: "Synchronous"
+	}
+	Audit: #ExecutionProfile & {
+		condition: ["Ready", "Maintenance", "Failed"]
+		mode:     "Foreground"
+		response: "Synchronous"
+	}
+	MaintenanceRequest: #ExecutionProfile & {
+		condition: ["Ready", "Draining", "Maintenance", "Failed"]
+		mode:     "Foreground"
+		response: "Synchronous"
+	}
+	Reinitialize: #ExecutionProfile & {
+		condition: ["Maintenance"]
+		mode:     "Foreground"
+		response: "Synchronous"
+	}
+	Stop: #ExecutionProfile & {
+		condition: ["Initializing", "Ready", "Draining", "Maintenance", "Failed"]
+		mode:     "Foreground"
+		response: "Synchronous"
+	}
+	TaskControl: #ExecutionProfile & {
+		condition: ["Initializing", "Ready", "Draining", "Maintenance", "Failed"]
+		mode:     "Foreground"
+		response: "Synchronous"
+	}
+	CleanupExecution: #ExecutionProfile & {
+		condition: ["Ready"]
+		mode:     "Foreground"
+		response: "Synchronous"
+	}
+	CleanupPolicyMutation: #ExecutionProfile & {
+		condition: ["Initializing", "Ready", "Draining", "Maintenance", "Failed"]
+		mode:     "Foreground"
+		response: "Synchronous"
+	}
+	DistributionCleanup: #ExecutionProfile & {
+		condition: ["Ready"]
+		mode: "Background"
+	}
+	LogicalObjectCleanup: #ExecutionProfile & {
+		condition: ["Ready"]
+		mode: "Background"
+	}
+	ManagementBackgroundWork: #ExecutionProfile & {
+		condition: ["Ready"]
+		mode: "Background"
+	}
+	Recovery: #ExecutionProfile & {
+		condition: ["Maintenance"]
+		mode:     "Foreground"
+		response: "Task"
+	}
+	Scrub: #ExecutionProfile & {
+		condition: ["Maintenance"]
+		mode:     "Foreground"
+		response: "Task"
+	}
+})
+
+// [OperationDefinition]
+// Each operation declares only its nature. Its execution profile is derived from that nature.
+#OperationDefinition: close({
+	nature:    #OperationNature
+	execution: #OperationProfiles[nature]
+})
+
+// [OperationCatalog]
+#OperationCatalog: close({
+	Filesystem: #OperationDefinition & {nature: "POSIX"}
+	KernelBookkeeping: #OperationDefinition & {nature: "Bookkeeping"}
+	Status: #OperationDefinition & {nature: "Observation"}
+	Inspect: #OperationDefinition & {nature: "Audit"}
+	MaintenanceRequest: #OperationDefinition & {nature: "MaintenanceRequest"}
+	Reinitialize: #OperationDefinition & {nature: "Reinitialize"}
+	WorkerStop: #OperationDefinition & {nature: "Stop"}
+	CleanupCycleRequest: #OperationDefinition & {nature: "CleanupExecution"}
+	CleanupPolicyRead: #OperationDefinition & {nature: "Observation"}
+	CleanupPolicyMutation: #OperationDefinition & {nature: "CleanupPolicyMutation"}
+	DistributionCleanupWorker: #OperationDefinition & {nature: "DistributionCleanup"}
+	LogicalObjectCleanupWorker: #OperationDefinition & {nature: "LogicalObjectCleanup"}
+	ManagementBackgroundWork: #OperationDefinition & {nature: "ManagementBackgroundWork"}
+	Recovery: #OperationDefinition & {nature: "Recovery"}
+	RecoveryStatus: #OperationDefinition & {nature: "Observation"}
+	RecoveryCancel: #OperationDefinition & {nature: "TaskControl"}
+	Scrub: #OperationDefinition & {nature: "Scrub"}
+	ScrubStatus: #OperationDefinition & {nature: "Observation"}
+	ScrubCancel: #OperationDefinition & {nature: "TaskControl"}
+})
+operationCatalog: #OperationCatalog
 
 // [Errno]
 #Errno: "EBUSY" | "EIO"
 
+// [AdmissionMatrix]
+// The Phase × nature matrix is generated from the canonical execution conditions.
+#AdmissionMatrix: close({[#LifecyclePhase]: close({[#OperationNature]: bool})})
+#LifecyclePhases: ["Initializing", "Ready", "Draining", "Maintenance", "Failed"]
+lifecyclePhases:   #LifecyclePhases
+operationProfiles: #OperationProfiles
+admissionMatrix: #AdmissionMatrix & {
+	for phase in lifecyclePhases {
+		"\(phase)": {
+			for operation, profile in operationProfiles {
+				"\(operation)": list.Contains(profile.condition, phase)
+			}
+		}
+	}
+}
+
 // [AdmissionRule]
+// A concrete admission assertion is checked against the generated matrix by spec/test.sh.
 #AdmissionRule: close({
 	phase:     #LifecyclePhase
-	operation: #OperationClass
+	operation: #OperationNature
 	accepted:  bool
 	errno?:    #Errno
 
-	if operation == "POSIX" && phase == "Ready" {accepted: true}
-	if operation == "POSIX" && phase != "Ready" {accepted: false}
-	if operation == "POSIX" && phase == "Failed" {errno: "EIO"}
-	if operation == "POSIX" && phase != "Failed" && phase != "Ready" {errno: "EBUSY"}
-
-	if operation == "Bookkeeping" || operation == "Observation" || operation == "Stop" || operation == "CleanupPolicyMutation" {accepted: true}
-
-	if operation == "Audit" && (phase == "Ready" || phase == "Maintenance" || phase == "Failed") {accepted: true}
-	if operation == "Audit" && (phase == "Initializing" || phase == "Draining") {accepted: false, errno: "EBUSY"}
-
-	if operation == "MaintenanceRequest" && phase != "Initializing" {accepted: true}
-	if operation == "MaintenanceRequest" && phase == "Initializing" {accepted: false, errno: "EBUSY"}
-
-	if operation == "Reinitialize" && phase == "Maintenance" {accepted: true}
-	if operation == "Reinitialize" && phase != "Maintenance" {accepted: false, errno: "EBUSY"}
-
-	if operation == "CleanupExecution" && (phase == "Ready" || phase == "Maintenance") {accepted: true}
-	if operation == "CleanupExecution" && phase == "Failed" {accepted: false, errno: "EIO"}
-	if operation == "CleanupExecution" && (phase == "Initializing" || phase == "Draining") {accepted: false, errno: "EBUSY"}
+	if accepted {errno?: _|_}
+	if !accepted && phase == "Failed" && (operation == "POSIX" || operation == "CleanupExecution") {errno: "EIO"}
+	if !accepted && !(phase == "Failed" && (operation == "POSIX" || operation == "CleanupExecution")) {errno: "EBUSY"}
 })
-
-// [AdmissionMatrix]
-#AdmissionMatrix: [...#AdmissionRule]
 
 // [MapIntegrityCounter]
 #MapIntegrityCounter: close({
-	mapKind: "Orchestration.HeaderMap" | "Orchestration.ObjectMap" | "Orchestration.DirectoryChildrenMap" | "Orchestration.StripeCacheMap" | "Orchestration.DeletionQueueMap" | "Orchestration.ProtectedObjectsMap" | "Distribution.ObjectMap" | "Distribution.StripeMap" | "Distribution.StripeChunksMap" | "Distribution.VersionChunksMap" | "Distribution.VersionMissingMap" | "Distribution.OrphanMap" | "Distribution.CleanupQueuePendingMap" | "Distribution.CleanupQueueInFlightMap"
-	entryKey: string & != ""
-	lastResult: "Normal" | "Anomaly"
-	anomalyCount: int & >=0
+	mapKind:          "Orchestration.HeaderMap" | "Orchestration.ObjectMap" | "Orchestration.DirectoryChildrenMap" | "Orchestration.StripeCacheMap" | "Orchestration.DeletionQueueMap" | "Orchestration.ProtectedObjectsMap" | "Distribution.ObjectMap" | "Distribution.StripeMap" | "Distribution.StripeChunksMap" | "Distribution.VersionChunksMap" | "Distribution.VersionMissingMap" | "Distribution.OrphanMap" | "Distribution.CleanupQueuePendingMap" | "Distribution.CleanupQueueInFlightMap"
+	entryKey:         string & !=""
+	lastResult:       "Normal" | "Anomaly"
+	anomalyCount:     int & >=0
 	failureThreshold: int & >0
 	if lastResult == "Normal" {anomalyCount: 0}
 	if lastResult == "Anomaly" {anomalyCount: >0}
@@ -55,13 +181,13 @@ package spec
 // [LifecycleDriveFailure]
 #LifecycleDriveFailure: close({
 	availableDriveCount: int & >=0
-	failed: availableDriveCount == 0
+	failed:              availableDriveCount == 0
 })
 
 // [MapIntegrityFailure]
 #MapIntegrityFailure: close({
 	counter: #MapIntegrityCounter
-	failed: counter.anomalyCount >= counter.failureThreshold
+	failed:  counter.anomalyCount >= counter.failureThreshold
 })
 
 // [SystemFailureCondition]
@@ -97,19 +223,21 @@ package spec
 #TransitionSet: [...#Transition]
 
 // [LifecycleSnapshotIntegrity]
+// Maintenance has no ordinary active operations or Background unit; a Maintenance-only
+// Foreground Task is represented by the existing runningExclusive slot.
 #LifecycleSnapshotIntegrity: {
 	phase: #LifecyclePhase
-	activeOperations: [...(string & != "")]
+	activeOperations: [...(string & !="")]
 	exclusiveQueue: [...{
-		id: string & != ""
+		id:   string & !=""
 		kind: "Maintenance" | "Stop"
 	}]
 	runningExclusive?: {
-		id: string & != ""
+		id:   string & !=""
 		kind: "Maintenance" | "Stop"
 	}
-	stopRequested: bool
-	backgroundUnit: string
+	stopRequested:         bool
+	backgroundUnit:        string
 	initializationStarted: bool
 
 	if initializationStarted {
@@ -130,54 +258,6 @@ package spec
 }
 
 #LifecycleSnapshot: #LifecycleSnapshotIntegrity
-
-admissionMatrix: #AdmissionMatrix & [
-	{phase: "Initializing", operation: "POSIX", accepted: false, errno: "EBUSY"},
-	{phase: "Initializing", operation: "Bookkeeping", accepted: true},
-	{phase: "Initializing", operation: "Observation", accepted: true},
-	{phase: "Initializing", operation: "Audit", accepted: false, errno: "EBUSY"},
-	{phase: "Initializing", operation: "MaintenanceRequest", accepted: false, errno: "EBUSY"},
-	{phase: "Initializing", operation: "Reinitialize", accepted: false, errno: "EBUSY"},
-	{phase: "Initializing", operation: "Stop", accepted: true},
-	{phase: "Initializing", operation: "CleanupExecution", accepted: false, errno: "EBUSY"},
-	{phase: "Initializing", operation: "CleanupPolicyMutation", accepted: true},
-	{phase: "Ready", operation: "POSIX", accepted: true},
-	{phase: "Ready", operation: "Bookkeeping", accepted: true},
-	{phase: "Ready", operation: "Observation", accepted: true},
-	{phase: "Ready", operation: "Audit", accepted: true},
-	{phase: "Ready", operation: "MaintenanceRequest", accepted: true},
-	{phase: "Ready", operation: "Reinitialize", accepted: false, errno: "EBUSY"},
-	{phase: "Ready", operation: "Stop", accepted: true},
-	{phase: "Ready", operation: "CleanupExecution", accepted: true},
-	{phase: "Ready", operation: "CleanupPolicyMutation", accepted: true},
-	{phase: "Draining", operation: "POSIX", accepted: false, errno: "EBUSY"},
-	{phase: "Draining", operation: "Bookkeeping", accepted: true},
-	{phase: "Draining", operation: "Observation", accepted: true},
-	{phase: "Draining", operation: "Audit", accepted: false, errno: "EBUSY"},
-	{phase: "Draining", operation: "MaintenanceRequest", accepted: true},
-	{phase: "Draining", operation: "Reinitialize", accepted: false, errno: "EBUSY"},
-	{phase: "Draining", operation: "Stop", accepted: true},
-	{phase: "Draining", operation: "CleanupExecution", accepted: false, errno: "EBUSY"},
-	{phase: "Draining", operation: "CleanupPolicyMutation", accepted: true},
-	{phase: "Maintenance", operation: "POSIX", accepted: false, errno: "EBUSY"},
-	{phase: "Maintenance", operation: "Bookkeeping", accepted: true},
-	{phase: "Maintenance", operation: "Observation", accepted: true},
-	{phase: "Maintenance", operation: "Audit", accepted: true},
-	{phase: "Maintenance", operation: "MaintenanceRequest", accepted: true},
-	{phase: "Maintenance", operation: "Reinitialize", accepted: true},
-	{phase: "Maintenance", operation: "Stop", accepted: true},
-	{phase: "Maintenance", operation: "CleanupExecution", accepted: true},
-	{phase: "Maintenance", operation: "CleanupPolicyMutation", accepted: true},
-	{phase: "Failed", operation: "POSIX", accepted: false, errno: "EIO"},
-	{phase: "Failed", operation: "Bookkeeping", accepted: true},
-	{phase: "Failed", operation: "Observation", accepted: true},
-	{phase: "Failed", operation: "Audit", accepted: true},
-	{phase: "Failed", operation: "MaintenanceRequest", accepted: true},
-	{phase: "Failed", operation: "Reinitialize", accepted: false, errno: "EBUSY"},
-	{phase: "Failed", operation: "Stop", accepted: true},
-	{phase: "Failed", operation: "CleanupExecution", accepted: false, errno: "EIO"},
-	{phase: "Failed", operation: "CleanupPolicyMutation", accepted: true},
-]
 
 transitions: #TransitionSet & [
 	{from: "Initializing", to: "Ready", trigger: "InitializationCompleted"},
@@ -205,31 +285,37 @@ transitions: #TransitionSet & [
 //       したがって終了後状態はこの5状態の遷移モデルに含めない。
 // TODO: 未確定 - ExclusiveFailed の失敗後遷移は実行中の要求種別・残存キュー・現在 Phase に依存する。
 //       reducer は settleLifecycle / 次要求起動を含む複合処理のため、単一の Phase 間遷移だけでは表現しきれない。
-// [OperationClassScope]
-// POSIX: ordinary FUSE filesystem operations, including Flush; accepted only in Ready.
-// Bookkeeping: Release / Releasedir / Forget / Interrupt; accepted in every phase so
-// kernel resources can be released even when ordinary filesystem operations are denied.
-// Observation: low-cost status, list, metrics, and cleanup-progress queries; all phases.
-// Audit: potentially expensive read-only inspection/scan; Ready, Maintenance, and Failed.
-// MaintenanceRequest: enter/continue the common Draining -> Maintenance path; a request
-// may join an existing Draining operation or be idempotent in Maintenance.
-// Reinitialize: Maintenance -> Initializing only; Ready follows only on successful init.
-// Stop: request Worker shutdown at a safe boundary; accepted in every phase.
-// CleanupExecution: an explicit request to run a cleanup cycle through its owning layer;
-// Ready or Maintenance only. It does not select candidates or bypass autonomous cleanup
-// ownership, and is not a MaintenanceExecutor WorkItem.
-// CleanupPolicyMutation: update permission flags only; it does not invoke a cleanup
-// operation itself. A running autonomous worker may observe the new permission at its
-// next safe unit. It is safe to accept in every phase. Policy reads are Observation.
+// Operation scopes:
+// POSIX: ordinary FUSE filesystem operations, including Flush; Foreground / Synchronous.
+// Bookkeeping: Release / Releasedir / Forget / Interrupt; Foreground / Synchronous in every phase.
+// Observation: low-cost status, list, metrics, and cleanup-progress queries; Foreground / Synchronous.
+// Audit: potentially expensive read-only inspection/scan; Foreground / Synchronous.
+// MaintenanceRequest: explicit request for the common Draining -> Maintenance path; it does not
+// implicitly wrap a Recovery / Scrub operation. A request may join Draining or be idempotent in Maintenance.
+// Reinitialize: Maintenance -> Initializing only; Ready follows only on successful initialization.
+// Stop: request Worker shutdown at a safe boundary; Foreground / Synchronous.
+// TaskControl: cancel a foreground Task at a safe boundary; status queries are Observation.
+// CleanupExecution: synchronous request to the owning Cleanup loop; it does not select candidates,
+// bypass loop ownership, or become a Management Task.
+// CleanupPolicyMutation: update permission flags only; it does not invoke Cleanup. Policy reads are Observation.
+// DistributionCleanup / LogicalObjectCleanup / ManagementBackgroundWork: Background mode in Ready;
+// Distribution and Orchestration retain their respective Cleanup ownership.
+// Recovery: explicit full workflow, not on-demand Stripe reconstruction / same-Version repair in Read.
+// Recovery is Foreground / Task and Maintenance-only.
+// Scrub is currently Foreground / Task and conservatively Maintenance-only until its scan / repair
+// and normal-I/O coexistence contract is defined.
+// The caller must explicitly request Maintenance first; no automatic transition is implied.
+// Foreground / Synchronous covers one-shot requests and controls. Foreground / Task is the same
+// execution mode with separately managed progress/completion/cancellation; it is not a third mode.
+// Each catalog entry declares only its nature. Execution condition and mode are derived from its profile.
+// AdmissionMatrix is the Phase × nature projection of those same conditions, not a second policy.
 // Controller-only commands (frcon serve/system start/system stop/config show/validate/reload)
-// do not target a Worker Lifecycle and are outside this matrix. Worker process start is
-// likewise outside the matrix; it creates a Worker whose first phase is Initializing.
-// No CLI command is currently named for MaintenanceRequest or Reinitialize. Recovery and
-// Scrub are workflow concepts, not enumerated CLI commands; their operation-level admission
-// must be assigned when their public command/API surface is specified.
-
+// do not target a Worker Lifecycle and are outside this matrix. Worker process start is likewise
+// outside the matrix; it creates a Worker whose first phase is Initializing.
+// CLI names and RPC method names for MaintenanceRequest, Reinitialize, Recovery, and Scrub are
+// not yet assigned; their operation contracts are defined here independently of the CLI namespace.
 
 #LifecycleFixture: {
-	snapshot: #LifecycleSnapshot
+	snapshot:   #LifecycleSnapshot
 	transition: #Transition
 }
