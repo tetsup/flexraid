@@ -144,3 +144,29 @@ func TestStoreDriveControlStateRetainsLatestSnapshot(t *testing.T) {
 		t.Fatalf("stored state was changed through caller value: %d", got)
 	}
 }
+
+func TestCleanupPolicyUpdateRefreshesRetainedDriveControlState(t *testing.T) {
+	layer := &Management{}
+	initial := shared.DriveCleanupPermission{DeleteDeprecatedVersionsAllowed: true}
+	state := deriveDriveControlState("wwn-1", physicalio.DeviceStatus{
+		DeviceStatusAvailable:   true,
+		DeviceIdentityAvailable: true,
+		CapacityAvailable:       true,
+	}, initial)
+	layer.storeDriveControlState("wwn-1", state)
+
+	updated := shared.DriveCleanupPermission{PreserveAbnormalDataAllowed: true}
+	layer.updateDriveControlStateCleanupPolicy("wwn-1", updated)
+	got := layer.driveControlStateSnapshot()["wwn-1"]
+	if got.Observation.CleanupPolicy != updated || got.CleanupPermission != updated {
+		t.Fatalf("available drive cleanup projection = %+v, want %+v", got, updated)
+	}
+
+	state.OperationalState = DriveOperationalUnavailable
+	layer.storeDriveControlState("wwn-1", state)
+	layer.updateDriveControlStateCleanupPolicy("wwn-1", initial)
+	got = layer.driveControlStateSnapshot()["wwn-1"]
+	if got.Observation.CleanupPolicy != initial || got.CleanupPermission != (shared.DriveCleanupPermission{}) {
+		t.Fatalf("unavailable drive cleanup projection = %+v, policy=%+v", got.CleanupPermission, got.Observation.CleanupPolicy)
+	}
+}

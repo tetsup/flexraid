@@ -15,6 +15,7 @@ import (
 
 type Management struct {
 	mu                         sync.Mutex
+	driveControlStateMu        sync.RWMutex
 	cleanupPermissionUpdateMu  sync.Mutex
 	orchestration              *orchestration.Orchestration
 	distribution               *distribution.Distribution

@@ -74,16 +74,22 @@ func deriveDriveControlState(wwn string, device physicalio.DeviceStatus, cleanup
 			state.SMARTHealthAssessment = "Degraded"
 		}
 	}
-	if state.OperationalState == DriveOperationalAvailable {
-		state.CleanupPermission = cleanupPolicy
-	}
+	applyDriveCleanupPolicy(&state, cleanupPolicy)
 	return state
+}
+
+func applyDriveCleanupPolicy(state *DriveControlState, policy shared.DriveCleanupPermission) {
+	state.Observation.CleanupPolicy = policy
+	state.CleanupPermission = shared.DriveCleanupPermission{}
+	if state.OperationalState == DriveOperationalAvailable {
+		state.CleanupPermission = policy
+	}
 }
 
 // storeDriveControlState replaces the latest derived state for one configured drive.
 func (layer *Management) storeDriveControlState(wwn string, state DriveControlState) {
-	layer.mu.Lock()
-	defer layer.mu.Unlock()
+	layer.driveControlStateMu.Lock()
+	defer layer.driveControlStateMu.Unlock()
 	if layer.driveControlStates == nil {
 		layer.driveControlStates = make(map[string]DriveControlState)
 	}
@@ -92,11 +98,23 @@ func (layer *Management) storeDriveControlState(wwn string, state DriveControlSt
 
 // driveControlStateSnapshot returns an independent copy of the latest per-drive states.
 func (layer *Management) driveControlStateSnapshot() map[string]DriveControlState {
-	layer.mu.Lock()
-	defer layer.mu.Unlock()
+	layer.driveControlStateMu.RLock()
+	defer layer.driveControlStateMu.RUnlock()
 	result := make(map[string]DriveControlState, len(layer.driveControlStates))
 	for wwn, state := range layer.driveControlStates {
 		result[wwn] = state
 	}
 	return result
+}
+
+// updateDriveControlStateCleanupPolicy keeps the retained projection aligned with Management's policy store.
+func (layer *Management) updateDriveControlStateCleanupPolicy(wwn string, policy shared.DriveCleanupPermission) {
+	layer.driveControlStateMu.Lock()
+	defer layer.driveControlStateMu.Unlock()
+	state, exists := layer.driveControlStates[wwn]
+	if !exists {
+		return
+	}
+	applyDriveCleanupPolicy(&state, policy)
+	layer.driveControlStates[wwn] = state
 }
