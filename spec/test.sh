@@ -1666,6 +1666,48 @@ run_case \
   "spec/physical_layout.cue" \
   "spec/drive_state.cue"
 
+run_case \
+  "lifecycle-failure-drive-zero-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_failure_drive_zero_valid.json" \
+  "condition: #SystemFailureCondition" \
+  "pass"
+
+run_case \
+  "lifecycle-failure-single-drive-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_failure_single_drive_valid.json" \
+  "condition: #SystemFailureCondition" \
+  "pass"
+
+run_case \
+  "lifecycle-failure-map-threshold-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_failure_map_threshold_valid.json" \
+  "condition: #SystemFailureCondition" \
+  "pass"
+
+run_case \
+  "lifecycle-failure-map-below-threshold-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_failure_map_below_threshold_valid.json" \
+  "condition: #SystemFailureCondition" \
+  "pass"
+
+run_case \
+  "lifecycle-failure-map-normal-nonzero-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_failure_map_normal_nonzero_invalid.json" \
+  "condition: #SystemFailureCondition" \
+  "reject"
+
+run_case \
+  "lifecycle-failure-map-entry-isolation-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_failure_map_entry_isolation_valid.json" \
+  "condition: #SystemFailureCondition" \
+  "pass"
+
 echo "CUE validation: $passed passed, $failed failed."
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   {

@@ -156,6 +156,10 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - ファイルシステム操作 API、管理操作 API、監視 API、制御 API を提供する。ファイルシステム操作は同期的な結果・エラーを返し、長時間の Cleanup / Recovery 等はタスクの開始・進捗確認・キャンセルを扱える形にする。
 - **システム全体の実行状態を所有する唯一のレイヤー**となる。
 - [LifecyclePhase] Lifecycle は Initializing / Ready / Draining / Maintenance / Failed の5状態とする。
+- [LifecycleDriveFailure] Management が観測する `DriveControlState.operationalState == Available` の Drive が0台になった場合に Failed とする。1台以上残っている限り、Drive 数の減少や冗長性の低下だけでは Failed としない。
+- [MapIntegrityCounter] 各 Map の所有レイヤーは参照・更新時に対象エントリの整合性を検証し、結果を Management に報告する。Management は Map の整合性異常カウンタを Map 種別と Map 内エントリの識別子ごとに独立して保持する。同じ対象の整合性検証が異常なら連続カウントし、同じ対象の検証が正常に成功した場合だけ0へリセットする。他の対象の正常・異常や、通常の操作成功ではリセットしない。対象Mapは Orchestration の HeaderMap(ObjectID)、ObjectMap(ObjectID)、DirectoryChildrenMap(親ObjectID+Name)、StripeCacheMap(ObjectID+StripeID)、DeletionQueueMap(ObjectID)、ProtectedObjectsMap(ObjectID)、Distribution の ObjectMap(ObjectID)、StripeMap(ObjectID+StripeID)、StripeChunksMap(ObjectID+StripeID+ChunkNo)、VersionChunksMap(ObjectID+StripeID+Version+ChunkNo)、VersionMissingMap(ObjectID+StripeID+Version+ChunkNo)、OrphanMap(ObjectID)、CleanupQueuePendingMap / CleanupQueueInFlightMap(ObjectID+StripeID+Version+Method) とする。ローカル一時Map、メトリクス集計Map、単なる計算用Mapは対象外。閾値は正の値とし、具体値は実装ポリシーとして未確定にする。
+- [MapIntegrityFailure] 同一 Map 種別・同一エントリの異常カウントが規定閾値以上になった場合に Failed とする。1回の異常や閾値未満の断続的な異常は単独で Failed にせず、メトリクスで観測する。
+- [SystemFailureCondition] Failed 判定は読み書き可能な Drive が0台、または MapIntegrityCounter のいずれかが閾値に到達した場合に成立する。個別 Object の読み出し不能、配置不能、Stripe の Degraded は、それだけではシステム全体の Failed 条件にしない。
 - Stop は最優先の Exclusive 要求として安全単位の境界で実行し、Lifecycle に停止専用の状態を追加しない。
 - [Transition] Lifecycle の遷移条件は定義された from / to / trigger の組み合わせに従う。
 - [TransitionSet] 実際の遷移は StateMachine の状態判断と、副作用を実行する Transition Coordinator / Hook Executor を分離して扱う。

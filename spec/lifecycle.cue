@@ -22,16 +22,52 @@ package spec
 // [AdmissionMatrix]
 #AdmissionMatrix: [...#AdmissionRule]
 
+// [MapIntegrityCounter]
+#MapIntegrityCounter: close({
+	mapKind: "Orchestration.HeaderMap" | "Orchestration.ObjectMap" | "Orchestration.DirectoryChildrenMap" | "Orchestration.StripeCacheMap" | "Orchestration.DeletionQueueMap" | "Orchestration.ProtectedObjectsMap" | "Distribution.ObjectMap" | "Distribution.StripeMap" | "Distribution.StripeChunksMap" | "Distribution.VersionChunksMap" | "Distribution.VersionMissingMap" | "Distribution.OrphanMap" | "Distribution.CleanupQueuePendingMap" | "Distribution.CleanupQueueInFlightMap"
+	entryKey: string & != ""
+	lastResult: "Normal" | "Anomaly"
+	anomalyCount: int & >=0
+	failureThreshold: int & >0
+	if lastResult == "Normal" {anomalyCount: 0}
+	if lastResult == "Anomaly" {anomalyCount: >0}
+})
+
+// [LifecycleDriveFailure]
+#LifecycleDriveFailure: close({
+	availableDriveCount: int & >=0
+	failed: availableDriveCount == 0
+})
+
+// [MapIntegrityFailure]
+#MapIntegrityFailure: close({
+	counter: #MapIntegrityCounter
+	failed: counter.anomalyCount >= counter.failureThreshold
+})
+
+// [SystemFailureCondition]
+#SystemFailureCondition: close({
+	availableDriveCount: int & >=0
+	mapCounters: [...#MapIntegrityCounter]
+	failed: availableDriveCount == 0 || len([for counter in mapCounters if counter.anomalyCount >= counter.failureThreshold {counter}]) > 0
+})
+
 // [Transition]
 #Transition:
 	{from: "Initializing", to: "Ready", trigger: "InitializationCompleted"} |
 	{from: "Initializing", to: "Failed", trigger: "InitializationFailed"} |
 	{from: "Initializing", to: "Maintenance", trigger: "StopAtInitializationBoundary"} |
 	{from: "Ready", to: "Draining", trigger: "ExclusiveRequested"} |
+	{from: "Ready", to: "Failed", trigger: "NoAvailableDrive"} |
+	{from: "Ready", to: "Failed", trigger: "MapIntegrityThresholdExceeded"} |
 	{from: "Ready", to: "Failed", trigger: "FatalError"} |
 	{from: "Draining", to: "Maintenance", trigger: "ActiveWorkDrained"} |
+	{from: "Draining", to: "Failed", trigger: "NoAvailableDrive"} |
+	{from: "Draining", to: "Failed", trigger: "MapIntegrityThresholdExceeded"} |
 	{from: "Draining", to: "Failed", trigger: "FatalError"} |
 	{from: "Maintenance", to: "Ready", trigger: "ExclusiveQueueEmpty"} |
+	{from: "Maintenance", to: "Failed", trigger: "NoAvailableDrive"} |
+	{from: "Maintenance", to: "Failed", trigger: "MapIntegrityThresholdExceeded"} |
 	{from: "Maintenance", to: "Failed", trigger: "FatalError"} |
 	{from: "Failed", to: "Failed", trigger: "StopRequested"}
 
@@ -96,10 +132,16 @@ transitions: #TransitionSet & [
 	{from: "Initializing", to: "Failed", trigger: "InitializationFailed"},
 	{from: "Initializing", to: "Maintenance", trigger: "StopAtInitializationBoundary"},
 	{from: "Ready", to: "Draining", trigger: "ExclusiveRequested"},
+	{from: "Ready", to: "Failed", trigger: "NoAvailableDrive"},
+	{from: "Ready", to: "Failed", trigger: "MapIntegrityThresholdExceeded"},
 	{from: "Ready", to: "Failed", trigger: "FatalError"},
 	{from: "Draining", to: "Maintenance", trigger: "ActiveWorkDrained"},
+	{from: "Draining", to: "Failed", trigger: "NoAvailableDrive"},
+	{from: "Draining", to: "Failed", trigger: "MapIntegrityThresholdExceeded"},
 	{from: "Draining", to: "Failed", trigger: "FatalError"},
 	{from: "Maintenance", to: "Ready", trigger: "ExclusiveQueueEmpty"},
+	{from: "Maintenance", to: "Failed", trigger: "NoAvailableDrive"},
+	{from: "Maintenance", to: "Failed", trigger: "MapIntegrityThresholdExceeded"},
 	{from: "Maintenance", to: "Failed", trigger: "FatalError"},
 	{from: "Failed", to: "Failed", trigger: "StopRequested"},
 ]

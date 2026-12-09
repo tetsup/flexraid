@@ -17,7 +17,7 @@ produce, recover, and maintain those states.
 - `concurrency.cue`: lock-dependency forests, acquisition / release order, mutation overlap, and concurrent mutation safety.
 - `cleanup_recovery.cue`: Stripe recovery states, Version cleanup classification (including retained physical Stripes outside the latest logical Stripe count), and runtime cleanup eligibility decisions.
 - `logical_object.cue`: composition of selected Distribution Versions with the recovered logical-file layout.
-- `lifecycle.cue`: Lifecycle phases, admission rules, transitions, and phase-specific Snapshot integrity (initialization, foreground/background execution, and exclusive execution must agree with the current phase).
+- `lifecycle.cue`: Lifecycle phases, admission rules, transitions, phase-specific Snapshot integrity, per-Map-entry consecutive integrity-anomaly counters, and system-wide Failed conditions.
 - `drive_state.cue`: per-drive physical observations, observation certainty, and derived I/O / Cleanup control permissions.
 - `placement.cue`: Object placement policy, per-Stripe physical placement capacity checks, per-Version capacity reservations, and write outcome separation.
 - `test.sh`: valid/invalid fixture runner used locally and by CI.
@@ -384,3 +384,24 @@ an observation, but no generic free-space threshold is invented: the actual
 operation must still handle insufficient space and I/O errors. The derived
 Cleanup permission shape is consumed by `cleanup_recovery.cue`, keeping the
 policy-to-control mapping consistent with the execution eligibility rules.
+
+
+## Lifecycle failure observation
+
+`lifecycle.cue` defines `#MapIntegrityCounter` per Map kind and entry identity.
+The counter tracks consecutive failed integrity checks for that exact entry;
+a successful integrity check for the same entry resets it to zero. Successes
+for other entries and ordinary operation success do not reset it. The positive
+failure threshold is policy input and its numeric value is intentionally not
+fixed here. `#MapIntegrityFailure` evaluates one counter, while
+`#SystemFailureCondition` combines all counters with the number of Drives
+currently observed as available for both reading and writing. Zero available
+Drives or any counter at its threshold makes the system Failed. One available
+Drive is sufficient to avoid the Drive-count failure condition; degraded
+redundancy alone is not a Failed condition. Intermittent anomalies below the
+threshold remain metrics rather than Lifecycle triggers.
+
+The Map counter identities cover the authoritative runtime maps used for
+cross-reference and lookup in Orchestration and Distribution. Temporary
+algorithm maps and metrics aggregation maps are excluded. The counter state is
+runtime observation, not persistent filesystem data.
