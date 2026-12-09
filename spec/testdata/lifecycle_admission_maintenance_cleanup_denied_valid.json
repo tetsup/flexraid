@@ -1,0 +1,8 @@
+{
+  "rule": {
+    "phase": "Maintenance",
+    "operation": "CleanupExecution",
+    "accepted": false,
+    "errno": "EBUSY"
+  }
+}

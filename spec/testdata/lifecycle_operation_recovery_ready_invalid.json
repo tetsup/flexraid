@@ -1,0 +1,10 @@
+{
+  "definition": {
+    "nature": "Recovery",
+    "execution": {
+      "condition": ["Ready"],
+      "mode": "Foreground",
+      "response": "Task"
+    }
+  }
+}

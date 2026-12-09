@@ -17,7 +17,7 @@ produce, recover, and maintain those states.
 - `concurrency.cue`: lock-dependency forests, acquisition / release order, mutation overlap, and concurrent mutation safety.
 - `cleanup_recovery.cue`: Stripe recovery states, Version cleanup classification (including retained physical Stripes outside the latest logical Stripe count), and runtime cleanup eligibility decisions.
 - `logical_object.cue`: composition of selected Distribution Versions with the recovered logical-file layout.
-- `lifecycle.cue`: Lifecycle phases, admission rules, transitions, phase-specific Snapshot integrity, per-Map-entry consecutive integrity-anomaly counters, and system-wide Failed conditions.
+- `lifecycle.cue`: Lifecycle phases and transitions; OperationNature catalog; parallel execution condition / Background-or-Foreground mode / Foreground response profile; AdmissionMatrix derived from the same execution conditions; phase-specific Snapshot integrity; per-Map-entry consecutive integrity-anomaly counters; and system-wide Failed conditions.
 - `drive_state.cue`: per-drive physical observations, observation certainty, and derived I/O / Cleanup control permissions.
 - `placement.cue`: Object placement policy, per-Stripe physical placement capacity checks, per-Version capacity reservations, and write outcome separation.
 - `test.sh`: valid/invalid fixture runner used locally and by CI.
@@ -409,26 +409,52 @@ Maintenance → Initializing → Ready; Ready is reached only after initializati
 completes. An initialization failure enters Failed when a system-wide Failed
 condition holds, otherwise it returns to Maintenance as a recoverable failure.
 
-Lifecycle admission is grouped by effect and safety boundary rather than CLI
-namespace. `POSIX` covers ordinary FUSE operations (including Flush);
-`Bookkeeping` covers Release / Releasedir / Forget / Interrupt; `Observation`
-covers low-cost status/list/metrics/progress reads; `Audit` covers potentially
-expensive read-only inspection; `MaintenanceRequest`, `Reinitialize`, and
-`Stop` are lifecycle controls; `CleanupExecution` is explicit Management work;
-and `CleanupPolicyMutation` changes permission flags without directly invoking a
-cleanup operation (an already-running autonomous worker may observe the new
-permission at its next safe unit). `CleanupExecution` requests a cycle through
-the owning layer; it does not select candidates or bypass autonomous cleanup
-ownership.
-The complete Phase × operation-class matrix is in `lifecycle.cue`.
+Lifecycle operations are classified by `OperationNature`, based on their effect and
+safety boundary rather than CLI namespace. `#OperationCatalog` maps each concrete
+operation to one nature, and `#OperationProfiles` defines exactly one profile per
+nature. An operation definition declares only its nature; its execution profile is
+derived from that nature rather than repeated at each operation.
 
-The command inventory currently names `system`, `drive`, `cleanup`, and
-`config` commands, but does not name CLI commands for entering Maintenance or requesting
-reinitialization. `drive start` means starting a Worker process; it is not a
-resume command for an already-running Worker in Maintenance. `Recovery` and
-`Scrub` are described as workflow concepts, not concrete CLI commands. Controller-only commands (`frcon serve`,
-`system start/stop`, and `config`) and Worker process start are outside the
-Worker Lifecycle admission matrix.
+The profile defines two parallel execution properties: `condition` (the Lifecycle
+phases in which the operation may run) and `mode` (`Background` or `Foreground`).
+Foreground additionally defines its response as `Synchronous` or `Task`; a short
+OneShot and a long-running Task are both Foreground, not separate execution modes.
+Background work has no request-scoped response or Task.
+
+`admissionMatrix` is generated as the Phase × OperationNature projection of the
+same `condition` values. It is not an independently maintained policy, so the
+execution condition and admission rule cannot drift apart. `#AdmissionRule`
+fixtures are checked against this generated matrix by `spec/test.sh`.
+
+The catalog currently classifies ordinary FUSE operations as Foreground /
+Synchronous in Ready; Bookkeeping and Observation as Foreground / Synchronous in
+all phases; Audit as Foreground / Synchronous in Ready, Maintenance, and Failed;
+Lifecycle controls according to their transition-specific conditions; and
+Cleanup policy mutation and TaskControl as Foreground / Synchronous in all phases.
+Recovery and Scrub are Foreground / Task and currently Maintenance-only; their status queries
+use Observation and their cancellation requests use TaskControl. Recovery here
+means an explicit full workflow, not Distribution's on-demand Stripe reconstruction
+or same-Version repair during an ordinary Read. Scrub remains conservatively
+Maintenance-only until its scan / repair and I/O coexistence contract is defined.
+Their callers must explicitly request Maintenance first; these operations do not
+implicitly perform the Draining → Maintenance transition and do not automatically
+Reinitialize when they complete.
+
+Distribution physical Cleanup, Orchestration logical-deleted-Object Cleanup, and
+Management-owned background work are Background operations that run while the
+Worker is Ready. Cleanup candidate selection, queues, and actual execution remain
+owned by their respective layers. `CleanupExecution` represents the synchronous request to the owning Cleanup worker
+while Ready. It is not admitted in Maintenance because Ready-dependent workers
+have stopped, and it does not create a second Management Task or bypass the
+autonomous worker's ownership. Cleanup progress is observed from the worker's
+status.
+
+The current CLI command tree names `system`, `drive`, `cleanup`, and `config`.
+MaintenanceRequest, Reinitialize, and Recovery / Scrub task operations are
+represented in the operation catalog, but their CLI subcommand names, arguments,
+and RPC method names have not yet been assigned. Controller-only commands
+(`frcon serve`, `system start/stop`, and `config`) and Worker process start remain
+outside the Worker Lifecycle admission matrix.
 
 The Map counter identities cover the authoritative runtime maps used for
 cross-reference and lookup in Orchestration and Distribution. Temporary

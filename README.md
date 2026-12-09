@@ -36,7 +36,7 @@ flowchart TD
 ```
 
 - **FUSE** — go-fuse と Management のアダプターです。OS の callback を Management のファイルシステム API に変換し、結果・エラーを FUSE の形式へ写像します。
-- **Management** — ファイルシステム操作、管理操作、監視、制御の公開窓口です。システム全体の実行状態と操作受付可否を所有し、起動・初期化・停止を統括します。各操作は状態による事前判定、必要なロック取得、ロック取得後の状態再確認を経て実行します。Orchestration と Distribution の統括、Object 単位の排他制御、Cleanup / Recovery 等の管理タスク調整、操作メトリクスの集計も担当します。
+- **Management** — ファイルシステム操作、管理操作、監視、制御の公開窓口です。システム全体の実行状態と操作受付可否を所有し、起動・初期化・停止を統括します。各操作は状態による事前判定、必要なロック取得、ロック取得後の状態再確認を経て実行します。Orchestration と Distribution の統括、Object 単位の排他制御、Background worker の調整、Recovery / Scrub 等の Foreground Task の管理、操作メトリクスの集計も担当します。
 - **Orchestration** — Header、論理 Object、Namespace、ファイル offset、ストライプ geometry、配置方針を管理します。通常のファイル操作では Distribution を直接利用し、論理ファイルの意味を保ったままストライプ単位の要求へ変換します。
 - **Distribution** — 論理ストライプをチャンクへ分割し、ミラー / パリティを生成し、Version・物理配置・復旧を管理します。同一 ObjectID + StripeID の競合を防ぐ Stripe 単位の排他制御も所有します。
 - **I/O** — 物理ドライブ操作の唯一の公開窓口です。物理ファイルの読み書き・同期・列挙・削除・保全退避に加え、OS 固有の容量・デバイス識別・能力プローブ・状態監視・電源制御を提供します。OS 差異は I/O パッケージ内の非公開実装で吸収し、独立した Platform パッケージは設けません。
@@ -48,11 +48,23 @@ flowchart TD
 Management が提供する外部 API は次の領域を想定します。
 
 - **Filesystem API** — FUSE が必要とする Lookup / Getattr / Read / Write / Create / Rename 等の論理ファイルシステム操作。
-- **Administration API** — Cleanup / Recovery / Scrub 等の管理タスクの開始・進捗確認・キャンセル。
+- **Administration API** — Lifecycle の明示的な状態遷移要求、Cleanup cycle 要求、Recovery / Scrub 等の Foreground Task の開始・進捗確認・キャンセル。
 - **Monitoring API** — 操作回数・所要時間・結果、ドライブ別 I/O エラー数などの状態・統計 snapshot の取得。
-- **Control API** — 管理タスクの pause / resume や実行制御。個々の物理 I/O の意味解釈は行わない。
+- **Control API** — Lifecycle 制御と Task の実行制御。pause / resume の具体的な公開操作は未定義とし、個々の物理 I/O の意味解釈は行わない。
 
-通常のファイル操作は結果・エラーを同期的に返します。長時間の管理タスクは、呼び出し元を物理削除や復旧の完了まで拘束せず、有限単位の処理と進捗を扱える API とします。
+### 実行モデル
+
+業務の性質を `OperationNature` として定義し、その性質に対して実行条件と実行形態を並列に定めます。CUE の `#OperationCatalog` が業務と Nature の対応を持ち、Nature ごとの ExecutionProfile が `condition`（実行可能 Lifecycle Phase）と `mode`（Background / Foreground）を定義します。Admission Matrix は同じ `condition` から導出し、受付条件を別途重複定義しません。
+
+- **Background** — Initialize 済みの Ready 中に継続・反復実行する処理です。要求ごとの Task としては管理しません。Distribution の物理 Cleanup、Orchestration の論理削除 Object Cleanup、Management 所有の Background work が該当します。
+- **Foreground** — 明示要求で開始する一回の処理です。短時間の OneShot と長時間の Workflow は同じ Foreground に属します。
+  - **Synchronous** — 一回の要求内で結果を返す方式です。Status、Inspect、設定変更、Cleanup cycle 要求などが該当します。
+  - **Task** — Task ID を返し、進捗・完了・キャンセルを個別に管理する方式です。Recovery / Scrub は現時点で Maintenance 専用の Foreground Task とし、Ready からの要求で自動的に Maintenance へ移行しません。ここでいう Recovery は明示的な全体 Workflow であり、通常 Read 中の Stripe 再構築・repair とは区別します。Scrub は走査・修復と通常 I/O の排他要件が確定するまで保守的に Maintenance 専用とします。
+  - Task の進捗照会は Observation、キャンセル要求は TaskControl として扱います。キャンセルは Worker Stop とは別で、安全な実行境界で反映します。
+
+Maintenance 専用 Task は、利用者が先に MaintenanceRequest を行い、Draining → Maintenance の遷移完了後に開始します。Task 完了後も Maintenance に留まり、Ready へ戻す場合は Reinitialize を明示的に要求します。Cleanup は Ready 中の Background worker が実行主体であり、`cleanup run` は Ready 中に所有 worker へ同期的に cycle を要求します。Ready 依存 worker が停止する Maintenance 中は要求できません。`cleanup status` はその worker の状態観測です。Cleanup を Recovery / Scrub と同じ Task として二重管理しません。`MaintenancePolicy` / `MaintenanceExecutor` は Management が所有する Background work の仕組みであり、Lifecycle の Maintenance Phase を意味しません。
+
+通常のファイル操作は結果・エラーを同期的に返します。Foreground Task は呼び出し元を長時間拘束せず、有限単位の処理と進捗を扱える API とします。
 
 ### 排他制御と Cleanup
 
@@ -64,9 +76,9 @@ Distribution はストライプ状態を所有し、同一 ObjectID + StripeID �
 
 Write は Orchestration の Object ロック取得から Distribution の Commit 成立または失敗確定までを一つの処理単位とします。Object ロック取得時点で全 Stripe の通常スキャン対象に残っている Stripe 0 watermark より新しい物理 Version は、Chunk の有効性や復元可能性にかかわらず破損 Version とみなし、Write 自身が削除または保全領域へ退避して通常スキャン対象から除外します。この処理は Cleanup の候補キューや Cleanup 許可設定に依存しません。Cleanup は独立した保守処理として同じ物理状態を参照しますが、Write と Cleanup が同一 Version を操作する場合は Distribution の Version 排他ロックで直列化し、実行時に残存状態を再確認します。Write は更新対象の各 Stripe で新規 Version の最初の物理書き込み前に同じロックを取得し、Stripe 0 の Commit 成立または失敗確定まで保持します。
 
-削除は論理削除と物理削除を分離します。Orchestration は Header の Deleted 状態を永続化し、起動時の整合性検査を通過した削除済み ObjectID の候補一覧を Management へ返します。Management はこの永続状態から再構築可能な一時的削除待ちキューを所有し、Cleanup の実行タイミング・実行量を制御します。Distribution は旧 Version・論理削除 Object の Stripe / Chunk 単位の物理削除候補と処理結果を管理し、有限単位で物理削除します。Object 全体の物理削除では Stripe 0 / Header を最後に処理し、全 Stripe の削除完了後に Management が Orchestration へ Object のメモリ状態の確定を依頼します。
+削除は論理削除と物理削除を分離します。Orchestration は Header の Deleted 状態と、そこから再構築可能な一時的削除待ちキューを所有します。Orchestration は Header / Namespace とドライブ別 Cleanup 許可を照合して削除可能な ObjectID を選択し、Distribution へ一括要求します。Distribution は Stripe / Chunk 単位の物理削除を実行し、Object 全体の物理削除では Stripe 0 / Header を最後に処理します。Management は各所有レイヤーの Cleanup worker の起動・停止とドライブ別許可情報の更新を担い、削除候補やキューを複製しません。
 
-Management と I/O を含む構成は今後の目標アーキテクチャです。現行実装では FUSE が Orchestration を直接呼び出し、Orchestration が mutex と削除待ちキューを所有しており、システム状態による受付制御も Management には集約されていません。また、物理ファイル操作と OS 固有の環境情報取得は I/O に集約し、OS 差異は I/O パッケージ内の非公開実装で吸収します。Management 導入時は、排他制御・削除待ちキュー・システム状態と操作受付判断・初期化ライフサイクルを段階的に移行します。Orchestration のロックやキューを単に削除して整合性を失わせず、永続 Header の Deleted 状態から Management のキューを再構築できるようにします。
+Management と I/O を含む構成は今後の目標アーキテクチャです。現行実装では FUSE が Orchestration を直接呼び出し、Orchestration が mutex と削除待ちキューを所有しており、システム状態による受付制御も Management には集約されていません。また、物理ファイル操作と OS 固有の環境情報取得は I/O に集約し、OS 差異は I/O パッケージ内の非公開実装で吸収します。Management 導入時は、操作受付判断・システム状態・初期化ライフサイクルを段階的に移行します。Orchestration のロックと削除待ちキューは引き続き Orchestration が所有し、永続 Header の Deleted 状態から Orchestration 内のキューを再構築できるようにします。
 
 ## 初期実装のデータ配置
 
@@ -327,9 +339,16 @@ frcon
 - 起動後に変化しない物理デバイス情報は Initialization 中に取得し、Ready になる前に snapshot として確定します。取得にデバイスの起動が必要な情報は Initialization の SpinUp 処理と連携し、非侵襲的に取得できる情報のために不要な SpinUp は行いません。I/O 回数・転送量・レイテンシ・I/O エラー・最終アクセス時刻などは、実際の読み込み・書き込みのたびに物理ドライブ別と全体集計を更新します。OS から低コストかつ非侵襲的に取得できる接続・電源状態は status 照会ごとに再取得し、コストの高い情報は項目ごとに定めた更新間隔で再取得します。取得元・最終取得時刻・更新間隔・取得状態を保持します。status の照会だけを理由に Standby 中のデバイスを起こしません。
 - Cleanup Schedule は `drive status --detail` の Cleanup 情報内に、状態・Policy などと同列の項目として表示し、`drive inspect` にも監査情報として含めます。独立した公開関数・RPC・CLI コマンドは設けません。
 
+現行コマンドツリーにまだ名前がない操作契約:
+
+- Maintenance への明示的な移行要求と Reinitialize 要求。
+- Recovery / Scrub の Foreground Task 開始・進捗確認・キャンセル。
+- Recovery / Scrub は Maintenance 中のみ受け付け、自動で Lifecycle を遷移させません。完了後も Maintenance に留まります。
+- 共通 `task` コマンドを設けるか、各 Workflow 配下に status / cancel を置くか、CLI 名・引数・RPC method 名は未確定です。
+
 - `system start/stop` は frcon の常駐 RPC / gRPC-Web ゲートウェイを対象とし、Worker 群を一括起動・停止する意味ではありません。
 - `drive start/stop` は指定した論理ドライブの Worker だけを対象とします。
-- Cleanup の policy / run は、指定した論理ドライブの Worker に対するメンテナンス操作です。
+- Cleanup の policy / run は、指定した論理ドライブの Worker に対する管理操作です。`cleanup run` は Ready 中に所有レイヤーの Background worker へ cycle を要求して同期応答し、実際の処理を Task として二重管理しません。
 
 実装規約・プロセス分離・RPC 契約の詳細は `AGENTS.md` を参照してください。
 
@@ -347,7 +366,7 @@ Protocol Buffers の `WorkerService` は、単一 Worker（論理ドライブ）
 - `SetDriveAbnormalDataPreservationPermission`
 - `SetDriveLogicalObjectDeletionPermission`
 
-ファイルや Namespace の作成・削除・内容変更など、ユーザーデータを直接操作する RPC は提供しません。gRPC の transport と handler は Management パッケージ内にあり、Management の公開 API を通じて処理します。
+ファイルや Namespace の作成・削除・内容変更など、ユーザーデータを直接操作する RPC は提供しません。Lifecycle MaintenanceRequest / Reinitialize と Recovery / Scrub の RPC method はまだ定義されていません。追加時も既存の WorkerService / UDS / frcon 経路を使用し、別の制御経路を設けません。gRPC の transport と handler は Management パッケージ内にあり、Management の公開 API を通じて処理します。
 
 ### Worker の設定
 
