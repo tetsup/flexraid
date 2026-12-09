@@ -22,68 +22,91 @@ var (
 
 func probeDevice(ctx context.Context, config DeviceConfig) (DeviceStatus, error) {
 	resolved, err := platform.ResolveDrive(platform.DriveRequest{Context: ctx, WWN: config.WWN})
+	if ctx.Err() != nil {
+		return DeviceStatus{}, ctx.Err()
+	}
 	if err != nil {
 		return DeviceStatus{}, err
 	}
-	status := DeviceStatus{WWN: config.WWN, Mountpoint: config.Mountpoint, DevicePath: resolved.Path}
-	status.Model = unavailableValue[string]("sysfs", "model is not exposed by this device")
-	status.MediaType = unavailableValue[string]("sysfs", "media type is not exposed by this device")
-	status.HasSpindle = unavailableValue[bool]("sysfs", "spindle information is unavailable")
-	status.SMARTHealth = DeviceValue[string]{State: ObservationUnknown, Source: "smartctl"}
-	status.TemperatureC = DeviceValue[float64]{State: ObservationUnknown, Source: "smartctl"}
-	status.SpinState = DeviceValue[string]{State: ObservationUnknown, Source: "hdparm"}
-	status.PowerState = DeviceValue[string]{State: ObservationUnknown, Source: "hdparm"}
-
-	blockName := filepath.Base(resolved.Path)
-	modelPath := filepath.Join("/sys/class/block", blockName, "device", "model")
-	if raw, readErr := os.ReadFile(modelPath); readErr == nil {
-		status.Model = observedValue(strings.TrimSpace(string(raw)), "sysfs")
-	} else {
-		status.Model = unavailableValue[string]("sysfs", readErr.Error())
+	status := DeviceStatus{
+		WWN: config.WWN, Mountpoint: config.Mountpoint, DevicePath: resolved.Path,
+		DeviceStatusAvailable: true, DeviceIdentityAvailable: true,
 	}
-	rotationalPath := filepath.Join("/sys/class/block", blockName, "queue", "rotational")
-	if raw, readErr := os.ReadFile(rotationalPath); readErr == nil {
-		rotational := strings.TrimSpace(string(raw)) == "1"
-		media := "ssd"
-		if rotational {
-			media = "rotational"
-		}
-		status.MediaType = observedValue(media, "sysfs")
-		status.HasSpindle = observedValue(rotational, "sysfs")
-	} else {
-		status.MediaType = unavailableValue[string]("sysfs", readErr.Error())
-		status.HasSpindle = unavailableValue[bool]("sysfs", readErr.Error())
-	}
-
-	smartctl, lookErr := exec.LookPath("smartctl")
-	if lookErr != nil {
-		status.SMARTHealth = unavailableValue[string]("smartctl", lookErr.Error())
-		status.TemperatureC = unavailableValue[float64]("smartctl", lookErr.Error())
-	} else {
-		status.Capabilities.SMARTHealthProbeAvailable = true
-		status.Capabilities.TemperatureProbeAvailable = true
-		probeSMART(ctx, smartctl, &status, time.Now())
-	}
-	probePowerState(ctx, &status, time.Now())
+	refreshDeviceProperties(ctx, &status, time.Now())
+	refreshFilesystemCapacity(ctx, config, &status)
 	return status, nil
 }
 
-// refreshDevicePassive intentionally does not issue device commands. Status
-// reads must never wake a disk solely to refresh observations.
-func refreshDevicePassive(ctx context.Context, config DeviceConfig, status *DeviceStatus) {}
+// refreshDevicePassive refreshes only non-invasive OS and filesystem observations.
+// It never issues device commands and therefore cannot wake a standby drive.
+func refreshDevicePassive(ctx context.Context, config DeviceConfig, status *DeviceStatus) {
+	if ctx.Err() != nil {
+		return
+	}
+	resolved, err := platform.ResolveDrive(platform.DriveRequest{Context: ctx, WWN: config.WWN})
+	if ctx.Err() != nil {
+		return
+	}
+	if err != nil {
+		status.DeviceStatusAvailable = false
+		status.DeviceIdentityAvailable = false
+		status.DeviceStatusError = err.Error()
+		status.DeviceIdentityError = err.Error()
+		status.DevicePath = ""
+	} else {
+		status.DeviceStatusAvailable = true
+		status.DeviceIdentityAvailable = true
+		status.DeviceStatusError = ""
+		status.DeviceIdentityError = ""
+		if status.DevicePath != resolved.Path {
+			status.DevicePath = resolved.Path
+		}
+		refreshDeviceSysfs(status)
+	}
+	refreshFilesystemCapacity(ctx, config, status)
+}
 
 func refreshDeviceActive(ctx context.Context, config DeviceConfig, status *DeviceStatus, now time.Time, interval time.Duration) {
-	if status.Capabilities.SMARTHealthProbeAvailable &&
-		(due(status.SMARTHealth.UpdatedAt, now, interval) || due(status.TemperatureC.UpdatedAt, now, interval)) {
+	if ctx.Err() != nil {
+		return
+	}
+	resolved, resolveErr := platform.ResolveDrive(platform.DriveRequest{Context: ctx, WWN: config.WWN})
+	if ctx.Err() != nil {
+		return
+	}
+	if resolveErr != nil {
+		status.DeviceStatusAvailable = false
+		status.DeviceIdentityAvailable = false
+		status.DeviceStatusError = resolveErr.Error()
+		status.DeviceIdentityError = resolveErr.Error()
+		status.DevicePath = ""
+	} else {
+		status.DeviceStatusAvailable = true
+		status.DeviceIdentityAvailable = true
+		status.DeviceStatusError = ""
+		status.DeviceIdentityError = ""
+		if status.DevicePath != resolved.Path {
+			status.DevicePath = resolved.Path
+			refreshDeviceProperties(ctx, status, now)
+		}
+	}
+	refreshFilesystemCapacity(ctx, config, status)
+	if !status.DeviceIdentityAvailable {
+		return
+	}
+	if (status.Capabilities.SMARTHealthProbeAvailable && due(status.SMARTHealth.UpdatedAt, now, interval)) ||
+		(status.Capabilities.TemperatureProbeAvailable && due(status.TemperatureC.UpdatedAt, now, interval)) {
 		smartctl, err := exec.LookPath("smartctl")
 		if err != nil {
+			status.Capabilities.SMARTHealthProbeAvailable = false
+			status.Capabilities.TemperatureProbeAvailable = false
 			status.SMARTHealth = unavailableValue[string]("smartctl", err.Error())
 			status.TemperatureC = unavailableValue[float64]("smartctl", err.Error())
 		} else {
-			if due(status.SMARTHealth.UpdatedAt, now, interval) {
+			if status.Capabilities.SMARTHealthProbeAvailable && due(status.SMARTHealth.UpdatedAt, now, interval) {
 				probeSMARTHealth(ctx, smartctl, status, now)
 			}
-			if due(status.TemperatureC.UpdatedAt, now, interval) {
+			if status.Capabilities.TemperatureProbeAvailable && due(status.TemperatureC.UpdatedAt, now, interval) {
 				probeTemperature(ctx, smartctl, status, now)
 			}
 		}
@@ -93,8 +116,77 @@ func refreshDeviceActive(ctx context.Context, config DeviceConfig, status *Devic
 	}
 }
 
+func refreshDeviceProperties(ctx context.Context, status *DeviceStatus, now time.Time) {
+	if err := ctx.Err(); err != nil {
+		return
+	}
+	refreshDeviceSysfs(status)
+	smartctl, err := exec.LookPath("smartctl")
+	if err != nil {
+		status.Capabilities.SMARTHealthProbeAvailable = false
+		status.Capabilities.TemperatureProbeAvailable = false
+		status.SMARTHealth = unavailableValue[string]("smartctl", err.Error())
+		status.TemperatureC = unavailableValue[float64]("smartctl", err.Error())
+	} else {
+		status.Capabilities.SMARTHealthProbeAvailable = true
+		status.Capabilities.TemperatureProbeAvailable = true
+		probeSMART(ctx, smartctl, status, now)
+	}
+	probePowerState(ctx, status, now)
+}
+
+func refreshDeviceSysfs(status *DeviceStatus) {
+	blockName := filepath.Base(status.DevicePath)
+	modelPath := filepath.Join("/sys/class/block", blockName, "device", "model")
+	if raw, err := os.ReadFile(modelPath); err == nil {
+		status.Model = observedValue(strings.TrimSpace(string(raw)), "sysfs")
+	} else {
+		status.Model = unavailableValue[string]("sysfs", err.Error())
+	}
+	rotationalPath := filepath.Join("/sys/class/block", blockName, "queue", "rotational")
+	if raw, err := os.ReadFile(rotationalPath); err == nil {
+		rotational := strings.TrimSpace(string(raw)) == "1"
+		media := "ssd"
+		if rotational {
+			media = "rotational"
+		}
+		status.MediaType = observedValue(media, "sysfs")
+		status.HasSpindle = observedValue(rotational, "sysfs")
+	} else {
+		status.MediaType = unavailableValue[string]("sysfs", err.Error())
+		status.HasSpindle = unavailableValue[bool]("sysfs", err.Error())
+	}
+}
+
+func refreshFilesystemCapacity(ctx context.Context, config DeviceConfig, status *DeviceStatus) {
+	if ctx.Err() != nil {
+		return
+	}
+	if config.Root == "" {
+		status.CapacityAvailable = false
+		status.CapacityError = "filesystem root is not configured"
+		status.CapacitySource = "platform.GetCapacity"
+		status.CapacityRetrievedAt = time.Now()
+		return
+	}
+	capacity, err := platform.GetCapacity(platform.CapacityRequest{Context: ctx, Root: config.Root})
+	status.CapacitySource = "platform.GetCapacity"
+	status.CapacityRetrievedAt = time.Now()
+	if err != nil {
+		status.CapacityAvailable = false
+		status.CapacityError = err.Error()
+		return
+	}
+	status.Capacity = capacity.Capacity
+	status.CapacityAvailable = true
+	status.CapacityError = ""
+}
+
 func probeSMART(ctx context.Context, smartctl string, status *DeviceStatus, now time.Time) {
 	output, err := exec.CommandContext(ctx, smartctl, "-i", status.DevicePath).CombinedOutput()
+	if ctx.Err() != nil {
+		return
+	}
 	text := string(output)
 	if err != nil {
 		status.SMARTHealth = unavailableValue[string]("smartctl -i", fmt.Sprintf("%v: %s", err, strings.TrimSpace(text)))
@@ -119,6 +211,9 @@ func probeSMART(ctx context.Context, smartctl string, status *DeviceStatus, now 
 
 func probeSMARTHealth(ctx context.Context, smartctl string, status *DeviceStatus, now time.Time) {
 	output, err := exec.CommandContext(ctx, smartctl, "-H", status.DevicePath).CombinedOutput()
+	if ctx.Err() != nil {
+		return
+	}
 	text := string(output)
 	if match := healthPattern.FindStringSubmatch(text); len(match) == 2 {
 		value := strings.ToLower(match[1])
@@ -133,15 +228,22 @@ func probeSMARTHealth(ctx context.Context, smartctl string, status *DeviceStatus
 		status.SMARTHealth = DeviceValue[string]{State: ObservationUnavailable, Source: "smartctl -H", UpdatedAt: now, Error: fmt.Sprintf("%v: %s", err, strings.TrimSpace(text))}
 	} else {
 		status.SMARTHealth = DeviceValue[string]{State: ObservationUnsupported, Source: "smartctl -H", UpdatedAt: now}
+		status.Capabilities.SMARTHealthProbeAvailable = false
 	}
 }
 
 func probeTemperature(ctx context.Context, smartctl string, status *DeviceStatus, now time.Time) {
 	output, err := exec.CommandContext(ctx, smartctl, "-l", "scttempsts", status.DevicePath).CombinedOutput()
+	if ctx.Err() != nil {
+		return
+	}
 	text := string(output)
 	if err != nil && strings.HasPrefix(status.DevicePath, "/dev/nvme") {
 		if nvme, lookErr := exec.LookPath("nvme"); lookErr == nil {
 			nvmeOutput, nvmeErr := exec.CommandContext(ctx, nvme, "smart-log", "--output-format=json", status.DevicePath).CombinedOutput()
+			if ctx.Err() != nil {
+				return
+			}
 			if nvmeErr == nil {
 				var log struct {
 					Temperature float64 `json:"temperature"`
@@ -167,11 +269,14 @@ func probeTemperature(ctx context.Context, smartctl string, status *DeviceStatus
 		return
 	}
 	status.TemperatureC = DeviceValue[float64]{State: ObservationUnsupported, Source: "smartctl -l scttempsts", UpdatedAt: now}
+	status.Capabilities.TemperatureProbeAvailable = false
 }
 
 func probePowerState(ctx context.Context, status *DeviceStatus, now time.Time) {
 	hdparm, err := exec.LookPath("hdparm")
 	if err != nil {
+		status.Capabilities.PowerStateProbeAvailable = false
+		status.Capabilities.SpinStateProbeAvailable = false
 		status.PowerState = unavailableValue[string]("hdparm", err.Error())
 		if status.HasSpindle.State == ObservationSupported && status.HasSpindle.Value {
 			status.SpinState = unavailableValue[string]("hdparm", err.Error())
@@ -183,6 +288,9 @@ func probePowerState(ctx context.Context, status *DeviceStatus, now time.Time) {
 	status.Capabilities.PowerStateProbeAvailable = true
 	status.Capabilities.SpinStateProbeAvailable = status.HasSpindle.State == ObservationSupported && status.HasSpindle.Value
 	output, err := exec.CommandContext(ctx, hdparm, "-C", status.DevicePath).CombinedOutput()
+	if ctx.Err() != nil {
+		return
+	}
 	text := string(output)
 	if err != nil {
 		status.PowerState = DeviceValue[string]{State: ObservationUnavailable, Source: "hdparm -C", UpdatedAt: now, Error: fmt.Sprintf("%v: %s", err, strings.TrimSpace(text))}
@@ -232,5 +340,5 @@ func observedValue[T any](value T, source string) DeviceValue[T] {
 }
 
 func unavailableValue[T any](source, reason string) DeviceValue[T] {
-	return DeviceValue[T]{State: ObservationUnavailable, Source: source, Error: reason}
+	return DeviceValue[T]{State: ObservationUnavailable, Source: source, UpdatedAt: time.Now(), Error: reason}
 }

@@ -1,6 +1,7 @@
 package io
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -19,7 +20,8 @@ func TestDeviceRefreshDuePerObservation(t *testing.T) {
 }
 
 func TestRecordAccessNotifiesMonitorWithoutBlocking(t *testing.T) {
-	layer := &IO{monitorWake: make(chan struct{}, 1)}
+	layer := New(NewRequest{Root: t.TempDir()}).Layer
+	layer.monitorWake = make(chan struct{}, 1)
 	layer.recordAccess()
 	select {
 	case <-layer.monitorWake:
@@ -67,5 +69,70 @@ func TestParsePowerState(t *testing.T) {
 				t.Fatalf("parsePowerState() = %q, want %q", got, test.want)
 			}
 		})
+	}
+}
+
+// [DriveRuntimeObservation] Device and filesystem observations remain independently available.
+func TestRefreshDeviceActiveSeparatesDeviceAndCapacityAvailability(t *testing.T) {
+	root := t.TempDir()
+	status := DeviceStatus{
+		WWN:                     "wwn-not-present",
+		DeviceStatusAvailable:   true,
+		DeviceIdentityAvailable: true,
+		DevicePath:              "/dev/not-present",
+	}
+
+	refreshDeviceActive(context.Background(), DeviceConfig{Root: root, Mountpoint: root, WWN: "wwn-not-present"}, &status, time.Now(), time.Minute)
+
+	if status.DeviceStatusAvailable || status.DeviceIdentityAvailable {
+		t.Fatalf("device observation remained available after WWN resolution failed: %+v", status)
+	}
+	if status.DeviceStatusError == "" || status.DeviceIdentityError == "" {
+		t.Fatalf("device observation errors were not retained: %+v", status)
+	}
+	if !status.CapacityAvailable {
+		t.Fatalf("filesystem capacity should remain independently observable: %+v", status)
+	}
+	if status.CapacityRetrievedAt.IsZero() || status.CapacitySource == "" {
+		t.Fatalf("capacity provenance was not retained: %+v", status)
+	}
+}
+
+func TestRefreshFilesystemCapacityReportsUnavailableRoot(t *testing.T) {
+	status := DeviceStatus{}
+	refreshFilesystemCapacity(context.Background(), DeviceConfig{Root: "/path/that/does/not/exist"}, &status)
+	if status.CapacityAvailable || status.CapacityError == "" {
+		t.Fatalf("capacity observation = %+v, want unavailable with reason", status)
+	}
+	if status.CapacityRetrievedAt.IsZero() || status.CapacitySource == "" {
+		t.Fatalf("capacity observation provenance missing: %+v", status)
+	}
+}
+
+// [DriveObservationState] A passive refresh never treats a stale value as a new observation.
+func TestGetDeviceStatusRefreshesPassiveObservations(t *testing.T) {
+	root := t.TempDir()
+	layer := New(NewRequest{Root: root}).Layer
+	layer.device = &deviceState{
+		config: DeviceConfig{Root: root, Mountpoint: root, WWN: "wwn-not-present"},
+		status: DeviceStatus{
+			WWN: "wwn-not-present", DeviceStatusAvailable: true, DeviceIdentityAvailable: true,
+			DevicePath: "/dev/stale", SMARTHealth: DeviceValue[string]{Value: "passed", State: ObservationSupported},
+			PowerState: DeviceValue[string]{Value: "active", State: ObservationSupported},
+		},
+	}
+
+	result, err := layer.GetDeviceStatus(GetDeviceStatusRequest{Context: context.Background()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status.DeviceStatusAvailable || result.Status.DeviceIdentityAvailable {
+		t.Fatalf("stale device identity remained available: %+v", result.Status)
+	}
+	if result.Status.SMARTHealth.Value != "passed" || result.Status.PowerState.Value != "active" {
+		t.Fatalf("last-known device observations were discarded: %+v", result.Status)
+	}
+	if !result.Status.CapacityAvailable {
+		t.Fatalf("filesystem capacity should be observed independently: %+v", result.Status)
 	}
 }

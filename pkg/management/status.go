@@ -8,7 +8,6 @@ import (
 	"github.com/tetsup/flexraid/pkg/distribution"
 	physicalio "github.com/tetsup/flexraid/pkg/io"
 	"github.com/tetsup/flexraid/pkg/orchestration"
-	"github.com/tetsup/flexraid/pkg/platform"
 	"github.com/tetsup/flexraid/pkg/shared"
 )
 
@@ -227,36 +226,39 @@ func (layer *Management) GetDetailedStatus(request GetDetailedStatusRequest) (re
 		}
 		if index < len(layer.ios) && layer.ios[index] != nil {
 			device, deviceErr := layer.ios[index].GetDeviceStatus(physicalio.GetDeviceStatusRequest{Context: request.Context})
+			if ctxErr := request.Context.Err(); ctxErr != nil {
+				return GetDetailedStatusResponse{}, ctxErr
+			}
 			if deviceErr != nil {
 				drive.DeviceStatusError = deviceErr.Error()
 				drive.DeviceIdentityError = deviceErr.Error()
+				drive.CapacityError = deviceErr.Error()
 			} else {
 				drive.Device = device.Status
-				drive.DeviceStatusAvailable = true
+				drive.DeviceStatusAvailable = device.Status.DeviceStatusAvailable
+				drive.DeviceStatusError = device.Status.DeviceStatusError
 				drive.DevicePath = device.Status.DevicePath
-				drive.DeviceIdentityAvailable = drive.DevicePath != ""
+				drive.DeviceIdentityAvailable = device.Status.DeviceIdentityAvailable
+				drive.DeviceIdentityError = device.Status.DeviceIdentityError
+				drive.Capacity = device.Status.Capacity
+				drive.CapacityAvailable = device.Status.CapacityAvailable
+				drive.CapacityError = device.Status.CapacityError
+				drive.CapacitySource = device.Status.CapacitySource
+				drive.CapacityRetrievedAt = device.Status.CapacityRetrievedAt
 			}
-		} else {
-			drive.DeviceStatusError = "I/O device status source is not configured for this drive"
-			drive.DeviceIdentityError = drive.DeviceStatusError
-		}
-		capacity, capacityErr := platform.GetCapacity(platform.CapacityRequest{Context: request.Context, Root: config.Root})
-		if capacityErr != nil {
-			drive.CapacityError = capacityErr.Error()
-		} else {
-			drive.Capacity = capacity.Capacity
-			drive.CapacityAvailable = true
-			drive.CapacitySource = "platform.GetCapacity"
-			drive.CapacityRetrievedAt = time.Now()
-		}
-		if index < len(layer.ios) && layer.ios[index] != nil {
-			drive.IOMetrics, capacityErr = layer.ios[index].GetMetrics(physicalio.GetMetricsRequest{Context: request.Context})
-			if capacityErr != nil {
-				drive.IOMetricsError = capacityErr.Error()
+			drive.IOMetrics, deviceErr = layer.ios[index].GetMetrics(physicalio.GetMetricsRequest{Context: request.Context})
+			if ctxErr := request.Context.Err(); ctxErr != nil {
+				return GetDetailedStatusResponse{}, ctxErr
+			}
+			if deviceErr != nil {
+				drive.IOMetricsError = deviceErr.Error()
 			} else {
 				drive.IOMetricsAvailable = true
 			}
 		} else {
+			drive.DeviceStatusError = "I/O device status source is not configured for this drive"
+			drive.DeviceIdentityError = drive.DeviceStatusError
+			drive.CapacityError = drive.DeviceStatusError
 			drive.IOMetricsError = "I/O metrics source is not configured for this drive"
 		}
 		if !drive.DeviceIdentityAvailable || !drive.CapacityAvailable || !drive.IOMetricsAvailable {
@@ -351,36 +353,39 @@ func (layer *Management) Inspect(request InspectRequest) (response InspectRespon
 		}
 		if index < len(layer.ios) && layer.ios[index] != nil {
 			device, deviceErr := layer.ios[index].GetDeviceStatus(physicalio.GetDeviceStatusRequest{Context: request.Context})
+			if ctxErr := request.Context.Err(); ctxErr != nil {
+				return InspectResponse{}, ctxErr
+			}
 			if deviceErr != nil {
 				drive.DeviceStatusError = deviceErr.Error()
 				drive.DeviceIdentityError = deviceErr.Error()
+				drive.CapacityError = deviceErr.Error()
 			} else {
 				drive.Device = device.Status
-				drive.DeviceStatusAvailable = true
+				drive.DeviceStatusAvailable = device.Status.DeviceStatusAvailable
+				drive.DeviceStatusError = device.Status.DeviceStatusError
 				drive.DevicePath = device.Status.DevicePath
-				drive.DeviceIdentityAvailable = drive.DevicePath != ""
+				drive.DeviceIdentityAvailable = device.Status.DeviceIdentityAvailable
+				drive.DeviceIdentityError = device.Status.DeviceIdentityError
+				drive.Capacity = device.Status.Capacity
+				drive.CapacityAvailable = device.Status.CapacityAvailable
+				drive.CapacityError = device.Status.CapacityError
+				drive.CapacitySource = device.Status.CapacitySource
+				drive.CapacityRetrievedAt = device.Status.CapacityRetrievedAt
 			}
-		} else {
-			drive.DeviceStatusError = "I/O device status source is not configured for this drive"
-			drive.DeviceIdentityError = drive.DeviceStatusError
-		}
-		capacity, capacityErr := platform.GetCapacity(platform.CapacityRequest{Context: request.Context, Root: config.Root})
-		if capacityErr != nil {
-			drive.CapacityError = capacityErr.Error()
-		} else {
-			drive.Capacity = capacity.Capacity
-			drive.CapacityAvailable = true
-			drive.CapacitySource = "platform.GetCapacity"
-			drive.CapacityRetrievedAt = time.Now()
-		}
-		if index < len(layer.ios) && layer.ios[index] != nil {
-			drive.IOMetrics, capacityErr = layer.ios[index].GetMetrics(physicalio.GetMetricsRequest{Context: request.Context})
-			if capacityErr != nil {
-				drive.IOMetricsError = capacityErr.Error()
+			drive.IOMetrics, deviceErr = layer.ios[index].GetMetrics(physicalio.GetMetricsRequest{Context: request.Context})
+			if ctxErr := request.Context.Err(); ctxErr != nil {
+				return InspectResponse{}, ctxErr
+			}
+			if deviceErr != nil {
+				drive.IOMetricsError = deviceErr.Error()
 			} else {
 				drive.IOMetricsAvailable = true
 			}
 		} else {
+			drive.DeviceStatusError = "I/O device status source is not configured for this drive"
+			drive.DeviceIdentityError = drive.DeviceStatusError
+			drive.CapacityError = drive.DeviceStatusError
 			drive.IOMetricsError = "I/O metrics source is not configured for this drive"
 		}
 		result.Drives = append(result.Drives, drive)
