@@ -58,6 +58,7 @@ type DriveMonitoringStatus struct {
 	OrphanChunkCount            uint64
 	CleanupPermissions          shared.DriveCleanupPermission
 	CleanupPermissionsAvailable bool
+	ControlState                DriveControlState
 }
 
 // GetDetailedStatusRequest requests operational monitoring for every configured drive.
@@ -261,6 +262,8 @@ func (layer *Management) GetDetailedStatus(request GetDetailedStatusRequest) (re
 			drive.CapacityError = drive.DeviceStatusError
 			drive.IOMetricsError = "I/O metrics source is not configured for this drive"
 		}
+		drive.ControlState = deriveDriveControlState(wwn, drive.Device, drive.CleanupPermissions)
+		layer.storeDriveControlState(wwn, drive.ControlState)
 		if !drive.DeviceIdentityAvailable || !drive.CapacityAvailable || !drive.IOMetricsAvailable {
 			if result.Status.Level == StatusHealthy {
 				result.Status.Level = StatusDegraded
@@ -388,6 +391,8 @@ func (layer *Management) Inspect(request InspectRequest) (response InspectRespon
 			drive.CapacityError = drive.DeviceStatusError
 			drive.IOMetricsError = "I/O metrics source is not configured for this drive"
 		}
+		drive.ControlState = deriveDriveControlState(wwn, drive.Device, drive.CleanupPermissions)
+		layer.storeDriveControlState(wwn, drive.ControlState)
 		result.Drives = append(result.Drives, drive)
 		if (!drive.DeviceIdentityAvailable || !drive.CapacityAvailable || !drive.IOMetricsAvailable) && result.Status.Level == StatusHealthy {
 			result.Status.Level = StatusDegraded

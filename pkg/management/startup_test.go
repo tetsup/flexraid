@@ -305,6 +305,9 @@ func TestMonitoringAPIsSeparateSummaryDetailsAndAudit(t *testing.T) {
 		if drive.CapacityAvailable || drive.CapacityError == "" {
 			t.Fatalf("drive %d capacity should be explicitly unavailable before device initialization: %+v", i, drive)
 		}
+		if drive.ControlState.OperationalState != DriveOperationalUnavailable || drive.ControlState.PlacementAvailableBytes != 0 {
+			t.Fatalf("drive %d control state should be unavailable without initialized observations: %+v", i, drive.ControlState)
+		}
 	}
 
 	audit, err := layer.Inspect(InspectRequest{Context: ctx})

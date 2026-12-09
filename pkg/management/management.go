@@ -21,6 +21,7 @@ type Management struct {
 	ios                        []*physicalio.IO
 	driveOrder                 []string
 	drives                     map[string]DriveConfig
+	driveControlStates         map[string]DriveControlState
 	cleanupPermissionStore     *shared.CleanupPermissionStore
 	backgroundProcessesStarted bool
 	scheduler                  *Scheduler
@@ -59,6 +60,7 @@ func New(request NewRequest) (*Management, error) {
 		ios:                    append([]*physicalio.IO(nil), request.IOs...),
 		driveOrder:             driveOrder,
 		drives:                 drives,
+		driveControlStates:     make(map[string]DriveControlState, len(driveOrder)),
 		cleanupPermissionStore: permissionStore,
 		metrics:                newMetricsCollector(),
 		trace:                  newTraceRecorder(),
