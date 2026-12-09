@@ -55,17 +55,20 @@ package spec
 // [Transition]
 #Transition:
 	{from: "Initializing", to: "Ready", trigger: "InitializationCompleted"} |
-	{from: "Initializing", to: "Failed", trigger: "InitializationFailed"} |
+	{from: "Initializing", to: "Failed", trigger: "InitializationFailedSystemFailure"} |
+	{from: "Initializing", to: "Maintenance", trigger: "InitializationFailedRecoverable"} |
 	{from: "Initializing", to: "Maintenance", trigger: "StopAtInitializationBoundary"} |
 	{from: "Ready", to: "Draining", trigger: "ExclusiveRequested"} |
+	{from: "Ready", to: "Draining", trigger: "MaintenanceRequested"} |
 	{from: "Ready", to: "Failed", trigger: "NoAvailableDrive"} |
 	{from: "Ready", to: "Failed", trigger: "MapIntegrityThresholdExceeded"} |
 	{from: "Ready", to: "Failed", trigger: "FatalError"} |
 	{from: "Draining", to: "Maintenance", trigger: "ActiveWorkDrained"} |
+	{from: "Failed", to: "Draining", trigger: "MaintenanceRequested"} |
 	{from: "Draining", to: "Failed", trigger: "NoAvailableDrive"} |
 	{from: "Draining", to: "Failed", trigger: "MapIntegrityThresholdExceeded"} |
 	{from: "Draining", to: "Failed", trigger: "FatalError"} |
-	{from: "Maintenance", to: "Ready", trigger: "ExclusiveQueueEmpty"} |
+	{from: "Maintenance", to: "Initializing", trigger: "ReinitializeRequested"} |
 	{from: "Maintenance", to: "Failed", trigger: "NoAvailableDrive"} |
 	{from: "Maintenance", to: "Failed", trigger: "MapIntegrityThresholdExceeded"} |
 	{from: "Maintenance", to: "Failed", trigger: "FatalError"} |
@@ -129,17 +132,20 @@ admissionMatrix: #AdmissionMatrix & [
 
 transitions: #TransitionSet & [
 	{from: "Initializing", to: "Ready", trigger: "InitializationCompleted"},
-	{from: "Initializing", to: "Failed", trigger: "InitializationFailed"},
+	{from: "Initializing", to: "Failed", trigger: "InitializationFailedSystemFailure"},
+	{from: "Initializing", to: "Maintenance", trigger: "InitializationFailedRecoverable"},
 	{from: "Initializing", to: "Maintenance", trigger: "StopAtInitializationBoundary"},
 	{from: "Ready", to: "Draining", trigger: "ExclusiveRequested"},
+	{from: "Ready", to: "Draining", trigger: "MaintenanceRequested"},
 	{from: "Ready", to: "Failed", trigger: "NoAvailableDrive"},
 	{from: "Ready", to: "Failed", trigger: "MapIntegrityThresholdExceeded"},
 	{from: "Ready", to: "Failed", trigger: "FatalError"},
 	{from: "Draining", to: "Maintenance", trigger: "ActiveWorkDrained"},
+	{from: "Failed", to: "Draining", trigger: "MaintenanceRequested"},
 	{from: "Draining", to: "Failed", trigger: "NoAvailableDrive"},
 	{from: "Draining", to: "Failed", trigger: "MapIntegrityThresholdExceeded"},
 	{from: "Draining", to: "Failed", trigger: "FatalError"},
-	{from: "Maintenance", to: "Ready", trigger: "ExclusiveQueueEmpty"},
+	{from: "Maintenance", to: "Initializing", trigger: "ReinitializeRequested"},
 	{from: "Maintenance", to: "Failed", trigger: "NoAvailableDrive"},
 	{from: "Maintenance", to: "Failed", trigger: "MapIntegrityThresholdExceeded"},
 	{from: "Maintenance", to: "Failed", trigger: "FatalError"},

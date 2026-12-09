@@ -161,7 +161,7 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - [MapIntegrityFailure] 同一 Map 種別・同一エントリの異常カウントが規定閾値以上になった場合に Failed とする。1回の異常や閾値未満の断続的な異常は単独で Failed にせず、メトリクスで観測する。
 - [SystemFailureCondition] Failed 判定は読み書き可能な Drive が0台、または MapIntegrityCounter のいずれかが閾値に到達した場合に成立する。個別 Object の読み出し不能、配置不能、Stripe の Degraded は、それだけではシステム全体の Failed 条件にしない。
 - Stop は最優先の Exclusive 要求として安全単位の境界で実行し、Lifecycle に停止専用の状態を追加しない。
-- [Transition] Lifecycle の遷移条件は定義された from / to / trigger の組み合わせに従う。
+- [Transition] Lifecycle の遷移条件は定義された from / to / trigger の組み合わせに従う。Ready / Failed から Maintenance への同一の遷移要求は Draining を経由する。Ready では受付済み処理の完了を待ち、Failed では既に処理停止済みとして Draining を直ちに完了させる。Maintenance から Ready へは必ず Initializing を経由し、初期化完了時だけ Ready とする。初期化失敗時は、システム Failed 条件に該当すれば Failed、該当しない回復可能な失敗なら Maintenance に留まる。
 - [TransitionSet] 実際の遷移は StateMachine の状態判断と、副作用を実行する Transition Coordinator / Hook Executor を分離して扱う。
 - Worker の通常 gRPC サーバーは Management が所有し、Management の `Start()` で起動、`Stop()` で停止する。Lifecycle Phase とは独立して常時 RPC を受け付け、Initializing / Ready / Draining / Maintenance / Failed のどの Phase でも接続可能とする。
 - gRPC サーバーはファイルシステム初期化の完了を待たずに起動する。停止時は新規要求の受付を止め、受付済み要求を安全に終了させてから GracefulStop し、期限内に終了しない場合のみ強制停止へ移行する。

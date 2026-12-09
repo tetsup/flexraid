@@ -401,6 +401,14 @@ Drive is sufficient to avoid the Drive-count failure condition; degraded
 redundancy alone is not a Failed condition. Intermittent anomalies below the
 threshold remain metrics rather than Lifecycle triggers.
 
+Lifecycle transitions use one Maintenance request from either Ready or Failed.
+Ready enters Draining and waits for admitted work to finish; Failed enters the
+same Draining phase but completes it immediately because work is already
+stopped. Both then enter Maintenance. Returning to service always follows
+Maintenance → Initializing → Ready; Ready is reached only after initialization
+completes. An initialization failure enters Failed when a system-wide Failed
+condition holds, otherwise it returns to Maintenance as a recoverable failure.
+
 The Map counter identities cover the authoritative runtime maps used for
 cross-reference and lookup in Orchestration and Distribution. Temporary
 algorithm maps and metrics aggregation maps are excluded. The counter state is

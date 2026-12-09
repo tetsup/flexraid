@@ -288,6 +288,48 @@ run_case \
   "pass"
 
 run_case \
+  "lifecycle-transition-failed-to-draining-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_transition_failed_to_draining_valid.json" \
+  "transition: #Transition" \
+  "pass"
+
+run_case \
+  "lifecycle-transition-maintenance-to-initializing-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_transition_maintenance_to_initializing_valid.json" \
+  "transition: #Transition" \
+  "pass"
+
+run_case \
+  "lifecycle-transition-initialization-recoverable-failure-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_transition_initialization_recoverable_failure_valid.json" \
+  "transition: #Transition" \
+  "pass"
+
+run_case \
+  "lifecycle-transition-initialization-system-failure-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_transition_initialization_system_failure_valid.json" \
+  "transition: #Transition" \
+  "pass"
+
+run_case \
+  "lifecycle-transition-maintenance-to-ready-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_transition_maintenance_to_ready_invalid.json" \
+  "transition: #Transition" \
+  "reject"
+
+run_case \
+  "lifecycle-transition-failed-to-maintenance-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_transition_failed_to_maintenance_invalid.json" \
+  "transition: #Transition" \
+  "reject"
+
+run_case \
   "lifecycle-snapshot-initializing-invalid" \
   "spec/lifecycle.cue" \
   "spec/testdata/lifecycle_snapshot_initializing_invalid.json" \
