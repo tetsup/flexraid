@@ -1,0 +1,22 @@
+{
+  "condition": {
+    "availableDriveCount": 1,
+    "mapCounters": [
+      {
+        "mapKind": "Orchestration.ObjectMap",
+        "entryKey": "object-id",
+        "lastResult": "Anomaly",
+        "anomalyCount": 2,
+        "failureThreshold": 3
+      },
+      {
+        "mapKind": "Distribution.StripeMap",
+        "entryKey": "object-id/stripe-id",
+        "lastResult": "Anomaly",
+        "anomalyCount": 1,
+        "failureThreshold": 3
+      }
+    ],
+    "failed": false
+  }
+}

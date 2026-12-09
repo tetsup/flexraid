@@ -1,0 +1,12 @@
+{
+  "snapshot": {
+    "phase": "Maintenance",
+    "activeOperations": [
+      "write-1"
+    ],
+    "exclusiveQueue": [],
+    "stopRequested": false,
+    "backgroundUnit": "",
+    "initializationStarted": false
+  }
+}\n

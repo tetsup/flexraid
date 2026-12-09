@@ -1,0 +1,11 @@
+{
+  "snapshot": {
+    "phase": "Ready",
+    "activeOperations": [],
+    "exclusiveQueue": [],
+    "runningExclusive": {"id": "maintenance-1", "kind": "Maintenance"},
+    "stopRequested": false,
+    "backgroundUnit": "",
+    "initializationStarted": false
+  }
+}

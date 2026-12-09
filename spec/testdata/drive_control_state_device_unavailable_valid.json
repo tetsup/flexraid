@@ -1,0 +1,37 @@
+{
+  "control": {
+    "observation": {
+      "wwn": "0x5000000000000004",
+      "deviceStatusAvailable": false,
+      "deviceIdentityAvailable": false,
+      "filesystemCapacityAvailable": true,
+      "capacity": {"totalBytes": 1000000, "freeBytes": 400000, "availableBytes": 350000},
+      "model": {"state": "unavailable"},
+      "mediaType": {"state": "unavailable"},
+      "hasSpindle": {"state": "unavailable"},
+      "smartHealth": {"state": "unknown"},
+      "temperatureC": {"state": "unknown"},
+      "spinState": {"state": "unknown"},
+      "powerState": {"state": "unknown"},
+      "capabilities": {
+        "smartHealthProbeAvailable": false,
+        "temperatureProbeAvailable": false,
+        "spinStateProbeAvailable": false,
+        "powerStateProbeAvailable": false
+      },
+      "cleanupPolicy": {
+        "deleteDeprecatedVersionsAllowed": true,
+        "preserveAbnormalDataAllowed": true,
+        "deleteLogicalObjectsAllowed": true
+      }
+    },
+    "operationalState": "Unavailable",
+    "placementAvailableBytes": 0,
+    "smartHealthAssessment": "Unknown",
+    "cleanupPermission": {
+      "deleteAllowed": false,
+      "preserveAllowed": false,
+      "deleteLogicalObjectsAllowed": false
+    }
+  }
+}

@@ -17,7 +17,9 @@ produce, recover, and maintain those states.
 - `concurrency.cue`: lock-dependency forests, acquisition / release order, mutation overlap, and concurrent mutation safety.
 - `cleanup_recovery.cue`: Stripe recovery states, Version cleanup classification (including retained physical Stripes outside the latest logical Stripe count), and runtime cleanup eligibility decisions.
 - `logical_object.cue`: composition of selected Distribution Versions with the recovered logical-file layout.
-- `lifecycle.cue`: Lifecycle phases, admission rules, and transitions.
+- `lifecycle.cue`: Lifecycle phases, admission rules, transitions, phase-specific Snapshot integrity, per-Map-entry consecutive integrity-anomaly counters, and system-wide Failed conditions.
+- `drive_state.cue`: per-drive physical observations, observation certainty, and derived I/O / Cleanup control permissions.
+- `placement.cue`: Object placement policy, per-Stripe physical placement capacity checks, per-Version capacity reservations, and write outcome separation.
 - `test.sh`: valid/invalid fixture runner used locally and by CI.
 - `testdata/`: input fixtures for the specifications.
 
@@ -164,6 +166,53 @@ and its Object is not locked. `#CacheMemoryBound` requires cache management to
 keep memory usage within an implementation-defined limit. Eviction order,
 policy, and scheduling remain implementation choices.
 
+## Placement and capacity model
+
+`placement.cue` separates the Object-wide placement policy from the physical
+Drive assignment of each Stripe and the capacity reservation for a Version.
+`#DrivePlacementCapacity` consumes the `#DrivePlacementProjection` exposed by
+`#DriveControlState` and derives allocatable capacity from its
+`placementAvailableBytes` and outstanding reservations. An Unavailable Drive contributes
+zero placement capacity; a Drive with zero allocatable bytes cannot satisfy a
+positive allocation. A concrete Stripe placement must name only Available
+Drives and must fit each Drive's unreserved capacity. Capacity is checked
+against the physical bytes required by the placement, not merely against
+whether a Drive has nonzero free space or its relative size ranking.
+
+`#ObjectPlacementPolicy` defines the Object-wide layout and redundancy policy.
+`#ObjectPlacementPlan` defines its contiguous logical Stripe layout, including
+mandatory Stripe 0 and the common regular-Stripe ChunkSize; it does not select
+physical Drives. `#VersionPlacementPlan` maps each Stripe to its physical Drive
+set and allows a new Version to use a placement distinct from earlier Versions.
+The aggregate per-Drive requirement must equal the sum of that Version's
+per-Stripe physical requirements. `#CommittedVersionPlacementImmutable` prevents changing
+the Object layout or Stripe-to-Drive assignments of an already committed
+Version while allowing a new Version number to use a different Drive set. The
+aggregate per-Drive requirement is reserved while
+the Version is Reserved or Writing, so concurrent plans cannot spend the same
+observed free capacity. The reservation ledger must be updated atomically with
+plan admission; a stale capacity observation alone is not a reservation. The
+capacity values embedded in a placement plan are the evidence snapshot used
+when that plan was evaluated, not a live Drive status feed.
+
+The previous committed Version remains retained while a new Version is planned,
+reserved, or written. It may be released only after the new Version commits.
+Existing committed Version placement is immutable: changing its physical Drive
+assignment is a separate relocation lifecycle, not an in-place plan mutation.
+After commit, the reservation remains held until the new physical allocation
+is reflected in a fresh AvailableBytes observation; it is then transferred from
+reserved capacity to observed used capacity. On abort, unused reservations
+may be released. If partial physical writes remain, their reservation must stay
+held until those bytes are removed or their consumption is reflected in a
+fresh capacity observation; they must never become allocatable twice.
+
+Planning-time insufficient capacity and execution-time write failure are
+different outcomes. A plan that does not fit must be rejected before writing.
+A later I/O failure may still abort a capacity-valid plan because availability
+can change or the storage path can fail after planning; it must not be reported
+as a planning-capacity rejection. Drive ranking / balancing is a policy choice
+among feasible candidates and cannot replace the capacity feasibility check.
+
 ## Cleanup and recovery state model
 
 `cleanup_recovery.cue` models the state classification and the facts needed at
@@ -178,15 +227,16 @@ lock acquisition procedures, or physical I/O operations.
 - `#VersionCleanupEligibility` combines that classification with the observed
   result of acquiring the target Version's exclusive lock, whether the target
   is recoverable, whether a newer recoverable Version exists, and the relevant
-  Drive permission snapshot. An Old Version requires `DeleteAllowed`; an Abnormal
-  Version requires `PreserveAllowed`. An Abnormal Version that is still recoverable and
+  Drive permission snapshot. An Old Version requires `deleteAllowed`; an Abnormal
+  Version requires `preserveAllowed`. Deleted Objects use the separate
+  `deleteLogicalObjectsAllowed` permission. An Abnormal Version that is still recoverable and
   has no newer recoverable successor is classified but is not yet eligible.
-- `#DriveCleanupPermission` records the independent per-Drive Delete and Preserve permissions.
+- `#DriveCleanupPermission` records the effective per-Drive permissions separately for old-Version deletion, abnormal-data preservation, and logical-Object deletion. `#DriveControlState` derives these permissions from the current operational state and the corresponding Management policy flags.
 - `#CleanupCandidateIdentity` records the queue identity
   `IOIndex + ObjectID + StripeID + Method`; it intentionally does not snapshot
   the physical file list.
 - `#DeletedObjectCleanupEligibility` requires a readable Deleted Header, no
-  open handles, and `DeleteAllowed` on every Drive containing the Object's
+  open handles, and `DeleteLogicalObjectsAllowed` on every Drive containing the Object's
   physical data. A Deleted Header takes precedence over per-Object Namespace
   validation; Namespace-protected undeleted Objects are not reclaimed. Drive
   permissions are evaluated from the snapshot used when that ObjectID is
@@ -309,3 +359,78 @@ This separation is intentional: changing the configured disk count or
 placement policy must not, by itself, make previously written data
 unrecoverable. The specification validates recoverability and consistency of
 persisted data rather than requiring old data to match today's settings.
+
+
+## Drive runtime and control state
+
+`#DriveRuntimeObservation` keeps the smallest independently collected facts
+separate: physical-device status and identity availability, filesystem-capacity query
+availability and values, model, media type, spindle presence, SMART health,
+temperature, spin state, power state, probe capabilities, and the three
+independent Cleanup policy permissions. `#DriveObservationState`
+distinguishes unknown, supported, unsupported, and unavailable observations;
+missing telemetry is not interpreted as a healthy or failed device.
+
+`#DriveControlState` derives `operationalState` as Available only when physical-
+device status, resolved identity, and filesystem-capacity observations are all
+available. The placement capacity projection is the observed `AvailableBytes`
+only in that state, and zero otherwise. Each Cleanup action permission is
+derived from that state and additionally requires its corresponding Management
+policy flag. This is an admission precondition, not a guarantee that an
+individual I/O operation will succeed. `smartHealthAssessment` reports SMART
+health as advisory information. SMART failure, unsupported telemetry, and a
+standby power state do not by themselves disable I/O. Capacity is retained as
+an observation, but no generic free-space threshold is invented: the actual
+operation must still handle insufficient space and I/O errors. The derived
+Cleanup permission shape is consumed by `cleanup_recovery.cue`, keeping the
+policy-to-control mapping consistent with the execution eligibility rules.
+
+
+## Lifecycle failure observation
+
+`lifecycle.cue` defines `#MapIntegrityCounter` per Map kind and entry identity.
+The counter tracks consecutive failed integrity checks for that exact entry;
+a successful integrity check for the same entry resets it to zero. Successes
+for other entries and ordinary operation success do not reset it. The positive
+failure threshold is policy input and its numeric value is intentionally not
+fixed here. `#MapIntegrityFailure` evaluates one counter, while
+`#SystemFailureCondition` combines all counters with the number of Drives
+currently observed as available for both reading and writing. Zero available
+Drives or any counter at its threshold makes the system Failed. One available
+Drive is sufficient to avoid the Drive-count failure condition; degraded
+redundancy alone is not a Failed condition. Intermittent anomalies below the
+threshold remain metrics rather than Lifecycle triggers.
+
+Lifecycle transitions use one Maintenance request from either Ready or Failed.
+Ready enters Draining and waits for admitted work to finish; Failed enters the
+same Draining phase but completes it immediately because work is already
+stopped. Both then enter Maintenance. Returning to service always follows
+Maintenance → Initializing → Ready; Ready is reached only after initialization
+completes. An initialization failure enters Failed when a system-wide Failed
+condition holds, otherwise it returns to Maintenance as a recoverable failure.
+
+Lifecycle admission is grouped by effect and safety boundary rather than CLI
+namespace. `POSIX` covers ordinary FUSE operations (including Flush);
+`Bookkeeping` covers Release / Releasedir / Forget / Interrupt; `Observation`
+covers low-cost status/list/metrics/progress reads; `Audit` covers potentially
+expensive read-only inspection; `MaintenanceRequest`, `Reinitialize`, and
+`Stop` are lifecycle controls; `CleanupExecution` is explicit Management work;
+and `CleanupPolicyMutation` changes permission flags without directly invoking a
+cleanup operation (an already-running autonomous worker may observe the new
+permission at its next safe unit). `CleanupExecution` requests a cycle through
+the owning layer; it does not select candidates or bypass autonomous cleanup
+ownership.
+The complete Phase × operation-class matrix is in `lifecycle.cue`.
+
+The command inventory currently names `system`, `drive`, `cleanup`, and
+`config` commands, but does not name CLI commands for entering Maintenance or requesting
+reinitialization. `drive start` means starting a Worker process; it is not a
+resume command for an already-running Worker in Maintenance. `Recovery` and
+`Scrub` are described as workflow concepts, not concrete CLI commands. Controller-only commands (`frcon serve`,
+`system start/stop`, and `config`) and Worker process start are outside the
+Worker Lifecycle admission matrix.
+
+The Map counter identities cover the authoritative runtime maps used for
+cross-reference and lookup in Orchestration and Distribution. Temporary
+algorithm maps and metrics aggregation maps are excluded. The counter state is
+runtime observation, not persistent filesystem data.

@@ -1,0 +1,207 @@
+package spec
+
+import "list"
+
+// [DrivePlacementCapacity]
+#DrivePlacementCapacity: close({
+	control:       #DrivePlacementProjection
+	reservedBytes: int & >=0
+
+	// Use the projection from DriveControlState as the sole availability source.
+	allocatableBytes: int & >=0
+	if control.placementAvailableBytes >= reservedBytes {
+		allocatableBytes: control.placementAvailableBytes - reservedBytes
+	}
+	if control.placementAvailableBytes < reservedBytes {
+		allocatableBytes: 0
+	}
+})
+
+// [StripePlacementCapacity]
+#StripePlacementCapacity: {
+	drives: [string]: #DrivePlacementCapacity
+	requiredBytesByDrive: [string]: int & >0
+
+	// Every Drive used by this placement must be Available and have enough
+	// unreserved capacity for the required physical allocation.
+	for wwn, required in requiredBytesByDrive {
+		drives: "\(wwn)": {
+			control: {
+				operationalState: "Available"
+				placementAvailableBytes: int & >=required
+			}
+			allocatableBytes: int & >=required
+		}
+	}
+}
+
+// [ObjectPlacementPolicy]
+#ObjectPlacementPolicy: close({
+	constants:       #LayoutConstants
+	layout:          #HeaderLayout
+	minMirrorCopies: int & >=2
+	maxChunkSize:    int & >=layout.chunkSize
+
+	if layout.mode == "Mirror" {
+		layout: {dataChunks: int & >=minMirrorCopies}
+	}
+})
+
+// [ObjectPlacementPlan]
+#ObjectPlacementPlan: {
+	policy: #ObjectPlacementPolicy
+	// Stripe assignments may use different Drive sets, but retain one
+	// Object-wide layout and the same regular-Stripe ChunkSize.
+	stripes: [string]: {
+		stripeID:  int & >=0
+		layout:    #PhysicalLayout
+		chunkSize: int & >0
+
+		if policy.layout.mode == "Mirror" {
+			layout: {
+				type:       "M"
+				driveCount: policy.layout.dataChunks
+			}
+		}
+		if policy.layout.mode == "Stripe" {
+			layout: {
+				type:       "P"
+				driveCount: policy.layout.dataChunks + policy.layout.parityChunks
+			}
+		}
+		if stripeID == 0 {
+			chunkSize: policy.constants.stripe0ChunkSize
+		}
+		if stripeID > 0 {
+			chunkSize: policy.layout.chunkSize
+		}
+		chunkSize: int & <=policy.maxChunkSize
+	}
+	stripes: "0": {stripeID: 0}
+	let expectedStripeIDs = {for i in list.Range(0, len(stripes), 1) {"\(i)": true}}
+	let actualStripeIDs = {for id, _ in stripes {"\(id)": true}}
+	_stripeIDsContiguous: true & (len(expectedStripeIDs & actualStripeIDs) == len(stripes))
+}
+
+// [VersionPlacementPlan]
+#VersionPlacementPlan: {
+	version:     int & >=0
+	objectPlan:  #ObjectPlacementPlan
+	stripePlacements: [string]: #StripePlacementCapacity
+	aggregateCapacity: #StripePlacementCapacity
+	phase: "Planned" | "Reserved" | "Writing" | "Committed" | "Aborted"
+	reservationsHeld: bool
+	committedWritesAccounted: bool
+
+	previousVersionExists:   bool
+	previousVersionRetained: bool
+	previousVersionReleased: bool
+	partialWritesRemain:     bool
+	partialWritesAccounted:  bool
+
+	// Every logical Stripe in the Object plan has exactly one physical
+	// placement in this Version plan.
+	_sameStripeCount: true & (len(stripePlacements) == len(objectPlan.stripes))
+	for stripeID, _ in objectPlan.stripes {
+		stripePlacements: "\(stripeID)": #StripePlacementCapacity
+	}
+	for stripeID, placement in stripePlacements {
+		_driveCount: true & (len(placement.requiredBytesByDrive) == objectPlan.stripes[stripeID].layout.driveCount)
+	}
+	// The aggregate reservation must equal the sum of the physical allocation
+	// required by every Stripe in this Version, per Drive.
+	for _, stripe in stripePlacements {
+		for wwn, _ in stripe.requiredBytesByDrive {
+			aggregateCapacity: {requiredBytesByDrive: "\(wwn)": int & >0}
+		}
+	}
+	for wwn, _ in aggregateCapacity.requiredBytesByDrive {
+		let stripeRequirements = [
+			for _, stripe in stripePlacements
+			if stripe.requiredBytesByDrive[wwn] != _|_ {
+				stripe.requiredBytesByDrive[wwn]
+			}
+		]
+		aggregateCapacity: {requiredBytesByDrive: "\(wwn)": list.Sum(stripeRequirements)}
+	}
+
+	if phase == "Planned" {
+		reservationsHeld: false
+	}
+	if phase == "Reserved" || phase == "Writing" {
+		reservationsHeld: true
+	}
+	if phase == "Committed" && committedWritesAccounted {
+		reservationsHeld: false
+	}
+	if phase == "Committed" && !committedWritesAccounted {
+		reservationsHeld: true
+	}
+	if phase != "Committed" {
+		committedWritesAccounted: false
+	}
+	if previousVersionExists && (phase == "Planned" || phase == "Reserved" || phase == "Writing" || phase == "Aborted") {
+		previousVersionRetained: true
+		previousVersionReleased: false
+	}
+	if previousVersionExists && phase == "Committed" && previousVersionReleased {
+		previousVersionRetained: false
+	}
+	if previousVersionExists && phase == "Committed" && !previousVersionReleased {
+		previousVersionRetained: true
+	}
+	if !previousVersionExists {
+		previousVersionRetained: false
+		previousVersionReleased: false
+	}
+	if previousVersionReleased {
+		phase: "Committed"
+		previousVersionExists: true
+		previousVersionRetained: false
+	}
+	if phase == "Aborted" && partialWritesRemain && !partialWritesAccounted {
+		reservationsHeld: true
+	}
+	if phase == "Aborted" && (!partialWritesRemain || partialWritesAccounted) {
+		reservationsHeld: false
+	}
+}
+
+// [PlacementWriteOutcome]
+#PlacementWriteOutcome: {
+	planPhase: "Planned" | "Reserved" | "Writing" | "Committed" | "Aborted"
+	writeResult: "NotStarted" | "Succeeded" | "Failed"
+	capacityPlanningSatisfied: bool
+
+	if !capacityPlanningSatisfied {
+		planPhase: "Planned"
+		writeResult: "NotStarted"
+	}
+	if writeResult == "Failed" {
+		planPhase: "Aborted"
+		capacityPlanningSatisfied: true
+	}
+	if writeResult == "Succeeded" {
+		planPhase: "Committed"
+		capacityPlanningSatisfied: true
+	}
+}
+
+// [CommittedVersionPlacementImmutable]
+#CommittedVersionPlacementImmutable: {
+	committed: #VersionPlacementPlan & {phase: "Committed"}
+	candidate: #VersionPlacementPlan
+
+	// A new Version may choose different Drives, but an existing Version's
+	// Object layout and physical Stripe assignments are immutable.
+	if candidate.version == committed.version {
+		candidate: {objectPlan: committed.objectPlan}
+		for stripeID, stripe in committed.stripePlacements {
+			candidate: {
+				stripePlacements: "\(stripeID)": {
+					requiredBytesByDrive: stripe.requiredBytesByDrive
+				}
+			}
+		}
+	}
+}

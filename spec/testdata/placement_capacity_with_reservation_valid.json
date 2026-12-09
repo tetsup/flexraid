@@ -1,0 +1,24 @@
+{
+  "placement": {
+    "drives": {
+      "drive-a": {
+        "control": {
+          "operationalState": "Available",
+          "placementAvailableBytes": 4096
+        },
+        "reservedBytes": 1024
+      },
+      "drive-b": {
+        "control": {
+          "operationalState": "Available",
+          "placementAvailableBytes": 2048
+        },
+        "reservedBytes": 0
+      }
+    },
+    "requiredBytesByDrive": {
+      "drive-a": 3072,
+      "drive-b": 2048
+    }
+  }
+}

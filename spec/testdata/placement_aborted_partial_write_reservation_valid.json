@@ -1,0 +1,116 @@
+{
+  "plan": {
+    "version": 8,
+    "objectPlan": {
+      "policy": {
+        "layout": {
+          "mode": "Mirror",
+          "chunkSize": 4096,
+          "dataChunks": 2,
+          "parityChunks": 0
+        },
+        "minMirrorCopies": 2,
+        "maxChunkSize": 8192,
+        "constants": {
+          "blockSize": 4096,
+          "stripe0ChunkSize": 8192,
+          "headerSize": 1024
+        }
+      },
+      "stripes": {
+        "0": {
+          "stripeID": 0,
+          "layout": {
+            "type": "M",
+            "driveCount": 2
+          },
+          "chunkSize": 8192
+        },
+        "1": {
+          "stripeID": 1,
+          "layout": {
+            "type": "M",
+            "driveCount": 2
+          },
+          "chunkSize": 4096
+        }
+      }
+    },
+    "stripePlacements": {
+      "0": {
+        "drives": {
+          "drive-a": {
+            "control": {
+              "operationalState": "Available",
+              "placementAvailableBytes": 8192
+            },
+            "reservedBytes": 0
+          },
+          "drive-b": {
+            "control": {
+              "operationalState": "Available",
+              "placementAvailableBytes": 8192
+            },
+            "reservedBytes": 0
+          }
+        },
+        "requiredBytesByDrive": {
+          "drive-a": 4096,
+          "drive-b": 4096
+        }
+      },
+      "1": {
+        "drives": {
+          "drive-a": {
+            "control": {
+              "operationalState": "Available",
+              "placementAvailableBytes": 8192
+            },
+            "reservedBytes": 0
+          },
+          "drive-b": {
+            "control": {
+              "operationalState": "Available",
+              "placementAvailableBytes": 8192
+            },
+            "reservedBytes": 0
+          }
+        },
+        "requiredBytesByDrive": {
+          "drive-a": 4096,
+          "drive-b": 4096
+        }
+      }
+    },
+    "aggregateCapacity": {
+      "drives": {
+        "drive-a": {
+          "control": {
+            "operationalState": "Available",
+            "placementAvailableBytes": 8192
+          },
+          "reservedBytes": 0
+        },
+        "drive-b": {
+          "control": {
+            "operationalState": "Available",
+            "placementAvailableBytes": 8192
+          },
+          "reservedBytes": 0
+        }
+      },
+      "requiredBytesByDrive": {
+        "drive-a": 8192,
+        "drive-b": 8192
+      }
+    },
+    "phase": "Aborted",
+    "reservationsHeld": true,
+    "previousVersionExists": true,
+    "previousVersionRetained": true,
+    "previousVersionReleased": false,
+    "partialWritesRemain": true,
+    "partialWritesAccounted": false,
+    "committedWritesAccounted": false
+  }
+}

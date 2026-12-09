@@ -6,7 +6,8 @@
     "newerRecoverableVersionExists": true,
     "permission": {
       "deleteAllowed": false,
-      "preserveAllowed": false
+      "preserveAllowed": false,
+      "deleteLogicalObjectsAllowed": false
     },
     "method": "DeleteOldVersion",
     "eligible": false,

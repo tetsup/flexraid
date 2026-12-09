@@ -156,8 +156,12 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - ファイルシステム操作 API、管理操作 API、監視 API、制御 API を提供する。ファイルシステム操作は同期的な結果・エラーを返し、長時間の Cleanup / Recovery 等はタスクの開始・進捗確認・キャンセルを扱える形にする。
 - **システム全体の実行状態を所有する唯一のレイヤー**となる。
 - [LifecyclePhase] Lifecycle は Initializing / Ready / Draining / Maintenance / Failed の5状態とする。
+- [LifecycleDriveFailure] Management が観測する `DriveControlState.operationalState == Available` の Drive が0台になった場合に Failed とする。1台以上残っている限り、Drive 数の減少や冗長性の低下だけでは Failed としない。
+- [MapIntegrityCounter] 各 Map の所有レイヤーは参照・更新時に対象エントリの整合性を検証し、結果を Management に報告する。Management は Map の整合性異常カウンタを Map 種別と Map 内エントリの識別子ごとに独立して保持する。同じ対象の整合性検証が異常なら連続カウントし、同じ対象の検証が正常に成功した場合だけ0へリセットする。他の対象の正常・異常や、通常の操作成功ではリセットしない。対象Mapは Orchestration の HeaderMap(ObjectID)、ObjectMap(ObjectID)、DirectoryChildrenMap(親ObjectID+Name)、StripeCacheMap(ObjectID+StripeID)、DeletionQueueMap(ObjectID)、ProtectedObjectsMap(ObjectID)、Distribution の ObjectMap(ObjectID)、StripeMap(ObjectID+StripeID)、StripeChunksMap(ObjectID+StripeID+ChunkNo)、VersionChunksMap(ObjectID+StripeID+Version+ChunkNo)、VersionMissingMap(ObjectID+StripeID+Version+ChunkNo)、OrphanMap(ObjectID)、CleanupQueuePendingMap / CleanupQueueInFlightMap(ObjectID+StripeID+Version+Method) とする。ローカル一時Map、メトリクス集計Map、単なる計算用Mapは対象外。閾値は正の値とし、具体値は実装ポリシーとして未確定にする。
+- [MapIntegrityFailure] 同一 Map 種別・同一エントリの異常カウントが規定閾値以上になった場合に Failed とする。1回の異常や閾値未満の断続的な異常は単独で Failed にせず、メトリクスで観測する。
+- [SystemFailureCondition] Failed 判定は読み書き可能な Drive が0台、または MapIntegrityCounter のいずれかが閾値に到達した場合に成立する。個別 Object の読み出し不能、配置不能、Stripe の Degraded は、それだけではシステム全体の Failed 条件にしない。
 - Stop は最優先の Exclusive 要求として安全単位の境界で実行し、Lifecycle に停止専用の状態を追加しない。
-- [Transition] Lifecycle の遷移条件は定義された from / to / trigger の組み合わせに従う。
+- [Transition] Lifecycle の遷移条件は定義された from / to / trigger の組み合わせに従う。Ready / Failed から Maintenance への同一の遷移要求は Draining を経由する。Ready では受付済み処理の完了を待ち、Failed では既に処理停止済みとして Draining を直ちに完了させる。Maintenance から Ready へは必ず Initializing を経由し、初期化完了時だけ Ready とする。初期化失敗時は、システム Failed 条件に該当すれば Failed、該当しない回復可能な失敗なら Maintenance に留まる。
 - [TransitionSet] 実際の遷移は StateMachine の状態判断と、副作用を実行する Transition Coordinator / Hook Executor を分離して扱う。
 - Worker の通常 gRPC サーバーは Management が所有し、Management の `Start()` で起動、`Stop()` で停止する。Lifecycle Phase とは独立して常時 RPC を受け付け、Initializing / Ready / Draining / Maintenance / Failed のどの Phase でも接続可能とする。
 - gRPC サーバーはファイルシステム初期化の完了を待たずに起動する。停止時は新規要求の受付を止め、受付済み要求を安全に終了させてから GracefulStop し、期限内に終了しない場合のみ強制停止へ移行する。
@@ -166,7 +170,8 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 
 #### Lifecycle StateMachine / State Hooks
 
-- [LifecycleSnapshot] Lifecycle の現在状態・遷移要求・遷移結果を StateMachine が管理する。
+- Lifecycle の現在状態・遷移要求・遷移結果を StateMachine が管理する。
+- [LifecycleSnapshotIntegrity] Lifecycle Snapshot は現在状態と実行単位を保持する。Initializing 中は初期化以外の実行単位を保持せず、Maintenance 中は初期化・Foreground・Background の実行単位を保持しない。実行中の Exclusive は Maintenance または Failed の Phase に属する。
 - 状態ごとに `OnEnter` と `OnExit` の Hook を登録できる。Hook は `context.Context` を受け取り、失敗を error として返す。状態に依存するバックグラウンドプロセスや監視処理などの開始・終了は、呼び出し元が個別に順序制御するのではなく、該当状態の Hook に登録する。
 - StateMachine の状態判定ロジックを I/O、goroutine 起動停止、他レイヤー API 呼び出し等に依存させない。
 - 遷移元の `OnExit` を実行し、成功した後に遷移先の `OnEnter` を実行する。両 Hook が成功した場合に限り、遷移先状態を確定・公開する。Hook の実行中に遷移先状態を先行して公開しない。
@@ -176,10 +181,10 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - Hook は StateMachine 内部の状態 Mutex を保持したまま実行しない。遷移の直列化は別の仕組みで保証し、Hook から Lifecycle / Management API を呼び出しても状態 Mutex の自己デッドロックを起こさないようにする。
 - Ready に依存する worker は Ready の `OnEnter` で起動し、Ready の `OnExit` で停止する。gRPC サーバーは Ready 依存 worker ではなく、Lifecycle Hook で起動・停止しない。初期化処理は Ready への遷移前に完了させる。main や FUSE mount 処理に worker の個別起動・停止順序を重複して持たせず、main は Management の Lifecycle 開始・停止 API を呼び出す。
 
-- [OperationClass] 操作は POSIX、状態照会、kernel bookkeeping の分類に分ける。
-- [AdmissionRule] 通常の FUSE / POSIX 操作は Ready でのみ受け付け、その他の Phase では定義された拒否条件に従う。
-- [AdmissionMatrix] Lifecycle Phase と操作分類の全組み合わせについて受付可否を定義する。
-- [Errno] 拒否時の errno は AdmissionRule に定義された EBUSY または EIO とする。
+- [OperationClass] 操作は効果と安全境界で POSIX / Bookkeeping / Observation / Audit / MaintenanceRequest / Reinitialize / Stop / CleanupExecution / CleanupPolicyMutation に分類する。各分類に含める操作と例外は spec/lifecycle.cue の OperationClassScope を正とする。
+- [AdmissionRule] 操作分類ごとに Lifecycle Phase の受付可否を定義する。通常の FUSE / POSIX 操作は Ready のみ、Bookkeeping と Observation は全 Phase で受け付ける。Audit は Ready / Maintenance / Failed、CleanupExecution は Ready / Maintenance のみとする。
+- [AdmissionMatrix] Lifecycle Phase と操作分類の全組み合わせを spec/lifecycle.cue に列挙し、追加操作分類時は全 Phase の規則を追加する。
+- [Errno] 拒否時の errno は AdmissionRule に定義する。一般に遷移・実行中の拒否は EBUSY、Failed による通常操作・Cleanup 拒否は EIO とする。
 - 操作受付と状態遷移の競合を防ぐため、admission 登録と Lifecycle 遷移を原子的に調停する。実行権の取得待ちを含め、受付済み操作の開始・完了を追跡し、drain 時には新規受付を止めて必要な実行単位の完了を待つ。
 - Orchestration と Distribution の双方を統括する。通常のファイル操作では Orchestration を呼び出し、Orchestration が Distribution を呼び出す親子関係を維持する。
 - Cleanup、Recovery、Scrub 等のレイヤー横断の管理ワークフローでは、必要な論理判断を Orchestration に依頼し、物理ストライプ処理を Distribution に依頼する。意味上 Orchestration を通すべき通常データ操作を、Management から Distribution へ迂回させない。
@@ -198,6 +203,11 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - MaintenanceExecutor は Plan の Batch / WorkItem の順序を維持し、Provider の最小安全単位を実行する。Scheduler は Foreground / Exclusive / Stop との受付・優先順位を調停するが、通常ファイル操作の Object ロックを代替するグローバル排他ロックを設けない。Provider が Object の論理状態を参照・変更する場合は Orchestration の Object ロックグループ規則に従う。
 - MaintenancePolicy / Executor が扱う Management 所有の保守作業では、停止中ドライブの扱いを Policy が判断する。Distribution Cleanup のドライブ選択・実行は、別途定義する Drive 単位の Cleanup 許可レベルに従い Distribution 自身が行う。
 - ドライブ状態の観測と SpinUp / SpinDown の OS 固有操作は I/O が提供する。Management はドライブ単位の Cleanup 許可レベルを所有し、設定ファイルで初期値を受け取り、公開 API で実行中に変更する。許可情報は不要 Version 等の自律 Cleanup と論理削除 Object の物理削除の双方に適用する。Management は許可情報を各レイヤーへ公開するだけで、削除対象や削除単位を選択・指示しない。許可情報の変更自体は削除処理を開始しない。
+- [DriveObservationState] 物理ドライブの個別観測値は unknown / supported / unsupported / unavailable を区別し、未観測・非対応・観測失敗を正常値や故障値として扱わない。
+- [DriveRuntimeObservation] Drive Runtime Observation は WWN に対応する物理デバイス状態取得可否・識別、保存領域容量の取得可否・数値、モデル・媒体種別・回転有無・SMART・温度・回転状態・電源状態と各 probe capability、および3種類のCleanup許可ポリシーを独立して保持する。
+- [DriveControlState] Drive の I/O 経路が観測上利用可能である条件は、物理デバイス状態取得・識別と保存領域の双方が利用可能なこととする。配置候補へ渡す AvailableBytes はこの状態が Available の場合のみ実測値を使用し、それ以外は0とする。SMART・回転・電源状態は単独でI/O経路を無効化しない。Cleanupの各実行許可は I/O 経路の観測可否と対応する個別ポリシーの論理積から導出する。これは実行前提の判定であり、個別I/Oの成功や必要容量を保証しない。
+- [DrivePlacementProjection] DriveControlState は配置判定用に operationalState と placementAvailableBytes を公開し、配置計画はこの projection のみを利用する。
+- [DrivePlacementCapacity] 配置に使える容量は DriveControlState が Available の場合の観測 AvailableBytes から、実行中の配置予約容量を差し引いて求める。Unavailable は0とし、予約容量が観測値以上の場合も配置可能容量は0とする。予約の取得・解放は並行する配置計画間で原子的に管理する。
 - 初期実装に学習、適応的な効率推定、複雑な最適化アルゴリズムを持ち込まない。効率計算・アルゴリズム比較は外部シミュレータで行う。Policy は差し替え可能にし、判断入力・Plan・実行結果を観測できるようにする。
 
 - 起動・初期化・停止のライフサイクルを統括する。下位レイヤーの初期化を適切な順序で実行し、Orchestration に Header の読み込み・検証、Namespace 構築・整合性検査を行わせる。Orchestration は Deleted Header と整合性検査結果から自身の一時的な削除待ちキューを再構築する。Management は `CleanupPermissionStore` の同一インスタンスを Orchestration と Distribution に共有し、更新だけを行う。削除候補の選択・削除ワークフローは各所有レイヤーに委ね、Management は削除キューや ObjectID / StripeID の候補を複製しない。全レイヤーの初期化と整合性確認が成功するまで外部操作を Ready として受け付けず、途中失敗時は部分初期化状態を公開しない。初期化完了後に Lifecycle が Ready へ遷移し、その後 Management が Distribution の自律物理 Cleanup worker と Orchestration の論理削除 Cleanup worker の両方を明示的に起動する。停止時および起動途中の失敗時は、起動済み worker を逆順に停止する。バックグラウンドプロセスの起動が完了するまでは FUSE mount を行わず、外部操作を受け付けない。
@@ -205,10 +215,10 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - 各ストレージ設定は FlexRAID の I/O root、物理ファイルシステムの mountpoint、WWN の3項目を必須とする。設定読み込み後、物理ストレージディレクトリの作成や Distribution の初期化など副作用を伴う処理より前に、重複・欠落を検証し I/O の公開 API で WWN を解決する。
 - I/O の WWN 解決は Linux の `/dev/disk/by-id/wwn-*` を基準とし、パーティションではなく物理ブロックデバイスを対象とする。別識別子へのフォールバックは禁止する。
 - Management は設定済み WWN のみを指定できる `SpinUp` / `SpinDown` API を提供し、実際の OS 固有デバイス操作は I/O の公開 API に委譲する。電源制御の判断・スケジューリングは Management に属し、今回の API 実装自体は自動制御を開始しない。
-- Management は `pkg/shared` の `CleanupPermissionStore` を唯一の共有状態として所有し、各 Drive の `DeleteAllowed` と `PreserveAllowed` を独立して管理する。初期値は設定ファイルから受け取り、公開 API で実行中に変更する。Management だけが Store を更新し、Orchestration と Distribution は同じ Store の Snapshot を読み取る。許可更新は Object ロックグループの取得を待たずに反映し、論理削除 Object の現在処理中の ObjectID には影響せず、次の ObjectID の開始時から適用する。
-- [DriveCleanupPermission] 各 Drive の DeleteAllowed と PreserveAllowed は独立した許可情報とし、DeleteAllowed は旧 Version の削除と論理削除 Object の物理削除に、PreserveAllowed は AbnormalVersion の保全退避に適用する。
+- Management は `pkg/shared` の `CleanupPermissionStore` を唯一の共有状態として所有し、各 Drive の旧 Version 削除・異常データ保全・論理削除 Object 削除の許可を独立して管理する。初期値は設定ファイルから受け取り、公開 API で実行中に変更する。Management だけが Store を更新し、Orchestration と Distribution は同じ Store の Snapshot を読み取る。許可更新は Object ロックグループの取得を待たずに反映し、論理削除 Object の現在処理中の ObjectID には影響せず、次の ObjectID の開始時から適用する。
+- [DriveCleanupPermission] 各 Drive の旧 Version 削除は deleteAllowed、異常データ保全は preserveAllowed、論理削除 Object の物理削除は deleteLogicalObjectsAllowed で制御し、それぞれ独立した許可情報とする。
 - Management は共有 Store を更新する。Distribution は自律 Cleanup の各物理ファイル開始時に Snapshot を参照する。Orchestration は ObjectID の選択時に Snapshot を参照し、Distribution は各 ObjectID の処理開始時に改めて Snapshot を取得して必要な全 Drive が許可されていることを確認する。ObjectID の処理開始後は、その Snapshot に基づいて完了まで進める。Cleanup worker が論理 Object / Namespace の状態を参照・変更する場合は Orchestration の Object ロックグループを取得する。
-- 設定ファイルの各 disk は `cleanup_delete_allowed` / `cleanup_preserve_allowed` を任意指定でき、省略時は両方 false とする。実行中の変更は Management API を通す。外部コマンドから API を呼ぶ IPC / control socket は Management の公開境界として実装し、CLI が下位レイヤーや内部 map を直接操作しない。
+- 設定ファイルの各 disk は `cleanup_delete_deprecated_versions_allowed` / `cleanup_preserve_abnormal_data_allowed` / `cleanup_delete_logical_objects_allowed` を任意指定でき、省略時はすべて false とする。実行中の変更は Management API を通す。外部コマンドから API を呼ぶ IPC / control socket は Management の公開境界として実装し、CLI が下位レイヤーや内部 map を直接操作しない。
 - Object の論理削除状態と削除待ちキューは Orchestration が所有する。削除待ちキューは Deleted Header から再構築可能なメモリ上の候補索引であり、永続化したり Management / Distribution に複製したりしない。Management はドライブ単位の許可情報を Orchestration に渡す。Orchestration は許可ドライブと Header / Namespace の状態から、削除可能な ObjectID をすべて特定し、一括削除要求として Distribution に渡す。Management は ObjectID や StripeID を選択せず、個別 Object の削除をスケジュールしない。
 
 ### Orchestration
@@ -230,6 +240,8 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - [PlacementConfiguration] 新規配置計画の入力には diskCount、blockSize、stripe0ChunkSize、headerSize、minMirrorCopies、dataChunks、parityChunks、maxChunkSize を指定する。blockSize / stripe0ChunkSize / headerSize はフォーマット定数、maxChunkSize / ディスク数 / 冗長化数は配置ポリシーの入力とする。
 - [StripeCapacity] Mirror の Stripe 0 容量は stripe0ChunkSize - headerSize、通常 Stripe 容量は chunkSize とする。Parity の Stripe 0 容量は stripe0ChunkSize × dataChunks - headerSize、通常 Stripe 容量は chunkSize × dataChunks とする。物理 DriveCount は dataChunks + parityChunks とする。stripeCount は Stripe 0 を含み、minimumDataSize は最後の Stripe の直前までの容量、maximumDataSize は最後の Stripe までの容量とする。
 - [NewPlacementCandidate] 新規配置候補は PlacementConfiguration に適合し、論理データサイズが stripeCount に対応する容量区間に収まらなければならない。stripeCount は Stripe 0 を含み、1 Stripe の場合は `0 <= dataSize <= maximumDataSize`、複数 Stripe の場合は `minimumDataSize < dataSize <= maximumDataSize` とする。
+- [ObjectPlacementPolicy] Object の配置方針は Orchestration が所有し、Layout・冗長化数・ChunkSize 上限など Object 全体で維持する制約を定める。Drive の選択順位や負荷分散方式は実装可能な候補の中から選ぶ方針であり、容量充足判定の代替にはしない。
+- [ObjectPlacementPlan] Object の配置計画は必須の Stripe 0 を含む連続した Stripe 集合を持つ。各 Stripe の物理 Layout と ChunkSize は Object 全体の配置方針に従う。実際の Drive 集合は VersionPlacementPlan が Stripe ごとに決定する。
 
 ### Distribution
 
@@ -238,6 +250,10 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - ストライプのバージョン・チャンク・物理配置情報を管理し、起動時に I/O の全件列挙結果からメモリ上へ再構築する。永続インデックスを別途持たない。
 - [WriteStartEligibility] WriteStripes は、呼び出し元 Orchestration が Object ロックグループを取得した後、そのロックを保持したまま Stripe 0 の最新 recoverable Version を watermark として確定する。ロック取得時点で Object の全 Stripe の通常物理スキャン対象に存在する Version のうち watermark より大きいものは、Chunk の構造的有効性・recoverability にかかわらずすべて破損 Version とみなし、Write 自身が削除または保全領域へ退避して通常スキャン対象から除外する。対象 Version が残っている間は新しい書き込みを開始しない。除外処理は Cleanup の候補キュー・分類・許可設定に依存しない。CUE の WriteStartEligibility はこの開始条件を表す。
 - [WriteCommitOrder] WriteStripes は watermark + 1 の Version を一度だけ採番し、更新対象の全データ Stripe を同一 Version で先に永続化する。すべての対象データ Stripe の書き込みが成功し、recoverable であることを確認してから Stripe 0 を最後に永続化する。Stripe 0 の当該 Version が recoverable になった時点を commit とし、更新対象 Stripe の選択済み Version をまとめて公開する。Stripe 0 の書き込み開始前に対象データ Stripe の成功を確認できない場合、commit してはならない。Object ロックは watermark 確定前に取得し、commit 成立または失敗確定まで保持する。ロック解放後の次の書き込みは、Stripe 0 から改めて watermark を確定する。CUE の WriteCommitOrder はこの commit 条件を表す。
+- [StripePlacementCapacity] Stripe の物理配置は、選択した各 Drive が Available であり、その Drive の配置可能容量が当該 Stripe の物理割当要求量以上である場合にのみ成立する。Unavailable・0容量・要求量未満の Drive は、その配置計画の候補にできない。
+- [VersionPlacementPlan] Version ごとに独立した物理配置計画を持てる。各 Stripe の物理配置は ObjectPlacementPlan の Layout / ChunkSize と整合し、Version 全体の Drive 別必要容量は各 Stripe の要求量の合計とする。Version 全体の Drive 別必要容量を予約し、Reserved / Writing の間は予約を保持する。Commit 後も新規データの容量消費が最新の AvailableBytes に反映されるまでは予約を保持し、反映後に予約から実使用量へ移す。Aborted でも部分書き込みが残り、その容量が物理空き容量へ反映されていない間は予約を保持する。新 Version の commit 前に旧 Version のデータを解放してはならず、旧 Version の配置は既存 Version の有効期間中変更しない。旧 Version の解放は新 Version の commit 後に限り、既存 Version の再配置は別のライフサイクルとする。
+- [CommittedVersionPlacementImmutable] commit 済み Version の Object Layout と Stripe ごとの物理 Drive 配置は不変とする。同じ Version 番号の配置を更新してはならない。新しい Version 番号では新しい物理配置を選択できる。
+- [PlacementWriteOutcome] 配置計画時の容量不足は書き込み開始前に拒否する。容量条件を満たした計画でも、その後の容量変化や物理 I/O 障害で書き込みが失敗することはあり、これは配置計画時の容量不足とは別の実行結果として扱う。中断時に物理データが残った場合、その実容量は削除・保全などで解消されるまで容量管理に反映する。
 - 書き込み途中で失敗した場合、その Version の書き込み済みチャンクは物理的に残り得るが、実行中の Distribution では recoverable ではない候補として扱い、現在選択中の有効 Version を切り替えない。失敗した部分書き込みを成功として返したり、既存 Version を削除したりしない。
 - [StripeDataStructure] Distribution は ObjectID → StripeID → Version の階層で Stripe の物理状態を保持する。各 Stripe は Version 候補の集合を持ち、各 Version は物理 Layout、ChunkSize、Chunk 集合から構成する。Version 番号は Stripe 内で識別し、Version 値に ObjectID / StripeID / Version を重複保持しない。
 - [ChunkStructure] 各 Chunk は LayoutID の Role / Index で識別し、ChunkSize に対する payload の大きさを持つ。Chunk のバイト列への符号化方式はこのデータモデルでは規定しない。
@@ -271,10 +287,10 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - Foreground の Read / Write / Recovery は Stripe 0 watermark を基準にする。ReadStripe は Distribution が選択済みの最新 recoverable Version を返し、Distribution 自身がその Version を watermark 以下に制限する。WriteStripes は全更新 Stripe を同一 Version で保存し、Stripe 0 の commit 完了前に選択済み Version 索引を変更しない。commit 成功後、Distribution は Object 内の各 Stripe の選択済み Version を watermark 以下の最大 recoverable Version に揃える。読み込みで選択中 Version が復元不能と判明した場合は、同じ watermark 以下のより古い recoverable Version へ再選択する。途中失敗時は従来の watermark と有効 Version 選択を維持する。
 
 - Cleanup には、Distribution が自律実行する不要 Version 等の物理 Cleanup と、Orchestration が対象 ObjectID を選択する論理削除 Object の物理 Cleanup の2種類がある。候補の所有者・実行制御・削除順序を混同しない。不要 Version 等は Distribution のバックグラウンドループが Stripe 単位で選択・処理する。論理削除 Object は Orchestration が削除可能な ObjectID を一括選択し、Distribution に ObjectID 単位で削除を依頼する。Management は両方に Drive 単位の許可情報を与えるだけで、ObjectID / StripeID / Chunk の選択や個別削除の dispatch を行わない。
-- [DeletedObjectCleanupEligibility] 論理削除 Object は Header を正常に読み取れて Deleted が設定され、open handle が残っておらず、対象 Object の物理データが存在するすべての Drive で DeleteAllowed の場合に削除可能とする。Deleted Header は Namespace 整合性検証より優先し、Name 等の Namespace 不整合を理由に保護しない。未削除で Namespace 整合性保護された Object は削除対象にしない。
+- [DeletedObjectCleanupEligibility] 論理削除 Object は Header を正常に読み取れて Deleted が設定され、open handle が残っておらず、対象 Object の物理データが存在するすべての Drive で DeleteLogicalObjectsAllowed の場合に削除可能とする。Deleted Header は Namespace 整合性検証より優先し、Name 等の Namespace 不整合を理由に保護しない。未削除で Namespace 整合性保護された Object は削除対象にしない。
 - 論理削除 Object の Cleanup では、Distribution は ObjectID 単位の一括削除 API を提供する。Orchestration は許可ドライブ情報を受け取り、削除可能な ObjectID をすべて特定して一括要求する。Distribution は各 ObjectID について、まずその Object の無効 Version に属する物理データを削除し、続いて有効 Version のチャンクを後方（大きい StripeID / ChunkIndex）から順に削除する。これにより Stripe 0 は最後に残る。ObjectID の処理を開始した後は、Drive の許可条件が変更されても当該 ObjectID の削除を完了する。許可条件の再評価は次の ObjectID の選択・開始時に行う。処理に失敗して ObjectID の削除を完了できない場合は、その ObjectID を未完了として残し、後続 ObjectID の処理へ進まない。
-- **旧 Version 等の自律 Cleanup** は Distribution が実行主体となる。Management は Distribution のバックグラウンドループを起動・停止し、各 Drive に対する Cleanup 許可情報を更新するだけとする。Cleanup の候補・Stripe / Object / Chunk・Method を指定する API や、個別 Cleanup を Management の Scheduler / MaintenanceExecutor から実行する経路を設けない。許可情報は `CleanupPermissionStore` の共有 Snapshot として参照する。不要 Version の Delete は `DeleteAllowed`、異常データの保全領域への Rename は `PreserveAllowed` を使用し、各物理ファイルの処理開始時に最新 Snapshot を確認する。
-- [VersionCleanupEligibility] Version 単位の自律 Cleanup は対象 Version の排他ロックを取得でき、かつ対象 Version 自身が復元不能、同一 Stripe に対象 Version より新しい recoverable Version が存在する、または OldVersion が最新 Header の Stripe 数を超えた物理 Stripe に属する場合に限り実行可能とする。DeleteOldVersion には対象 Drive の DeleteAllowed、PreserveAbnormal には PreserveAllowed を要求する。この条件以外の Cleanup 専用保護条件を追加しない。
+- **旧 Version 等の自律 Cleanup** は Distribution が実行主体となる。Management は Distribution のバックグラウンドループを起動・停止し、各 Drive に対する Cleanup 許可情報を更新するだけとする。Cleanup の候補・Stripe / Object / Chunk・Method を指定する API や、個別 Cleanup を Management の Scheduler / MaintenanceExecutor から実行する経路を設けない。許可情報は `CleanupPermissionStore` の共有 Snapshot として参照する。不要 Version の Delete は `DeleteDeprecatedVersionsAllowed`、異常データの保全領域への Rename は `PreserveAbnormalDataAllowed` を使用し、各物理ファイルの処理開始時に最新 Snapshot を確認する。
+- [VersionCleanupEligibility] Version 単位の自律 Cleanup は対象 Version の排他ロックを取得でき、かつ対象 Version 自身が復元不能、同一 Stripe に対象 Version より新しい recoverable Version が存在する、または OldVersion が最新 Header の Stripe 数を超えた物理 Stripe に属する場合に限り実行可能とする。DeleteOldVersion には対象 Drive の DeleteDeprecatedVersionsAllowed、PreserveAbnormal には PreserveAbnormalDataAllowed を要求する。この条件以外の Cleanup 専用保護条件を追加しない。
 - Cleanup の候補選定・実行順序・内部並列度は Distribution のバックグラウンドループが所有する。Management は候補一覧や Version / Chunk の内部状態を複製しない。Distribution は Drive ごとの許可レベルを参照し、許可された Drive 上の Cleanup 候補を処理する。物理ファイルは不変の Version として扱い、物理 I/O 中に Distribution の共有 map ロックや候補 queue mutex を保持せず、処理完了後の管理情報更新は短時間の map ロックで行う。Write の開始前除外と自律 Cleanup は互いの候補キュー・判定結果を利用せず独立して判断する。両者が同じ Version を物理操作する場合は、同一の Version 排他ロックで直列化し、ロック取得後に通常スキャン対象としての残存を再確認する。
 - 自律 Cleanup の候補キューは Distribution が所有し、Foreground の Stripe 状態更新と Cleanup ワーカーの双方から更新される共有メモリである。候補キュー専用の Mutex で、候補の追加・削除・取得・更新をすべて保護する。キュー Mutex を保持したまま物理 I/O や Stripe の Cleanup 処理を実行しない。候補はキューから値として取り出し、ロック解放後に処理する。処理結果の反映・再登録もキュー Mutex の保護下で行う。
 - 候補キューの Mutex は Stripe のデータ状態を保護するロックとは別物である。キュー Mutex を Stripe Atomic の代替にせず、Stripe の状態や物理データをキュー内の候補情報だけで判断しない。候補を取得した後、実行時点の Distribution 状態に基づいて削除対象を確定する。

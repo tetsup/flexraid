@@ -1,0 +1,37 @@
+{
+  "control": {
+    "observation": {
+      "wwn": "0x5000000000000005",
+      "deviceStatusAvailable": true,
+      "deviceIdentityAvailable": true,
+      "filesystemCapacityAvailable": false,
+      "capacity": {"totalBytes": 0, "freeBytes": 0, "availableBytes": 0},
+      "model": {"state": "supported", "value": "ExampleDrive"},
+      "mediaType": {"state": "supported", "value": "ssd"},
+      "hasSpindle": {"state": "supported", "value": false},
+      "smartHealth": {"state": "supported", "value": "passed"},
+      "temperatureC": {"state": "unsupported"},
+      "spinState": {"state": "unsupported"},
+      "powerState": {"state": "supported", "value": "active"},
+      "capabilities": {
+        "smartHealthProbeAvailable": true,
+        "temperatureProbeAvailable": false,
+        "spinStateProbeAvailable": false,
+        "powerStateProbeAvailable": true
+      },
+      "cleanupPolicy": {
+        "deleteDeprecatedVersionsAllowed": true,
+        "preserveAbnormalDataAllowed": true,
+        "deleteLogicalObjectsAllowed": true
+      }
+    },
+    "operationalState": "Unavailable",
+    "placementAvailableBytes": 0,
+    "smartHealthAssessment": "Healthy",
+    "cleanupPermission": {
+      "deleteAllowed": false,
+      "preserveAllowed": false,
+      "deleteLogicalObjectsAllowed": false
+    }
+  }
+}

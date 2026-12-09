@@ -3,12 +3,6 @@ package spec
 // [CleanupMethod]
 #CleanupMethod: "DeleteOldVersion" | "PreserveAbnormal"
 
-// [DriveCleanupPermission]
-#DriveCleanupPermission: close({
-	deleteAllowed:   bool
-	preserveAllowed: bool
-})
-
 // [CleanupCandidateIdentity]
 #CleanupCandidateIdentity: close({
 	ioIndex:  int & >=0
@@ -107,7 +101,7 @@ package spec
 
 	let requiredDriveSet = {for _, drive in requiredDrives {"\(drive)": true}}
 	let requiredDrivePermissionRecords = [for _, drive in requiredDrives {drivePermissions[drive]}]
-	let deniedDrives = [for _, drive in requiredDrives if !drivePermissions[drive].deleteAllowed {drive}]
+	let deniedDrives = [for _, drive in requiredDrives if !drivePermissions[drive].deleteLogicalObjectsAllowed {drive}]
 	_requiredDrivesUnique:          len(requiredDriveSet) == len(requiredDrives)
 	_requiredDrivesNonEmpty:        len(requiredDrives) > 0
 	_requiredDrivePermissionsExist: requiredDrivePermissionRecords

@@ -1,0 +1,15 @@
+{
+  "condition": {
+    "availableDriveCount": 1,
+    "mapCounters": [
+      {
+        "mapKind": "Orchestration.DirectoryChildrenMap",
+        "entryKey": "parent-id/name",
+        "lastResult": "Anomaly",
+        "anomalyCount": 3,
+        "failureThreshold": 3
+      }
+    ],
+    "failed": true
+  }
+}

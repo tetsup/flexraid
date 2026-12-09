@@ -284,7 +284,133 @@ run_case \
   "lifecycle-valid" \
   "spec/lifecycle.cue" \
   "spec/testdata/lifecycle_valid.json" \
-  $'snapshot: #LifecycleSnapshot\ntransition: #Transition' \
+  $'snapshot: #LifecycleSnapshotIntegrity\ntransition: #Transition' \
+  "pass"
+
+run_case \
+  "lifecycle-transition-failed-to-draining-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_transition_failed_to_draining_valid.json" \
+  "transition: #Transition" \
+  "pass"
+
+run_case \
+  "lifecycle-transition-maintenance-to-initializing-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_transition_maintenance_to_initializing_valid.json" \
+  "transition: #Transition" \
+  "pass"
+
+run_case \
+  "lifecycle-transition-initialization-recoverable-failure-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_transition_initialization_recoverable_failure_valid.json" \
+  "transition: #Transition" \
+  "pass"
+
+run_case \
+  "lifecycle-transition-initialization-system-failure-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_transition_initialization_system_failure_valid.json" \
+  "transition: #Transition" \
+  "pass"
+
+run_case \
+  "lifecycle-transition-maintenance-to-ready-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_transition_maintenance_to_ready_invalid.json" \
+  "transition: #Transition" \
+  "reject"
+
+run_case \
+  "lifecycle-transition-failed-to-maintenance-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_transition_failed_to_maintenance_invalid.json" \
+  "transition: #Transition" \
+  "reject"
+
+run_case \
+  "lifecycle-snapshot-initializing-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_snapshot_initializing_invalid.json" \
+  "snapshot: #LifecycleSnapshotIntegrity" \
+  "reject"
+
+run_case \
+  "lifecycle-snapshot-maintenance-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_snapshot_maintenance_invalid.json" \
+  "snapshot: #LifecycleSnapshotIntegrity" \
+  "reject"
+
+run_case \
+  "lifecycle-snapshot-exclusive-phase-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_snapshot_exclusive_phase_invalid.json" \
+  "snapshot: #LifecycleSnapshotIntegrity" \
+  "reject"
+
+run_case \
+  "lifecycle-admission-failed-observation-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_failed_observation_valid.json" \
+  "rule: #AdmissionRule" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-failed-bookkeeping-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_failed_bookkeeping_valid.json" \
+  "rule: #AdmissionRule" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-failed-audit-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_failed_audit_valid.json" \
+  "rule: #AdmissionRule" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-draining-audit-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_draining_audit_invalid.json" \
+  "rule: #AdmissionRule" \
+  "reject"
+
+run_case \
+  "lifecycle-admission-maintenance-reinitialize-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_maintenance_reinitialize_valid.json" \
+  "rule: #AdmissionRule" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-ready-reinitialize-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_ready_reinitialize_invalid.json" \
+  "rule: #AdmissionRule" \
+  "reject"
+
+run_case \
+  "lifecycle-admission-failed-cleanup-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_failed_cleanup_invalid.json" \
+  "rule: #AdmissionRule" \
+  "reject"
+
+run_case \
+  "lifecycle-admission-failed-policy-mutation-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_failed_policy_mutation_valid.json" \
+  "rule: #AdmissionRule" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-failed-maintenance-request-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_failed_maintenance_request_valid.json" \
+  "rule: #AdmissionRule" \
   "pass"
 
 run_case \
@@ -997,6 +1123,59 @@ run_case \
   "reject"
 
 run_case \
+  "drive-control-state-valid" \
+  "spec/drive_state.cue" \
+  "spec/testdata/drive_control_state_valid.json" \
+  "control: #DriveControlState" \
+  "pass"
+
+run_case \
+  "drive-control-state-device-unavailable-valid" \
+  "spec/drive_state.cue" \
+  "spec/testdata/drive_control_state_device_unavailable_valid.json" \
+  "control: #DriveControlState" \
+  "pass"
+
+run_case \
+  "drive-control-state-filesystem-unavailable-valid" \
+  "spec/drive_state.cue" \
+  "spec/testdata/drive_control_state_filesystem_unavailable_valid.json" \
+  "control: #DriveControlState" \
+  "pass"
+
+run_case \
+  "drive-control-state-advisory-valid" \
+  "spec/drive_state.cue" \
+  "spec/testdata/drive_control_state_advisory_valid.json" \
+  "control: #DriveControlState" \
+  "pass"
+
+run_case \
+  "drive-control-state-smart-failed-valid" \
+  "spec/drive_state.cue" \
+  "spec/testdata/drive_control_state_smart_failed_valid.json" \
+  "control: #DriveControlState" \
+  "pass"
+
+run_case \
+  "drive-control-state-unavailable-invalid" \
+  "spec/drive_state.cue" \
+  "spec/testdata/drive_control_state_unavailable_invalid.json" \
+  "control: #DriveControlState" \
+  "reject"
+
+run_case \
+  "drive-control-state-cleanup-integration-valid" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/drive_control_state_cleanup_integration_valid.json" \
+  $'control: #DriveControlState\nversion: #VersionCleanupEligibility & {permission: control.cleanupPermission}\nobjectCleanup: #DeletedObjectCleanupEligibility & {drivePermissions: [control.cleanupPermission]}' \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
+
+run_case \
   "cleanup-stripe-classification-valid" \
   "spec/cleanup_recovery.cue" \
   "spec/testdata/cleanup_stripe_classification_valid.json" \
@@ -1004,7 +1183,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-out-of-range-stripe-old-version-valid" \
@@ -1014,7 +1194,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-stripe0-classification-valid" \
@@ -1024,7 +1205,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-stripe-classification-wrong-selected-invalid" \
@@ -1034,7 +1216,8 @@ run_case \
   "reject" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-active-version-not-candidate-invalid" \
@@ -1044,7 +1227,8 @@ run_case \
   "reject" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-version-old-eligible" \
@@ -1054,7 +1238,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-version-abnormal-recoverable-blocked" \
@@ -1064,7 +1249,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-version-abnormal-with-newer-recoverable-eligible" \
@@ -1074,7 +1260,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-version-preserve-permission-denied-blocked" \
@@ -1084,7 +1271,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-out-of-range-stripe-old-cleanup-eligible" \
@@ -1094,7 +1282,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-version-abnormal-unrecoverable-eligible" \
@@ -1104,7 +1293,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-version-without-lock-blocked" \
@@ -1114,7 +1304,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-version-permission-denied-blocked" \
@@ -1124,7 +1315,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-deleted-object-eligible" \
@@ -1134,7 +1326,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-deleted-object-open-handle-blocked" \
@@ -1144,7 +1337,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-deleted-object-drive-denied-blocked" \
@@ -1154,7 +1348,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-deleted-object-header-unreadable-blocked" \
@@ -1164,7 +1359,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-undeleted-object-protected" \
@@ -1174,7 +1370,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-recovery-mirror-degraded" \
@@ -1184,7 +1381,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-recovery-parity-data-only" \
@@ -1194,7 +1392,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-recovery-parity-reconstruct" \
@@ -1204,7 +1403,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-recovery-parity-unrecoverable" \
@@ -1214,7 +1414,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-recovery-healthy" \
@@ -1224,7 +1425,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-candidate-identity-valid" \
@@ -1234,7 +1436,8 @@ run_case \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "cleanup-candidate-identity-invalid-method" \
@@ -1244,7 +1447,8 @@ run_case \
   "reject" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
-  "spec/distribution.cue"
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "concurrency-lock-path-valid" \
@@ -1405,6 +1609,209 @@ run_case \
   "analysis: #ConcurrentMutationSafety" \
   "pass" \
   "spec/object_namespace.cue"
+
+run_case \
+  "placement-drive-unavailable-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_drive_unavailable_invalid.json" \
+  "placement: #StripePlacementCapacity" \
+  "reject" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-zero-capacity-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_zero_capacity_invalid.json" \
+  "placement: #StripePlacementCapacity" \
+  "reject" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-insufficient-capacity-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_insufficient_capacity_invalid.json" \
+  "placement: #StripePlacementCapacity" \
+  "reject" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-capacity-with-reservation-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_capacity_with_reservation_valid.json" \
+  "placement: #StripePlacementCapacity" \
+  "pass" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-old-version-retained-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_old_version_retained_valid.json" \
+  "plan: #VersionPlacementPlan" \
+  "pass" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-aggregate-capacity-understated-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_aggregate_capacity_understated_invalid.json" \
+  "plan: #VersionPlacementPlan" \
+  "reject" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-old-version-released-before-commit-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_old_version_released_before_commit_invalid.json" \
+  "plan: #VersionPlacementPlan" \
+  "reject" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-write-failure-distinct-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_write_failure_distinct_valid.json" \
+  "outcome: #PlacementWriteOutcome" \
+  "pass" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+
+run_case \
+  "placement-aborted-partial-write-reservation-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_aborted_partial_write_reservation_valid.json" \
+  "plan: #VersionPlacementPlan" \
+  "pass" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-aborted-old-version-released-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_aborted_old_version_released_invalid.json" \
+  "plan: #VersionPlacementPlan" \
+  "reject" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-capacity-rejected-before-write-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_capacity_rejected_before_write_valid.json" \
+  "outcome: #PlacementWriteOutcome" \
+  "pass" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-committed-version-unchanged-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_committed_version_unchanged_valid.json" \
+  "comparison: #CommittedVersionPlacementImmutable" \
+  "pass" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-committed-write-capacity-unaccounted-reservation-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_committed_write_capacity_unaccounted_reservation_valid.json" \
+  "comparison: #CommittedVersionPlacementImmutable" \
+  "pass" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-committed-write-capacity-unaccounted-reservation-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_committed_write_capacity_unaccounted_reservation_invalid.json" \
+  "comparison: #CommittedVersionPlacementImmutable" \
+  "reject" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-committed-version-changed-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_committed_version_changed_invalid.json" \
+  "comparison: #CommittedVersionPlacementImmutable" \
+  "reject" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-new-version-new-drive-set-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_new_version_new_drive_set_valid.json" \
+  "comparison: #CommittedVersionPlacementImmutable" \
+  "pass" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "lifecycle-failure-drive-zero-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_failure_drive_zero_valid.json" \
+  "condition: #SystemFailureCondition" \
+  "pass"
+
+run_case \
+  "lifecycle-failure-single-drive-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_failure_single_drive_valid.json" \
+  "condition: #SystemFailureCondition" \
+  "pass"
+
+run_case \
+  "lifecycle-failure-map-threshold-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_failure_map_threshold_valid.json" \
+  "condition: #SystemFailureCondition" \
+  "pass"
+
+run_case \
+  "lifecycle-failure-map-below-threshold-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_failure_map_below_threshold_valid.json" \
+  "condition: #SystemFailureCondition" \
+  "pass"
+
+run_case \
+  "lifecycle-failure-map-normal-nonzero-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_failure_map_normal_nonzero_invalid.json" \
+  "condition: #SystemFailureCondition" \
+  "reject"
+
+run_case \
+  "lifecycle-failure-map-entry-isolation-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_failure_map_entry_isolation_valid.json" \
+  "condition: #SystemFailureCondition" \
+  "pass"
 
 echo "CUE validation: $passed passed, $failed failed."
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
