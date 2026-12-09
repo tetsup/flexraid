@@ -181,10 +181,10 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - Hook は StateMachine 内部の状態 Mutex を保持したまま実行しない。遷移の直列化は別の仕組みで保証し、Hook から Lifecycle / Management API を呼び出しても状態 Mutex の自己デッドロックを起こさないようにする。
 - Ready に依存する worker は Ready の `OnEnter` で起動し、Ready の `OnExit` で停止する。gRPC サーバーは Ready 依存 worker ではなく、Lifecycle Hook で起動・停止しない。初期化処理は Ready への遷移前に完了させる。main や FUSE mount 処理に worker の個別起動・停止順序を重複して持たせず、main は Management の Lifecycle 開始・停止 API を呼び出す。
 
-- [OperationClass] 操作は POSIX、状態照会、kernel bookkeeping の分類に分ける。
-- [AdmissionRule] 通常の FUSE / POSIX 操作は Ready でのみ受け付け、その他の Phase では定義された拒否条件に従う。
-- [AdmissionMatrix] Lifecycle Phase と操作分類の全組み合わせについて受付可否を定義する。
-- [Errno] 拒否時の errno は AdmissionRule に定義された EBUSY または EIO とする。
+- [OperationClass] 操作は効果と安全境界で POSIX / Bookkeeping / Observation / Audit / MaintenanceRequest / Reinitialize / Stop / CleanupExecution / CleanupPolicyMutation に分類する。各分類に含める操作と例外は spec/lifecycle.cue の OperationClassScope を正とする。
+- [AdmissionRule] 操作分類ごとに Lifecycle Phase の受付可否を定義する。通常の FUSE / POSIX 操作は Ready のみ、Bookkeeping と Observation は全 Phase で受け付ける。Audit は Ready / Maintenance / Failed、CleanupExecution は Ready / Maintenance のみとする。
+- [AdmissionMatrix] Lifecycle Phase と操作分類の全組み合わせを spec/lifecycle.cue に列挙し、追加操作分類時は全 Phase の規則を追加する。
+- [Errno] 拒否時の errno は AdmissionRule に定義する。一般に遷移・実行中の拒否は EBUSY、Failed による通常操作・Cleanup 拒否は EIO とする。
 - 操作受付と状態遷移の競合を防ぐため、admission 登録と Lifecycle 遷移を原子的に調停する。実行権の取得待ちを含め、受付済み操作の開始・完了を追跡し、drain 時には新規受付を止めて必要な実行単位の完了を待つ。
 - Orchestration と Distribution の双方を統括する。通常のファイル操作では Orchestration を呼び出し、Orchestration が Distribution を呼び出す親子関係を維持する。
 - Cleanup、Recovery、Scrub 等のレイヤー横断の管理ワークフローでは、必要な論理判断を Orchestration に依頼し、物理ストライプ処理を Distribution に依頼する。意味上 Orchestration を通すべき通常データ操作を、Management から Distribution へ迂回させない。

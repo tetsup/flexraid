@@ -351,6 +351,69 @@ run_case \
   "reject"
 
 run_case \
+  "lifecycle-admission-failed-observation-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_failed_observation_valid.json" \
+  "rule: #AdmissionRule" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-failed-bookkeeping-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_failed_bookkeeping_valid.json" \
+  "rule: #AdmissionRule" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-failed-audit-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_failed_audit_valid.json" \
+  "rule: #AdmissionRule" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-draining-audit-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_draining_audit_invalid.json" \
+  "rule: #AdmissionRule" \
+  "reject"
+
+run_case \
+  "lifecycle-admission-maintenance-reinitialize-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_maintenance_reinitialize_valid.json" \
+  "rule: #AdmissionRule" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-ready-reinitialize-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_ready_reinitialize_invalid.json" \
+  "rule: #AdmissionRule" \
+  "reject"
+
+run_case \
+  "lifecycle-admission-failed-cleanup-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_failed_cleanup_invalid.json" \
+  "rule: #AdmissionRule" \
+  "reject"
+
+run_case \
+  "lifecycle-admission-failed-policy-mutation-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_failed_policy_mutation_valid.json" \
+  "rule: #AdmissionRule" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-failed-maintenance-request-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_failed_maintenance_request_valid.json" \
+  "rule: #AdmissionRule" \
+  "pass"
+
+run_case \
   "lifecycle-invalid" \
   "spec/lifecycle.cue" \
   "spec/testdata/lifecycle_invalid.json" \

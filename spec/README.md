@@ -409,6 +409,27 @@ Maintenance → Initializing → Ready; Ready is reached only after initializati
 completes. An initialization failure enters Failed when a system-wide Failed
 condition holds, otherwise it returns to Maintenance as a recoverable failure.
 
+Lifecycle admission is grouped by effect and safety boundary rather than CLI
+namespace. `POSIX` covers ordinary FUSE operations (including Flush);
+`Bookkeeping` covers Release / Releasedir / Forget / Interrupt; `Observation`
+covers low-cost status/list/metrics/progress reads; `Audit` covers potentially
+expensive read-only inspection; `MaintenanceRequest`, `Reinitialize`, and
+`Stop` are lifecycle controls; `CleanupExecution` is explicit Management work;
+and `CleanupPolicyMutation` changes permission flags without directly invoking a
+cleanup operation (an already-running autonomous worker may observe the new
+permission at its next safe unit). `CleanupExecution` requests a cycle through
+the owning layer; it does not select candidates or bypass autonomous cleanup
+ownership.
+The complete Phase × operation-class matrix is in `lifecycle.cue`.
+
+The command inventory currently names `system`, `drive`, `cleanup`, and
+`config` commands, but does not name CLI commands for entering Maintenance or requesting
+reinitialization. `drive start` means starting a Worker process; it is not a
+resume command for an already-running Worker in Maintenance. `Recovery` and
+`Scrub` are described as workflow concepts, not concrete CLI commands. Controller-only commands (`frcon serve`,
+`system start/stop`, and `config`) and Worker process start are outside the
+Worker Lifecycle admission matrix.
+
 The Map counter identities cover the authoritative runtime maps used for
 cross-reference and lookup in Orchestration and Distribution. Temporary
 algorithm maps and metrics aggregation maps are excluded. The counter state is
