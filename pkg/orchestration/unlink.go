@@ -66,6 +66,10 @@ func (layer *Orchestration) unlinkLocked(request UnlinkRequest) (response Unlink
 	if !exists {
 		return response, os.ErrNotExist
 	}
+	if object.file != nil {
+		object.file.mu.Lock()
+		defer object.file.mu.Unlock()
+	}
 
 	switch object.header.Kind {
 	case objectKindFile:

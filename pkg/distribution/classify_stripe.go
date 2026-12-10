@@ -17,6 +17,7 @@ func classifyStripe(
 	versions map[storage.StripeVersion]*versionInfo,
 	orphans []chunkLocation,
 	current *stripeInfo,
+	watermark storage.StripeVersion,
 ) (stripeChunks, bool) {
 	var result stripeChunks
 	if current == nil {
@@ -28,6 +29,11 @@ func classifyStripe(
 	}
 
 	for versionNo, version := range versions {
+		// Stripe 0 is the commit record. Versions above its watermark are
+		// owned by WriteStart cleanup, never by the background cleanup worker.
+		if versionNo > watermark {
+			continue
+		}
 		for _, location := range version.chunks {
 			switch {
 			case versionNo < current.version:
@@ -47,6 +53,9 @@ func classifyStripe(
 	// Orphan entries have a usable FileKey but their contents or layout could
 	// not be admitted into version.chunks. They are never current data.
 	for _, location := range orphans {
+		if location.key.StripeVersion > watermark {
+			continue
+		}
 		switch {
 		case location.key.StripeVersion < current.version:
 			result.OldVersions = append(result.OldVersions, location)

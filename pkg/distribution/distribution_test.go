@@ -6,6 +6,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	physicalio "github.com/tetsup/flexraid/pkg/io"
 	"github.com/tetsup/flexraid/pkg/shared"
@@ -32,7 +33,7 @@ func TestWriteReadMirrorAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := []byte("mirror stripe")
-	if _, err := created.Layer.WriteStripe(WriteStripeRequest{Context: ctx, ObjectID: testObjectID(), StripeID: 0, ChunkSize: 16, Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: data}); err != nil {
+	if _, err := created.Layer.writeStripe(WriteStripeRequest{Context: ctx, ObjectID: testObjectID(), StripeID: 0, ChunkSize: 16, Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: data}); err != nil {
 		t.Fatal(err)
 	}
 	read, err := created.Layer.ReadStripe(ReadStripeRequest{Context: ctx, ObjectID: testObjectID(), StripeID: 0, ChunkSize: 16})
@@ -63,7 +64,7 @@ func TestWriteReadParityAndRecoverMissingChunk(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := []byte("parity data!")
-	written, err := created.Layer.WriteStripe(WriteStripeRequest{Context: ctx, ObjectID: testObjectID(), StripeID: 4, ChunkSize: 4, Layout: Layout{Type: LayoutParity, NumChunks: 3}, IOIndexes: []int{0, 1, 2, 3}, Data: data})
+	written, err := created.Layer.writeStripe(WriteStripeRequest{Context: ctx, ObjectID: testObjectID(), StripeID: 4, ChunkSize: 4, Layout: Layout{Type: LayoutParity, NumChunks: 3}, IOIndexes: []int{0, 1, 2, 3}, Data: data})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,6 +95,150 @@ func TestWriteReadParityAndRecoverMissingChunk(t *testing.T) {
 	}
 }
 
+func commitTestWatermark(t *testing.T, layer *Distribution, objectID shared.ObjectID) {
+	t.Helper()
+	if _, err := layer.writeStripe(WriteStripeRequest{
+		Context: context.Background(), ObjectID: objectID, StripeID: 0, ChunkSize: 64,
+		Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte("test-header"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func cleanupCandidatesForStripe(candidates []cleanupCandidateKey, stripeID storage.StripeID) []cleanupCandidateKey {
+	filtered := make([]cleanupCandidateKey, 0)
+	for _, candidate := range candidates {
+		if candidate.stripeID == stripeID {
+			filtered = append(filtered, candidate)
+		}
+	}
+	return filtered
+}
+
+func TestInitializeAndMetadataQueriesDoNotLoadDataStripes(t *testing.T) {
+	ctx := context.Background()
+	ios := makeIOs(t, 4)
+	created, err := New(NewRequest{IOs: ios})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := testObjectID()
+	if _, err := created.Layer.writeStripe(WriteStripeRequest{
+		Context: ctx, ObjectID: id, StripeID: 0, ChunkSize: 16,
+		Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte("header stripe"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := created.Layer.writeStripe(WriteStripeRequest{
+		Context: ctx, ObjectID: id, StripeID: 1, ChunkSize: 4,
+		Layout: Layout{Type: LayoutParity, NumChunks: 2}, IOIndexes: []int{0, 1, 2}, Data: []byte("abcdefgh"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := New(NewRequest{IOs: ios})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, versions := range restarted.Layer.versions {
+		for versionNo, version := range versions {
+			for no, location := range version.chunks {
+				if location.data != nil {
+					t.Fatalf("Initialize loaded payload for stripe %d version %d chunk %d", key.stripeID, versionNo, no)
+				}
+			}
+		}
+	}
+	if _, err := restarted.Layer.GetStripeInfo(GetStripeInfoRequest{Context: ctx, ObjectID: id, StripeID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := restarted.Layer.ListStripeInfos(ListStripeInfosRequest{Context: ctx, ObjectID: id}); err != nil {
+		t.Fatal(err)
+	}
+	for _, location := range restarted.Layer.versions[stripeIDKey{objectID: id, stripeID: 1}][1].chunks {
+		if location.data != nil {
+			t.Fatal("metadata query loaded a data Stripe payload")
+		}
+	}
+	read, err := restarted.Layer.ReadStripe(ReadStripeRequest{Context: ctx, ObjectID: id, StripeID: 1, ChunkSize: 4})
+	if err != nil || !bytes.Equal(read.Data, []byte("abcdefgh")) {
+		t.Fatalf("ReadStripe = %q, %v", read.Data, err)
+	}
+	for _, location := range restarted.Layer.versions[stripeIDKey{objectID: id, stripeID: 0}][1].chunks {
+		if location.data != nil {
+			t.Fatal("reading data Stripe loaded Stripe 0 payload")
+		}
+	}
+}
+
+func TestStripeZeroWatermarkControlsDataStripeSelection(t *testing.T) {
+	ctx := context.Background()
+	ios := makeIOs(t, 4)
+	created, err := New(NewRequest{IOs: ios})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := testObjectID()
+	writeHeader := func(data string) {
+		t.Helper()
+		if _, err := created.Layer.writeStripe(WriteStripeRequest{
+			Context: ctx, ObjectID: id, StripeID: 0, ChunkSize: 16,
+			Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte(data),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeData := func(data string) {
+		t.Helper()
+		if _, err := created.Layer.writeStripe(WriteStripeRequest{
+			Context: ctx, ObjectID: id, StripeID: 1, ChunkSize: 4,
+			Layout: Layout{Type: LayoutParity, NumChunks: 2}, IOIndexes: []int{0, 1, 2}, Data: []byte(data),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeHeader("header-v1")
+	writeData("old-data")
+	writeData("new-data")
+	if err := created.Layer.ValidateWriteStart(ValidateWriteStartRequest{Context: ctx, ObjectID: id}); !errors.Is(err, ErrAbandonedVersion) {
+		t.Fatalf("WriteStart before cleanup = %v, want ErrAbandonedVersion", err)
+	}
+	if err := created.Layer.PrepareWriteStart(PrepareWriteStartRequest{Context: ctx, ObjectID: id}); err != nil {
+		t.Fatalf("PrepareWriteStart = %v", err)
+	}
+	if err := created.Layer.ValidateWriteStart(ValidateWriteStartRequest{Context: ctx, ObjectID: id}); err != nil {
+		t.Fatalf("WriteStart after removing abandoned Version = %v", err)
+	}
+	writeData("new-data")
+	selected, err := created.Layer.GetStripeInfo(GetStripeInfoRequest{Context: ctx, ObjectID: id, StripeID: 1})
+	if err != nil || selected.Version != 1 {
+		t.Fatalf("selected data Version before commit = %+v, %v; want Version 1", selected, err)
+	}
+	read, err := created.Layer.ReadStripe(ReadStripeRequest{Context: ctx, ObjectID: id, StripeID: 1, ChunkSize: 4})
+	if err != nil || string(read.Data) != "old-data" {
+		t.Fatalf("ReadStripe before commit = %q, %v", read.Data, err)
+	}
+	writeHeader("header-v2")
+	selected, err = created.Layer.GetStripeInfo(GetStripeInfoRequest{Context: ctx, ObjectID: id, StripeID: 1})
+	if err != nil || selected.Version != 2 {
+		t.Fatalf("selected data Version after commit = %+v, %v; want Version 2", selected, err)
+	}
+	if err := created.Layer.ValidateWriteStart(ValidateWriteStartRequest{Context: ctx, ObjectID: id}); err != nil {
+		t.Fatalf("WriteStart after Stripe 0 commit = %v", err)
+	}
+	read, err = created.Layer.ReadStripe(ReadStripeRequest{Context: ctx, ObjectID: id, StripeID: 1, ChunkSize: 4})
+	if err != nil || string(read.Data) != "new-data" {
+		t.Fatalf("ReadStripe after commit = %q, %v", read.Data, err)
+	}
+	restarted, err := New(NewRequest{IOs: ios})
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected, err = restarted.Layer.GetStripeInfo(GetStripeInfoRequest{Context: ctx, ObjectID: id, StripeID: 1})
+	if err != nil || selected.Version != 2 {
+		t.Fatalf("restarted selected data Version = %+v, %v; want Version 2", selected, err)
+	}
+}
+
 func TestDeleteObjectRemovesHeaderLastAndAllVersions(t *testing.T) {
 	ctx := context.Background()
 	ios := makeIOs(t, 2)
@@ -108,7 +253,7 @@ func TestDeleteObjectRemovesHeaderLastAndAllVersions(t *testing.T) {
 	}
 	for _, stripe := range []storage.StripeID{0, 1} {
 		for i := 0; i < 2; i++ {
-			_, err = created.Layer.WriteStripe(WriteStripeRequest{Context: ctx, ObjectID: id, StripeID: stripe, ChunkSize: 4, Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte{byte(stripe), byte(i)}})
+			_, err = created.Layer.writeStripe(WriteStripeRequest{Context: ctx, ObjectID: id, StripeID: stripe, ChunkSize: 4, Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte{byte(stripe), byte(i)}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -149,7 +294,7 @@ func TestSyncObjectSynchronizesLatestChunksAcrossStripes(t *testing.T) {
 	}
 	objectID := testObjectID()
 	for stripeID, data := range [][]byte{[]byte("stripe zero"), []byte("stripe one")} {
-		if _, err := created.Layer.WriteStripe(WriteStripeRequest{
+		if _, err := created.Layer.writeStripe(WriteStripeRequest{
 			Context: ctx, ObjectID: objectID, StripeID: storage.StripeID(stripeID),
 			ChunkSize: 32, Layout: Layout{Type: LayoutMirror, NumChunks: 2},
 			IOIndexes: []int{0, 1}, Data: data,
@@ -188,7 +333,7 @@ func TestConcurrentStripeWritesSerializeVersions(t *testing.T) {
 		wg.Add(1)
 		go func(value byte) {
 			defer wg.Done()
-			_, writeErr := created.Layer.WriteStripe(WriteStripeRequest{
+			_, writeErr := created.Layer.writeStripe(WriteStripeRequest{
 				Context: ctx, ObjectID: testObjectID(), StripeID: 9, ChunkSize: 32,
 				Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1},
 				Data: []byte{value},
@@ -210,7 +355,10 @@ func TestConcurrentStripeWritesSerializeVersions(t *testing.T) {
 	if info.Version != writes {
 		t.Fatalf("latest version = %d, want %d", info.Version, writes)
 	}
-	candidates := created.Layer.cleanupCandidates()
+	for i := 0; i < writes; i++ {
+		commitTestWatermark(t, created.Layer, testObjectID())
+	}
+	candidates := cleanupCandidatesForStripe(created.Layer.cleanupCandidates(), 9)
 	if len(candidates) != 2 {
 		t.Fatalf("write cleanup candidates = %+v, want one old-version candidate per drive", candidates)
 	}
@@ -223,7 +371,7 @@ func TestConcurrentStripeWritesSerializeVersions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := restarted.Layer.cleanupCandidates(); len(got) != 2 {
+	if got := cleanupCandidatesForStripe(restarted.Layer.cleanupCandidates(), 9); len(got) != 2 {
 		t.Fatalf("initial scan cleanup candidates = %+v, want one per drive", got)
 	}
 	read, err := created.Layer.ReadStripe(ReadStripeRequest{Context: ctx, ObjectID: testObjectID(), StripeID: 9, ChunkSize: 32})
@@ -232,5 +380,114 @@ func TestConcurrentStripeWritesSerializeVersions(t *testing.T) {
 	}
 	if len(read.Data) != 1 {
 		t.Fatalf("read data = %v, want one byte", read.Data)
+	}
+}
+
+// [DataConsistencyConcurrency]
+// [WriteCommitOrder]
+// [WriteCommitLockScope]
+func TestWriteStripeSetHoldsStripeAndVersionLocksUntilStripe0Commit(t *testing.T) {
+	ctx := context.Background()
+	ios := makeIOs(t, 2)
+	created, err := New(NewRequest{IOs: ios})
+	if err != nil {
+		t.Fatal(err)
+	}
+	layer := created.Layer
+	objectID := testObjectID()
+	layout := Layout{Type: LayoutMirror, NumChunks: 2}
+	writeInitial := func(stripeID storage.StripeID, data string) {
+		t.Helper()
+		if _, writeErr := layer.writeStripe(WriteStripeRequest{
+			Context: ctx, ObjectID: objectID, StripeID: stripeID, ChunkSize: 32,
+			Layout: layout, IOIndexes: []int{0, 1}, Data: []byte(data),
+		}); writeErr != nil {
+			t.Fatal(writeErr)
+		}
+	}
+	writeInitial(0, "header-v1")
+	writeInitial(1, "data-v1")
+
+	stripe0LoadStarted := make(chan struct{})
+	allowCommit := make(chan struct{})
+	writeDone := make(chan error, 1)
+	go func() {
+		_, writeErr := layer.WriteStripeSet(WriteStripeSetRequest{
+			Context: ctx, ObjectID: objectID, Version: 2,
+			StripeIDs: []storage.StripeID{0, 1},
+			LoadStripe: func(_ context.Context, stripeID storage.StripeID) (WriteStripeRequest, error) {
+				if stripeID == 0 {
+					close(stripe0LoadStarted)
+					<-allowCommit
+				}
+				data := "data-v2"
+				if stripeID == 0 {
+					data = "header-v2"
+				}
+				return WriteStripeRequest{
+					StripeID: stripeID, ChunkSize: 32, Layout: layout,
+					IOIndexes: []int{0, 1}, Data: []byte(data),
+				}, nil
+			},
+		})
+		writeDone <- writeErr
+	}()
+	<-stripe0LoadStarted // Data Stripe Version 2 is recoverable but not committed.
+
+	versionLockWaiting := make(chan struct{})
+	versionLockAcquired := make(chan func(), 1)
+	go func() {
+		close(versionLockWaiting)
+		unlock := layer.lockVersion(stripeIDKey{objectID: objectID, stripeID: 1}, 2, true)
+		versionLockAcquired <- unlock
+	}()
+	<-versionLockWaiting
+
+	type readResult struct {
+		response ReadStripeResponse
+		err      error
+	}
+	readStarted := make(chan struct{})
+	readDone := make(chan readResult, 1)
+	go func() {
+		close(readStarted)
+		response, readErr := layer.ReadStripe(ReadStripeRequest{
+			Context: ctx, ObjectID: objectID, StripeID: 1, ChunkSize: 32,
+		})
+		readDone <- readResult{response: response, err: readErr}
+	}()
+	<-readStarted
+	select {
+	case unlock := <-versionLockAcquired:
+		unlock()
+		close(allowCommit)
+		t.Fatal("a competing Version writer acquired the lock before Stripe 0 commit")
+	case result := <-readDone:
+		close(allowCommit)
+		t.Fatalf("a competing Stripe reader passed the in-flight lock before commit: %+v, %v", result.response, result.err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(allowCommit)
+	if err := <-writeDone; err != nil {
+		t.Fatalf("WriteStripeSet: %v", err)
+	}
+	select {
+	case unlock := <-versionLockAcquired:
+		unlock()
+	case <-time.After(time.Second):
+		t.Fatal("competing Version writer did not acquire the lock after commit")
+	}
+	select {
+	case result := <-readDone:
+		if result.err != nil || result.response.Version != 2 {
+			t.Fatalf("reader after commit returned Version %d, %v; want Version 2", result.response.Version, result.err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("competing Stripe reader did not acquire the lock after commit")
+	}
+	selected, err := layer.GetStripeInfo(GetStripeInfoRequest{Context: ctx, ObjectID: objectID, StripeID: 1})
+	if err != nil || selected.Version != 2 {
+		t.Fatalf("selected data Version = %+v, %v; want Version 2", selected, err)
 	}
 }

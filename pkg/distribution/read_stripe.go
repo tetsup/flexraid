@@ -32,37 +32,41 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 	if request.ChunkSize == 0 {
 		return response, fmt.Errorf("chunk size must be positive")
 	}
+	if request.Context == nil {
+		request.Context = context.Background()
+	}
 	if err = request.Context.Err(); err != nil {
 		return response, err
 	}
 	key := stripeIDKey{objectID: request.ObjectID, stripeID: request.StripeID}
-	unlockStripe, unlockMap := d.lockStripe(key)
-	defer unlockStripe()
-	needsClassificationRefresh := false
-	if cacheErr := d.cacheStripeLocked(request.Context, key); cacheErr != nil {
-		if !errors.Is(cacheErr, ErrDataCorrupted) {
-			unlockMap()
-			return response, cacheErr
-		}
-		if stripes := d.objects[request.ObjectID]; stripes != nil && stripes[request.StripeID] != nil {
-			if versions := d.versions[key]; versions != nil {
-				if version := versions[stripes[request.StripeID].version]; version != nil {
-					version.recoverable = false
-				}
-			}
-		}
-		d.refreshStripeCleanupQueueLocked(key)
-		needsClassificationRefresh = true
+	unlockStripe, unlockMap := d.lockStripe(key, len(request.RepairIOIndexes) > 0)
+	info := d.objects[request.ObjectID][request.StripeID]
+	if info == nil {
+		unlockMap()
+		unlockStripe()
+		return response, ErrStripeNotFound
 	}
+	versionNo := info.version
 	unlockMap()
+	exclusive := len(request.RepairIOIndexes) > 0
+	unlockVersion := d.lockVersion(key, versionNo, exclusive)
+	markUnrecoverableAfterUnlock := false
+	defer func() {
+		unlockVersion()
+		unlockStripe()
+		if markUnrecoverableAfterUnlock {
+			d.markStripeUnrecoverable(key, versionNo)
+		}
+	}()
 	d.mapMu.Lock()
-	stripes := d.objects[request.ObjectID]
-	if stripes == nil || stripes[request.StripeID] == nil {
+	current := d.objects[request.ObjectID][request.StripeID]
+	if current == nil || current.version != versionNo {
 		d.mapMu.Unlock()
 		return response, ErrStripeNotFound
 	}
-	info := stripes[request.StripeID]
+	info = current
 	d.mapMu.Unlock()
+	needsClassificationRefresh := false
 	stripeKey := stripeKeyInfo{objectID: request.ObjectID, stripeID: request.StripeID, stripeVersion: info.version}
 	chunks := make([]chunkDataWithInfo, 0, len(info.chunks))
 	missing := make([]chunkNo, 0)
@@ -94,15 +98,6 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 			}
 			location.data, location.totalLength = payload, total
 			d.markChunkPresent(key, info.version, no)
-			d.mapMu.Lock()
-			info.chunks[no] = location
-			if versions := d.versions[stripeIDKey{objectID: request.ObjectID, stripeID: request.StripeID}]; versions != nil {
-				if version := versions[info.version]; version != nil {
-					version.chunks[no] = location
-					delete(version.missing, no)
-				}
-			}
-			d.mapMu.Unlock()
 		}
 		chunks = append(chunks, chunkDataWithInfo{stripeKey: stripeKey, distributionMethod: info.method, chunkNo: no, data: location.data, totalLength: location.totalLength})
 	}
@@ -111,16 +106,20 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 			d.markChunkMissing(key, info.version, chunk.chunkNo)
 			d.recordIntegrityError()
 			d.recordRecovery(false)
+			d.mapMu.Lock()
 			info.corrupted = true
-			d.markStripeUnrecoverable(key, info.version)
+			d.mapMu.Unlock()
+			markUnrecoverableAfterUnlock = true
 			return response, ErrDataCorrupted
 		}
 		if info.method.distributionType == distributionMirror && len(chunk.data) > int(request.ChunkSize) {
 			d.markChunkMissing(key, info.version, chunk.chunkNo)
 			d.recordIntegrityError()
 			d.recordRecovery(false)
+			d.mapMu.Lock()
 			info.corrupted = true
-			d.markStripeUnrecoverable(key, info.version)
+			d.mapMu.Unlock()
+			markUnrecoverableAfterUnlock = true
 			return response, ErrDataCorrupted
 		}
 	}
@@ -128,12 +127,12 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 	restored, restoreErr := restoreStripe(chunks)
 	finishRestore(restoreErr)
 	if restoreErr != nil {
-		info.corrupted = true
 		d.mapMu.Lock()
+		info.corrupted = true
 		d.recordIntegrityError()
 		d.recordRecovery(false)
 		d.mapMu.Unlock()
-		d.markStripeUnrecoverable(key, info.version)
+		markUnrecoverableAfterUnlock = true
 		d.logger.Error("stripe data corrupted", "object_id", request.ObjectID.String(), "stripe_id", request.StripeID, "error", restoreErr)
 		return response, ErrDataCorrupted
 	}
@@ -141,7 +140,9 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 	response.Version = info.version
 	if len(missing) > 0 {
 		d.recordRecovery(true)
+		d.mapMu.Lock()
 		info.corrupted = true
+		d.mapMu.Unlock()
 		d.logger.Warn("stripe recovered from missing chunks", "object_id", request.ObjectID.String(), "stripe_id", request.StripeID, "missing_chunks", len(missing))
 		d.repairStripe(request, info, missing, restored)
 		needsClassificationRefresh = true
@@ -183,14 +184,19 @@ func (d *Distribution) markChunkPresent(key stripeIDKey, version storage.StripeV
 }
 
 func (d *Distribution) markStripeUnrecoverable(key stripeIDKey, versionNo storage.StripeVersion) {
+	unlockStripe, unlockMap := d.lockStripe(key, true)
+	unlockMap()
+	unlockVersion := d.lockVersion(key, versionNo, true)
+	defer unlockStripe()
+	defer unlockVersion()
 	d.mapMu.Lock()
-	defer d.mapMu.Unlock()
 	if versions := d.versions[key]; versions != nil {
 		if version := versions[versionNo]; version != nil {
 			version.recoverable = false
 		}
 	}
-	d.refreshStripeCleanupQueueLocked(key)
+	d.selectObjectVersionsLocked(key.objectID)
+	d.mapMu.Unlock()
 }
 
 func (d *Distribution) repairStripe(request ReadStripeRequest, info *stripeInfo, missing []chunkNo, data []byte) {
@@ -243,7 +249,7 @@ func (d *Distribution) repairStripe(request ReadStripeRequest, info *stripeInfo,
 			_, err := d.ios[index].Write(physicalio.WriteRequest{Context: request.Context, Key: fileKey, Data: encoded})
 			d.recordChunkOperation("Write", err)
 			if err == nil {
-				location := chunkLocation{ioIndex: index, key: fileKey, data: payload, totalLength: uint64(len(data))}
+				location := chunkLocation{ioIndex: index, key: fileKey, totalLength: uint64(len(data)), sizeBytes: uint64(len(encodeChunk(uint64(len(data)), payload)))}
 				d.mapMu.Lock()
 				info.chunks[no] = location
 				stripeKey := stripeIDKey{objectID: request.ObjectID, stripeID: request.StripeID}

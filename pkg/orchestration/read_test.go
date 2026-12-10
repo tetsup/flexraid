@@ -37,14 +37,11 @@ func TestReadReturnsLogicalRangeAcrossStripesAndHardLinks(t *testing.T) {
 	logical := make([]byte, int(cfg.HeaderReservedSize)+len(payload))
 	copy(logical, headerBytes)
 	copy(logical[int(cfg.HeaderReservedSize):], payload)
-	_, err = distributed.Layer.WriteStripe(distribution.WriteStripeRequest{
+	writeCommittedStripesForTest(t, distributed.Layer, fileID, 1, distribution.WriteStripeRequest{
 		Context: ctx, ObjectID: fileID, StripeID: 0, ChunkSize: 4096,
 		Layout:    distribution.Layout{Type: distribution.LayoutMirror, NumChunks: uint8(h.Layout.DataChunks)},
 		IOIndexes: []int{0, 1}, Data: logical,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	layer := &Orchestration{
 		distribution: distributed.Layer,

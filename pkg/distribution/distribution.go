@@ -23,12 +23,14 @@ type NewRequest struct {
 type NewResponse struct{ Layer *Distribution }
 
 type Distribution struct {
-	mapMu                  sync.Mutex
-	stripeLocks            map[stripeIDKey]*sync.Mutex
+	mapMu                  sync.RWMutex
+	stripeLocks            map[stripeIDKey]*sync.RWMutex
+	versionLocks           map[versionIDKey]*versionLockEntry
 	ios                    []*physicalio.IO
 	logger                 *slog.Logger
 	objects                map[shared.ObjectID]map[storage.StripeID]*stripeInfo
 	versions               map[stripeIDKey]map[storage.StripeVersion]*versionInfo
+	watermarks             map[shared.ObjectID]storage.StripeVersion
 	metrics                *metricsCollector
 	trace                  shared.TraceRecorder
 	metricsOnce            sync.Once
@@ -52,12 +54,14 @@ type stripeInfo struct {
 	corrupted bool
 }
 type versionInfo struct {
-	method      distributionMethod
-	chunkSize   uint32
-	invalid     bool
-	chunks      map[chunkNo]chunkLocation
-	missing     map[chunkNo]struct{}
-	recoverable bool
+	method         distributionMethod
+	chunkSize      uint32
+	totalLength    uint64
+	hasTotalLength bool
+	invalid        bool
+	chunks         map[chunkNo]chunkLocation
+	missing        map[chunkNo]struct{}
+	recoverable    bool
 }
 type chunkLocation struct {
 	ioIndex     int
@@ -89,16 +93,17 @@ func New(request NewRequest) (NewResponse, error) {
 		}
 		seen[layer] = struct{}{}
 	}
-	d := &Distribution{stripeLocks: make(map[stripeIDKey]*sync.Mutex), ios: append([]*physicalio.IO(nil), request.IOs...), logger: logger,
-		objects:  make(map[shared.ObjectID]map[storage.StripeID]*stripeInfo),
-		versions: make(map[stripeIDKey]map[storage.StripeVersion]*versionInfo),
-		metrics:  newMetricsCollector(), orphans: make(map[shared.ObjectID][]chunkLocation), cleanupQueue: newCleanupQueue(), cleanupPermissionStore: request.CleanupPermissions, cleanupWake: make(chan struct{}, 1)}
+	d := &Distribution{stripeLocks: make(map[stripeIDKey]*sync.RWMutex), versionLocks: make(map[versionIDKey]*versionLockEntry), ios: append([]*physicalio.IO(nil), request.IOs...), logger: logger,
+		objects:    make(map[shared.ObjectID]map[storage.StripeID]*stripeInfo),
+		versions:   make(map[stripeIDKey]map[storage.StripeVersion]*versionInfo),
+		watermarks: make(map[shared.ObjectID]storage.StripeVersion),
+		metrics:    newMetricsCollector(), orphans: make(map[shared.ObjectID][]chunkLocation), cleanupQueue: newCleanupQueue(), cleanupPermissionStore: request.CleanupPermissions, cleanupWake: make(chan struct{}, 1)}
 	if d.cleanupPermissionStore == nil {
 		d.cleanupPermissionStore = shared.NewCleanupPermissionStore(make([]shared.DriveCleanupPermission, len(request.IOs)))
 	}
 	usable := 0
 	for index, layer := range d.ios {
-		scanResult, err := layer.ListChunks(physicalio.ListChunksRequest{Context: ctx, Callback: func(entry physicalio.ScanEntry) error {
+		scanResult, err := layer.ListChunks(physicalio.ListChunksRequest{Context: ctx, MetadataOnly: true, Callback: func(entry physicalio.ScanEntry) error {
 			if entry.Error != nil {
 				d.recordIntegrityError()
 				d.orphans[entry.Key.ObjectID] = append(d.orphans[entry.Key.ObjectID], chunkLocation{ioIndex: index, key: entry.Key, sizeBytes: entry.SizeBytes})
@@ -110,12 +115,13 @@ func New(request NewRequest) (NewResponse, error) {
 				d.orphans[entry.Key.ObjectID] = append(d.orphans[entry.Key.ObjectID], chunkLocation{ioIndex: index, key: entry.Key, sizeBytes: entry.SizeBytes})
 				return nil
 			}
-			total, payload, decodeErr := decodeChunk(entry.Data)
-			if decodeErr != nil {
+			if len(entry.Data) != 8 || entry.SizeBytes < 8 {
 				d.recordIntegrityError()
 				d.orphans[entry.Key.ObjectID] = append(d.orphans[entry.Key.ObjectID], chunkLocation{ioIndex: index, key: entry.Key, sizeBytes: entry.SizeBytes})
 				return nil
 			}
+			total := binary.BigEndian.Uint64(entry.Data)
+			payloadSize := entry.SizeBytes - 8
 			key := stripeIDKey{objectID: entry.Key.ObjectID, stripeID: entry.Key.StripeID}
 			versions := d.versions[key]
 			if versions == nil {
@@ -139,11 +145,22 @@ func New(request NewRequest) (NewResponse, error) {
 				d.orphans[entry.Key.ObjectID] = append(d.orphans[entry.Key.ObjectID], chunkLocation{ioIndex: index, key: entry.Key, sizeBytes: entry.SizeBytes})
 				return nil
 			}
-			version.chunks[no] = chunkLocation{ioIndex: index, key: entry.Key, data: payload, totalLength: total, sizeBytes: entry.SizeBytes}
+			if version.hasTotalLength && version.totalLength != total {
+				version.invalid = true
+				d.recordIntegrityError()
+				return nil
+			}
+			version.totalLength, version.hasTotalLength = total, true
+			version.chunks[no] = chunkLocation{ioIndex: index, key: entry.Key, totalLength: total, sizeBytes: entry.SizeBytes}
 			if method.distributionType == distributionParity {
+				if payloadSize > uint64(^uint32(0)) {
+					version.invalid = true
+					d.recordIntegrityError()
+					return nil
+				}
 				if version.chunkSize == 0 {
-					version.chunkSize = uint32(len(payload))
-				} else if version.chunkSize != uint32(len(payload)) {
+					version.chunkSize = uint32(payloadSize)
+				} else if version.chunkSize != uint32(payloadSize) {
 					version.invalid = true
 					d.recordIntegrityError()
 					return nil
@@ -165,43 +182,120 @@ func New(request NewRequest) (NewResponse, error) {
 	if usable == 0 {
 		return NewResponse{}, errNoUsableIO
 	}
+	objects := make(map[shared.ObjectID]struct{})
 	for key, versions := range d.versions {
+		objects[key.objectID] = struct{}{}
+		for _, version := range versions {
+			version.recoverable = versionMetadataRecoverable(version)
+		}
+	}
+	for objectID := range objects {
+		d.mapMu.Lock()
+		d.selectObjectVersionsLocked(objectID)
+		d.mapMu.Unlock()
+	}
+
+	logger.Debug("Distribution initialized", "ios", len(d.ios), "usable_ios", usable, "objects", len(d.objects))
+	return NewResponse{Layer: d}, nil
+}
+
+func versionMetadataRecoverable(version *versionInfo) bool {
+	if version == nil || version.invalid || !version.hasTotalLength {
+		return false
+	}
+	dataCount, parityCount := 0, 0
+	for no, location := range version.chunks {
+		if location.sizeBytes < 8 {
+			return false
+		}
+		payloadSize := location.sizeBytes - 8
+		if no.isParity() {
+			if version.method.distributionType != distributionParity || no.index() >= version.method.numParities {
+				return false
+			}
+			parityCount++
+		} else {
+			if no.index() >= version.method.numChunks {
+				return false
+			}
+			dataCount++
+		}
+		if version.method.distributionType == distributionMirror {
+			if no.isParity() || payloadSize != version.totalLength {
+				return false
+			}
+		} else if payloadSize != uint64(version.chunkSize) {
+			return false
+		}
+	}
+	switch version.method.distributionType {
+	case distributionMirror:
+		return dataCount > 0 && parityCount == 0
+	case distributionParity:
+		if version.chunkSize == 0 || version.totalLength > uint64(version.chunkSize)*uint64(version.method.numChunks) || parityCount > 1 {
+			return false
+		}
+		return dataCount == int(version.method.numChunks) || (dataCount == int(version.method.numChunks)-1 && parityCount == 1)
+	default:
+		return false
+	}
+}
+
+// selectObjectVersionsLocked applies the Stripe 0 watermark to every data Stripe.
+// The caller holds mapMu when the selected maps are shared with runtime operations.
+func (d *Distribution) selectObjectVersionsLocked(objectID shared.ObjectID) {
+	var watermark storage.StripeVersion
+	var hasWatermark bool
+	for versionNo, candidate := range d.versions[stripeIDKey{objectID: objectID, stripeID: 0}] {
+		if candidate.recoverable && (!hasWatermark || versionNo > watermark) {
+			watermark, hasWatermark = versionNo, true
+		}
+	}
+	if hasWatermark {
+		d.watermarks[objectID] = watermark
+	} else {
+		delete(d.watermarks, objectID)
+	}
+	selectedStripes := make(map[storage.StripeID]*stripeInfo)
+	for key, versions := range d.versions {
+		if key.objectID != objectID {
+			continue
+		}
 		var selected storage.StripeVersion
 		var selectedInfo *versionInfo
-		for versionNo, version := range versions {
-			if version.invalid {
+		for versionNo, candidate := range versions {
+			if !candidate.recoverable {
 				continue
 			}
-			chunks := make([]chunkDataWithInfo, 0, len(version.chunks))
-			for no, location := range version.chunks {
-				chunks = append(chunks, chunkDataWithInfo{stripeKey: stripeKeyInfo{objectID: key.objectID, stripeID: key.stripeID, stripeVersion: versionNo}, distributionMethod: version.method, chunkNo: no, data: location.data, totalLength: location.totalLength})
-			}
-			if _, err := restoreStripe(chunks); err != nil {
-				d.recordIntegrityError()
-				continue
-			}
-			version.recoverable = true
-			if len(version.chunks) < len(expectedChunkNos(version.method)) {
-				d.recordIntegrityError()
+			if hasWatermark {
+				if key.stripeID == 0 && versionNo != watermark {
+					continue
+				}
+				if key.stripeID != 0 && versionNo > watermark {
+					continue
+				}
 			}
 			if selectedInfo == nil || versionNo > selected {
-				selected, selectedInfo = versionNo, version
+				selected, selectedInfo = versionNo, candidate
 			}
 		}
 		if selectedInfo != nil {
-			stripes := d.objects[key.objectID]
-			if stripes == nil {
-				stripes = make(map[storage.StripeID]*stripeInfo)
-				d.objects[key.objectID] = stripes
+			selectedStripes[key.stripeID] = &stripeInfo{
+				version: selected, method: selectedInfo.method, chunkSize: selectedInfo.chunkSize,
+				chunks: cloneChunks(selectedInfo.chunks),
 			}
-			stripes[key.stripeID] = &stripeInfo{version: selected, method: selectedInfo.method, chunkSize: selectedInfo.chunkSize, chunks: cloneChunks(selectedInfo.chunks)}
-			d.mapMu.Lock()
-			d.refreshStripeCleanupQueueLocked(key)
-			d.mapMu.Unlock()
 		}
 	}
-	logger.Debug("Distribution initialized", "ios", len(d.ios), "usable_ios", usable, "objects", len(d.objects))
-	return NewResponse{Layer: d}, nil
+	if len(selectedStripes) == 0 {
+		delete(d.objects, objectID)
+	} else {
+		d.objects[objectID] = selectedStripes
+	}
+	for key := range d.versions {
+		if key.objectID == objectID {
+			d.refreshStripeCleanupQueueLocked(key)
+		}
+	}
 }
 
 func methodFromLayout(layout storage.LayoutID) (distributionMethod, chunkNo, error) {

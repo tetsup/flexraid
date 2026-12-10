@@ -62,7 +62,11 @@ func (d *Distribution) refreshStripeCleanupQueueLocked(key stripeIDKey) {
 			orphans = append(orphans, location)
 		}
 	}
-	classified, ok := classifyStripe(d.versions[key], orphans, d.objects[key.objectID][key.stripeID])
+	watermark, hasWatermark := d.watermarks[key.objectID]
+	if !hasWatermark {
+		return
+	}
+	classified, ok := classifyStripe(d.versions[key], orphans, d.objects[key.objectID][key.stripeID], watermark)
 	if !ok {
 		return
 	}

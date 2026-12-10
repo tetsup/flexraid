@@ -21,7 +21,7 @@ func TestClassifyStripePartitionsChunksByVersion(t *testing.T) {
 		3: {recoverable: false, chunks: map[chunkNo]chunkLocation{0: location(3, 2, 1)}},
 	}
 	orphans := []chunkLocation{location(1, 3, 2), location(2, 4, 2), location(4, 5, 1)}
-	classified, ok := classifyStripe(versions, orphans, &stripeInfo{version: 2, chunks: versions[2].chunks})
+	classified, ok := classifyStripe(versions, orphans, &stripeInfo{version: 2, chunks: versions[2].chunks}, 2)
 	if !ok {
 		t.Fatal("expected a classifiable Stripe")
 	}
@@ -31,14 +31,14 @@ func TestClassifyStripePartitionsChunksByVersion(t *testing.T) {
 	if len(classified.OldVersions) != 2 {
 		t.Fatalf("OldVersions = %+v", classified.OldVersions)
 	}
-	if len(classified.Abnormal) != 3 {
+	if len(classified.Abnormal) != 1 {
 		t.Fatalf("Abnormal = %+v", classified.Abnormal)
 	}
 }
 
 func TestClassifyStripeDefersWithoutRecoverableCurrent(t *testing.T) {
 	versions := map[storage.StripeVersion]*versionInfo{1: {recoverable: false, chunks: map[chunkNo]chunkLocation{0: {ioIndex: 0}}}}
-	classified, ok := classifyStripe(versions, []chunkLocation{{ioIndex: 1}}, nil)
+	classified, ok := classifyStripe(versions, []chunkLocation{{ioIndex: 1}}, nil, 2)
 	if ok {
 		t.Fatal("expected classification to be deferred")
 	}

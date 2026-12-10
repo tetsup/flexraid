@@ -34,7 +34,7 @@ func encodeInitial(t *testing.T, h header) initialObject {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return initialObject{objectID: h.ObjectID, data: data}
+	return initialObject{objectID: h.ObjectID, data: data, stripe0Data: append([]byte(nil), data...)}
 }
 
 func TestDecodeInitialHeader(t *testing.T) {
@@ -176,6 +176,12 @@ func TestInitializeBuildsNamespaceAndResolvesHardLinks(t *testing.T) {
 	}
 	if layer.root == nil || layer.root.header.ObjectID != rootID {
 		t.Fatal("root was not restored")
+	}
+	for _, id := range []shared.ObjectID{fileID, backingID} {
+		file := layer.objects[id].file
+		if file == nil || len(file.stripeCache) != 1 || file.stripeCache[0] == nil || file.stripeCache[0].state != stripeCacheClean {
+			t.Fatalf("initialized Object %s cache = %#v, want only clean Stripe 0", id, file)
+		}
 	}
 	if layer.root.children["ordinary"] != layer.objects[fileID] || layer.root.children["linked"] != layer.objects[linkID] {
 		t.Fatal("directory children were not reconstructed")

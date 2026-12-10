@@ -1,7 +1,10 @@
 package orchestration
 
 import (
+	"sync"
+
 	"github.com/tetsup/flexraid/pkg/shared"
+	"github.com/tetsup/flexraid/pkg/storage"
 )
 
 type runtimeObject struct {
@@ -13,6 +16,10 @@ type runtimeObject struct {
 }
 
 type runtimeFile struct {
+	// mu is the Object-scoped lock. Data reads use RLock; mutations and Sync use Lock.
+	// stripeCacheMu protects read-through cache insertion while concurrent readers hold RLock.
+	mu               sync.RWMutex
+	stripeCacheMu    sync.Mutex
 	objectID         shared.ObjectID
 	header           header
 	openCount        uint64
@@ -26,8 +33,9 @@ type stripeRange struct {
 }
 
 type stripeCacheEntry struct {
-	data  []byte
-	state stripeCacheState
+	data    []byte
+	version storage.StripeVersion
+	state   stripeCacheState
 }
 
 type stripeCacheState uint8

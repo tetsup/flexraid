@@ -68,8 +68,12 @@ func (d *Distribution) cleanupCandidateMetricsLocked() []CleanupCandidateMetrics
 				orphans = append(orphans, location)
 			}
 		}
+		watermark, hasWatermark := d.watermarks[key.objectID]
+		if !hasWatermark {
+			continue
+		}
 		classified, ok := classifyStripe(
-			d.versions[key], orphans, d.objects[key.objectID][key.stripeID],
+			d.versions[key], orphans, d.objects[key.objectID][key.stripeID], watermark,
 		)
 		if !ok {
 			// Without a trusted current version no physical file is safe to

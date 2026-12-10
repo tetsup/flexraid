@@ -7,7 +7,6 @@ import (
 	"github.com/tetsup/flexraid/pkg/distribution"
 	physicalio "github.com/tetsup/flexraid/pkg/io"
 	"github.com/tetsup/flexraid/pkg/shared"
-	"github.com/tetsup/flexraid/pkg/storage"
 )
 
 func TestStartupRebuildsDeletionQueueAndCleanupDeletesObject(t *testing.T) {
@@ -33,19 +32,15 @@ func TestStartupRebuildsDeletionQueueAndCleanupDeletesObject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, item := range []struct {
-		id     shared.ObjectID
-		stripe storage.StripeID
-		data   []byte
-	}{{rootID, 0, rootData}, {deletedID, 0, headerData}, {deletedID, 1, []byte("payload")}} {
-		if _, err := initial.Layer.WriteStripe(distribution.WriteStripeRequest{
-			Context: ctx, ObjectID: item.id, StripeID: item.stripe, ChunkSize: 4096,
-			Layout:    distribution.Layout{Type: distribution.LayoutMirror, NumChunks: 2},
-			IOIndexes: []int{0, 1}, Data: item.data,
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
+	layout := distribution.Layout{Type: distribution.LayoutMirror, NumChunks: 2}
+	writeCommittedStripesForTest(t, initial.Layer, rootID, 1, distribution.WriteStripeRequest{
+		Context: ctx, ObjectID: rootID, StripeID: 0, ChunkSize: 4096,
+		Layout: layout, IOIndexes: []int{0, 1}, Data: rootData,
+	})
+	writeCommittedStripesForTest(t, initial.Layer, deletedID, 1,
+		distribution.WriteStripeRequest{Context: ctx, ObjectID: deletedID, StripeID: 0, ChunkSize: 4096, Layout: layout, IOIndexes: []int{0, 1}, Data: headerData},
+		distribution.WriteStripeRequest{Context: ctx, ObjectID: deletedID, StripeID: 1, ChunkSize: 4096, Layout: layout, IOIndexes: []int{0, 1}, Data: []byte("payload")},
+	)
 	restarted, err := distribution.New(distribution.NewRequest{IOs: ios})
 	if err != nil {
 		t.Fatal(err)

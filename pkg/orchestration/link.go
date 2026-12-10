@@ -101,6 +101,8 @@ func (layer *Orchestration) linkLocked(request LinkRequest) (response LinkRespon
 	}
 
 	file := source.file
+	file.mu.Lock()
+	defer file.mu.Unlock()
 	if err = ctx.Err(); err != nil {
 		return response, err
 	}
@@ -144,6 +146,9 @@ func (layer *Orchestration) linkLocked(request LinkRequest) (response LinkRespon
 // persistHeaderUpdateLocked writes the authoritative Header to Stripe 0.
 // The caller holds file.mu; the in-memory Header changes only after persistence.
 func (layer *Orchestration) persistHeaderUpdateLocked(ctx context.Context, file *runtimeFile, next header) error {
+	if err := layer.prepareFileWriteLocked(ctx, file); err != nil {
+		return err
+	}
 	headerBytes, err := next.MarshalBinary()
 	if err != nil {
 		return err

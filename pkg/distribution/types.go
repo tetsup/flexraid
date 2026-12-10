@@ -102,5 +102,7 @@ var (
 	errInconsistentParity        = errors.New("inconsistent parity data")
 	ErrDataCorrupted             = errors.New("stripe data corrupted")
 	ErrStripeNotFound            = errors.New("stripe not found")
+	ErrAbandonedVersion          = errors.New("uncommitted Version exists above Stripe 0 watermark")
+	ErrVersionAlreadyExists      = errors.New("Stripe Version already exists")
 	errNoUsableIO                = errors.New("no usable I/O")
 )

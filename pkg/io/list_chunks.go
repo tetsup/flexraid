@@ -9,8 +9,9 @@ import (
 )
 
 type ListChunksRequest struct {
-	Context  context.Context
-	Callback func(ScanEntry) error
+	Context      context.Context
+	MetadataOnly bool // Return only the encoded length prefix and file size.
+	Callback     func(ScanEntry) error
 }
 type ListChunksResponse struct{ Entries int }
 
@@ -38,6 +39,7 @@ func (layer *IO) ListChunks(request ListChunksRequest) (response ListChunksRespo
 			readErrors++
 			layer.recordReadErrorFile(OperationListChunks, key)
 		},
+		!request.MetadataOnly,
 	)
 	return response, err
 }

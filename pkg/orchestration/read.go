@@ -56,6 +56,8 @@ func (layer *Orchestration) readLocked(request ReadRequest) (response ReadRespon
 		return response, os.ErrInvalid
 	}
 	handle := request.Handle
+	handle.mu.RLock()
+	defer handle.mu.RUnlock()
 	if handle.closed || handle.runtimeFile == nil {
 		return response, os.ErrInvalid
 	}
@@ -74,6 +76,8 @@ func (layer *Orchestration) readLocked(request ReadRequest) (response ReadRespon
 		return response, fmt.Errorf("handle does not refer to object %s: %w", request.ObjectID.String(), os.ErrInvalid)
 	}
 	file := handle.runtimeFile
+	file.mu.RLock()
+	defer file.mu.RUnlock()
 	fileHeader := file.header
 	fileSize := fileHeader.Size
 	if request.Size == 0 || request.Offset >= fileSize {
@@ -116,28 +120,32 @@ func (layer *Orchestration) readLocked(request ReadRequest) (response ReadRespon
 }
 
 func (layer *Orchestration) getStripeData(ctx context.Context, file *runtimeFile, geometry stripeGeometry) ([]byte, error) {
-	stripeID := geometry.StripeID
-	key := uint64(stripeID)
-	entry := file.stripeCache[key]
-	if entry != nil {
+	key := uint64(geometry.StripeID)
+
+	file.stripeCacheMu.Lock()
+	if entry := file.stripeCache[key]; entry != nil {
 		data := append([]byte(nil), entry.data...)
+		file.stripeCacheMu.Unlock()
 		return data, nil
+	}
+	file.stripeCacheMu.Unlock()
+
+	if containsStripeRange(file.zeroStripeRanges, key) {
+		return make([]byte, int(geometry.Capacity)), nil
+	}
+	data, version, err := layer.readStripeValidatedWithVersion(ctx, file.objectID, file.header, geometry)
+	if err != nil {
+		return nil, err
+	}
+
+	file.stripeCacheMu.Lock()
+	defer file.stripeCacheMu.Unlock()
+	if entry := file.stripeCache[key]; entry != nil {
+		return append([]byte(nil), entry.data...), nil
 	}
 	if file.stripeCache == nil {
 		file.stripeCache = make(map[uint64]*stripeCacheEntry)
 	}
-	if entry = file.stripeCache[key]; entry != nil {
-		return append([]byte(nil), entry.data...), nil
-	}
-	if containsStripeRange(file.zeroStripeRanges, key) {
-		return make([]byte, int(geometry.Capacity)), nil
-	}
-
-	data, err := layer.readStripeValidated(ctx, file.objectID, file.header, geometry)
-	if err != nil {
-		return nil, err
-	}
-	entry = &stripeCacheEntry{data: append([]byte(nil), data...), state: stripeCacheClean}
-	file.stripeCache[key] = entry
-	return append([]byte(nil), entry.data...), nil
+	file.stripeCache[key] = &stripeCacheEntry{data: append([]byte(nil), data...), version: version, state: stripeCacheClean}
+	return append([]byte(nil), data...), nil
 }

@@ -18,7 +18,7 @@ type SyncObjectRequest struct {
 
 type SyncObjectResponse struct{ SyncedChunks uint32 }
 
-// SyncObject synchronizes the cached latest version of every stripe.
+// SyncObject synchronizes selected physical chunks without loading their payloads.
 func (d *Distribution) SyncObject(request SyncObjectRequest) (response SyncObjectResponse, err error) {
 	started := time.Now()
 	ctx := request.Context
@@ -38,34 +38,53 @@ func (d *Distribution) SyncObject(request SyncObjectRequest) (response SyncObjec
 		ids = append(ids, int(id))
 	}
 	d.mapMu.Unlock()
-	sort.Ints(ids)
+	sort.Slice(ids, func(i, j int) bool {
+		if ids[i] == 0 {
+			return false
+		}
+		if ids[j] == 0 {
+			return true
+		}
+		return ids[i] < ids[j]
+	})
 
 	for _, rawID := range ids {
 		if err = ctx.Err(); err != nil {
 			return response, err
 		}
 		key := stripeIDKey{objectID: request.ObjectID, stripeID: storage.StripeID(rawID)}
-		unlockStripe, unlockMap := d.lockStripe(key)
-		if err = d.cacheStripeLocked(ctx, key); err != nil {
+		unlockStripe, unlockMap := d.lockStripe(key, false)
+		info := d.objects[request.ObjectID][key.stripeID]
+		if info == nil {
 			unlockMap()
 			unlockStripe()
-			return response, err
+			continue
 		}
-		info := d.objects[request.ObjectID][key.stripeID]
-		locations := make([]chunkLocation, 0)
-		if info != nil {
-			for _, location := range info.chunks {
-				locations = append(locations, location)
-			}
-		}
+		versionNo := info.version
 		unlockMap()
+		unlockVersion := d.lockVersion(key, versionNo, false)
+		d.mapMu.Lock()
+		current := d.objects[request.ObjectID][key.stripeID]
+		if current == nil || current.version != versionNo {
+			d.mapMu.Unlock()
+			unlockVersion()
+			unlockStripe()
+			continue
+		}
+		locations := make([]chunkLocation, 0, len(current.chunks))
+		for _, location := range current.chunks {
+			locations = append(locations, location)
+		}
+		d.mapMu.Unlock()
 
 		for _, location := range locations {
 			if err = ctx.Err(); err != nil {
+				unlockVersion()
 				unlockStripe()
 				return response, err
 			}
 			if location.ioIndex < 0 || location.ioIndex >= len(d.ios) {
+				unlockVersion()
 				unlockStripe()
 				return response, fmt.Errorf("stripe %d has invalid I/O index %d", rawID, location.ioIndex)
 			}
@@ -75,11 +94,13 @@ func (d *Distribution) SyncObject(request SyncObjectRequest) (response SyncObjec
 				if d.logger != nil {
 					d.logger.Error("stripe synchronization failed", "object_id", request.ObjectID.String(), "stripe_id", rawID, "io_index", location.ioIndex, "error", err)
 				}
+				unlockVersion()
 				unlockStripe()
 				return response, fmt.Errorf("sync stripe %d on I/O %d: %w", rawID, location.ioIndex, err)
 			}
 			response.SyncedChunks++
 		}
+		unlockVersion()
 		unlockStripe()
 	}
 	return response, nil

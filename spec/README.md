@@ -15,7 +15,7 @@ produce, recover, and maintain those states.
 - `durability.cue`: Fsync durability required to reconstruct the same logical file state through ordinary Read after cache loss.
 - `object_cache_resolution.cue`: distinct cache contracts for Initialize, Read, Write, and Sync; shared read-through behavior for requested Stripes.
 - `cache_lifecycle.cue`: Runtime Object Cache eviction eligibility and the implementation-independent memory bound.
-- `concurrency.cue`: lock-dependency forests, acquisition / release order, mutation overlap, and concurrent mutation safety.
+- `concurrency.cue`: lock-dependency forests, acquisition / release order, mutation overlap, concurrent mutation safety, and the complete lock scope for a multi-Stripe commit.
 - `cleanup_recovery.cue`: Stripe recovery states, Version cleanup classification (including retained physical Stripes outside the latest logical Stripe count), and runtime cleanup eligibility decisions.
 - `logical_object.cue`: composition of selected Distribution Versions with the recovered logical-file layout.
 - `lifecycle.cue`: Lifecycle phases and transitions; OperationNature catalog; parallel execution condition / Background-or-Foreground mode / Foreground response profile; AdmissionMatrix derived from the same execution conditions; phase-specific Snapshot integrity; per-Map-entry consecutive integrity-anomaly counters; and system-wide Failed conditions.
@@ -149,10 +149,18 @@ must include at least one common lock identity where one side is exclusive. An
 ancestor lock does not automatically exclude a separately acquired descendant
 lock.
 
+`#WriteCommitLockScope` specializes this model for a multi-Stripe foreground
+write. It requires one exclusive Stripe lock and one exclusive target-Version
+lock for every updated Stripe, including Stripe 0, and records that the complete
+set remains held through the Stripe 0 commit. The locks are acquired in the
+common parent-to-child and ascending-key order, then released in reverse order.
+
 `write.cue` keeps write-start eligibility separate from commit ordering.
 `#WriteCommitOrder` requires every updated data Stripe to be successfully
 written and recoverable at `watermark + 1` before Stripe 0 writing can start;
 Stripe 0 becoming recoverable at that Version is the commit point.
+`#WriteCommitLockScope` ensures that concurrent cleanup or another writer
+cannot alter any updated Version between its physical write and that commit.
 
 ## Fsync durability and cache lifecycle
 
@@ -331,18 +339,17 @@ contents with parity contents.
 ## Mapping specifications to Go
 
 Use Go doc comments on the function that owns or enforces a responsibility.
-Add one `@spec` tag for each CUE constraint the function is responsible for:
+Add one bracketed CUE identifier tag for each constraint the function owns:
 
     // planPlacement determines a permitted layout for new data.
-    //
-    // @spec NewPlacementCandidate
+    // [NewPlacementCandidate]
     func planPlacement(size uint64, overrides ...cfg.Placement) ([]stripePlacement, error) {
         // implementation
     }
 
 The tag value is the CUE definition name without the leading `#`. Tags are
 project conventions, not Go language directives. A function may have multiple
-`@spec` tags, and one specification may be implemented by multiple functions.
+bracketed tags, and one specification may be implemented by multiple functions.
 Do not add tags merely because a function happens to call another tagged
 function; tag the function that owns the guarantee.
 
@@ -350,8 +357,7 @@ Use the same tag in a test function's comment to identify the specification
 whose behavior the test verifies:
 
     // TestPlanPlacementMirrorBoundary checks the small-file placement constraint.
-    //
-    // @spec NewPlacementCandidate
+    // [NewPlacementCandidate]
     func TestPlanPlacementMirrorBoundary(t *testing.T) {
         // test body
     }

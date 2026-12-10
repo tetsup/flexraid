@@ -125,6 +125,29 @@ func TestListChunksIncludesEveryStripe(t *testing.T) {
 	}
 }
 
+func TestListChunksMetadataOnlyReadsEncodedLengthPrefix(t *testing.T) {
+	layer := newTestLayer(t, t.TempDir())
+	ctx := context.Background()
+	key := testFileKey(3)
+	payload := []byte("payload that must not be loaded during metadata scan")
+	encoded := make([]byte, 8+len(payload))
+	copy(encoded[8:], payload)
+	if _, err := layer.Write(WriteRequest{Context: ctx, Key: key, Data: encoded}); err != nil {
+		t.Fatal(err)
+	}
+	var found ScanEntry
+	_, err := layer.ListChunks(ListChunksRequest{
+		Context: ctx, MetadataOnly: true,
+		Callback: func(entry ScanEntry) error { found = entry; return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found.Data) != 8 || found.SizeBytes != uint64(len(encoded)) {
+		t.Fatalf("metadata entry = data %d bytes, size %d; want 8-byte prefix and %d-byte file size", len(found.Data), found.SizeBytes, len(encoded))
+	}
+}
+
 func TestScanSkipsInvalidFilenameWithWarning(t *testing.T) {
 	root := t.TempDir()
 	var output bytes.Buffer

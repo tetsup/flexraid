@@ -300,6 +300,8 @@ func (layer *Orchestration) GetMetrics(request GetMetricsRequest) (response GetM
 			if object.file == nil {
 				continue
 			}
+			object.file.mu.RLock()
+			object.file.stripeCacheMu.Lock()
 			response.RuntimeMemory.StripeCacheEntries += uint64(len(object.file.stripeCache))
 			response.RuntimeMemory.ZeroStripeRangeCount += uint64(len(object.file.zeroStripeRanges))
 			for _, entry := range object.file.stripeCache {
@@ -307,6 +309,8 @@ func (layer *Orchestration) GetMetrics(request GetMetricsRequest) (response GetM
 					response.RuntimeMemory.StripeCacheDataBytes += uint64(len(entry.data))
 				}
 			}
+			object.file.stripeCacheMu.Unlock()
+			object.file.mu.RUnlock()
 		}
 		return response, nil
 	}

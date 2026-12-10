@@ -11,8 +11,10 @@ import (
 )
 
 type initialObject struct {
-	objectID shared.ObjectID
-	data     []byte
+	objectID       shared.ObjectID
+	data           []byte
+	stripe0Data    []byte
+	stripe0Version storage.StripeVersion
 }
 
 func readInitialObjects(ctx context.Context, layer *distribution.Distribution) ([]initialObject, error) {
@@ -23,7 +25,7 @@ func readInitialObjects(ctx context.Context, layer *distribution.Distribution) (
 
 	initialObjects := make([]initialObject, 0, len(objects.ObjectIDs))
 	for _, objectID := range objects.ObjectIDs {
-		data, err := readInitialHeaderData(ctx, layer, objectID)
+		data, stripe0Version, err := readInitialHeaderData(ctx, layer, objectID)
 		if err != nil {
 			return nil, err
 		}
@@ -41,7 +43,7 @@ func readInitialObjects(ctx context.Context, layer *distribution.Distribution) (
 				}
 				// A broken symlink target is a localized namespace problem.
 				// Keep its Header so initialize can protect and hide the link.
-				initialObjects = append(initialObjects, initialObject{objectID: objectID, data: data})
+				initialObjects = append(initialObjects, initialObject{objectID: objectID, data: data, stripe0Data: append([]byte(nil), data...), stripe0Version: stripe0Version})
 				continue
 			}
 		}
@@ -49,7 +51,7 @@ func readInitialObjects(ctx context.Context, layer *distribution.Distribution) (
 			if objectHeader.Size > uint64(int(^uint(0)>>1))-cfg.HeaderReservedSize {
 				// Preserve the Header so initialization can exclude and protect the
 				// symlink instead of making the entire namespace unavailable.
-				initialObjects = append(initialObjects, initialObject{objectID: objectID, data: data})
+				initialObjects = append(initialObjects, initialObject{objectID: objectID, data: data, stripe0Data: append([]byte(nil), data...), stripe0Version: stripe0Version})
 				continue
 			}
 			targetData, targetErr := readInitialObjectData(ctx, layer, objectID, int(cfg.HeaderReservedSize)+int(objectHeader.Size), objectHeader.Layout.ChunkSize)
@@ -63,13 +65,19 @@ func readInitialObjects(ctx context.Context, layer *distribution.Distribution) (
 				data = targetData
 			}
 		}
-		initialObjects = append(initialObjects, initialObject{objectID: objectID, data: data})
+		initialObjects = append(initialObjects, initialObject{objectID: objectID, data: data, stripe0Data: append([]byte(nil), data...), stripe0Version: stripe0Version})
 	}
 	return initialObjects, nil
 }
 
-func readInitialHeaderData(ctx context.Context, layer *distribution.Distribution, objectID shared.ObjectID) ([]byte, error) {
-	return readInitialObjectData(ctx, layer, objectID, headerSize, 4096)
+func readInitialHeaderData(ctx context.Context, layer *distribution.Distribution, objectID shared.ObjectID) ([]byte, storage.StripeVersion, error) {
+	read, err := layer.ReadStripe(distribution.ReadStripeRequest{
+		Context: ctx, ObjectID: objectID, StripeID: 0, ChunkSize: cfg.MinimumChunkSize,
+	})
+	if err != nil {
+		return nil, 0, fmt.Errorf("read object %s Stripe 0: %w", objectID.String(), err)
+	}
+	return read.Data, read.Version, nil
 }
 
 // readInitialObjectData reads the leading bytes of an object across stripe boundaries.

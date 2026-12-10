@@ -2027,6 +2027,38 @@ run_case \
   "spec/object_namespace.cue"
 
 run_case \
+  "concurrency-write-commit-lock-scope-valid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_write_commit_lock_scope_valid.json" \
+  "analysis: #WriteCommitLockScope" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-write-commit-lock-scope-missing-version-invalid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_write_commit_lock_scope_missing_version_invalid.json" \
+  "analysis: #WriteCommitLockScope" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-write-commit-lock-scope-released-early-invalid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_write_commit_lock_scope_released_early_invalid.json" \
+  "analysis: #WriteCommitLockScope" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-write-commit-lock-scope-empty-invalid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_write_commit_lock_scope_empty_invalid.json" \
+  "analysis: #WriteCommitLockScope" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
   "concurrency-mutation-without-lock-invalid" \
   "spec/concurrency.cue" \
   "spec/testdata/concurrency_mutation_without_lock_invalid.json" \

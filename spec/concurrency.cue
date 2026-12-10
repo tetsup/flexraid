@@ -194,6 +194,46 @@ import "list"
 	_allMutationsProtected:   true & (len(unprotectedMutations) == 0)
 })
 
+// #WriteCommitLockScope requires a foreground multi-Stripe write to hold all
+// affected Stripe and Version locks until the Stripe 0 commit succeeds or fails.
+// [WriteCommitLockScope]
+#WriteCommitLockScope: close({
+	objectID:          #ObjectID
+	required:          bool | *false
+	targetVersion:     int & >=1 & <=18446744073709551615
+	updatedStripeIDs:  [...(int & >=0)]
+	stripeLocks:       [...#LockClaim]
+	versionLocks:      [...#LockClaim]
+	lockLifetime:      "ThroughStripe0Commit"
+
+	let duplicateStripeIDs = [
+		for i, left in updatedStripeIDs
+		for j, right in updatedStripeIDs
+		if i < j && left == right {true},
+	]
+	_uniqueStripeIDs: true & (len(duplicateStripeIDs) == 0)
+	_exactStripeLocks: true & (len(stripeLocks) == len(updatedStripeIDs))
+	_exactVersionLocks: true & (len(versionLocks) == len(updatedStripeIDs))
+
+	if required || len(updatedStripeIDs) > 0 || len(stripeLocks) > 0 || len(versionLocks) > 0 {
+		_nonemptyStripeIDs: true & (len(updatedStripeIDs) > 0)
+		_hasStripe0: true & (len([for _, id in updatedStripeIDs if id == 0 {true}]) == 1)
+	}
+	for _, stripeID in updatedStripeIDs {
+		_stripeLockHeld: true & (len([
+			for _, claim in stripeLocks
+			if claim.mode == "exclusive" && claim.resource.objectID == objectID &&
+				claim.resource.scope == "Stripe" && claim.resource.stripeID == stripeID {true},
+		]) == 1)
+		_versionLockHeld: true & (len([
+			for _, claim in versionLocks
+			if claim.mode == "exclusive" && claim.resource.objectID == objectID &&
+				claim.resource.scope == "Version" && claim.resource.stripeID == stripeID &&
+				claim.resource.version == targetVersion {true},
+		]) == 1)
+	}
+})
+
 // #OperationAccess is the operation-level view used by concurrency checks.
 #OperationAccess: #DataConsistencyConcurrency
 

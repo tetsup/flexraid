@@ -1,0 +1,71 @@
+{
+  "analysis": {
+    "objectID": "123e4567-e89b-42d3-a456-426614174000",
+    "targetVersion": 8,
+    "updatedStripeIDs": [
+      0,
+      2,
+      5
+    ],
+    "stripeLocks": [
+      {
+        "resource": {
+          "objectID": "123e4567-e89b-42d3-a456-426614174000",
+          "scope": "Stripe",
+          "stripeID": 0,
+          "version": null
+        },
+        "mode": "exclusive"
+      },
+      {
+        "resource": {
+          "objectID": "123e4567-e89b-42d3-a456-426614174000",
+          "scope": "Stripe",
+          "stripeID": 2,
+          "version": null
+        },
+        "mode": "exclusive"
+      },
+      {
+        "resource": {
+          "objectID": "123e4567-e89b-42d3-a456-426614174000",
+          "scope": "Stripe",
+          "stripeID": 5,
+          "version": null
+        },
+        "mode": "exclusive"
+      }
+    ],
+    "versionLocks": [
+      {
+        "resource": {
+          "objectID": "123e4567-e89b-42d3-a456-426614174000",
+          "scope": "Version",
+          "stripeID": 0,
+          "version": 8
+        },
+        "mode": "exclusive"
+      },
+      {
+        "resource": {
+          "objectID": "123e4567-e89b-42d3-a456-426614174000",
+          "scope": "Version",
+          "stripeID": 2,
+          "version": 8
+        },
+        "mode": "exclusive"
+      },
+      {
+        "resource": {
+          "objectID": "123e4567-e89b-42d3-a456-426614174000",
+          "scope": "Version",
+          "stripeID": 5,
+          "version": 8
+        },
+        "mode": "exclusive"
+      }
+    ],
+    "lockLifetime": "ThroughStripe0Commit",
+    "required": true
+  }
+}
