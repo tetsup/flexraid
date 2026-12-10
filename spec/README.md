@@ -197,8 +197,12 @@ concurrency assertion.
 The symbol inventory is exhaustive for the declared runtime package boundary.
 The detailed lock/test audit is a separate, incremental task: an operation's
 presence in the inventory does not imply that its lock requirements or test
-evidence have been audited. Only audited operations should be added to the
-detailed `#PublicAPIOperation` catalog; missing evidence remains visible as
+evidence have been audited. The current detailed catalog includes the IO device
+probe and monitoring APIs, IO trace/root accessors, Orchestration trace propagation, and the shared
+default placement API. Shared interface method behavior is exercised by tests in the packages that
+implement those interfaces. The remaining inventoried operations are not
+represented as audited or verified by this change. Only audited operations should be added to
+the detailed `#PublicAPIOperation` catalog; missing evidence remains visible as
 work rather than being represented as verified. The CUE fixtures reject
 incomplete evidence for every detailed operation, while Go tests prove runtime
 behavior.

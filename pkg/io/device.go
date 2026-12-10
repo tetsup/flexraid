@@ -88,7 +88,11 @@ func (layer *IO) InitializeDevice(request InitializeDeviceRequest) (InitializeDe
 	if request.Config.Root == "" || request.Config.WWN == "" || request.Config.Mountpoint == "" {
 		return InitializeDeviceResponse{}, errors.New("device root, WWN, and mountpoint are required")
 	}
-	status, err := probeDevice(request.Context, request.Config)
+	probe := layer.deviceProbe
+	if probe == nil {
+		probe = probeDevice
+	}
+	status, err := probe(request.Context, request.Config)
 	if err != nil {
 		return InitializeDeviceResponse{}, fmt.Errorf("initialize physical device %q: %w", request.Config.WWN, err)
 	}

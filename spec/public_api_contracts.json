@@ -1,0 +1,130 @@
+{
+  "catalog": {
+    "operations": [
+      {
+        "id": "IOInitializeDevice",
+        "layer": "IO",
+        "name": "IO.InitializeDevice",
+        "locks": [],
+        "dependencies": [
+          "deviceProbe"
+        ],
+        "canRunConcurrently": false,
+        "failureModes": [
+          "probe-failure",
+          "cancelled-context"
+        ],
+        "tests": {
+          "contract": true,
+          "mockedDependencies": true,
+          "lockProtocol": false,
+          "callerLockPrecondition": false,
+          "realConcurrency": false,
+          "failureInjection": true
+        }
+      },
+      {
+        "id": "IORootPath",
+        "layer": "IO",
+        "name": "IO.RootPath",
+        "locks": [],
+        "dependencies": [],
+        "canRunConcurrently": true,
+        "failureModes": [],
+        "tests": {
+          "contract": true,
+          "mockedDependencies": false,
+          "lockProtocol": false,
+          "callerLockPrecondition": false,
+          "realConcurrency": true,
+          "failureInjection": false
+        }
+      },
+      {
+        "id": "IOSetTraceRecorder",
+        "layer": "IO",
+        "name": "IO.SetTraceRecorder",
+        "locks": [],
+        "dependencies": [],
+        "canRunConcurrently": false,
+        "failureModes": [],
+        "tests": {
+          "contract": true,
+          "mockedDependencies": false,
+          "lockProtocol": false,
+          "callerLockPrecondition": false,
+          "realConcurrency": false,
+          "failureInjection": false
+        }
+      },
+      {
+        "id": "IOStartMonitoring",
+        "layer": "IO",
+        "name": "IO.StartMonitoring",
+        "locks": [],
+        "dependencies": [],
+        "canRunConcurrently": true,
+        "failureModes": [],
+        "tests": {
+          "contract": true,
+          "mockedDependencies": false,
+          "lockProtocol": false,
+          "callerLockPrecondition": false,
+          "realConcurrency": true,
+          "failureInjection": false
+        }
+      },
+      {
+        "id": "IOStopMonitoring",
+        "layer": "IO",
+        "name": "IO.StopMonitoring",
+        "locks": [],
+        "dependencies": [],
+        "canRunConcurrently": true,
+        "failureModes": [],
+        "tests": {
+          "contract": true,
+          "mockedDependencies": false,
+          "lockProtocol": false,
+          "callerLockPrecondition": false,
+          "realConcurrency": true,
+          "failureInjection": false
+        }
+      },
+      {
+        "id": "OrchestrationSetTraceRecorder",
+        "layer": "Orchestration",
+        "name": "Orchestration.SetTraceRecorder",
+        "locks": [],
+        "dependencies": [],
+        "canRunConcurrently": false,
+        "failureModes": [],
+        "tests": {
+          "contract": true,
+          "mockedDependencies": false,
+          "lockProtocol": false,
+          "callerLockPrecondition": false,
+          "realConcurrency": false,
+          "failureInjection": false
+        }
+      },
+      {
+        "id": "SharedConfigDefaultPlacement",
+        "layer": "SharedConfig",
+        "name": "DefaultPlacement",
+        "locks": [],
+        "dependencies": [],
+        "canRunConcurrently": true,
+        "failureModes": [],
+        "tests": {
+          "contract": true,
+          "mockedDependencies": false,
+          "lockProtocol": false,
+          "callerLockPrecondition": false,
+          "realConcurrency": true,
+          "failureInjection": false
+        }
+      }
+    ]
+  }
+}

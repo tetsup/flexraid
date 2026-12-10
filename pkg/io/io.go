@@ -19,6 +19,7 @@ type IO struct {
 	trace            shared.TraceRecorder
 	lastAccess       atomic.Int64
 	device           *deviceState
+	deviceProbe      func(context.Context, DeviceConfig) (DeviceStatus, error)
 	monitorMu        sync.Mutex
 	monitorWake      chan struct{}
 	monitorDone      chan struct{}

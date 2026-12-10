@@ -2456,6 +2456,15 @@ run_case \
   "spec/object_namespace.cue"
 
 run_case \
+  "public-api-contracts-valid" \
+  "spec/concurrency.cue" \
+  "spec/public_api_contracts.json" \
+  "catalog: #PublicAPICatalog" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/public_api_contracts.cue"
+
+run_case \
   "public-api-symbol-inventory-duplicate-invalid" \
   "spec/public_api_inventory.cue" \
   "spec/testdata/public_api_inventory_duplicate_invalid.json" \
