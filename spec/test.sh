@@ -2455,6 +2455,31 @@ run_case \
   "reject" \
   "spec/object_namespace.cue"
 
+run_case \
+  "public-api-symbol-inventory-duplicate-invalid" \
+  "spec/public_api_inventory.cue" \
+  "spec/testdata/public_api_inventory_duplicate_invalid.json" \
+  "catalog: #PublicAPISymbolInventory" \
+  "reject"
+
+run_case \
+  "public-api-symbol-inventory-valid" \
+  "spec/public_api_inventory.cue" \
+  "spec/public_api_inventory.json" \
+  "catalog: #PublicAPISymbolInventory" \
+  "pass"
+
+# Keep the checked-in CUE inventory synchronized with exported Go operations.
+(cd "$repo_root" && go run ./spec/cmd/public-api-inventory) > "$tmp_dir/public_api_inventory.json"
+if cmp -s "$repo_root/spec/public_api_inventory.json" "$tmp_dir/public_api_inventory.json"; then
+  echo "PASS: public-api-symbol-inventory-matches-go"
+  ((passed += 1))
+else
+  echo "FAIL: public-api-symbol-inventory-matches-go" >&2
+  diff -u "$repo_root/spec/public_api_inventory.json" "$tmp_dir/public_api_inventory.json" || true
+  ((failed += 1))
+fi
+
 echo "CUE validation: $passed passed, $failed failed."
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   {

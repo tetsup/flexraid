@@ -457,7 +457,8 @@ CUE タグの付いていない項目は、現時点で CUE による仕様定�
 CUE で定義された条件は Go 実装も満たさなければならず、CUE による検証は Go の実装・テストを代替しない。CUE は要件・状態の成立条件を定義し、ロック取得手順、処理手順、物理 I/O などの実行機構を定義するものではない。
 
 - 実装した操作・機能には対応する単体 / 統合テストを用意し、内部実装だけでなく公開 API と外部から観測できる振る舞いを検証する。
-- [PublicAPILockContract] 各レイヤーの公開 runtime API は `#PublicAPIOperation` として CUE に登録する。コンストラクタ等の初期化 API と package-level 関数も、利用者に公開する契約であれば対象に含める。各 API は必要な Object / Stripe / Version ロック、shared / exclusive、取得責務（API 自身 / 呼び出し元）、保持境界を明示する。呼び出し元所有のロックは API の事前条件として扱い、API 自身が取得するロックと混同しない。
+- [PublicAPISymbolInventory] `pkg/` 配下の公開 runtime 操作は `spec/public_api_inventory.json` にすべて登録する。対象は package-level の公開関数、公開型の公開メソッド、公開 interface のメソッドとし、コンストラクタ・初期化 API・ロックに関与しない API も除外しない。Go AST scanner と CUE inventory の一致を `spec/test.sh` で検証する。公開データ型・フィールドは操作 inventory の対象外とする。
+- [PublicAPILockContract] inventory に登録された各 API のロック・依存・並行性・失敗条件を監査し、詳細が確定した API を `#PublicAPIOperation` として CUE に登録する。ロックが不要な API は `locks: []` と明示する。必要な Object / Stripe / Version ロック、shared / exclusive、取得責務（API 自身 / 呼び出し元）、保持境界を明示し、呼び出し元所有のロックは API の事前条件として扱う。inventory 登録だけで詳細監査済みとはみなさない。
 - [PublicAPITestCoverage] すべての公開 API に公開契約テストを用意する。下位層依存がある API はモックで呼び出し順序・引数・戻り値・失敗伝播を独立して検証し、ロック要件がある API は取得責務と保持境界を検証する。呼び出し元所有ロックがある場合は、その事前条件を呼び出し側も含めて検証する。並行実行可能な API の排他性・整合性は実ロックを使う並行テストで検証し、モックだけで代替しない。宣言した失敗モードは依存先の失敗注入で検証する。
 - モックは下位層の振る舞いを制御し、API の責務・順序・エラー処理を独立検証するために使う。モックによるロック要求の観測はロックプロトコルの検証に使えるが、実ロックの排他性・待機・競合解消を証明するものではない。
 - Go テストは `go test ./...` で実行できる状態を維持する。

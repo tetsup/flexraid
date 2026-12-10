@@ -164,34 +164,44 @@ cannot alter any updated Version between its physical write and that commit.
 
 ## Public API contracts and test evidence
 
-`#PublicAPIOperation` is the contract record for each exported runtime
-operation. The catalog is intended to contain every exported operation in the
-runtime packages; constructors and package-level functions are included when
-they are part of the supported API. `#PublicAPICatalog` prevents duplicate
-operation IDs and duplicate names within a layer.
+`public_api_inventory.json` is the mechanically checked inventory of exported
+runtime operations in all `pkg/` packages, including Management, Orchestration, Distribution,
+IO, Platform, FUSE, shared types, storage, and benchmark APIs. The Go AST scanner in `spec/cmd/public-api-inventory` includes
+exported package functions, exported methods on exported receiver types, and
+methods declared by exported interfaces. It excludes exported methods on
+unexported implementation types and test-only declarations. `spec/test.sh`
+regenerates the inventory and compares it byte-for-byte, so adding, removing,
+or renaming an exported operation requires an intentional inventory update.
+Exported data types and their fields are not operations and are outside this
+operation inventory.
 
-Each operation declares the locks it requires, their shared/exclusive mode,
-who acquires them (`Operation` or `Caller`), and the lifetime boundary. A
-caller-owned lock is an explicit precondition, not an implicit guarantee that
-the callee acquires it. APIs without lock requirements still need a public
-contract test.
+`#PublicAPIOperation` is the detailed contract record for an operation whose
+lock, dependency, concurrency, failure, and test obligations have been audited.
+It declares lock resource scope, shared/exclusive mode, ownership (`Operation`
+or `Caller`), and lifetime. A caller-owned lock is an explicit precondition,
+not an implicit guarantee that the callee acquires it. APIs without lock
+requirements still need a public contract test. `#PublicAPICatalog` prevents
+duplicate detailed-contract IDs and names within a layer.
 
-The test record separates independent evidence: `contract` verifies observable
-inputs, outputs, errors, and state changes; `mockedDependencies` isolates
-lower-layer calls, call ordering, and injected failures; `lockProtocol` checks
-lock acquisition responsibility and hold/release boundaries; and
-`callerLockPrecondition` verifies the caller-owned locking contract.
+The detailed test record separates independent evidence: `contract` verifies
+observable inputs, outputs, errors, and state changes; `mockedDependencies`
+isolates lower-layer calls, call ordering, and injected failures;
+`lockProtocol` checks lock acquisition responsibility and hold/release
+boundaries; and `callerLockPrecondition` verifies caller-owned locking.
 `realConcurrency` must use the real synchronization implementation to prove
 exclusion and consistency under overlap. `failureInjection` verifies declared
 failure modes. A mocked dependency or lock observer is not evidence of real
 mutual exclusion, and a race-detector pass is not a substitute for a targeted
 concurrency assertion.
 
-The catalog is a coverage contract, not a claim that all APIs are already
-listed or tested. Adding an exported operation requires adding its catalog
-entry and the applicable test evidence before implementation is considered
-complete. The CUE fixtures verify that missing evidence is rejected; Go tests
-remain responsible for proving runtime behavior.
+The symbol inventory is exhaustive for the declared runtime package boundary.
+The detailed lock/test audit is a separate, incremental task: an operation's
+presence in the inventory does not imply that its lock requirements or test
+evidence have been audited. Only audited operations should be added to the
+detailed `#PublicAPIOperation` catalog; missing evidence remains visible as
+work rather than being represented as verified. The CUE fixtures reject
+incomplete evidence for every detailed operation, while Go tests prove runtime
+behavior.
 
 ## Fsync durability and cache lifecycle
 

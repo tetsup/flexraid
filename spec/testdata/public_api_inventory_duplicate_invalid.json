@@ -1,0 +1,8 @@
+{
+  "catalog": {
+    "inventory": [
+      {"package": "pkg/management", "name": "Management.Create"},
+      {"package": "pkg/management", "name": "Management.Create"}
+    ]
+  }
+}
