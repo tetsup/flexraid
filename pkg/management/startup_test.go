@@ -323,6 +323,11 @@ func TestMonitoringAPIsSeparateSummaryDetailsAndAudit(t *testing.T) {
 	if len(audit.Drives) != 2 {
 		t.Fatalf("audit drive count = %d", len(audit.Drives))
 	}
+	for index, drive := range audit.Drives {
+		if drive.ControlState.OperationalState != DriveOperationalUnavailable || drive.ControlState.PlacementAvailableBytes != 0 {
+			t.Fatalf("audit drive %d control state should be unavailable without initialized observations: %+v", index, drive.ControlState)
+		}
+	}
 }
 
 func TestInspectIncludesLogicalNamespaceSnapshot(t *testing.T) {

@@ -2,6 +2,7 @@ package io
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -117,8 +118,9 @@ func TestGetDeviceStatusRefreshesPassiveObservations(t *testing.T) {
 		config: DeviceConfig{Root: root, Mountpoint: root, WWN: "wwn-not-present"},
 		status: DeviceStatus{
 			WWN: "wwn-not-present", DeviceStatusAvailable: true, DeviceIdentityAvailable: true,
-			DevicePath: "/dev/stale", SMARTHealth: DeviceValue[string]{Value: "passed", State: ObservationSupported},
-			PowerState: DeviceValue[string]{Value: "active", State: ObservationSupported},
+			DevicePath:  "/dev/stale",
+			SMARTHealth: DeviceValue[string]{Value: "passed", State: ObservationSupported, Source: "prior-smartctl", UpdatedAt: time.Date(2026, 11, 22, 11, 0, 0, 0, time.UTC)},
+			PowerState:  DeviceValue[string]{Value: "active", State: ObservationSupported, Source: "prior-hdparm", UpdatedAt: time.Date(2026, 11, 22, 11, 1, 0, 0, time.UTC)},
 		},
 	}
 
@@ -132,7 +134,38 @@ func TestGetDeviceStatusRefreshesPassiveObservations(t *testing.T) {
 	if result.Status.SMARTHealth.Value != "passed" || result.Status.PowerState.Value != "active" {
 		t.Fatalf("last-known device observations were discarded: %+v", result.Status)
 	}
+	if result.Status.SMARTHealth.Source != "prior-smartctl" || result.Status.SMARTHealth.UpdatedAt != time.Date(2026, 11, 22, 11, 0, 0, 0, time.UTC) ||
+		result.Status.PowerState.Source != "prior-hdparm" || result.Status.PowerState.UpdatedAt != time.Date(2026, 11, 22, 11, 1, 0, 0, time.UTC) {
+		t.Fatalf("last-known observation provenance was rewritten: SMART=%+v Power=%+v", result.Status.SMARTHealth, result.Status.PowerState)
+	}
 	if !result.Status.CapacityAvailable {
 		t.Fatalf("filesystem capacity should be observed independently: %+v", result.Status)
+	}
+}
+
+func TestGetDeviceStatusRejectsCancelledContextWithoutChangingSnapshot(t *testing.T) {
+	root := t.TempDir()
+	layer := New(NewRequest{Root: root}).Layer
+	before := DeviceStatus{
+		WWN: "wwn-test", DeviceStatusAvailable: true, DeviceIdentityAvailable: true,
+		SMARTHealth: DeviceValue[string]{Value: "passed", State: ObservationSupported, Source: "test"},
+	}
+	layer.device = &deviceState{
+		config: DeviceConfig{Root: root, Mountpoint: root, WWN: "wwn-test"},
+		status: before,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := layer.GetDeviceStatus(GetDeviceStatusRequest{Context: ctx})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("GetDeviceStatus error = %v, want context.Canceled", err)
+	}
+	layer.device.mu.Lock()
+	after := cloneDeviceStatus(layer.device.status)
+	layer.device.mu.Unlock()
+	if after.WWN != before.WWN || after.DeviceStatusAvailable != before.DeviceStatusAvailable ||
+		after.DeviceIdentityAvailable != before.DeviceIdentityAvailable || after.SMARTHealth != before.SMARTHealth {
+		t.Fatalf("cancelled observation changed the stored snapshot: before=%+v after=%+v", before, after)
 	}
 }

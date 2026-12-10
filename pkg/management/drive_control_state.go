@@ -67,7 +67,7 @@ func deriveDriveControlState(wwn string, device physicalio.DeviceStatus, cleanup
 		state.OperationalState = DriveOperationalAvailable
 		state.PlacementAvailableBytes = observation.Capacity.AvailableBytes
 	}
-	if observation.SMARTHealth.State == physicalio.ObservationSupported {
+	if observation.SMARTHealth.State == physicalio.ObservationSupported && observation.SMARTHealth.Value != "" {
 		if observation.SMARTHealth.Value == "passed" || observation.SMARTHealth.Value == "ok" {
 			state.SMARTHealthAssessment = "Healthy"
 		} else {

@@ -1,7 +1,9 @@
 package management
 
 import (
+	"sync"
 	"testing"
+	"time"
 
 	physicalio "github.com/tetsup/flexraid/pkg/io"
 	"github.com/tetsup/flexraid/pkg/shared"
@@ -97,6 +99,30 @@ func TestDeriveDriveControlState(t *testing.T) {
 			wantSMART:       "Unknown",
 			wantCleanup:     policy,
 		},
+		{
+			name: "supported SMART without a value remains unknown",
+			device: physicalio.DeviceStatus{
+				DeviceStatusAvailable: true, DeviceIdentityAvailable: true, CapacityAvailable: true,
+				Capacity:    available.Capacity,
+				SMARTHealth: physicalio.DeviceValue[string]{State: physicalio.ObservationSupported},
+			},
+			wantOperational: DriveOperationalAvailable,
+			wantPlacement:   600,
+			wantSMART:       "Unknown",
+			wantCleanup:     policy,
+		},
+		{
+			name: "SMART observation failure remains unknown",
+			device: physicalio.DeviceStatus{
+				DeviceStatusAvailable: true, DeviceIdentityAvailable: true, CapacityAvailable: true,
+				Capacity:    available.Capacity,
+				SMARTHealth: physicalio.DeviceValue[string]{State: physicalio.ObservationUnavailable, Error: "probe failed"},
+			},
+			wantOperational: DriveOperationalAvailable,
+			wantPlacement:   600,
+			wantSMART:       "Unknown",
+			wantCleanup:     policy,
+		},
 	}
 
 	for _, test := range tests {
@@ -168,5 +194,91 @@ func TestCleanupPolicyUpdateRefreshesRetainedDriveControlState(t *testing.T) {
 	got = layer.driveControlStateSnapshot()["wwn-1"]
 	if got.Observation.CleanupPolicy != initial || got.CleanupPermission != (shared.DriveCleanupPermission{}) {
 		t.Fatalf("unavailable drive cleanup projection = %+v, policy=%+v", got.CleanupPermission, got.Observation.CleanupPolicy)
+	}
+}
+
+func TestDriveControlStateCleanupPermissionsAreIndependent(t *testing.T) {
+	device := physicalio.DeviceStatus{
+		DeviceStatusAvailable: true, DeviceIdentityAvailable: true, CapacityAvailable: true,
+	}
+	tests := []struct {
+		name   string
+		policy shared.DriveCleanupPermission
+		want   shared.DriveCleanupPermission
+	}{
+		{name: "deprecated versions", policy: shared.DriveCleanupPermission{DeleteDeprecatedVersionsAllowed: true}, want: shared.DriveCleanupPermission{DeleteDeprecatedVersionsAllowed: true}},
+		{name: "abnormal data", policy: shared.DriveCleanupPermission{PreserveAbnormalDataAllowed: true}, want: shared.DriveCleanupPermission{PreserveAbnormalDataAllowed: true}},
+		{name: "logical objects", policy: shared.DriveCleanupPermission{DeleteLogicalObjectsAllowed: true}, want: shared.DriveCleanupPermission{DeleteLogicalObjectsAllowed: true}},
+		{name: "all disabled", policy: shared.DriveCleanupPermission{}, want: shared.DriveCleanupPermission{}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := deriveDriveControlState("wwn-test", device, test.policy)
+			if got.CleanupPermission != test.want {
+				t.Fatalf("cleanup permission = %+v, want %+v", got.CleanupPermission, test.want)
+			}
+		})
+	}
+}
+
+func TestDriveControlStatePreservesObservationDetails(t *testing.T) {
+	device := physicalio.DeviceStatus{
+		DeviceStatusAvailable: true, DeviceIdentityAvailable: true, CapacityAvailable: true,
+		CapacitySource: "statfs", CapacityRetrievedAt: time.Now(),
+		Model:        physicalio.DeviceValue[string]{Value: "model", State: physicalio.ObservationSupported, Source: "sysfs"},
+		MediaType:    physicalio.DeviceValue[string]{Value: "ssd", State: physicalio.ObservationSupported, Source: "sysfs"},
+		HasSpindle:   physicalio.DeviceValue[bool]{Value: false, State: physicalio.ObservationSupported, Source: "sysfs"},
+		SMARTHealth:  physicalio.DeviceValue[string]{Value: "passed", State: physicalio.ObservationSupported, Source: "smartctl"},
+		TemperatureC: physicalio.DeviceValue[float64]{Value: 35, State: physicalio.ObservationSupported, Source: "smartctl"},
+		SpinState:    physicalio.DeviceValue[string]{State: physicalio.ObservationUnsupported, Source: "hdparm"},
+		PowerState:   physicalio.DeviceValue[string]{Value: "active", State: physicalio.ObservationSupported, Source: "hdparm"},
+		Capabilities: physicalio.DeviceCapabilities{SMARTHealthProbeAvailable: true, TemperatureProbeAvailable: true, PowerStateProbeAvailable: true},
+	}
+	policy := shared.DriveCleanupPermission{DeleteDeprecatedVersionsAllowed: true, PreserveAbnormalDataAllowed: true, DeleteLogicalObjectsAllowed: true}
+	got := deriveDriveControlState("wwn-test", device, policy)
+	if got.Observation.Model != device.Model || got.Observation.MediaType != device.MediaType || got.Observation.HasSpindle != device.HasSpindle ||
+		got.Observation.SMARTHealth != device.SMARTHealth || got.Observation.TemperatureC != device.TemperatureC ||
+		got.Observation.SpinState != device.SpinState || got.Observation.PowerState != device.PowerState ||
+		got.Observation.Capabilities != device.Capabilities || got.Observation.Capacity != device.Capacity {
+		t.Fatalf("runtime observation details were not preserved: %+v", got.Observation)
+	}
+	if got.Observation.CleanupPolicy != policy {
+		t.Fatalf("cleanup policy = %+v, want %+v", got.Observation.CleanupPolicy, policy)
+	}
+}
+
+func TestDriveControlStateConcurrentSnapshotAndPolicyUpdates(t *testing.T) {
+	layer := &Management{}
+	state := deriveDriveControlState("wwn-1", physicalio.DeviceStatus{
+		DeviceStatusAvailable: true, DeviceIdentityAvailable: true, CapacityAvailable: true,
+		Capacity: shared.Capacity{AvailableBytes: 128},
+	}, shared.DriveCleanupPermission{})
+	layer.storeDriveControlState("wwn-1", state)
+
+	var workers sync.WaitGroup
+	for worker := 0; worker < 4; worker++ {
+		workers.Add(1)
+		go func(worker int) {
+			defer workers.Done()
+			for iteration := 0; iteration < 100; iteration++ {
+				switch worker {
+				case 0:
+					state := deriveDriveControlState("wwn-1", physicalio.DeviceStatus{
+						DeviceStatusAvailable: true, DeviceIdentityAvailable: true, CapacityAvailable: true,
+						Capacity: shared.Capacity{AvailableBytes: uint64(iteration)},
+					}, shared.DriveCleanupPermission{})
+					layer.storeDriveControlState("wwn-1", state)
+				case 1:
+					layer.updateDriveControlStateCleanupPolicy("wwn-1", shared.DriveCleanupPermission{DeleteDeprecatedVersionsAllowed: iteration%2 == 0})
+				default:
+					_ = layer.driveControlStateSnapshot()
+				}
+			}
+		}(worker)
+	}
+	workers.Wait()
+
+	if got := layer.driveControlStateSnapshot()["wwn-1"]; got.Observation.WWN != "wwn-1" || got.OperationalState != DriveOperationalAvailable {
+		t.Fatalf("final concurrent snapshot is invalid: %+v", got)
 	}
 }
