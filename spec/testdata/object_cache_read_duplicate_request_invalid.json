@@ -1,0 +1,247 @@
+{
+  "read": {
+    "logicalObject": {
+      "layout": {
+        "dataSize": 8000,
+        "constants": {
+          "blockSize": 4096,
+          "stripe0ChunkSize": 4096,
+          "headerSize": 1024
+        },
+        "header": {
+          "mode": "Mirror",
+          "chunkSize": 4096,
+          "dataChunks": 2,
+          "parityChunks": 0
+        },
+        "stripeCount": 3,
+        "capacity": {
+          "mode": "Mirror",
+          "stripe0ChunkSize": 4096,
+          "headerSize": 1024,
+          "chunkSize": 4096,
+          "dataChunks": 2,
+          "parityChunks": 0,
+          "driveCount": 2,
+          "stripeCount": 3,
+          "stripe0DataCapacity": 3072,
+          "regularStripeCapacity": 4096,
+          "minimumDataSize": 7168,
+          "maximumDataSize": 11264
+        },
+        "stripe0FilenameLayout": {
+          "type": "M",
+          "driveCount": 2
+        },
+        "stripes": {
+          "0": {
+            "layout": {
+              "type": "M",
+              "driveCount": 2
+            },
+            "chunkSize": 4096
+          },
+          "1": {
+            "layout": {
+              "type": "M",
+              "driveCount": 2
+            },
+            "chunkSize": 4096
+          },
+          "2": {
+            "layout": {
+              "type": "M",
+              "driveCount": 2
+            },
+            "chunkSize": 4096
+          }
+        }
+      },
+      "distribution": {
+        "selection": {
+          "watermark": 5,
+          "selection": {
+            "stripe0": {
+              "selected": 5,
+              "candidates": [
+                {
+                  "version": 5,
+                  "data": {
+                    "layout": {
+                      "type": "M",
+                      "driveCount": 2
+                    },
+                    "chunkSize": 4096,
+                    "dataLength": 3072,
+                    "chunks": [
+                      {
+                        "role": "data",
+                        "index": 1,
+                        "payloadSize": 3072
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            "stripes": [
+              {
+                "stripeID": 1,
+                "watermark": 5,
+                "candidates": [
+                  {
+                    "version": 2,
+                    "data": {
+                      "layout": {
+                        "type": "M",
+                        "driveCount": 2
+                      },
+                      "chunkSize": 4096,
+                      "dataLength": 4096,
+                      "chunks": [
+                        {
+                          "role": "data",
+                          "index": 1,
+                          "payloadSize": 4096
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "version": 4,
+                    "data": {
+                      "layout": {
+                        "type": "M",
+                        "driveCount": 2
+                      },
+                      "chunkSize": 4096,
+                      "dataLength": 4096,
+                      "chunks": [
+                        {
+                          "role": "data",
+                          "index": 1,
+                          "payloadSize": 4096
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "stripeID": 2,
+                "watermark": 5,
+                "candidates": [
+                  {
+                    "version": 3,
+                    "data": {
+                      "layout": {
+                        "type": "M",
+                        "driveCount": 2
+                      },
+                      "chunkSize": 4096,
+                      "dataLength": 832,
+                      "chunks": [
+                        {
+                          "role": "data",
+                          "index": 1,
+                          "payloadSize": 832
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "stripes": {
+          "0": {
+            "versions": {
+              "5": {
+                "layout": {
+                  "type": "M",
+                  "driveCount": 2
+                },
+                "chunkSize": 4096,
+                "dataLength": 3072,
+                "chunks": [
+                  {
+                    "role": "data",
+                    "index": 1,
+                    "payloadSize": 3072
+                  }
+                ]
+              }
+            }
+          },
+          "1": {
+            "versions": {
+              "2": {
+                "layout": {
+                  "type": "M",
+                  "driveCount": 2
+                },
+                "chunkSize": 4096,
+                "dataLength": 4096,
+                "chunks": [
+                  {
+                    "role": "data",
+                    "index": 1,
+                    "payloadSize": 4096
+                  }
+                ]
+              },
+              "4": {
+                "layout": {
+                  "type": "M",
+                  "driveCount": 2
+                },
+                "chunkSize": 4096,
+                "dataLength": 4096,
+                "chunks": [
+                  {
+                    "role": "data",
+                    "index": 1,
+                    "payloadSize": 4096
+                  }
+                ]
+              }
+            }
+          },
+          "2": {
+            "versions": {
+              "3": {
+                "layout": {
+                  "type": "M",
+                  "driveCount": 2
+                },
+                "chunkSize": 4096,
+                "dataLength": 832,
+                "chunks": [
+                  {
+                    "role": "data",
+                    "index": 1,
+                    "payloadSize": 832
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "requestedStripeIDs": [
+      1,
+      1
+    ],
+    "stripeReads": [
+      {
+        "stripeID": 1,
+        "version": 4,
+        "cachedBefore": false,
+        "source": "PersistentStorage",
+        "cachedAfter": true
+      }
+    ]
+  }
+}

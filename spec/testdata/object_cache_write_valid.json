@@ -242,6 +242,7 @@
         "cachedAfter": true
       }
     ],
-    "editedAfterCache": true
+    "editedAfterCache": true,
+    "persistedAsNewVersion": false
   }
 }

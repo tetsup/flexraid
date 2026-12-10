@@ -169,7 +169,7 @@ data Stripes. This avoids making startup memory usage proportional to all file
 data. `#ObjectReadStripeCache` resolves only data Stripes needed by the Read
 request and retains each resolved Stripe in cache. `#ObjectWriteStripeCache`
 resolves only target data Stripes and requires edits to be made in their cached
-contents; it does not persist a new Version. `#ObjectCacheSync` persists those
+contents without persisting a new Version. `#ObjectCacheSync` persists those
 edited data Stripes as a new Version and composes `#WriteCommitOrder`, which
 makes the final Stripe 0 watermark update the commit point.
 
@@ -181,6 +181,20 @@ Distribution selection derived from the Stripe 0 watermark. Prefetching
 unrequested data Stripes is optional and is not part of the mandatory cache
 contract. `#CacheEvictionEligibility` and `#CacheMemoryBound` separately define
 when entries may be evicted and the implementation-independent memory bound.
+
+The cache fixtures exercise the contract boundaries independently:
+
+- Initialize: persistent-load and cache-hit paths, Stripe 0 watermark matching,
+  and rejection of eager data-Stripe loading.
+- Read: one- and multi-Stripe requests, cache-hit and persistent-load paths,
+  exact requested-set coverage, duplicate / out-of-layout IDs, selected-Version
+  matching, and retention after resolution. A missing unrequested Stripe is
+  valid; a missing requested Stripe is not.
+- Write: cache-hit and persistent-load paths, exact target-set coverage,
+  duplicate / out-of-layout targets, selected-Version matching, and no new-Version
+  persistence before Sync.
+- Sync: new-Version assignment, edited-cache prerequisite, successful and
+  recoverable data writes, unique data Stripe IDs, and Stripe 0 commit ordering.
 
 
 ## Placement and capacity model

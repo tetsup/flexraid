@@ -72,7 +72,8 @@ package spec
 	logicalObject: #LogicalObjectIntegrity
 	targetStripeIDs: [...(int & >=1)]
 	stripeCaches: [...#ObjectStripeRead]
-	editedAfterCache: true
+	editedAfterCache:      true
+	persistedAsNewVersion: false
 
 	let stripeCount = logicalObject.layout.stripeCount
 	let selectedStripes = logicalObject.distribution.selection.selection.stripes
