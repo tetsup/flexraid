@@ -41,6 +41,7 @@ func (layer *Orchestration) SetCleanupPermissionStore(store *shared.CleanupPermi
 type Orchestration struct {
 	distribution           *distribution.Distribution
 	cleanupPermissionStore *shared.CleanupPermissionStore
+	placementReservations  shared.PlacementReservationCoordinator
 	logger                 *slog.Logger
 	headers                map[shared.ObjectID]header
 	objects                map[shared.ObjectID]*runtimeObject

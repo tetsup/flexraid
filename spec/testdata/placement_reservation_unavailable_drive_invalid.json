@@ -1,0 +1,13 @@
+{
+  "reservation": {
+    "reservationID": "plan-20",
+    "result": "Reserved",
+    "requiredBytesByDrive": {"drive-a": 200},
+    "before": {
+      "drive-a": {"control": {"operationalState": "Unavailable", "placementAvailableBytes": 1000}, "reservations": {}, "reservedBytes": 0, "allocatableBytes": 1000}
+    },
+    "after": {
+      "drive-a": {"control": {"operationalState": "Unavailable", "placementAvailableBytes": 1000}, "reservations": {"plan-20": 200}, "reservedBytes": 200, "allocatableBytes": 800}
+    }
+  }
+}

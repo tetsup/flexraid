@@ -19,7 +19,7 @@ produce, recover, and maintain those states.
 - `logical_object.cue`: composition of selected Distribution Versions with the recovered logical-file layout.
 - `lifecycle.cue`: Lifecycle phases and transitions; OperationNature catalog; parallel execution condition / Background-or-Foreground mode / Foreground response profile; AdmissionMatrix derived from the same execution conditions; phase-specific Snapshot integrity; per-Map-entry consecutive integrity-anomaly counters; and system-wide Failed conditions.
 - `drive_state.cue`: per-drive physical observations, observation certainty, and derived I/O / Cleanup control permissions.
-- `placement.cue`: Object placement policy, per-Stripe physical placement capacity checks, per-Version capacity reservations, and write outcome separation.
+- `placement.cue`: Object placement policy, per-Stripe physical placement capacity checks, per-Version capacity reservations, atomic multi-Drive reservation admission, and write outcome separation.
 - `test.sh`: valid/invalid fixture runner used locally and by CI.
 - `testdata/`: input fixtures for the specifications.
 
@@ -194,6 +194,15 @@ observed free capacity. The reservation ledger must be updated atomically with
 plan admission; a stale capacity observation alone is not a reservation. The
 capacity values embedded in a placement plan are the evidence snapshot used
 when that plan was evaluated, not a live Drive status feed.
+
+`#DriveReservationLedger` records outstanding reservations by plan identity
+and derives its reserved total from those entries. `#PlacementReservationAdmission`
+checks a complete multi-Drive request against the pre-admission ledgers and
+constrains the resulting ledgers as one transition: every requested Drive is
+reserved, or none is. A rejected request leaves all Drive ledgers unchanged;
+a reservation identity cannot be reused while it is outstanding. This defines
+the atomicity contract, while the runtime implementation supplies the
+synchronization that makes the transition atomic under concurrent plans.
 
 The previous committed Version remains retained while a new Version is planned,
 reserved, or written. It may be released only after the new Version commits.

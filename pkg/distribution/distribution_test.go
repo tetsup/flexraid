@@ -67,6 +67,9 @@ func TestWriteReadParityAndRecoverMissingChunk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if written.WrittenChunks != 4 {
+		t.Fatalf("written chunks = %d, want 4", written.WrittenChunks)
+	}
 	missingKey := storage.FileKey{ObjectID: testObjectID(), StripeVersion: written.Version, LayoutID: storage.LayoutID{Type: storage.LayoutType(LayoutParity), DriveCount: 4, Role: storage.ChunkRoleData, Index: 2}, StripeID: 4}
 	if _, err := ios[1].Delete(physicalio.DeleteRequest{Context: ctx, Key: missingKey}); err != nil {
 		t.Fatal(err)

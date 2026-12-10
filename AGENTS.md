@@ -220,7 +220,9 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - [DriveRuntimeObservation] Drive Runtime Observation は WWN に対応する物理デバイス状態取得可否・識別、保存領域容量の取得可否・数値、モデル・媒体種別・回転有無・SMART・温度・回転状態・電源状態と各 probe capability、および3種類のCleanup許可ポリシーを独立して保持する。
 - [DriveControlState] Drive の I/O 経路が観測上利用可能である条件は、物理デバイス状態取得・識別と保存領域の双方が利用可能なこととする。配置候補へ渡す AvailableBytes はこの状態が Available の場合のみ実測値を使用し、それ以外は0とする。SMART・回転・電源状態は単独でI/O経路を無効化しない。Cleanupの各実行許可は I/O 経路の観測可否と対応する個別ポリシーの論理積から導出する。これは実行前提の判定であり、個別I/Oの成功や必要容量を保証しない。
 - [DrivePlacementProjection] DriveControlState は配置判定用に operationalState と placementAvailableBytes を公開し、配置計画はこの projection のみを利用する。
-- [DrivePlacementCapacity] 配置に使える容量は DriveControlState が Available の場合の観測 AvailableBytes から、実行中の配置予約容量を差し引いて求める。Unavailable は0とし、予約容量が観測値以上の場合も配置可能容量は0とする。予約の取得・解放は並行する配置計画間で原子的に管理する。
+- [DrivePlacementCapacity] 配置に使える容量は DriveControlState が Available の場合の観測 AvailableBytes から、実行中の配置予約容量を差し引いて求める。Unavailable は0とし、予約容量が観測値以上の場合も配置可能容量は0とする。
+- [DriveReservationLedger] 各Driveの未解放予約は一意の計画IDをキーとして保持し、予約容量合計は台帳の予約値の合計から導出する。
+- [PlacementReservationAdmission] 配置予約は計画IDごと・Driveごとの容量として台帳に保持し、予約容量合計は各予約値から導出する。一つの計画に必要な複数Driveの予約は全Driveで一括して成立または不成立とし、いずれか一つでも不足・Unavailable・予約ID重複なら台帳を一切変更しない。成立時は必要な全Driveの予約を一度に反映し、並行計画が同じ空き容量を重複使用しないようにする。
 - 初期実装に学習、適応的な効率推定、複雑な最適化アルゴリズムを持ち込まない。効率計算・アルゴリズム比較は外部シミュレータで行う。Policy は差し替え可能にし、判断入力・Plan・実行結果を観測できるようにする。
 
 - 起動・初期化・停止のライフサイクルを統括する。下位レイヤーの初期化を適切な順序で実行し、Orchestration に Header の読み込み・検証、Namespace 構築・整合性検査を行わせる。Orchestration は Deleted Header と整合性検査結果から自身の一時的な削除待ちキューを再構築する。Management は `CleanupPermissionStore` の同一インスタンスを Orchestration と Distribution に共有し、更新だけを行う。削除候補の選択・削除ワークフローは各所有レイヤーに委ね、Management は削除キューや ObjectID / StripeID の候補を複製しない。全レイヤーの初期化と整合性確認が成功するまで外部操作を Ready として受け付けず、途中失敗時は部分初期化状態を公開しない。初期化完了後に Lifecycle が Ready へ遷移し、その後 Management が Distribution の自律物理 Cleanup worker と Orchestration の論理削除 Cleanup worker の両方を明示的に起動する。停止時および起動途中の失敗時は、起動済み worker を逆順に停止する。バックグラウンドプロセスの起動が完了するまでは FUSE mount を行わず、外部操作を受け付けない。

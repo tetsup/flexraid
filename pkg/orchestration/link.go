@@ -7,7 +7,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/tetsup/flexraid/pkg/distribution"
 	"github.com/tetsup/flexraid/pkg/shared"
 	cfg "github.com/tetsup/flexraid/pkg/shared/config"
 	"github.com/tetsup/flexraid/pkg/storage"
@@ -165,30 +164,13 @@ func (layer *Orchestration) persistHeaderUpdateLocked(ctx context.Context, file 
 	}
 	copy(entry.data[:len(headerBytes)], headerBytes)
 
-	required := int(geometry.Layout.NumChunks)
-	if geometry.Layout.Type == distribution.LayoutParity {
-		required++
+	entry.state = stripeCacheDirty
+	temporary := &runtimeFile{
+		objectID:    file.objectID,
+		header:      file.header,
+		stripeCache: map[uint64]*stripeCacheEntry{0: entry},
 	}
-	placement, placementErr := layer.distribution.StripeIOIndexes(distribution.StripeIOIndexesRequest{
-		ObjectID: file.objectID, StripeID: storage.StripeID(0),
-	})
-	indexes := placement.IOIndexes
-	if placementErr != nil || len(indexes) != required {
-		capacity, capacityErr := layer.distribution.GetCapacity(distribution.CapacityRequest{})
-		if capacityErr != nil {
-			return fmt.Errorf("read I/O capacities: %w", capacityErr)
-		}
-		indexes, err = selectIOIndexes(capacity.Capacities, required)
-		if err != nil {
-			return err
-		}
-	}
-	_, err = layer.distribution.WriteStripe(distribution.WriteStripeRequest{
-		Context: ctx, ObjectID: file.objectID, StripeID: storage.StripeID(0),
-		ChunkSize: geometry.ChunkSize, Layout: geometry.Layout,
-		IOIndexes: indexes, Data: entry.data,
-	})
-	if err != nil {
+	if _, err := layer.persistDirtyStripesLocked(ctx, temporary); err != nil {
 		return err
 	}
 	entry.state = stripeCacheClean

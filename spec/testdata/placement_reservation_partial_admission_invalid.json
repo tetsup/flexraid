@@ -1,0 +1,15 @@
+{
+  "reservation": {
+    "reservationID": "plan-19",
+    "result": "Reserved",
+    "requiredBytesByDrive": {"drive-a": 600, "drive-b": 500},
+    "before": {
+      "drive-a": {"control": {"operationalState": "Available", "placementAvailableBytes": 1000}, "reservations": {}, "reservedBytes": 0, "allocatableBytes": 1000},
+      "drive-b": {"control": {"operationalState": "Available", "placementAvailableBytes": 1000}, "reservations": {"plan-old": 700}, "reservedBytes": 700, "allocatableBytes": 300}
+    },
+    "after": {
+      "drive-a": {"control": {"operationalState": "Available", "placementAvailableBytes": 1000}, "reservations": {"plan-19": 600}, "reservedBytes": 600, "allocatableBytes": 400},
+      "drive-b": {"control": {"operationalState": "Available", "placementAvailableBytes": 1000}, "reservations": {"plan-old": 700, "plan-19": 500}, "reservedBytes": 1200, "allocatableBytes": 0}
+    }
+  }
+}

@@ -20,7 +20,11 @@ type WriteStripeRequest struct {
 	Data      []byte
 	Sync      bool
 }
-type WriteStripeResponse struct{ Version storage.StripeVersion }
+type WriteStripeResponse struct {
+	Version storage.StripeVersion
+	// [PlacementWriteOutcome] Successfully persisted physical chunks, including partial failures.
+	WrittenChunks int
+}
 
 func (d *Distribution) WriteStripe(request WriteStripeRequest) (response WriteStripeResponse, err error) {
 	started := time.Now()
@@ -121,6 +125,7 @@ func (d *Distribution) WriteStripe(request WriteStripeRequest) (response WriteSt
 			return response, err
 		}
 		written[no] = chunkLocation{ioIndex: ioIndex, key: fileKey, data: append([]byte(nil), chunks[no]...), totalLength: uint64(len(request.Data)), sizeBytes: uint64(len(encoded))}
+		response.WrittenChunks++
 	}
 	finishPublish := d.startTraceSpan("StripeVersionPublish")
 	defer func() { finishPublish(err) }()

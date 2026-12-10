@@ -19,7 +19,7 @@ import "list"
 
 // [StripePlacementCapacity]
 #StripePlacementCapacity: {
-	drives: [string]: #DrivePlacementCapacity
+	drives: [string]:               #DrivePlacementCapacity
 	requiredBytesByDrive: [string]: int & >0
 
 	// Every Drive used by this placement must be Available and have enough
@@ -27,7 +27,7 @@ import "list"
 	for wwn, required in requiredBytesByDrive {
 		drives: "\(wwn)": {
 			control: {
-				operationalState: "Available"
+				operationalState:        "Available"
 				placementAvailableBytes: int & >=required
 			}
 			allocatableBytes: int & >=required
@@ -85,12 +85,12 @@ import "list"
 
 // [VersionPlacementPlan]
 #VersionPlacementPlan: {
-	version:     int & >=0
-	objectPlan:  #ObjectPlacementPlan
+	version:    int & >=0
+	objectPlan: #ObjectPlacementPlan
 	stripePlacements: [string]: #StripePlacementCapacity
-	aggregateCapacity: #StripePlacementCapacity
-	phase: "Planned" | "Reserved" | "Writing" | "Committed" | "Aborted"
-	reservationsHeld: bool
+	aggregateCapacity:        #StripePlacementCapacity
+	phase:                    "Planned" | "Reserved" | "Writing" | "Committed" | "Aborted"
+	reservationsHeld:         bool
 	committedWritesAccounted: bool
 
 	previousVersionExists:   bool
@@ -108,6 +108,7 @@ import "list"
 	for stripeID, placement in stripePlacements {
 		_driveCount: true & (len(placement.requiredBytesByDrive) == objectPlan.stripes[stripeID].layout.driveCount)
 	}
+
 	// The aggregate reservation must equal the sum of the physical allocation
 	// required by every Stripe in this Version, per Drive.
 	for _, stripe in stripePlacements {
@@ -120,7 +121,7 @@ import "list"
 			for _, stripe in stripePlacements
 			if stripe.requiredBytesByDrive[wwn] != _|_ {
 				stripe.requiredBytesByDrive[wwn]
-			}
+			},
 		]
 		aggregateCapacity: {requiredBytesByDrive: "\(wwn)": list.Sum(stripeRequirements)}
 	}
@@ -155,8 +156,8 @@ import "list"
 		previousVersionReleased: false
 	}
 	if previousVersionReleased {
-		phase: "Committed"
-		previousVersionExists: true
+		phase:                   "Committed"
+		previousVersionExists:   true
 		previousVersionRetained: false
 	}
 	if phase == "Aborted" && partialWritesRemain && !partialWritesAccounted {
@@ -169,20 +170,20 @@ import "list"
 
 // [PlacementWriteOutcome]
 #PlacementWriteOutcome: {
-	planPhase: "Planned" | "Reserved" | "Writing" | "Committed" | "Aborted"
-	writeResult: "NotStarted" | "Succeeded" | "Failed"
+	planPhase:                 "Planned" | "Reserved" | "Writing" | "Committed" | "Aborted"
+	writeResult:               "NotStarted" | "Succeeded" | "Failed"
 	capacityPlanningSatisfied: bool
 
 	if !capacityPlanningSatisfied {
-		planPhase: "Planned"
+		planPhase:   "Planned"
 		writeResult: "NotStarted"
 	}
 	if writeResult == "Failed" {
-		planPhase: "Aborted"
+		planPhase:                 "Aborted"
 		capacityPlanningSatisfied: true
 	}
 	if writeResult == "Succeeded" {
-		planPhase: "Committed"
+		planPhase:                 "Committed"
 		capacityPlanningSatisfied: true
 	}
 }
@@ -203,5 +204,73 @@ import "list"
 				}
 			}
 		}
+	}
+}
+
+// [DriveReservationLedger]
+// Outstanding reservations are identified by plan ID; their sum is the
+// source of truth for reserved capacity.
+#DriveReservationLedger: close({
+	control: #DrivePlacementProjection
+	reservations: [string]: int & >0
+	reservedBytes:    int & >=0
+	allocatableBytes: int & >=0
+
+	let reservationValues = [for _, bytes in reservations {bytes}]
+	reservedBytes: list.Sum(reservationValues)
+	if control.operationalState == "Unavailable" {
+		control: {placementAvailableBytes: 0}
+	}
+	if control.placementAvailableBytes >= reservedBytes {
+		allocatableBytes: control.placementAvailableBytes - reservedBytes
+	}
+	if control.placementAvailableBytes < reservedBytes {
+		allocatableBytes: 0
+	}
+})
+
+// [PlacementReservationAdmission]
+// Admission is all-or-nothing across every Drive in one placement plan.
+// Rejection leaves every ledger unchanged; acceptance adds the plan ID to
+// every requested Drive while preserving all existing reservations.
+#PlacementReservationAdmission: {
+	before: {[string]: #DriveReservationLedger}
+	after: {[string]: #DriveReservationLedger}
+	reservationID: string & !=""
+	requiredBytesByDrive: [string]: int & >0
+	result: "Reserved" | "Rejected"
+
+	let invalidRequests = [
+		for wwn, required in requiredBytesByDrive
+		if before[wwn] == _|_ || before[wwn].allocatableBytes < required {wwn},
+	]
+	let duplicateReservationIDs = [
+		for _, drive in before
+		if drive.reservations[reservationID] != _|_ {true},
+	]
+
+	if result == "Reserved" {
+		_eligible:     true & (len(invalidRequests) == 0 && len(duplicateReservationIDs) == 0)
+		_sameDriveSet: true & (len(after) == len(before))
+		for wwn, prior in before {
+			if requiredBytesByDrive[wwn] == _|_ {
+				after: "\(wwn)": prior
+			}
+			if requiredBytesByDrive[wwn] != _|_ {
+				after: "\(wwn)": {
+					control: prior.control
+					reservations: {
+						for id, bytes in prior.reservations {
+							"\(id)": bytes
+						}
+						"\(reservationID)": requiredBytesByDrive[wwn]
+					}
+					reservedBytes: prior.reservedBytes + requiredBytesByDrive[wwn]
+				}
+			}
+		}
+	}
+	if result == "Rejected" {
+		after: before
 	}
 }
