@@ -1823,6 +1823,56 @@ run_case \
   "spec/drive_state.cue"
 
 run_case \
+  "placement-reservation-admission-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_reservation_admission_valid.json" \
+  "reservation: #PlacementReservationAdmission" \
+  "pass" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-reservation-rejection-atomic-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_reservation_rejection_atomic_valid.json" \
+  "reservation: #PlacementReservationAdmission" \
+  "pass" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-reservation-partial-admission-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_reservation_partial_admission_invalid.json" \
+  "reservation: #PlacementReservationAdmission" \
+  "reject" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-reservation-duplicate-id-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_reservation_duplicate_id_invalid.json" \
+  "reservation: #PlacementReservationAdmission" \
+  "reject" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-reservation-unavailable-drive-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_reservation_unavailable_drive_invalid.json" \
+  "reservation: #PlacementReservationAdmission" \
+  "reject" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
   "lifecycle-failure-drive-zero-valid" \
   "spec/lifecycle.cue" \
   "spec/testdata/lifecycle_failure_drive_zero_valid.json" \

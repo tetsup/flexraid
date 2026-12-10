@@ -1,0 +1,17 @@
+{
+  "reservation": {
+    "reservationID": "plan-17",
+    "result": "Reserved",
+    "requiredBytesByDrive": {"drive-a": 6000, "drive-b": 5000},
+    "before": {
+      "drive-a": {"control": {"operationalState": "Available", "placementAvailableBytes": 10000}, "reservations": {"plan-old": 2000}, "reservedBytes": 2000, "allocatableBytes": 8000},
+      "drive-b": {"control": {"operationalState": "Available", "placementAvailableBytes": 8000}, "reservations": {}, "reservedBytes": 0, "allocatableBytes": 8000},
+      "drive-c": {"control": {"operationalState": "Available", "placementAvailableBytes": 4000}, "reservations": {"plan-other": 1000}, "reservedBytes": 1000, "allocatableBytes": 3000}
+    },
+    "after": {
+      "drive-a": {"control": {"operationalState": "Available", "placementAvailableBytes": 10000}, "reservations": {"plan-old": 2000, "plan-17": 6000}, "reservedBytes": 8000, "allocatableBytes": 2000},
+      "drive-b": {"control": {"operationalState": "Available", "placementAvailableBytes": 8000}, "reservations": {"plan-17": 5000}, "reservedBytes": 5000, "allocatableBytes": 3000},
+      "drive-c": {"control": {"operationalState": "Available", "placementAvailableBytes": 4000}, "reservations": {"plan-other": 1000}, "reservedBytes": 1000, "allocatableBytes": 3000}
+    }
+  }
+}
