@@ -405,6 +405,8 @@ I/O -> Platform
 ### Orchestration の Runtime Object Cache
 
 - Runtime Object Cache は ObjectID をキーとする共有 Map とし、Map 構造の同期と各 Object の論理的な排他を分離する。Map 構造は専用の RWMutex で保護し、Map 要素の内容・更新競合・削除との競合は対象 ObjectID を含む Object ロックグループで保護する。
+- [ObjectStripeRead] 最新コミット済み Version の各論理 Stripe は、対象 Stripe がキャッシュ済みなら Cache から、未キャッシュなら PersistentStorage から読み出す。
+- [ObjectCacheResolution] Initialize / Read / Write は Object ごとの論理状態を利用する前に Runtime Object Cache 上で利用可能にする。Object 状態が未キャッシュなら永続データから構築し、最新コミット済み Version の論理 Stripe（Stripe 0 を含む）をすべて読み出す。各 Stripe は既にキャッシュされていればキャッシュから、そうでなければ永続データから取得する。選択対象と Version は Stripe 0 watermark に基づく Distribution の選択結果と一致しなければならない。
 - [CacheEvictionEligibility] キャッシュは dirty ではなく、かつ対象 Object がロックされていない場合に限り、解放可能とする。解放可否の判定と解放は、Object の利用・ロック取得との競合で使用中のキャッシュを解放しないよう同期する。
 - [CacheMemoryBound] Runtime Object Cache のメモリ使用量は実装で定める上限を超えてはならず、上限を超えないよう解放可能なキャッシュを適宜解放する。解放方式・順序・タイミングの具体的なアルゴリズムは規定しない。
 - Cache の Get / Put / Delete を含む各操作は、対象 ObjectID の Object ロックグループを先に取得してから Map ロックを取得する。ロック順序は常に Object ロックグループ → Map RWMutex とし、Map ロックを保持したまま Object ロックグループの取得を待たない。

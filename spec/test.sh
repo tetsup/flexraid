@@ -1139,6 +1139,78 @@ run_case \
   "reject"
 
 run_case \
+  "cache-resolution-hit-valid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/cache_resolution_hit_valid.json" \
+  "resolution: #ObjectCacheResolution" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue"
+
+run_case \
+  "cache-resolution-miss-valid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/cache_resolution_miss_valid.json" \
+  "resolution: #ObjectCacheResolution" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue"
+
+run_case \
+  "cache-resolution-missing-stripe-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/cache_resolution_missing_stripe_invalid.json" \
+  "resolution: #ObjectCacheResolution" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue"
+
+run_case \
+  "cache-resolution-wrong-version-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/cache_resolution_wrong_version_invalid.json" \
+  "resolution: #ObjectCacheResolution" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue"
+
+run_case \
+  "cache-resolution-object-state-source-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/cache_resolution_object_state_source_invalid.json" \
+  "resolution: #ObjectCacheResolution" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue"
+
+run_case \
+  "cache-resolution-wrong-source-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/cache_resolution_wrong_source_invalid.json" \
+  "resolution: #ObjectCacheResolution" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue"
+
+run_case \
   "cache-eviction-clean-unlocked-valid" \
   "spec/cache_lifecycle.cue" \
   "spec/testdata/cache_eviction_clean_unlocked_valid.json" \
