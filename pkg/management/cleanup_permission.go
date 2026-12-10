@@ -83,6 +83,7 @@ func (layer *Management) updateDriveCleanupPermission(ctx context.Context, wwn s
 	if err := layer.cleanupPermissionStore.Replace(snapshot.Drives); err != nil {
 		return err
 	}
+	layer.updateDriveControlStateCleanupPolicy(wwn, snapshot.Drives[index])
 	if layer.distribution != nil {
 		layer.distribution.NotifyCleanupPermissionsChanged()
 	}

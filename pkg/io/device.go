@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/tetsup/flexraid/pkg/shared"
 )
 
 const deviceRefreshInterval = time.Minute
@@ -14,11 +16,12 @@ var errDeviceMonitoringStopped = errors.New("device monitoring stopped")
 
 // DeviceConfig binds one I/O root to its physical drive.
 type DeviceConfig struct {
+	Root       string
 	Mountpoint string
 	WWN        string
 }
 
-// ObservationState distinguishes unknown, unsupported, unavailable, and observed values.
+// [DriveObservationState] ObservationState distinguishes unknown, supported, unsupported, and unavailable values.
 type ObservationState string
 
 const (
@@ -45,19 +48,28 @@ type DeviceCapabilities struct {
 	PowerStateProbeAvailable  bool
 }
 
-// DeviceStatus is an independent snapshot of one physical drive's observations.
+// [DriveRuntimeObservation] DeviceStatus is an independent snapshot of one physical drive's observations.
 type DeviceStatus struct {
-	WWN          string
-	Mountpoint   string
-	DevicePath   string
-	Model        DeviceValue[string]
-	MediaType    DeviceValue[string]
-	HasSpindle   DeviceValue[bool]
-	SMARTHealth  DeviceValue[string]
-	TemperatureC DeviceValue[float64]
-	SpinState    DeviceValue[string]
-	PowerState   DeviceValue[string]
-	Capabilities DeviceCapabilities
+	WWN                     string
+	DeviceStatusAvailable   bool
+	DeviceStatusError       string
+	DeviceIdentityAvailable bool
+	DeviceIdentityError     string
+	Capacity                shared.Capacity
+	CapacityAvailable       bool
+	CapacityError           string
+	CapacitySource          string
+	CapacityRetrievedAt     time.Time
+	Mountpoint              string
+	DevicePath              string
+	Model                   DeviceValue[string]
+	MediaType               DeviceValue[string]
+	HasSpindle              DeviceValue[bool]
+	SMARTHealth             DeviceValue[string]
+	TemperatureC            DeviceValue[float64]
+	SpinState               DeviceValue[string]
+	PowerState              DeviceValue[string]
+	Capabilities            DeviceCapabilities
 }
 
 type deviceState struct {
@@ -73,12 +85,15 @@ func (layer *IO) InitializeDevice(request InitializeDeviceRequest) (InitializeDe
 	if err := request.Context.Err(); err != nil {
 		return InitializeDeviceResponse{}, err
 	}
-	if request.Config.WWN == "" || request.Config.Mountpoint == "" {
-		return InitializeDeviceResponse{}, errors.New("device WWN and mountpoint are required")
+	if request.Config.Root == "" || request.Config.WWN == "" || request.Config.Mountpoint == "" {
+		return InitializeDeviceResponse{}, errors.New("device root, WWN, and mountpoint are required")
 	}
 	status, err := probeDevice(request.Context, request.Config)
 	if err != nil {
 		return InitializeDeviceResponse{}, fmt.Errorf("initialize physical device %q: %w", request.Config.WWN, err)
+	}
+	if err := request.Context.Err(); err != nil {
+		return InitializeDeviceResponse{}, err
 	}
 	layer.device = &deviceState{config: request.Config, status: status}
 	return InitializeDeviceResponse{Status: cloneDeviceStatus(status)}, nil
@@ -134,7 +149,7 @@ func (layer *IO) StopMonitoring(ctx context.Context) error {
 	}
 }
 
-// GetDeviceStatus returns the latest observations without issuing device commands.
+// GetDeviceStatus refreshes passive observations without issuing device commands.
 func (layer *IO) GetDeviceStatus(request GetDeviceStatusRequest) (GetDeviceStatusResponse, error) {
 	if request.Context == nil {
 		return GetDeviceStatusResponse{}, errors.New("device status context is required")
@@ -145,9 +160,14 @@ func (layer *IO) GetDeviceStatus(request GetDeviceStatusRequest) (GetDeviceStatu
 	if layer.device == nil {
 		return GetDeviceStatusResponse{}, errors.New("physical device is not initialized")
 	}
-	layer.device.mu.RLock()
+	layer.device.mu.Lock()
+	refreshDevicePassive(request.Context, layer.device.config, &layer.device.status)
+	if err := request.Context.Err(); err != nil {
+		layer.device.mu.Unlock()
+		return GetDeviceStatusResponse{}, err
+	}
 	status := cloneDeviceStatus(layer.device.status)
-	layer.device.mu.RUnlock()
+	layer.device.mu.Unlock()
 	return GetDeviceStatusResponse{Status: status}, nil
 }
 

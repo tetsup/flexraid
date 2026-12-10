@@ -292,8 +292,8 @@ func TestMonitoringAPIsSeparateSummaryDetailsAndAudit(t *testing.T) {
 	if len(detailed.Drives) != 2 {
 		t.Fatalf("detailed drive count = %d", len(detailed.Drives))
 	}
-	if detailed.CapacityDriveCount != 2 || detailed.CapacityAggregate.TotalBytes == 0 {
-		t.Fatalf("capacity aggregate: count=%d capacity=%+v", detailed.CapacityDriveCount, detailed.CapacityAggregate)
+	if detailed.CapacityDriveCount != 0 || detailed.CapacityAggregate.TotalBytes != 0 {
+		t.Fatalf("uninitialized I/O layers must not fabricate capacity observations: count=%d capacity=%+v", detailed.CapacityDriveCount, detailed.CapacityAggregate)
 	}
 	if len(detailed.IOMetricsAggregate.Operations) == 0 {
 		t.Fatal("I/O metrics aggregate is empty")
@@ -302,8 +302,11 @@ func TestMonitoringAPIsSeparateSummaryDetailsAndAudit(t *testing.T) {
 		if drive.WWN != disks[i].WWN || !drive.IOMetricsAvailable {
 			t.Fatalf("drive %d metrics: %+v", i, drive)
 		}
-		if !drive.CapacityAvailable {
-			t.Fatalf("drive %d capacity unavailable: %s", i, drive.CapacityError)
+		if drive.CapacityAvailable || drive.CapacityError == "" {
+			t.Fatalf("drive %d capacity should be explicitly unavailable before device initialization: %+v", i, drive)
+		}
+		if drive.ControlState.OperationalState != DriveOperationalUnavailable || drive.ControlState.PlacementAvailableBytes != 0 {
+			t.Fatalf("drive %d control state should be unavailable without initialized observations: %+v", i, drive.ControlState)
 		}
 	}
 
@@ -319,6 +322,11 @@ func TestMonitoringAPIsSeparateSummaryDetailsAndAudit(t *testing.T) {
 	}
 	if len(audit.Drives) != 2 {
 		t.Fatalf("audit drive count = %d", len(audit.Drives))
+	}
+	for index, drive := range audit.Drives {
+		if drive.ControlState.OperationalState != DriveOperationalUnavailable || drive.ControlState.PlacementAvailableBytes != 0 {
+			t.Fatalf("audit drive %d control state should be unavailable without initialized observations: %+v", index, drive.ControlState)
+		}
 	}
 }
 
