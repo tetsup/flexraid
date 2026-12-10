@@ -13,7 +13,7 @@ produce, recover, and maintain those states.
 - `distribution.cue`: Distribution Stripe / Chunk structure, Version validity, recoverability, watermark selection, and identity ownership.
 - `write.cue`: Write-start eligibility derived from the Object lock observation, watermark, and all recognized physical Versions.
 - `durability.cue`: Fsync durability required to reconstruct the same logical file state through ordinary Read after cache loss.
-- `object_cache_resolution.cue`: Object cache resolution shared by Initialize / Read / Write and selected-Version Stripe read-source consistency.
+- `object_cache_resolution.cue`: Object cache resolution shared by Initialize / Read / Write and Stripe 0 and operation-requested Stripe cache resolution.
 - `cache_lifecycle.cue`: Runtime Object Cache eviction eligibility and the implementation-independent memory bound.
 - `concurrency.cue`: lock-dependency forests, acquisition / release order, mutation overlap, and concurrent mutation safety.
 - `cleanup_recovery.cue`: Stripe recovery states, Version cleanup classification (including retained physical Stripes outside the latest logical Stripe count), and runtime cleanup eligibility decisions.
@@ -163,13 +163,13 @@ persistent storage. The specification defines the observable guarantee, not
 the physical write set or write algorithm.
 
 `#ObjectCacheResolution` is the common precondition for Initialize, Read, and
-Write. The Object logical state must be available in the Runtime Object Cache;
-when it is not already cached, it is reconstructed from persistent data. Every
-logical Stripe selected by the Object's committed watermark, including Stripe
-0, must be read. Each Stripe is read from cache when that selected Stripe is
-already cached, and from persistent storage otherwise. The selected Version
-must agree with `#VersionConsistency`; this contract defines the required
-state and read source, not the loading procedure.
+Write. The Object logical state must be available in the Runtime Object Cache.
+Stripe 0 is always resolved and retained in cache. Other Stripes are limited
+to the set requested by the operation; requested Stripes are retained in cache
+as well. A Stripe is read from cache when its cache entry already exists, and
+from persistent storage otherwise. The selected Version must agree with the
+Object's committed watermark and `#LogicalObjectIntegrity`. Prefetching
+unrequested Stripes is optional and is not required by this contract.
 
 `#CacheEvictionEligibility` permits cache release only when the entry is clean
 and its Object is not locked. `#CacheMemoryBound` requires cache management to

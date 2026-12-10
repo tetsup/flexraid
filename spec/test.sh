@@ -1163,9 +1163,21 @@ run_case \
   "spec/logical_object.cue"
 
 run_case \
-  "cache-resolution-missing-stripe-invalid" \
+  "cache-resolution-missing-stripe0-invalid" \
   "spec/object_cache_resolution.cue" \
-  "spec/testdata/cache_resolution_missing_stripe_invalid.json" \
+  "spec/testdata/cache_resolution_missing_stripe0_invalid.json" \
+  "resolution: #ObjectCacheResolution" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue"
+
+run_case \
+  "cache-resolution-missing-requested-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/cache_resolution_missing_requested_invalid.json" \
   "resolution: #ObjectCacheResolution" \
   "reject" \
   "spec/object_namespace.cue" \
@@ -1187,9 +1199,9 @@ run_case \
   "spec/logical_object.cue"
 
 run_case \
-  "cache-resolution-object-state-source-invalid" \
+  "cache-resolution-wrong-source-invalid" \
   "spec/object_cache_resolution.cue" \
-  "spec/testdata/cache_resolution_object_state_source_invalid.json" \
+  "spec/testdata/cache_resolution_wrong_source_invalid.json" \
   "resolution: #ObjectCacheResolution" \
   "reject" \
   "spec/object_namespace.cue" \
@@ -1199,9 +1211,21 @@ run_case \
   "spec/logical_object.cue"
 
 run_case \
-  "cache-resolution-wrong-source-invalid" \
+  "cache-resolution-unrequested-stripe-invalid" \
   "spec/object_cache_resolution.cue" \
-  "spec/testdata/cache_resolution_wrong_source_invalid.json" \
+  "spec/testdata/cache_resolution_unrequested_stripe_invalid.json" \
+  "resolution: #ObjectCacheResolution" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue"
+
+run_case \
+  "cache-resolution-object-state-source-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/cache_resolution_object_state_source_invalid.json" \
   "resolution: #ObjectCacheResolution" \
   "reject" \
   "spec/object_namespace.cue" \
