@@ -162,6 +162,37 @@ Stripe 0 becoming recoverable at that Version is the commit point.
 `#WriteCommitLockScope` ensures that concurrent cleanup or another writer
 cannot alter any updated Version between its physical write and that commit.
 
+## Public API contracts and test evidence
+
+`#PublicAPIOperation` is the contract record for each exported runtime
+operation. The catalog is intended to contain every exported operation in the
+runtime packages; constructors and package-level functions are included when
+they are part of the supported API. `#PublicAPICatalog` prevents duplicate
+operation IDs and duplicate names within a layer.
+
+Each operation declares the locks it requires, their shared/exclusive mode,
+who acquires them (`Operation` or `Caller`), and the lifetime boundary. A
+caller-owned lock is an explicit precondition, not an implicit guarantee that
+the callee acquires it. APIs without lock requirements still need a public
+contract test.
+
+The test record separates independent evidence: `contract` verifies observable
+inputs, outputs, errors, and state changes; `mockedDependencies` isolates
+lower-layer calls, call ordering, and injected failures; `lockProtocol` checks
+lock acquisition responsibility and hold/release boundaries; and
+`callerLockPrecondition` verifies the caller-owned locking contract.
+`realConcurrency` must use the real synchronization implementation to prove
+exclusion and consistency under overlap. `failureInjection` verifies declared
+failure modes. A mocked dependency or lock observer is not evidence of real
+mutual exclusion, and a race-detector pass is not a substitute for a targeted
+concurrency assertion.
+
+The catalog is a coverage contract, not a claim that all APIs are already
+listed or tested. Adding an exported operation requires adding its catalog
+entry and the applicable test evidence before implementation is considered
+complete. The CUE fixtures verify that missing evidence is rejected; Go tests
+remain responsible for proving runtime behavior.
+
 ## Fsync durability and cache lifecycle
 
 `#FsyncDurability` defines the postcondition of a successful Fsync: after all

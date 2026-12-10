@@ -1,0 +1,47 @@
+{
+  "operation": {
+    "id": "WriteStripeSet",
+    "layer": "Distribution",
+    "name": "WriteStripeSet",
+    "locks": [
+      {
+        "resource": {
+          "objectID": "00000000-0000-4000-8000-000000000001",
+          "scope": "Stripe",
+          "stripeID": 0,
+          "version": null
+        },
+        "mode": "exclusive",
+        "owner": "Operation",
+        "lifetime": "CommitBoundary"
+      },
+      {
+        "resource": {
+          "objectID": "00000000-0000-4000-8000-000000000001",
+          "scope": "Version",
+          "stripeID": 0,
+          "version": 1
+        },
+        "mode": "exclusive",
+        "owner": "Operation",
+        "lifetime": "CommitBoundary"
+      }
+    ],
+    "dependencies": [
+      "IO.WriteChunk"
+    ],
+    "canRunConcurrently": true,
+    "failureModes": [
+      "data-stripe-write-failure",
+      "stripe0-commit-failure"
+    ],
+    "tests": {
+      "contract": false,
+      "mockedDependencies": true,
+      "lockProtocol": true,
+      "callerLockPrecondition": false,
+      "realConcurrency": true,
+      "failureInjection": true
+    }
+  }
+}

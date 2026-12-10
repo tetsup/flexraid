@@ -198,21 +198,21 @@ import "list"
 // affected Stripe and Version locks until the Stripe 0 commit succeeds or fails.
 // [WriteCommitLockScope]
 #WriteCommitLockScope: close({
-	objectID:          #ObjectID
-	required:          bool | *false
-	targetVersion:     int & >=1 & <=18446744073709551615
-	updatedStripeIDs:  [...(int & >=0)]
-	stripeLocks:       [...#LockClaim]
-	versionLocks:      [...#LockClaim]
-	lockLifetime:      "ThroughStripe0Commit"
+	objectID:      #ObjectID
+	required:      bool | *false
+	targetVersion: int & >=1 & <=18446744073709551615
+	updatedStripeIDs: [...(int & >=0)]
+	stripeLocks: [...#LockClaim]
+	versionLocks: [...#LockClaim]
+	lockLifetime: "ThroughStripe0Commit"
 
 	let duplicateStripeIDs = [
 		for i, left in updatedStripeIDs
 		for j, right in updatedStripeIDs
 		if i < j && left == right {true},
 	]
-	_uniqueStripeIDs: true & (len(duplicateStripeIDs) == 0)
-	_exactStripeLocks: true & (len(stripeLocks) == len(updatedStripeIDs))
+	_uniqueStripeIDs:   true & (len(duplicateStripeIDs) == 0)
+	_exactStripeLocks:  true & (len(stripeLocks) == len(updatedStripeIDs))
 	_exactVersionLocks: true & (len(versionLocks) == len(updatedStripeIDs))
 
 	if required || len(updatedStripeIDs) > 0 || len(stripeLocks) > 0 || len(versionLocks) > 0 {
@@ -267,4 +267,78 @@ import "list"
 	locksCanCoexist:          len(conflictingLockPairs) == 0
 	safe:                     !mayRunConcurrently || len(overlappingMutations) == 0 || !locksCanCoexist
 	_safe:                    true & safe
+})
+
+// #PublicAPILockRequirement declares who owns each lock acquisition and how
+// long the lock must remain held at a public API boundary.
+// [PublicAPILockContract]
+#PublicAPILockRequirement: close({
+	resource:                #ResourceScope
+	mode:                    "shared" | "exclusive"
+	owner:                   "Operation" | "Caller"
+	lifetime:                "Call" | "PhysicalAccess" | "CommitBoundary" | "CallerScope"
+	_validOwnershipLifetime: true & ((owner == "Caller" && lifetime == "CallerScope") || (owner == "Operation" && lifetime != "CallerScope"))
+})
+
+// #PublicAPITestCoverage defines the minimum independent evidence required
+// for one exported operation. Mocked dependencies isolate deterministic
+// behavior; they do not prove real lock exclusion.
+// [PublicAPITestCoverage]
+#PublicAPITestCoverage: close({
+	contract:               bool
+	mockedDependencies:     bool
+	lockProtocol:           bool
+	callerLockPrecondition: bool
+	realConcurrency:        bool
+	failureInjection:       bool
+})
+
+// #PublicAPIOperation is the reviewable contract for one exported runtime API.
+// Every public API must have one catalog entry, even when it owns no locks.
+// [PublicAPILockContract] [PublicAPITestCoverage]
+#PublicAPIOperation: close({
+	id:    string & =~"^[A-Z][A-Za-z0-9]+$"
+	layer: string & !=""
+	name:  string & !=""
+	locks: [...#PublicAPILockRequirement]
+	dependencies: [...(string & !="")]
+	canRunConcurrently: bool
+	failureModes: [...(string & !="")]
+	tests: #PublicAPITestCoverage
+
+	let callerOwnedLocks = [for _, lock in locks if lock.owner == "Caller" {true}]
+	let duplicateFailureModes = [
+		for i, left in failureModes
+		for j, right in failureModes
+		if i < j && left == right {true},
+	]
+
+	_contractTestRequired:           true & tests.contract
+	_mockedDependencyTestRequired:   true & (len(dependencies) == 0 || tests.mockedDependencies)
+	_lockProtocolTestRequired:       true & (len(locks) == 0 || tests.lockProtocol)
+	_callerPreconditionTestRequired: true & (len(callerOwnedLocks) == 0 || tests.callerLockPrecondition)
+	_realConcurrencyTestRequired:    true & (!canRunConcurrently || tests.realConcurrency)
+	_failureInjectionTestRequired:   true & (len(failureModes) == 0 || tests.failureInjection)
+	_uniqueFailureModes:             true & (len(duplicateFailureModes) == 0)
+})
+
+// #PublicAPICatalog requires unique traceability IDs and public API names.
+// [PublicAPILockContract] [PublicAPITestCoverage]
+#PublicAPICatalog: close({
+	operations: [...#PublicAPIOperation]
+
+	let duplicateIDs = [
+		for i, left in operations
+		for j, right in operations
+		if i < j && left.id == right.id {true},
+	]
+	let duplicateNames = [
+		for i, left in operations
+		for j, right in operations
+		if i < j && left.layer == right.layer && left.name == right.name {true},
+	]
+	duplicateIDCount:   len(duplicateIDs)
+	duplicateNameCount: len(duplicateNames)
+	_uniqueIDs:         true & (len(duplicateIDs) == 0)
+	_uniqueNames:       true & (len(duplicateNames) == 0)
 })

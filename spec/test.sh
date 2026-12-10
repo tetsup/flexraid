@@ -2359,6 +2359,102 @@ run_case \
   "condition: #SystemFailureCondition" \
   "pass"
 
+run_case \
+  "concurrency-public-api-valid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_public_api_valid.json" \
+  "operation: #PublicAPIOperation" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-public-api-missing-contract-invalid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_public_api_missing_contract_invalid.json" \
+  "operation: #PublicAPIOperation" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-public-api-missing-mock-invalid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_public_api_missing_mock_invalid.json" \
+  "operation: #PublicAPIOperation" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-public-api-missing-lock-protocol-invalid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_public_api_missing_lock_protocol_invalid.json" \
+  "operation: #PublicAPIOperation" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-public-api-missing-caller-precondition-invalid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_public_api_missing_caller_precondition_invalid.json" \
+  "operation: #PublicAPIOperation" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-public-api-missing-concurrency-invalid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_public_api_missing_concurrency_invalid.json" \
+  "operation: #PublicAPIOperation" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-public-api-missing-failure-injection-invalid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_public_api_missing_failure_injection_invalid.json" \
+  "operation: #PublicAPIOperation" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-public-api-catalog-valid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_public_api_catalog_valid.json" \
+  "catalog: #PublicAPICatalog" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-public-api-catalog-duplicate-id-invalid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_public_api_catalog_duplicate_id_invalid.json" \
+  "catalog: #PublicAPICatalog" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-public-api-catalog-duplicate-name-invalid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_public_api_catalog_duplicate_name_invalid.json" \
+  "catalog: #PublicAPICatalog" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-public-api-operation-caller-scope-invalid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_public_api_operation_caller_scope_invalid.json" \
+  "requirement: #PublicAPILockRequirement" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-public-api-caller-physical-lifetime-invalid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_public_api_caller_physical_lifetime_invalid.json" \
+  "requirement: #PublicAPILockRequirement" \
+  "reject" \
+  "spec/object_namespace.cue"
+
 echo "CUE validation: $passed passed, $failed failed."
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   {

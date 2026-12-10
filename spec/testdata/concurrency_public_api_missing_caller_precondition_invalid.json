@@ -1,0 +1,36 @@
+{
+  "operation": {
+    "id": "PrepareWriteStart",
+    "layer": "Distribution",
+    "name": "PrepareWriteStart",
+    "locks": [
+      {
+        "resource": {
+          "objectID": "00000000-0000-4000-8000-000000000001",
+          "scope": "Object",
+          "stripeID": null,
+          "version": null
+        },
+        "mode": "exclusive",
+        "owner": "Caller",
+        "lifetime": "CallerScope"
+      }
+    ],
+    "dependencies": [
+      "IO.WriteChunk"
+    ],
+    "canRunConcurrently": true,
+    "failureModes": [
+      "data-stripe-write-failure",
+      "stripe0-commit-failure"
+    ],
+    "tests": {
+      "contract": true,
+      "mockedDependencies": true,
+      "lockProtocol": true,
+      "callerLockPrecondition": false,
+      "realConcurrency": true,
+      "failureInjection": true
+    }
+  }
+}
