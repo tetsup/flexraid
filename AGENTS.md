@@ -405,8 +405,11 @@ I/O -> Platform
 ### Orchestration の Runtime Object Cache
 
 - Runtime Object Cache は ObjectID をキーとする共有 Map とし、Map 構造の同期と各 Object の論理的な排他を分離する。Map 構造は専用の RWMutex で保護し、Map 要素の内容・更新競合・削除との競合は対象 ObjectID を含む Object ロックグループで保護する。
-- [ObjectStripeRead] Objectのキャッシュ解決で読み出すStripeは、対象Stripeが既にキャッシュ済みならCacheから、未キャッシュならPersistentStorageから取得し、解決完了時にはCacheに保持する。
-- [ObjectCacheResolution] Initialize / Read / Write は Object ごとの論理状態を利用する前に Runtime Object Cache 上で利用可能にする。Stripe 0 は必ず解決してCacheに保持する。それ以外は当該操作が要求するStripeだけを解決してCacheに保持し、要求対象外Stripeの先読みはこの必須契約に含めない。読み出すVersionはStripe 0 watermarkに基づくDistributionの選択結果と一致しなければならない。
+- [ObjectStripeRead] 操作が要求する Stripe は、既に Cache に存在する場合は Cache から、存在しない場合は PersistentStorage から取得し、解決後は Cache に保持する。
+- [ObjectInitializeCache] Initialize は各 Object の論理状態と Stripe 0 を Runtime Object Cache に保持する。データ Stripe は Initialize の対象に含めず、全データ Stripe を一括ロードしない。Stripe 0 の Version はその Header の watermark と一致させる。
+- [ObjectReadStripeCache] Read は読み出しに必要なデータ Stripe だけを要求単位で解決し、復元・取得した Stripe を Cache に保持する。要求していないデータ Stripe を Read の必須処理としてロードしない。各 Stripe の Version は Stripe 0 watermark に基づく Distribution の選択結果と一致させる。
+- [ObjectWriteStripeCache] Write は更新対象のデータ Stripe だけを Cache に保持し、その Cache 上のデータを編集する。Write の段階では編集結果を新 Version として永続化せず、永続化は Sync の責務とする。対象 Stripe の Version は編集開始時点の Distribution 選択結果と一致させる。
+- [ObjectCacheSync] Sync は編集済み Cache のデータ Stripe を新 Version として永続化する。データ Stripe の書き込みと recoverability を確認した後に Stripe 0 を最後に書き込み、Stripe 0 の watermark 更新を Commit とする。Commit の順序・成立条件は `#WriteCommitOrder` に従う。
 - [CacheEvictionEligibility] キャッシュは dirty ではなく、かつ対象 Object がロックされていない場合に限り、解放可能とする。解放可否の判定と解放は、Object の利用・ロック取得との競合で使用中のキャッシュを解放しないよう同期する。
 - [CacheMemoryBound] Runtime Object Cache のメモリ使用量は実装で定める上限を超えてはならず、上限を超えないよう解放可能なキャッシュを適宜解放する。解放方式・順序・タイミングの具体的なアルゴリズムは規定しない。
 - Cache の Get / Put / Delete を含む各操作は、対象 ObjectID の Object ロックグループを先に取得してから Map ロックを取得する。ロック順序は常に Object ロックグループ → Map RWMutex とし、Map ロックを保持したまま Object ロックグループの取得を待たない。

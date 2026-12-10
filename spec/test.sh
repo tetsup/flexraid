@@ -1139,100 +1139,134 @@ run_case \
   "reject"
 
 run_case \
-  "cache-resolution-hit-valid" \
+  "object-cache-initialize-valid" \
   "spec/object_cache_resolution.cue" \
-  "spec/testdata/cache_resolution_hit_valid.json" \
-  "resolution: #ObjectCacheResolution" \
+  "spec/testdata/object_cache_initialize_valid.json" \
+  "initialization: #ObjectInitializeCache" \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
   "spec/layout.cue" \
   "spec/distribution.cue" \
-  "spec/logical_object.cue"
+  "spec/logical_object.cue" \
+  "spec/write.cue"
 
 run_case \
-  "cache-resolution-miss-valid" \
+  "object-cache-initialize-data-stripes-invalid" \
   "spec/object_cache_resolution.cue" \
-  "spec/testdata/cache_resolution_miss_valid.json" \
-  "resolution: #ObjectCacheResolution" \
+  "spec/testdata/object_cache_initialize_data_stripes_invalid.json" \
+  "initialization: #ObjectInitializeCache" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-read-valid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_read_valid.json" \
+  "read: #ObjectReadStripeCache" \
   "pass" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
   "spec/layout.cue" \
   "spec/distribution.cue" \
-  "spec/logical_object.cue"
+  "spec/logical_object.cue" \
+  "spec/write.cue"
 
 run_case \
-  "cache-resolution-missing-stripe0-invalid" \
+  "object-cache-read-cache-hit-valid" \
   "spec/object_cache_resolution.cue" \
-  "spec/testdata/cache_resolution_missing_stripe0_invalid.json" \
-  "resolution: #ObjectCacheResolution" \
+  "spec/testdata/object_cache_read_cache_hit_valid.json" \
+  "read: #ObjectReadStripeCache" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-read-unrequested-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_read_unrequested_invalid.json" \
+  "read: #ObjectReadStripeCache" \
   "reject" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
   "spec/layout.cue" \
   "spec/distribution.cue" \
-  "spec/logical_object.cue"
+  "spec/logical_object.cue" \
+  "spec/write.cue"
 
 run_case \
-  "cache-resolution-missing-requested-invalid" \
+  "object-cache-read-wrong-version-invalid" \
   "spec/object_cache_resolution.cue" \
-  "spec/testdata/cache_resolution_missing_requested_invalid.json" \
-  "resolution: #ObjectCacheResolution" \
+  "spec/testdata/object_cache_read_wrong_version_invalid.json" \
+  "read: #ObjectReadStripeCache" \
   "reject" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
   "spec/layout.cue" \
   "spec/distribution.cue" \
-  "spec/logical_object.cue"
+  "spec/logical_object.cue" \
+  "spec/write.cue"
 
 run_case \
-  "cache-resolution-wrong-version-invalid" \
+  "object-cache-write-valid" \
   "spec/object_cache_resolution.cue" \
-  "spec/testdata/cache_resolution_wrong_version_invalid.json" \
-  "resolution: #ObjectCacheResolution" \
+  "spec/testdata/object_cache_write_valid.json" \
+  "write: #ObjectWriteStripeCache" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-write-unrequested-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_write_unrequested_invalid.json" \
+  "write: #ObjectWriteStripeCache" \
   "reject" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
   "spec/layout.cue" \
   "spec/distribution.cue" \
-  "spec/logical_object.cue"
+  "spec/logical_object.cue" \
+  "spec/write.cue"
 
 run_case \
-  "cache-resolution-wrong-source-invalid" \
+  "object-cache-sync-valid" \
   "spec/object_cache_resolution.cue" \
-  "spec/testdata/cache_resolution_wrong_source_invalid.json" \
-  "resolution: #ObjectCacheResolution" \
+  "spec/testdata/object_cache_sync_valid.json" \
+  "sync: #ObjectCacheSync" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-sync-before-data-ready-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_sync_before_data_ready_invalid.json" \
+  "sync: #ObjectCacheSync" \
   "reject" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
   "spec/layout.cue" \
   "spec/distribution.cue" \
-  "spec/logical_object.cue"
-
-run_case \
-  "cache-resolution-unrequested-stripe-invalid" \
-  "spec/object_cache_resolution.cue" \
-  "spec/testdata/cache_resolution_unrequested_stripe_invalid.json" \
-  "resolution: #ObjectCacheResolution" \
-  "reject" \
-  "spec/object_namespace.cue" \
-  "spec/physical_layout.cue" \
-  "spec/layout.cue" \
-  "spec/distribution.cue" \
-  "spec/logical_object.cue"
-
-run_case \
-  "cache-resolution-object-state-source-invalid" \
-  "spec/object_cache_resolution.cue" \
-  "spec/testdata/cache_resolution_object_state_source_invalid.json" \
-  "resolution: #ObjectCacheResolution" \
-  "reject" \
-  "spec/object_namespace.cue" \
-  "spec/physical_layout.cue" \
-  "spec/layout.cue" \
-  "spec/distribution.cue" \
-  "spec/logical_object.cue"
+  "spec/logical_object.cue" \
+  "spec/write.cue"
 
 run_case \
   "cache-eviction-clean-unlocked-valid" \

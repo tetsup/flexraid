@@ -1,8 +1,5 @@
 {
-  "resolution": {
-    "objectStateCachedBefore": false,
-    "objectStateSource": "PersistentStorage",
-    "objectStateCachedAfter": true,
+  "write": {
     "logicalObject": {
       "layout": {
         "dataSize": 8000,
@@ -233,17 +230,18 @@
         }
       }
     },
-    "requestedStripeIDs": [
+    "targetStripeIDs": [
       1
     ],
-    "stripeReads": [
+    "stripeCaches": [
       {
-        "stripeID": 0,
-        "version": 5,
-        "cachedBefore": false,
-        "source": "PersistentStorage",
+        "stripeID": 2,
+        "version": 4,
+        "cachedBefore": true,
+        "source": "Cache",
         "cachedAfter": true
       }
-    ]
+    ],
+    "editedAfterCache": true
   }
 }

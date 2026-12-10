@@ -1,8 +1,8 @@
 package spec
 
 // [ObjectStripeRead]
-// A requested Stripe is read from its cache entry when present, otherwise
-// from persistent storage, and is cached when resolution completes.
+// A Stripe requested by an operation is read from cache when already present,
+// otherwise from persistent storage, and retained in cache after resolution.
 #ObjectStripeRead: close({
 	stripeID:     int & >=0
 	version:      int & >=0 & <=18446744073709551615
@@ -17,11 +17,10 @@ package spec
 	}
 })
 
-// [ObjectCacheResolution]
-// Common Object-cache precondition for Initialize, Read, and Write. Stripe 0
-// is always resolved and cached. Other Stripes are limited to the operation's
-// requested set; optional prefetch is deliberately outside this contract.
-#ObjectCacheResolution: {
+// [ObjectInitializeCache]
+// Initialize retains each Object's logical state and Stripe 0 only. Data
+// Stripes are not loaded as part of Initialize.
+#ObjectInitializeCache: close({
 	objectStateCachedBefore: bool
 	objectStateSource:       "Cache" | "PersistentStorage"
 	objectStateCachedAfter:  true
@@ -32,33 +31,90 @@ package spec
 		objectStateSource: "PersistentStorage"
 	}
 	logicalObject: #LogicalObjectIntegrity
-	requestedStripeIDs: [...int & >=1]
-	stripeReads: [#ObjectStripeRead, ...#ObjectStripeRead]
+	stripe0:       #ObjectStripeRead
+	stripe0: {
+		stripeID: 0
+		version:  logicalObject.distribution.selection.watermark
+	}
+})
 
-	let watermark = logicalObject.distribution.selection.watermark
+// [ObjectReadStripeCache]
+// Read resolves and caches only the data Stripes required by that Read.
+#ObjectReadStripeCache: close({
+	logicalObject: #LogicalObjectIntegrity
+	requestedStripeIDs: [...(int & >=1)]
+	stripeReads: [...#ObjectStripeRead]
+
 	let stripeCount = logicalObject.layout.stripeCount
 	let selectedStripes = logicalObject.distribution.selection.selection.stripes
 	let readIDs = [for _, read in stripeReads {read.stripeID}]
 	let readIDSet = {for _, id in readIDs {"\(id)": true}}
 	let requestedIDSet = {for _, id in requestedStripeIDs {"\(id)": true}}
-	_uniqueStripeReads:  true & (len(readIDSet) == len(stripeReads))
-	_readSetSizeMatches: true & (len(stripeReads) == len(requestedStripeIDs)+1)
-	_stripe0Read:        true & readIDSet["0"]
-	_requestedIDsUnique: true & (len(requestedIDSet) == len(requestedStripeIDs))
-
+	_uniqueRequested: true & (len(requestedIDSet) == len(requestedStripeIDs))
+	_uniqueReads:     true & (len(readIDSet) == len(stripeReads))
+	_exactReadSet:    true & (len(readIDs) == len(requestedStripeIDs))
 	for _, id in requestedStripeIDs {
 		_requestedStripeIsLogical: true & (id < stripeCount)
 		_requestedStripeRead:      true & readIDSet["\(id)"]
 	}
 	for _, read in stripeReads {
-		if read.stripeID == 0 {
-			_stripe0VersionMatches: true & (read.version == watermark)
-		}
-		if read.stripeID > 0 {
-			_requestedOnly: true & requestedIDSet["\(read.stripeID)"]
-			let selected = [for _, item in selectedStripes if item.stripeID == read.stripeID {item}]
-			_selectedDataStripeExists:   true & (len(selected) == 1)
-			_selectedDataVersionMatches: true & (read.version == selected[0].selected)
-		}
+		_requestedOnly: true & requestedIDSet["\(read.stripeID)"]
+		let selected = [for _, item in selectedStripes if item.stripeID == read.stripeID {item}]
+		_selectedStripeExists: true & (len(selected) == 1)
+		_selectedVersion:      true & (read.version == selected[0].selected)
 	}
-}
+})
+
+// [ObjectWriteStripeCache]
+// Write resolves only its target data Stripes, retains them in cache, and
+// edits the cached Stripe data. Persistence as a new Version belongs to Sync.
+#ObjectWriteStripeCache: close({
+	logicalObject: #LogicalObjectIntegrity
+	targetStripeIDs: [...(int & >=1)]
+	stripeCaches: [...#ObjectStripeRead]
+	editedAfterCache: true
+
+	let stripeCount = logicalObject.layout.stripeCount
+	let selectedStripes = logicalObject.distribution.selection.selection.stripes
+	let targetIDSet = {for _, id in targetStripeIDs {"\(id)": true}}
+	let cachedIDs = [for _, stripe in stripeCaches {stripe.stripeID}]
+	let cachedIDSet = {for _, id in cachedIDs {"\(id)": true}}
+	_uniqueTargets: true & (len(targetIDSet) == len(targetStripeIDs))
+	_uniqueCache:   true & (len(cachedIDSet) == len(stripeCaches))
+	_exactTargets:  true & (len(cachedIDs) == len(targetStripeIDs))
+	for _, id in targetStripeIDs {
+		_targetStripeIsLogical: true & (id < stripeCount)
+		_targetStripeCached:    true & cachedIDSet["\(id)"]
+	}
+	for _, stripe in stripeCaches {
+		_targetOnly: true & targetIDSet["\(stripe.stripeID)"]
+		let selected = [for _, item in selectedStripes if item.stripeID == stripe.stripeID {item}]
+		_selectedStripeExists: true & (len(selected) == 1)
+		_selectedVersion:      true & (stripe.version == selected[0].selected)
+	}
+})
+
+// [ObjectCacheSync]
+// Sync persists edited cached data Stripes as one new Version. The existing
+// WriteCommitOrder contract makes Stripe 0 the final commit record.
+#ObjectCacheSync: close({
+	watermark:     int & >=0 & <=18446744073709551614
+	targetVersion: watermark + 1
+	dataStripes: [...close({
+		stripeID:       int & >=1
+		cachedEdited:   true
+		version:        targetVersion
+		writeSucceeded: bool
+		recoverable:    bool
+	})]
+	commit: #WriteCommitOrder
+	commit: {
+		watermark:     watermark
+		targetVersion: targetVersion
+		dataStripes: [for _, stripe in dataStripes {
+			stripeID:       stripe.stripeID
+			version:        stripe.version
+			writeSucceeded: stripe.writeSucceeded
+			recoverable:    stripe.recoverable
+		}]
+	}})

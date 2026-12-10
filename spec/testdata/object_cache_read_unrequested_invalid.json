@@ -1,8 +1,5 @@
 {
-  "resolution": {
-    "objectStateCachedBefore": false,
-    "objectStateSource": "PersistentStorage",
-    "objectStateCachedAfter": true,
+  "read": {
     "logicalObject": {
       "layout": {
         "dataSize": 8000,
@@ -240,6 +237,13 @@
       {
         "stripeID": 1,
         "version": 4,
+        "cachedBefore": false,
+        "source": "PersistentStorage",
+        "cachedAfter": true
+      },
+      {
+        "stripeID": 2,
+        "version": 3,
         "cachedBefore": false,
         "source": "PersistentStorage",
         "cachedAfter": true

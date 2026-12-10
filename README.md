@@ -76,6 +76,8 @@ Distribution はストライプ状態を所有し、同一 ObjectID + StripeID �
 
 Write は Orchestration の Object ロック取得から Distribution の Commit 成立または失敗確定までを一つの処理単位とします。Object ロック取得時点で全 Stripe の通常スキャン対象に残っている Stripe 0 watermark より新しい物理 Version は、Chunk の有効性や復元可能性にかかわらず破損 Version とみなし、Write 自身が削除または保全領域へ退避して通常スキャン対象から除外します。この処理は Cleanup の候補キューや Cleanup 許可設定に依存しません。Cleanup は独立した保守処理として同じ物理状態を参照しますが、Write と Cleanup が同一 Version を操作する場合は Distribution の Version 排他ロックで直列化し、実行時に残存状態を再確認します。Write は更新対象の各 Stripe で新規 Version の最初の物理書き込み前に同じロックを取得し、Stripe 0 の Commit 成立または失敗確定まで保持します。
 
+Runtime Object Cache は Object 単位の論理状態と Stripe データを保持しますが、Initialize で全データ Stripe を読み込むことはしません。Initialize では Object の論理状態と Stripe 0 だけを Cache に保持します。Read は要求された範囲に必要なデータ Stripe だけを復元し、その Stripe を Cache に保持します。Write は更新対象のデータ Stripe だけを Cache に保持して Cache 上で編集し、Sync が編集済み Stripe を新 Version として永続化します。Sync ではデータ Stripe の書き込み後に Stripe 0 の watermark を最後に更新し、その更新を Commit とします。要求対象外 Stripe の先読みは必須動作ではありません。
+
 削除は論理削除と物理削除を分離します。Orchestration は Header の Deleted 状態と、そこから再構築可能な一時的削除待ちキューを所有します。Orchestration は Header / Namespace とドライブ別 Cleanup 許可を照合して削除可能な ObjectID を選択し、Distribution へ一括要求します。Distribution は Stripe / Chunk 単位の物理削除を実行し、Object 全体の物理削除では Stripe 0 / Header を最後に処理します。Management は各所有レイヤーの Cleanup worker の起動・停止とドライブ別許可情報の更新を担い、削除候補やキューを複製しません。
 
 Management と I/O を含む構成は今後の目標アーキテクチャです。現行実装では FUSE が Orchestration を直接呼び出し、Orchestration が mutex と削除待ちキューを所有しており、システム状態による受付制御も Management には集約されていません。また、物理ファイル操作と OS 固有の環境情報取得は I/O に集約し、OS 差異は I/O パッケージ内の非公開実装で吸収します。Management 導入時は、操作受付判断・システム状態・初期化ライフサイクルを段階的に移行します。Orchestration のロックと削除待ちキューは引き続き Orchestration が所有し、永続 Header の Deleted 状態から Orchestration 内のキューを再構築できるようにします。

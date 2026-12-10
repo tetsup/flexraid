@@ -1,7 +1,7 @@
 {
-  "resolution": {
-    "objectStateCachedBefore": true,
-    "objectStateSource": "Cache",
+  "initialization": {
+    "objectStateCachedBefore": false,
+    "objectStateSource": "PersistentStorage",
     "objectStateCachedAfter": true,
     "logicalObject": {
       "layout": {
@@ -233,23 +233,16 @@
         }
       }
     },
-    "requestedStripeIDs": [
-      1
-    ],
-    "stripeReads": [
+    "stripe0": {
+      "stripeID": 0,
+      "version": 5,
+      "cachedBefore": false,
+      "source": "PersistentStorage",
+      "cachedAfter": true
+    },
+    "dataStripes": [
       {
-        "stripeID": 0,
-        "version": 5,
-        "cachedBefore": true,
-        "source": "Cache",
-        "cachedAfter": true
-      },
-      {
-        "stripeID": 1,
-        "version": 4,
-        "cachedBefore": true,
-        "source": "Cache",
-        "cachedAfter": true
+        "stripeID": 1
       }
     ]
   }
