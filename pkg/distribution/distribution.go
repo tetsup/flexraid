@@ -244,6 +244,8 @@ func versionMetadataRecoverable(version *versionInfo) bool {
 // selectObjectVersionsLocked applies the Stripe 0 watermark to every data Stripe.
 // The caller holds mapMu when the selected maps are shared with runtime operations.
 func (d *Distribution) selectObjectVersionsLocked(objectID shared.ObjectID) {
+	finishSelect := d.startTraceSpan("StripeVersionSelect")
+	defer finishSelect(nil)
 	var watermark storage.StripeVersion
 	var hasWatermark bool
 	for versionNo, candidate := range d.versions[stripeIDKey{objectID: objectID, stripeID: 0}] {

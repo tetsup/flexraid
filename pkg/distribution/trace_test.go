@@ -93,6 +93,7 @@ func TestReadWriteRecordsInternalProcessingSpans(t *testing.T) {
 		"Distribution.StripeLockHold",
 		"Distribution.StripeVersionAllocate",
 		"Distribution.StripeVersionPublish",
+		"Distribution.StripeVersionSelect",
 		"Distribution.StripeSplit",
 		"Distribution.ParityGenerate",
 		"Distribution.ChunkEncode",

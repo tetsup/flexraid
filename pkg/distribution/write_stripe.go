@@ -58,7 +58,16 @@ func (d *Distribution) writeStripe(request WriteStripeRequest) (response WriteSt
 	}
 	unlockVersion := d.lockVersion(key, version, true)
 	defer unlockVersion()
-	return d.writeStripeLocked(request, version, validateVersion)
+	response, err = d.writeStripeLocked(request, version, validateVersion)
+	// This package-private helper is used by tests to build arbitrary physical
+	// states one Stripe at a time. Production commits go through WriteStripeSet,
+	// which publishes selection only when its final Stripe 0 is written.
+	if err == nil && request.StripeID != 0 {
+		d.mapMu.Lock()
+		d.selectObjectVersionsLocked(request.ObjectID)
+		d.mapMu.Unlock()
+	}
+	return response, err
 }
 
 func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version storage.StripeVersion, validateVersion bool) (response WriteStripeResponse, err error) {
@@ -205,10 +214,11 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 	versions[version] = &versionInfo{method: method, chunkSize: request.ChunkSize, totalLength: uint64(len(request.Data)), hasTotalLength: true, chunks: cloneChunks(written), recoverable: true}
 	if request.StripeID == 0 {
 		d.watermarks[request.ObjectID] = version
+		// Only Stripe 0 changes the Object watermark. Data Stripe publication
+		// cannot change the selected Version set, so rebuilding every Stripe
+		// after each data Stripe would add repeated Object-wide work before commit.
+		d.selectObjectVersionsLocked(request.ObjectID)
 	}
-	// Data Versions above the committed Stripe 0 watermark remain candidates,
-	// but are not selected until Stripe 0 commits the same Version.
-	d.selectObjectVersionsLocked(request.ObjectID)
 	response.Version = version
 	return response, nil
 }

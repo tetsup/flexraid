@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -489,5 +490,77 @@ func TestWriteStripeSetHoldsStripeAndVersionLocksUntilStripe0Commit(t *testing.T
 	selected, err := layer.GetStripeInfo(GetStripeInfoRequest{Context: ctx, ObjectID: objectID, StripeID: 1})
 	if err != nil || selected.Version != 2 {
 		t.Fatalf("selected data Version = %+v, %v; want Version 2", selected, err)
+	}
+}
+
+// [WriteCommitOrder]
+func TestWriteStripeSetSelectsObjectOnlyAtStripeZeroCommit(t *testing.T) {
+	ctx := context.Background()
+	created, err := New(NewRequest{IOs: makeIOs(t, 2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorder := &testTraceRecorder{enabled: true}
+	created.Layer.SetTraceRecorder(recorder)
+	objectID := testObjectID()
+	layout := Layout{Type: LayoutMirror, NumChunks: 2}
+	writeSet := func(version storage.StripeVersion, waitForCommit bool, commitStarted chan struct{}, allowCommit <-chan struct{}) error {
+		_, writeErr := created.Layer.WriteStripeSet(WriteStripeSetRequest{
+			Context: ctx, ObjectID: objectID, Version: version,
+			StripeIDs: []storage.StripeID{0, 1, 2},
+			LoadStripe: func(_ context.Context, stripeID storage.StripeID) (WriteStripeRequest, error) {
+				if stripeID == 0 && waitForCommit {
+					close(commitStarted)
+					<-allowCommit
+				}
+				data := fmt.Sprintf("data-v%d-%d", version, stripeID)
+				if stripeID == 0 {
+					data = fmt.Sprintf("header-v%d", version)
+				}
+				return WriteStripeRequest{StripeID: stripeID, ChunkSize: 32, Layout: layout, IOIndexes: []int{0, 1}, Data: []byte(data)}, nil
+			},
+		})
+		return writeErr
+	}
+	selectionCount := func() int {
+		recorder.mu.Lock()
+		defer recorder.mu.Unlock()
+		count := 0
+		for _, operation := range recorder.operations {
+			if operation == "Distribution.StripeVersionSelect" {
+				count++
+			}
+		}
+		return count
+	}
+
+	if err := writeSet(1, false, nil, nil); err != nil {
+		t.Fatalf("initial WriteStripeSet: %v", err)
+	}
+	if got := selectionCount(); got != 1 {
+		t.Fatalf("Object selection count after initial commit = %d, want 1", got)
+	}
+
+	commitStarted := make(chan struct{})
+	allowCommit := make(chan struct{})
+	writeDone := make(chan error, 1)
+	go func() { writeDone <- writeSet(2, true, commitStarted, allowCommit) }()
+	<-commitStarted // Data Stripes are published; Stripe 0 has not been written.
+	if got := selectionCount(); got != 1 {
+		close(allowCommit)
+		t.Fatalf("Object selection count before Stripe 0 commit = %d, want 1", got)
+	}
+	close(allowCommit)
+	if err := <-writeDone; err != nil {
+		t.Fatalf("second WriteStripeSet: %v", err)
+	}
+	if got := selectionCount(); got != 2 {
+		t.Fatalf("Object selection count after second commit = %d, want 2", got)
+	}
+	for _, stripeID := range []storage.StripeID{1, 2} {
+		selected, getErr := created.Layer.GetStripeInfo(GetStripeInfoRequest{Context: ctx, ObjectID: objectID, StripeID: stripeID})
+		if getErr != nil || selected.Version != 2 {
+			t.Fatalf("selected data Stripe %d = %+v, %v; want Version 2", stripeID, selected, getErr)
+		}
 	}
 }
