@@ -267,6 +267,21 @@ func (layer *Orchestration) persistDirtyStripesLocked(ctx context.Context, file 
 		merged = append(merged, item)
 	}
 
+	placementPlan, err := layer.reserveDirtyStripePlacement(ctx, file, merged)
+	if err != nil {
+		return 0, err
+	}
+	attemptedWrite := false
+	if placementPlan.reservationID != "" {
+		defer func() {
+			if attemptedWrite {
+				layer.placementReservations.CompletePlacementReservation(placementPlan.reservationID)
+			} else {
+				layer.placementReservations.ReleasePlacementCapacity(placementPlan.reservationID)
+			}
+		}()
+	}
+
 	// Persist only dirty stripes and zero ranges, in StripeID order. Stripe 0
 	// therefore remains the first commit and the zero payload stays O(1) in RAM.
 	var zeroData []byte
@@ -300,24 +315,34 @@ func (layer *Orchestration) persistDirtyStripesLocked(ctx context.Context, file 
 			if geometry.Layout.Type == distribution.LayoutParity {
 				required++
 			}
-			placement, placementErr := layer.distribution.StripeIOIndexes(distribution.StripeIOIndexesRequest{ObjectID: file.objectID, StripeID: storage.StripeID(id)})
-			indexes := placement.IOIndexes
-			if placementErr != nil || len(indexes) != required {
-				capacity, capacityErr := layer.distribution.GetCapacity(distribution.CapacityRequest{})
-				if capacityErr != nil {
-					return persisted, fmt.Errorf("read I/O capacities for stripe %d: %w", id, capacityErr)
-				}
-				indexes, err = selectIOIndexes(capacity.Capacities, required)
-				if err != nil {
-					return persisted, fmt.Errorf("select I/O devices for stripe %d: %w", id, err)
+			indexes, planned := placementPlan.indexesByStripe[id]
+			if layer.placementReservations != nil && !planned {
+				return persisted, fmt.Errorf("stripe %d is missing from the reserved placement plan", id)
+			}
+			if layer.placementReservations == nil {
+				placement, placementErr := layer.distribution.StripeIOIndexes(distribution.StripeIOIndexesRequest{ObjectID: file.objectID, StripeID: storage.StripeID(id)})
+				indexes = placement.IOIndexes
+				if placementErr != nil || len(indexes) != required {
+					capacity, capacityErr := layer.distribution.GetCapacity(distribution.CapacityRequest{})
+					if capacityErr != nil {
+						return persisted, fmt.Errorf("read I/O capacities for stripe %d: %w", id, capacityErr)
+					}
+					indexes, err = selectIOIndexes(capacity.Capacities, required)
+					if err != nil {
+						return persisted, fmt.Errorf("select I/O devices for stripe %d: %w", id, err)
+					}
 				}
 			}
-			if _, err = layer.distribution.WriteStripe(distribution.WriteStripeRequest{
+			writeResponse, writeErr := layer.distribution.WriteStripe(distribution.WriteStripeRequest{
 				Context: ctx, ObjectID: file.objectID, StripeID: storage.StripeID(id),
 				ChunkSize: geometry.ChunkSize, Layout: geometry.Layout,
 				IOIndexes: indexes, Data: data, Sync: sync,
-			}); err != nil {
-				return persisted, fmt.Errorf("persist stripe %d: %w", id, err)
+			})
+			if writeResponse.WrittenChunks > 0 {
+				attemptedWrite = true
+			}
+			if writeErr != nil {
+				return persisted, fmt.Errorf("persist stripe %d: %w", id, writeErr)
 			}
 			if entry != nil {
 				entry.state = stripeCacheClean

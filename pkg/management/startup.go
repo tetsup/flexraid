@@ -75,6 +75,9 @@ func (layer *Management) SetOrchestration(orchestrationLayer *orchestration.Orch
 	if err := orchestrationLayer.SetCleanupPermissionStore(layer.cleanupPermissionStore); err != nil {
 		return err
 	}
+	if len(layer.ios) == len(layer.driveOrder) && len(layer.ios) > 0 {
+		orchestrationLayer.SetPlacementReservationCoordinator(layer)
+	}
 	orchestrationLayer.SetTraceRecorder(layer.trace)
 	layer.orchestration = orchestrationLayer
 	return nil

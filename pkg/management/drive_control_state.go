@@ -1,6 +1,8 @@
 package management
 
 import (
+	"time"
+
 	physicalio "github.com/tetsup/flexraid/pkg/io"
 	"github.com/tetsup/flexraid/pkg/shared"
 )
@@ -20,6 +22,7 @@ type DriveRuntimeObservation struct {
 	DeviceIdentityAvailable     bool
 	FilesystemCapacityAvailable bool
 	Capacity                    shared.Capacity
+	CapacityRetrievedAt         time.Time
 	Model                       physicalio.DeviceValue[string]
 	MediaType                   physicalio.DeviceValue[string]
 	HasSpindle                  physicalio.DeviceValue[bool]
@@ -48,6 +51,7 @@ func deriveDriveControlState(wwn string, device physicalio.DeviceStatus, cleanup
 		DeviceIdentityAvailable:     device.DeviceIdentityAvailable,
 		FilesystemCapacityAvailable: device.CapacityAvailable,
 		Capacity:                    device.Capacity,
+		CapacityRetrievedAt:         device.CapacityRetrievedAt,
 		Model:                       device.Model,
 		MediaType:                   device.MediaType,
 		HasSpindle:                  device.HasSpindle,
@@ -88,8 +92,11 @@ func applyDriveCleanupPolicy(state *DriveControlState, policy shared.DriveCleanu
 
 // storeDriveControlState replaces the latest derived state for one configured drive.
 func (layer *Management) storeDriveControlState(wwn string, state DriveControlState) {
+	layer.placementReservationMu.Lock()
+	defer layer.placementReservationMu.Unlock()
 	layer.driveControlStateMu.Lock()
 	defer layer.driveControlStateMu.Unlock()
+	layer.reconcileObservedReservationsLocked(wwn, state.Observation)
 	if layer.driveControlStates == nil {
 		layer.driveControlStates = make(map[string]DriveControlState)
 	}
@@ -109,6 +116,8 @@ func (layer *Management) driveControlStateSnapshot() map[string]DriveControlStat
 
 // updateDriveControlStateCleanupPolicy keeps the retained projection aligned with Management's policy store.
 func (layer *Management) updateDriveControlStateCleanupPolicy(wwn string, policy shared.DriveCleanupPermission) {
+	layer.placementReservationMu.Lock()
+	defer layer.placementReservationMu.Unlock()
 	layer.driveControlStateMu.Lock()
 	defer layer.driveControlStateMu.Unlock()
 	state, exists := layer.driveControlStates[wwn]

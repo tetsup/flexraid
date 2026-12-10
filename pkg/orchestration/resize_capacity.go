@@ -6,6 +6,7 @@ import (
 	"syscall"
 
 	"github.com/tetsup/flexraid/pkg/distribution"
+	"github.com/tetsup/flexraid/pkg/shared"
 	cfg "github.com/tetsup/flexraid/pkg/shared/config"
 	"github.com/tetsup/flexraid/pkg/storage"
 )
@@ -23,9 +24,22 @@ func (layer *Orchestration) validateResizeCapacity(ctx context.Context, old head
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	capacity, err := layer.distribution.GetCapacity(distribution.CapacityRequest{Context: ctx})
-	if err != nil {
-		return fmt.Errorf("get capacity for resize: %w", err)
+	var capacities []shared.Capacity
+	if layer.placementReservations != nil {
+		projection, projectionErr := layer.placementReservations.PlacementCapacitySnapshot(ctx)
+		if projectionErr != nil {
+			return fmt.Errorf("get placement capacity for resize: %w", projectionErr)
+		}
+		capacities = make([]shared.Capacity, len(projection))
+		for index, drive := range projection {
+			capacities[index] = shared.Capacity{AvailableBytes: drive.AllocatableBytes}
+		}
+	} else {
+		capacity, capacityErr := layer.distribution.GetCapacity(distribution.CapacityRequest{Context: ctx})
+		if capacityErr != nil {
+			return fmt.Errorf("get capacity for resize: %w", capacityErr)
+		}
+		capacities = capacity.Capacities
 	}
 
 	first, err := geometryFor(old, 0)
@@ -77,17 +91,25 @@ func (layer *Orchestration) validateResizeCapacity(ctx context.Context, old head
 	if firstLayout.Type == distribution.LayoutParity {
 		firstRequired++
 	}
-	firstIndexes, placementErr := layer.distribution.StripeIOIndexes(distribution.StripeIOIndexesRequest{
-		ObjectID: old.ObjectID, StripeID: storage.StripeID(0),
-	})
-	if placementErr != nil || len(firstIndexes.IOIndexes) != firstRequired {
-		firstIndexes.IOIndexes, err = selectIOIndexes(capacity.Capacities, firstRequired)
+	firstIndexes := distribution.StripeIOIndexesResponse{}
+	if layer.placementReservations == nil {
+		firstIndexes, err = layer.distribution.StripeIOIndexes(distribution.StripeIOIndexesRequest{
+			ObjectID: old.ObjectID, StripeID: storage.StripeID(0),
+		})
+		if err != nil || len(firstIndexes.IOIndexes) != firstRequired {
+			firstIndexes.IOIndexes, err = selectIOIndexes(capacities, firstRequired)
+			if err != nil {
+				return fmt.Errorf("select devices for first stripe: %w", err)
+			}
+		}
+	} else {
+		firstIndexes.IOIndexes, err = selectIOIndexes(capacities, firstRequired)
 		if err != nil {
 			return fmt.Errorf("select devices for first stripe: %w", err)
 		}
 	}
-	available := make([]uint64, len(capacity.Capacities))
-	for i, item := range capacity.Capacities {
+	available := make([]uint64, len(capacities))
+	for i, item := range capacities {
 		available[i] = item.AvailableBytes
 	}
 	for _, index := range firstIndexes.IOIndexes {

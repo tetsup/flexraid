@@ -14,23 +14,27 @@ import (
 )
 
 type Management struct {
-	mu                         sync.Mutex
-	driveControlStateMu        sync.RWMutex
-	cleanupPermissionUpdateMu  sync.Mutex
-	orchestration              *orchestration.Orchestration
-	distribution               *distribution.Distribution
-	ios                        []*physicalio.IO
-	driveOrder                 []string
-	drives                     map[string]DriveConfig
-	driveControlStates         map[string]DriveControlState
-	cleanupPermissionStore     *shared.CleanupPermissionStore
-	backgroundProcessesStarted bool
-	scheduler                  *Scheduler
-	metrics                    *metricsCollector
-	trace                      *traceRecorder
-	grpcMu                     sync.Mutex
-	grpcServer                 grpcServer
-	grpcSocketPath             string
+	mu                            sync.Mutex
+	placementReservationMu        sync.Mutex
+	driveControlStateMu           sync.RWMutex
+	cleanupPermissionUpdateMu     sync.Mutex
+	orchestration                 *orchestration.Orchestration
+	distribution                  *distribution.Distribution
+	ios                           []*physicalio.IO
+	driveOrder                    []string
+	drives                        map[string]DriveConfig
+	driveControlStates            map[string]DriveControlState
+	driveReservations             map[string]map[string]uint64
+	driveReservationBaseline      map[string]map[string]uint64
+	placementReservationCompleted map[string]time.Time
+	cleanupPermissionStore        *shared.CleanupPermissionStore
+	backgroundProcessesStarted    bool
+	scheduler                     *Scheduler
+	metrics                       *metricsCollector
+	trace                         *traceRecorder
+	grpcMu                        sync.Mutex
+	grpcServer                    grpcServer
+	grpcSocketPath                string
 }
 
 func New(request NewRequest) (*Management, error) {
@@ -56,16 +60,19 @@ func New(request NewRequest) (*Management, error) {
 		return nil, fmt.Errorf("cleanup permission store drive count does not match Management configuration")
 	}
 	layer := &Management{
-		orchestration:          request.Orchestration,
-		distribution:           request.Distribution,
-		ios:                    append([]*physicalio.IO(nil), request.IOs...),
-		driveOrder:             driveOrder,
-		drives:                 drives,
-		driveControlStates:     make(map[string]DriveControlState, len(driveOrder)),
-		cleanupPermissionStore: permissionStore,
-		metrics:                newMetricsCollector(),
-		trace:                  newTraceRecorder(),
-		grpcSocketPath:         request.Config.GRPCSocketPath,
+		orchestration:                 request.Orchestration,
+		distribution:                  request.Distribution,
+		ios:                           append([]*physicalio.IO(nil), request.IOs...),
+		driveOrder:                    driveOrder,
+		drives:                        drives,
+		driveControlStates:            make(map[string]DriveControlState, len(driveOrder)),
+		driveReservations:             make(map[string]map[string]uint64, len(driveOrder)),
+		driveReservationBaseline:      make(map[string]map[string]uint64, len(driveOrder)),
+		placementReservationCompleted: make(map[string]time.Time),
+		cleanupPermissionStore:        permissionStore,
+		metrics:                       newMetricsCollector(),
+		trace:                         newTraceRecorder(),
+		grpcSocketPath:                request.Config.GRPCSocketPath,
 	}
 	if request.Distribution != nil {
 		request.Distribution.SetTraceRecorder(layer.trace)
