@@ -152,3 +152,33 @@ func TestCleanupPermissionUpdateDoesNotWaitForFilesystemLock(t *testing.T) {
 		t.Fatal("permission update waited for the filesystem-operation lock")
 	}
 }
+
+func TestSetDriveLogicalObjectDeletionPermission(t *testing.T) {
+	layer := newPlacementCapacityManagement(t, 1)
+	ctx := context.Background()
+	response, err := layer.SetDriveLogicalObjectDeletionPermission(SetDriveLogicalObjectDeletionPermissionRequest{
+		Context: ctx, WWN: "wwn-0", Allowed: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.WWN != "wwn-0" || !response.Allowed {
+		t.Fatalf("permission response = %+v", response)
+	}
+	permissions, err := layer.GetDriveCleanupPermissions(GetDriveCleanupPermissionsRequest{Context: ctx, WWN: "wwn-0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !permissions.Permissions.DeleteLogicalObjectsAllowed {
+		t.Fatalf("logical object deletion permission was not published: %+v", permissions.Permissions)
+	}
+}
+
+func TestValidateDriveMappingsRejectsInvalidMappingsBeforeDeviceResolution(t *testing.T) {
+	if err := ValidateDriveMappings(nil); err == nil {
+		t.Fatal("ValidateDriveMappings accepted an empty mapping")
+	}
+	if err := ValidateDriveMappings([]DriveConfig{{Root: "/data", Mountpoint: "/mnt/data"}}); err == nil {
+		t.Fatal("ValidateDriveMappings accepted a mapping without WWN")
+	}
+}

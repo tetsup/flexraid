@@ -66,9 +66,20 @@ func (d *Distribution) CleanupStripeDrive(request CleanupStripeDriveRequest) (re
 		return response, nil
 	}
 	d.mapMu.Unlock()
+	unlockVersion := d.lockVersion(stripeKey, location.key.StripeVersion, true)
+	defer unlockVersion()
+	d.mapMu.Lock()
+	current, stillEligible := d.findCleanupLocationLocked(candidate)
+	if !stillEligible || current.key != location.key {
+		d.refreshStripeCleanupQueueLocked(stripeKey)
+		d.mapMu.Unlock()
+		return response, nil
+	}
+	location = current
+	d.mapMu.Unlock()
 
 	// The immutable FileKey is a value snapshot. Physical I/O runs without
-	// Distribution locks; only this exact key is removed from inventory.
+	// mapMu or queue mutex; the Version lock excludes concurrent foreground I/O.
 	switch request.Method {
 	case CleanupMethodDeleteOldVersion:
 		_, err = d.ios[request.IOIndex].Delete(physicalio.DeleteRequest{Context: ctx, Key: location.key})
@@ -101,7 +112,11 @@ func (d *Distribution) findCleanupLocationLocked(candidate cleanupCandidateKey) 
 			orphans = append(orphans, location)
 		}
 	}
-	classified, ok := classifyStripe(d.versions[key], orphans, d.objects[candidate.objectID][candidate.stripeID])
+	watermark, hasWatermark := d.watermarks[candidate.objectID]
+	if !hasWatermark {
+		return chunkLocation{}, false
+	}
+	classified, ok := classifyStripe(d.versions[key], orphans, d.objects[candidate.objectID][candidate.stripeID], watermark)
 	if !ok {
 		return chunkLocation{}, false
 	}

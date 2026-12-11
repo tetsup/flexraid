@@ -1118,6 +1118,27 @@ run_case \
   "reject"
 
 run_case \
+  "write-commit-selection-incremental-valid" \
+  "spec/write.cue" \
+  "spec/testdata/write_commit_selection_incremental_valid.json" \
+  "transition: #WriteCommitSelectionTransition" \
+  "pass"
+
+run_case \
+  "write-commit-selection-unmodified-changed-invalid" \
+  "spec/write.cue" \
+  "spec/testdata/write_commit_selection_unmodified_changed_invalid.json" \
+  "transition: #WriteCommitSelectionTransition" \
+  "reject"
+
+run_case \
+  "write-commit-selection-new-stripe-unwritten-invalid" \
+  "spec/write.cue" \
+  "spec/testdata/write_commit_selection_new_stripe_unwritten_invalid.json" \
+  "transition: #WriteCommitSelectionTransition" \
+  "reject"
+
+run_case \
   "fsync-durability-after-cache-loss-valid" \
   "spec/durability.cue" \
   "spec/testdata/fsync_durability_after_cache_loss_valid.json" \
@@ -1138,6 +1159,445 @@ run_case \
   "durability: #FsyncDurability" \
   "reject"
 
+run_case \
+  "object-header-cache-valid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_header_cache_valid.json" \
+  "cache: #ObjectHeaderCacheSet" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-create-valid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_create_valid.json" \
+  "creation: #ObjectCreateCache" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-initialize-valid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_initialize_valid.json" \
+  "initialization: #ObjectInitializeCache" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-initialize-data-stripes-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_initialize_data_stripes_invalid.json" \
+  "initialization: #ObjectInitializeCache" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-read-valid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_read_valid.json" \
+  "read: #ObjectReadStripeCache" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-read-cache-hit-valid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_read_cache_hit_valid.json" \
+  "read: #ObjectReadStripeCache" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-read-unrequested-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_read_unrequested_invalid.json" \
+  "read: #ObjectReadStripeCache" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-read-wrong-version-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_read_wrong_version_invalid.json" \
+  "read: #ObjectReadStripeCache" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-write-valid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_write_valid.json" \
+  "write: #ObjectWriteStripeCache" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-write-unrequested-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_write_unrequested_invalid.json" \
+  "write: #ObjectWriteStripeCache" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-sync-valid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_sync_valid.json" \
+  "sync: #ObjectCacheSync" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-sync-before-data-ready-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_sync_before_data_ready_invalid.json" \
+  "sync: #ObjectCacheSync" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-initialize-wrong-watermark-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_initialize_wrong_watermark_invalid.json" \
+  "initialization: #ObjectInitializeCache" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-read-multiple-stripes-valid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_read_multiple_stripes_valid.json" \
+  "read: #ObjectReadStripeCache" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-read-missing-requested-stripe-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_read_missing_requested_stripe_invalid.json" \
+  "read: #ObjectReadStripeCache" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-read-duplicate-request-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_read_duplicate_request_invalid.json" \
+  "read: #ObjectReadStripeCache" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-read-duplicate-resolution-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_read_duplicate_resolution_invalid.json" \
+  "read: #ObjectReadStripeCache" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-read-out-of-layout-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_read_out_of_layout_invalid.json" \
+  "read: #ObjectReadStripeCache" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-write-cache-miss-valid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_write_cache_miss_valid.json" \
+  "write: #ObjectWriteStripeCache" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-write-missing-target-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_write_missing_target_invalid.json" \
+  "write: #ObjectWriteStripeCache" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-write-duplicate-target-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_write_duplicate_target_invalid.json" \
+  "write: #ObjectWriteStripeCache" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-write-duplicate-cache-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_write_duplicate_cache_invalid.json" \
+  "write: #ObjectWriteStripeCache" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-write-out-of-layout-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_write_out_of_layout_invalid.json" \
+  "write: #ObjectWriteStripeCache" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-sync-data-write-failed-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_sync_data_write_failed_invalid.json" \
+  "sync: #ObjectCacheSync" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-sync-data-unrecoverable-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_sync_data_unrecoverable_invalid.json" \
+  "sync: #ObjectCacheSync" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-sync-wrong-stripe0-version-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_sync_wrong_stripe0_version_invalid.json" \
+  "sync: #ObjectCacheSync" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-sync-duplicate-data-stripe-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_sync_duplicate_data_stripe_invalid.json" \
+  "sync: #ObjectCacheSync" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+run_case \
+  "object-cache-initialize-cache-hit-valid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_initialize_cache_hit_valid.json" \
+  "initialization: #ObjectInitializeCache" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-read-source-mismatch-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_read_source_mismatch_invalid.json" \
+  "read: #ObjectReadStripeCache" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-read-not-retained-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_read_not_retained_invalid.json" \
+  "read: #ObjectReadStripeCache" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-write-wrong-version-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_write_wrong_version_invalid.json" \
+  "write: #ObjectWriteStripeCache" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-sync-uncached-data-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_sync_uncached_data_invalid.json" \
+  "sync: #ObjectCacheSync" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-sync-wrong-data-version-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_sync_wrong_data_version_invalid.json" \
+  "sync: #ObjectCacheSync" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+run_case \
+  "object-cache-write-persisted-before-sync-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_write_persisted_before_sync_invalid.json" \
+  "write: #ObjectWriteStripeCache" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
 run_case \
   "cache-eviction-clean-unlocked-valid" \
   "spec/cache_lifecycle.cue" \
@@ -1614,6 +2074,38 @@ run_case \
   "spec/object_namespace.cue"
 
 run_case \
+  "concurrency-write-commit-lock-scope-valid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_write_commit_lock_scope_valid.json" \
+  "analysis: #WriteCommitLockScope" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-write-commit-lock-scope-missing-version-invalid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_write_commit_lock_scope_missing_version_invalid.json" \
+  "analysis: #WriteCommitLockScope" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-write-commit-lock-scope-released-early-invalid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_write_commit_lock_scope_released_early_invalid.json" \
+  "analysis: #WriteCommitLockScope" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-write-commit-lock-scope-empty-invalid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_write_commit_lock_scope_empty_invalid.json" \
+  "analysis: #WriteCommitLockScope" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
   "concurrency-mutation-without-lock-invalid" \
   "spec/concurrency.cue" \
   "spec/testdata/concurrency_mutation_without_lock_invalid.json" \
@@ -1913,6 +2405,136 @@ run_case \
   "spec/testdata/lifecycle_failure_map_entry_isolation_valid.json" \
   "condition: #SystemFailureCondition" \
   "pass"
+
+run_case \
+  "concurrency-public-api-valid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_public_api_valid.json" \
+  "operation: #PublicAPIOperation" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-public-api-missing-contract-invalid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_public_api_missing_contract_invalid.json" \
+  "operation: #PublicAPIOperation" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-public-api-missing-mock-invalid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_public_api_missing_mock_invalid.json" \
+  "operation: #PublicAPIOperation" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-public-api-missing-lock-protocol-invalid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_public_api_missing_lock_protocol_invalid.json" \
+  "operation: #PublicAPIOperation" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-public-api-missing-caller-precondition-invalid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_public_api_missing_caller_precondition_invalid.json" \
+  "operation: #PublicAPIOperation" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-public-api-missing-concurrency-invalid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_public_api_missing_concurrency_invalid.json" \
+  "operation: #PublicAPIOperation" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-public-api-missing-failure-injection-invalid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_public_api_missing_failure_injection_invalid.json" \
+  "operation: #PublicAPIOperation" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-public-api-catalog-valid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_public_api_catalog_valid.json" \
+  "catalog: #PublicAPICatalog" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-public-api-catalog-duplicate-id-invalid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_public_api_catalog_duplicate_id_invalid.json" \
+  "catalog: #PublicAPICatalog" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-public-api-catalog-duplicate-name-invalid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_public_api_catalog_duplicate_name_invalid.json" \
+  "catalog: #PublicAPICatalog" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-public-api-operation-caller-scope-invalid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_public_api_operation_caller_scope_invalid.json" \
+  "requirement: #PublicAPILockRequirement" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-public-api-caller-physical-lifetime-invalid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_public_api_caller_physical_lifetime_invalid.json" \
+  "requirement: #PublicAPILockRequirement" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "public-api-contracts-valid" \
+  "spec/concurrency.cue" \
+  "spec/public_api_contracts.json" \
+  "catalog: #PublicAPICatalog" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/public_api_contracts.cue"
+
+run_case \
+  "public-api-symbol-inventory-duplicate-invalid" \
+  "spec/public_api_inventory.cue" \
+  "spec/testdata/public_api_inventory_duplicate_invalid.json" \
+  "catalog: #PublicAPISymbolInventory" \
+  "reject"
+
+run_case \
+  "public-api-symbol-inventory-valid" \
+  "spec/public_api_inventory.cue" \
+  "spec/public_api_inventory.json" \
+  "catalog: #PublicAPISymbolInventory" \
+  "pass"
+
+# Keep the checked-in CUE inventory synchronized with exported Go operations.
+(cd "$repo_root" && go run ./spec/cmd/public-api-inventory) > "$tmp_dir/public_api_inventory.json"
+if cmp -s "$repo_root/spec/public_api_inventory.json" "$tmp_dir/public_api_inventory.json"; then
+  echo "PASS: public-api-symbol-inventory-matches-go"
+  ((passed += 1))
+else
+  echo "FAIL: public-api-symbol-inventory-matches-go" >&2
+  diff -u "$repo_root/spec/public_api_inventory.json" "$tmp_dir/public_api_inventory.json" || true
+  ((failed += 1))
+fi
 
 echo "CUE validation: $passed passed, $failed failed."
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then

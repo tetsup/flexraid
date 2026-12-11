@@ -25,20 +25,23 @@ func TestCleanupStripeDriveProcessesOnlyOneOldVersionFile(t *testing.T) {
 		Context: ctx, ObjectID: id, StripeID: 8, ChunkSize: 32,
 		Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte("version one"),
 	}
-	first, err := created.Layer.WriteStripe(request)
+	first, err := created.Layer.writeStripe(request)
 	if err != nil {
 		t.Fatal(err)
 	}
+	commitTestWatermark(t, created.Layer, id)
 	request.Data = []byte("version two")
-	second, err := created.Layer.WriteStripe(request)
+	second, err := created.Layer.writeStripe(request)
 	if err != nil {
 		t.Fatal(err)
 	}
+	commitTestWatermark(t, created.Layer, id)
 	request.Data = []byte("version three")
-	third, err := created.Layer.WriteStripe(request)
+	third, err := created.Layer.writeStripe(request)
 	if err != nil {
 		t.Fatal(err)
 	}
+	commitTestWatermark(t, created.Layer, id)
 
 	oldestKey := storage.FileKey{
 		ObjectID: id, StripeVersion: first.Version, StripeID: request.StripeID,
@@ -72,7 +75,7 @@ func TestCleanupStripeDriveProcessesOnlyOneOldVersionFile(t *testing.T) {
 	if _, err := ios[1].Read(physicalio.ReadRequest{Context: ctx, Key: oldestKeyOnDrive1}); err != nil {
 		t.Fatalf("old version on unselected drive was changed: %v", err)
 	}
-	if candidates := created.Layer.cleanupCandidates(); len(candidates) != 2 {
+	if candidates := cleanupCandidatesForStripe(created.Layer.cleanupCandidates(), request.StripeID); len(candidates) != 2 {
 		t.Fatalf("remaining candidates = %+v; want one candidate per drive for remaining old versions", candidates)
 	}
 }
@@ -95,7 +98,7 @@ func TestCleanupStripeDrivePreservesOneAbnormalUnreadableChunk(t *testing.T) {
 		t.Fatal(err)
 	}
 	abnormalKey := currentKey
-	abnormalKey.StripeVersion = 99
+	abnormalKey.LayoutID.Index = 3 // Invalid layout entry at the committed Version.
 	if _, err := ios[0].Write(physicalio.WriteRequest{Context: ctx, Key: abnormalKey, Data: []byte("bad")}); err != nil {
 		t.Fatal(err)
 	}
@@ -104,6 +107,7 @@ func TestCleanupStripeDrivePreservesOneAbnormalUnreadableChunk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	commitTestWatermark(t, created.Layer, id)
 	candidates := created.Layer.cleanupCandidates()
 	if len(candidates) != 1 || candidates[0].ioIndex != 0 || candidates[0].method != CleanupMethodPreserveAbnormal {
 		t.Fatalf("startup cleanup candidates = %+v; orphans = %+v", candidates, created.Layer.orphans[id])
@@ -172,15 +176,17 @@ func TestCleanupStripeDriveDoesNotWaitForForegroundStripeLock(t *testing.T) {
 		Context: ctx, ObjectID: testObjectID(), StripeID: 41, ChunkSize: 32,
 		Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte("old"),
 	}
-	if _, err := created.Layer.WriteStripe(request); err != nil {
+	if _, err := created.Layer.writeStripe(request); err != nil {
 		t.Fatal(err)
 	}
+	commitTestWatermark(t, created.Layer, request.ObjectID)
 	request.Data = []byte("new")
-	if _, err := created.Layer.WriteStripe(request); err != nil {
+	if _, err := created.Layer.writeStripe(request); err != nil {
 		t.Fatal(err)
 	}
+	commitTestWatermark(t, created.Layer, request.ObjectID)
 
-	unlockStripe, unlockMap := created.Layer.lockStripe(stripeIDKey{objectID: request.ObjectID, stripeID: request.StripeID})
+	unlockStripe, unlockMap := created.Layer.lockStripe(stripeIDKey{objectID: request.ObjectID, stripeID: request.StripeID}, true)
 	unlockMap()
 	defer unlockStripe()
 

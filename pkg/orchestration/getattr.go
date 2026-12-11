@@ -52,6 +52,10 @@ func (layer *Orchestration) getAttrLocked(request GetAttrRequest) (GetAttrRespon
 	if !exists {
 		return GetAttrResponse{}, os.ErrNotExist
 	}
+	if object.file != nil {
+		object.file.mu.RLock()
+		defer object.file.mu.RUnlock()
+	}
 	if object.header.Deleted {
 		if object.file == nil || openHandleCount(object.file) == 0 {
 			return GetAttrResponse{}, os.ErrNotExist

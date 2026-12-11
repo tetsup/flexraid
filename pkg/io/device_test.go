@@ -169,3 +169,221 @@ func TestGetDeviceStatusRejectsCancelledContextWithoutChangingSnapshot(t *testin
 		t.Fatalf("cancelled observation changed the stored snapshot: before=%+v after=%+v", before, after)
 	}
 }
+
+// [IOInitializeDevice]
+func TestInitializeDeviceRejectsMissingAndCancelledContext(t *testing.T) {
+	layer := New(NewRequest{Root: t.TempDir()}).Layer
+
+	if _, err := layer.InitializeDevice(InitializeDeviceRequest{}); err == nil {
+		t.Fatal("InitializeDevice accepted a nil context")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := layer.InitializeDevice(InitializeDeviceRequest{
+		Context: ctx,
+		Config:  DeviceConfig{Root: t.TempDir(), Mountpoint: t.TempDir(), WWN: "wwn-test"},
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("InitializeDevice error = %v, want context.Canceled", err)
+	}
+	if layer.device != nil {
+		t.Fatal("cancelled initialization installed a device state")
+	}
+}
+
+func TestInitializeDeviceRejectsIncompleteConfiguration(t *testing.T) {
+	layer := New(NewRequest{Root: t.TempDir()}).Layer
+	for _, test := range []struct {
+		name   string
+		config DeviceConfig
+	}{
+		{name: "missing root", config: DeviceConfig{Mountpoint: "/mnt/test", WWN: "wwn-test"}},
+		{name: "missing mountpoint", config: DeviceConfig{Root: t.TempDir(), WWN: "wwn-test"}},
+		{name: "missing WWN", config: DeviceConfig{Root: t.TempDir(), Mountpoint: "/mnt/test"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := layer.InitializeDevice(InitializeDeviceRequest{
+				Context: context.Background(), Config: test.config,
+			}); err == nil {
+				t.Fatal("InitializeDevice accepted incomplete device configuration")
+			}
+			if layer.device != nil {
+				t.Fatal("invalid initialization installed a device state")
+			}
+		})
+	}
+}
+
+// [IOStartMonitoring] [IOStopMonitoring]
+func TestMonitoringLifecycleWithoutInitializedDevice(t *testing.T) {
+	layer := New(NewRequest{Root: t.TempDir()}).Layer
+	if err := layer.StartMonitoring(); err != nil {
+		t.Fatalf("StartMonitoring without a device: %v", err)
+	}
+	if err := layer.StartMonitoring(); err != nil {
+		t.Fatalf("repeated StartMonitoring without a device: %v", err)
+	}
+	if err := layer.StopMonitoring(nil); err == nil {
+		t.Fatal("StopMonitoring accepted a nil context")
+	}
+	if err := layer.StopMonitoring(context.Background()); err != nil {
+		t.Fatalf("StopMonitoring without a running worker: %v", err)
+	}
+}
+
+// [IOStartMonitoring] [IOStopMonitoring]
+func TestMonitoringLifecycleStartsOnceAndStopsWorker(t *testing.T) {
+	root := t.TempDir()
+	layer := New(NewRequest{Root: root}).Layer
+	layer.device = &deviceState{config: DeviceConfig{Root: root, Mountpoint: root, WWN: "wwn-not-present"}}
+
+	if err := layer.StartMonitoring(); err != nil {
+		t.Fatal(err)
+	}
+	layer.monitorMu.Lock()
+	firstDone := layer.monitorDone
+	layer.monitorMu.Unlock()
+	if firstDone == nil {
+		t.Fatal("StartMonitoring did not publish a worker completion channel")
+	}
+
+	if err := layer.StartMonitoring(); err != nil {
+		t.Fatal(err)
+	}
+	layer.monitorMu.Lock()
+	secondDone := layer.monitorDone
+	layer.monitorMu.Unlock()
+	if secondDone != firstDone {
+		t.Fatal("repeated StartMonitoring started a second worker")
+	}
+
+	if err := layer.StopMonitoring(context.Background()); err != nil {
+		t.Fatalf("StopMonitoring: %v", err)
+	}
+	select {
+	case <-firstDone:
+	default:
+		t.Fatal("StopMonitoring returned before the worker exited")
+	}
+	layer.monitorMu.Lock()
+	defer layer.monitorMu.Unlock()
+	if layer.monitorCancel != nil || layer.monitorDone != nil || layer.monitorWake != nil {
+		t.Fatal("monitor worker state was not cleared after stopping")
+	}
+}
+
+// [IOStartMonitoring]
+func TestMonitoringConcurrentStartCallsShareOneWorker(t *testing.T) {
+	root := t.TempDir()
+	layer := New(NewRequest{Root: root}).Layer
+	layer.device = &deviceState{config: DeviceConfig{Root: root, Mountpoint: root, WWN: "wwn-not-present"}}
+
+	const starters = 16
+	start := make(chan struct{})
+	results := make(chan error, starters)
+	for range starters {
+		go func() {
+			<-start
+			results <- layer.StartMonitoring()
+		}()
+	}
+	close(start)
+	for range starters {
+		if err := <-results; err != nil {
+			t.Fatalf("StartMonitoring: %v", err)
+		}
+	}
+
+	layer.monitorMu.Lock()
+	done := layer.monitorDone
+	layer.monitorMu.Unlock()
+	if done == nil {
+		t.Fatal("concurrent StartMonitoring calls did not start a worker")
+	}
+	if err := layer.StopMonitoring(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// [IOStopMonitoring]
+func TestMonitoringConcurrentStopCallsWaitForSameWorker(t *testing.T) {
+	root := t.TempDir()
+	layer := New(NewRequest{Root: root}).Layer
+	layer.device = &deviceState{config: DeviceConfig{Root: root, Mountpoint: root, WWN: "wwn-not-present"}}
+	if err := layer.StartMonitoring(); err != nil {
+		t.Fatal(err)
+	}
+
+	const stoppers = 8
+	start := make(chan struct{})
+	results := make(chan error, stoppers)
+	for range stoppers {
+		go func() {
+			<-start
+			results <- layer.StopMonitoring(context.Background())
+		}()
+	}
+	close(start)
+	for range stoppers {
+		if err := <-results; err != nil {
+			t.Fatalf("StopMonitoring: %v", err)
+		}
+	}
+}
+
+// [IOInitializeDevice]
+func TestInitializeDeviceUsesProbeAndPublishesIndependentSnapshot(t *testing.T) {
+	layer := New(NewRequest{Root: t.TempDir()}).Layer
+	wantConfig := DeviceConfig{Root: t.TempDir(), Mountpoint: t.TempDir(), WWN: "wwn-test"}
+	wantStatus := DeviceStatus{
+		WWN:         "wwn-test",
+		SMARTHealth: DeviceValue[string]{Value: "passed", State: ObservationSupported, Source: "test-probe"},
+	}
+	called := false
+	layer.deviceProbe = func(ctx context.Context, config DeviceConfig) (DeviceStatus, error) {
+		called = true
+		if err := ctx.Err(); err != nil {
+			return DeviceStatus{}, err
+		}
+		if config != wantConfig {
+			t.Fatalf("probe config = %+v, want %+v", config, wantConfig)
+		}
+		return wantStatus, nil
+	}
+
+	response, err := layer.InitializeDevice(InitializeDeviceRequest{Context: context.Background(), Config: wantConfig})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !called {
+		t.Fatal("InitializeDevice did not invoke the device probe")
+	}
+	if response.Status != wantStatus {
+		t.Fatalf("initial status = %+v, want %+v", response.Status, wantStatus)
+	}
+	response.Status.SMARTHealth.Value = "modified"
+	if layer.device.status.SMARTHealth.Value != "passed" {
+		t.Fatal("response mutation changed the installed device status")
+	}
+}
+
+// [IOInitializeDevice]
+func TestInitializeDeviceProbeFailureDoesNotPublishDevice(t *testing.T) {
+	layer := New(NewRequest{Root: t.TempDir()}).Layer
+	wantErr := errors.New("probe failed")
+	layer.deviceProbe = func(context.Context, DeviceConfig) (DeviceStatus, error) {
+		return DeviceStatus{}, wantErr
+	}
+
+	_, err := layer.InitializeDevice(InitializeDeviceRequest{
+		Context: context.Background(),
+		Config:  DeviceConfig{Root: t.TempDir(), Mountpoint: t.TempDir(), WWN: "wwn-test"},
+	})
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("InitializeDevice error = %v, want wrapped probe error", err)
+	}
+	if layer.device != nil {
+		t.Fatal("failed probe published a device state")
+	}
+}

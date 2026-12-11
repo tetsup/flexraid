@@ -1,18 +1,38 @@
 package orchestration
 
 import (
+	"sync"
+
 	"github.com/tetsup/flexraid/pkg/shared"
+	"github.com/tetsup/flexraid/pkg/storage"
 )
 
 type runtimeObject struct {
 	header           header
 	children         map[string]*runtimeObject
 	file             *runtimeFile
+	stripe0Cache     *stripeCacheEntry
 	linkTarget       string
 	linkTargetLoaded bool
 }
 
+// stripe0Entry returns this namespace Object's own Header cache entry. A HardLink
+// has its own entry even though file points at the shared backing File runtime.
+func (object *runtimeObject) stripe0Entry() *stripeCacheEntry {
+	if object == nil {
+		return nil
+	}
+	if object.header.Kind == objectKindFile && object.file != nil {
+		return object.file.stripeCache[0]
+	}
+	return object.stripe0Cache
+}
+
 type runtimeFile struct {
+	// mu is the Object-scoped lock. Data reads use RLock; mutations and Sync use Lock.
+	// stripeCacheMu protects read-through cache insertion while concurrent readers hold RLock.
+	mu               sync.RWMutex
+	stripeCacheMu    sync.Mutex
 	objectID         shared.ObjectID
 	header           header
 	openCount        uint64
@@ -26,8 +46,9 @@ type stripeRange struct {
 }
 
 type stripeCacheEntry struct {
-	data  []byte
-	state stripeCacheState
+	data    []byte
+	version storage.StripeVersion
+	state   stripeCacheState
 }
 
 type stripeCacheState uint8

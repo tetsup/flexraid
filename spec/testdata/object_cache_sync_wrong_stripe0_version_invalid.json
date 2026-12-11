@@ -1,0 +1,30 @@
+{
+  "sync": {
+    "watermark": 5,
+    "targetVersion": 6,
+    "dataStripes": [
+      {
+        "stripeID": 1,
+        "cachedEdited": true,
+        "version": 6,
+        "writeSucceeded": true,
+        "recoverable": true
+      }
+    ],
+    "commit": {
+      "watermark": 5,
+      "targetVersion": 6,
+      "dataStripes": [
+        {
+          "stripeID": 1,
+          "version": 6,
+          "writeSucceeded": true,
+          "recoverable": true
+        }
+      ],
+      "stripe0WriteStarted": true,
+      "stripe0Version": 5,
+      "stripe0Recoverable": true
+    }
+  }
+}

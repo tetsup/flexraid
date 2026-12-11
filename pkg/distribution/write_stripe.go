@@ -15,6 +15,7 @@ type WriteStripeRequest struct {
 	ObjectID  shared.ObjectID
 	StripeID  storage.StripeID
 	ChunkSize uint32
+	Version   storage.StripeVersion // Optional object-wide Version supplied by Orchestration.
 	Layout    Layout
 	IOIndexes []int
 	Data      []byte
@@ -26,11 +27,16 @@ type WriteStripeResponse struct {
 	WrittenChunks int
 }
 
-func (d *Distribution) WriteStripe(request WriteStripeRequest) (response WriteStripeResponse, err error) {
+// writeStripe is a low-level helper for Distribution package tests. Production
+// callers must use WriteStripeSet to preserve the Object-wide commit boundary.
+func (d *Distribution) writeStripe(request WriteStripeRequest) (response WriteStripeResponse, err error) {
 	started := time.Now()
 	defer func() {
 		logOperation(d, "WriteStripe", started, err, "object_id", request.ObjectID.String(), "stripe_id", request.StripeID, "bytes", len(request.Data))
 	}()
+	if request.Context == nil {
+		request.Context = context.Background()
+	}
 	if request.ChunkSize == 0 {
 		return response, fmt.Errorf("chunk size must be positive")
 	}
@@ -38,13 +44,43 @@ func (d *Distribution) WriteStripe(request WriteStripeRequest) (response WriteSt
 		return response, err
 	}
 	key := stripeIDKey{objectID: request.ObjectID, stripeID: request.StripeID}
-	unlockStripe, unlockMap := d.lockStripe(key)
+	unlockStripe, unlockMap := d.lockStripe(key, true)
+	unlockMap()
 	defer unlockStripe()
-	if err = d.cacheStripeLocked(request.Context, key); err != nil {
-		unlockMap()
+	version := request.Version
+	validateVersion := version != 0
+	if version == 0 {
+		finishVersion := d.startTraceSpan("StripeVersionAllocate")
+		d.mapMu.Lock()
+		version = d.nextVersion(key)
+		d.mapMu.Unlock()
+		finishVersion(nil)
+	}
+	unlockVersion := d.lockVersion(key, version, true)
+	defer unlockVersion()
+	response, err = d.writeStripeLocked(request, version, validateVersion, nil)
+	// This package-private helper builds arbitrary test states one Stripe at a
+	// time. Production commits use WriteStripeSet and publish incrementally.
+	if err == nil {
+		d.mapMu.Lock()
+		d.selectObjectVersionsLocked(request.ObjectID)
+		d.mapMu.Unlock()
+	}
+	return response, err
+}
+
+func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version storage.StripeVersion, validateVersion bool, commitStripeIDs []storage.StripeID) (response WriteStripeResponse, err error) {
+	if request.Context == nil {
+		request.Context = context.Background()
+	}
+	if request.ChunkSize == 0 {
+		return response, fmt.Errorf("chunk size must be positive")
+	}
+	if err = request.Context.Err(); err != nil {
 		return response, err
 	}
-	unlockMap()
+	request.Version = version
+	key := stripeIDKey{objectID: request.ObjectID, stripeID: request.StripeID}
 	method, err := request.Layout.method()
 	if err != nil {
 		return response, err
@@ -60,6 +96,19 @@ func (d *Distribution) WriteStripe(request WriteStripeRequest) (response WriteSt
 	if method.distributionType == distributionParity {
 		required++
 	}
+	if request.StripeID == 0 && validateVersion {
+		d.mapMu.Lock()
+		for key, versions := range d.versions {
+			if key.objectID != request.ObjectID || key.stripeID == 0 {
+				continue
+			}
+			if candidate := versions[request.Version]; candidate != nil && !candidate.recoverable {
+				d.mapMu.Unlock()
+				return response, fmt.Errorf("data Stripe %d Version %d is not recoverable: %w", key.stripeID, request.Version, ErrDataCorrupted)
+			}
+		}
+		d.mapMu.Unlock()
+	}
 	if err = validateIOIndexes(request.IOIndexes, len(d.ios), required); err != nil {
 		return response, err
 	}
@@ -69,11 +118,36 @@ func (d *Distribution) WriteStripe(request WriteStripeRequest) (response WriteSt
 	if method.distributionType == distributionParity && len(request.IOIndexes) < required {
 		return response, errInsufficientChunks
 	}
-	finishVersion := d.startTraceSpan("StripeVersionAllocate")
-	d.mapMu.Lock()
-	version := d.nextVersion(key)
-	d.mapMu.Unlock()
-	finishVersion(nil)
+	if validateVersion {
+		d.mapMu.Lock()
+		watermark, hasWatermark := d.watermarks[request.ObjectID]
+		if (hasWatermark && version != watermark+1) || (!hasWatermark && version != 1) {
+			d.mapMu.Unlock()
+			return response, ErrAbandonedVersion
+		}
+		var partial []chunkLocation
+		if existing := d.versions[key][version]; existing != nil {
+			if existing.recoverable {
+				d.mapMu.Unlock()
+				return response, ErrVersionAlreadyExists
+			}
+			for _, location := range existing.chunks {
+				partial = append(partial, location)
+			}
+		}
+		d.mapMu.Unlock()
+		for _, location := range partial {
+			if _, deleteErr := d.ios[location.ioIndex].Delete(physicalio.DeleteRequest{Context: request.Context, Key: location.key}); deleteErr != nil {
+				return response, fmt.Errorf("remove incomplete Version %d chunk: %w", version, deleteErr)
+			}
+		}
+		if len(partial) > 0 {
+			d.mapMu.Lock()
+			delete(d.versions[key], version)
+			d.refreshStripeCleanupQueueLocked(key)
+			d.mapMu.Unlock()
+		}
+	}
 	chunks := make(map[chunkNo][]byte, required)
 	if method.distributionType == distributionMirror {
 		finishCopy := d.startTraceSpan("MirrorChunkCopy")
@@ -99,7 +173,7 @@ func (d *Distribution) WriteStripe(request WriteStripeRequest) (response WriteSt
 				versions = make(map[storage.StripeVersion]*versionInfo)
 				d.versions[key] = versions
 			}
-			versions[version] = &versionInfo{method: method, chunkSize: request.ChunkSize, chunks: cloneChunks(written), recoverable: false}
+			versions[version] = &versionInfo{method: method, chunkSize: request.ChunkSize, totalLength: uint64(len(request.Data)), hasTotalLength: true, chunks: cloneChunks(written), recoverable: false}
 			d.refreshStripeCleanupQueueLocked(key)
 		}
 	}
@@ -124,7 +198,7 @@ func (d *Distribution) WriteStripe(request WriteStripeRequest) (response WriteSt
 			d.logger.Error("stripe write failed", "object_id", request.ObjectID.String(), "stripe_id", request.StripeID, "io_index", ioIndex, "chunk", no, "error", err)
 			return response, err
 		}
-		written[no] = chunkLocation{ioIndex: ioIndex, key: fileKey, data: append([]byte(nil), chunks[no]...), totalLength: uint64(len(request.Data)), sizeBytes: uint64(len(encoded))}
+		written[no] = chunkLocation{ioIndex: ioIndex, key: fileKey, totalLength: uint64(len(request.Data)), sizeBytes: uint64(len(encoded))}
 		response.WrittenChunks++
 	}
 	finishPublish := d.startTraceSpan("StripeVersionPublish")
@@ -136,17 +210,12 @@ func (d *Distribution) WriteStripe(request WriteStripeRequest) (response WriteSt
 		versions = make(map[storage.StripeVersion]*versionInfo)
 		d.versions[key] = versions
 	}
-	versions[version] = &versionInfo{method: method, chunkSize: request.ChunkSize, chunks: cloneChunks(written), recoverable: true}
-	stripes := d.objects[request.ObjectID]
-	if stripes == nil {
-		stripes = make(map[storage.StripeID]*stripeInfo)
-		d.objects[request.ObjectID] = stripes
+	versions[version] = &versionInfo{method: method, chunkSize: request.ChunkSize, totalLength: uint64(len(request.Data)), hasTotalLength: true, chunks: cloneChunks(written), recoverable: true}
+	if request.StripeID == 0 && len(commitStripeIDs) > 0 {
+		if err = d.commitStripeSetSelectionLocked(request.ObjectID, version, commitStripeIDs); err != nil {
+			return response, err
+		}
 	}
-	stripes[request.StripeID] = &stripeInfo{version: version, method: method, chunkSize: request.ChunkSize, chunks: cloneChunks(written)}
-	// Refresh the Stripe's cleanup hints only after the new Version is fully
-	// written and published as the selected current Version. mapMu is held,
-	// establishing the lock order mapMu -> cleanupQueue.mu.
-	d.refreshStripeCleanupQueueLocked(key)
 	response.Version = version
 	return response, nil
 }

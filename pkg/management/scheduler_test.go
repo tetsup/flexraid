@@ -468,3 +468,38 @@ func TestSchedulerExclusiveTasksRunInQueueOrder(t *testing.T) {
 	}
 	stopAndWaitScheduler(t, scheduler)
 }
+
+func TestTaskFunctionAdaptersInvokeTheirCallbacks(t *testing.T) {
+	ctx := context.Background()
+	for _, test := range []struct {
+		name string
+		task interface {
+			Next(context.Context) (bool, error)
+		}
+	}{
+		{name: "initialization", task: InitializationTaskFunc(func(context.Context) (bool, error) { return true, nil })},
+		{name: "background", task: BackgroundTaskFunc(func(context.Context) (bool, error) { return true, nil })},
+		{name: "exclusive", task: ExclusiveTaskFunc(func(context.Context) (bool, error) { return true, nil })},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			done, err := test.task.Next(ctx)
+			if err != nil || !done {
+				t.Fatalf("Next() = %v, %v; want true, nil", done, err)
+			}
+		})
+	}
+}
+
+func TestNewSchedulerWithLifecycleHooks(t *testing.T) {
+	scheduler := NewSchedulerWithLifecycleHooks(
+		InitializationTaskFunc(func(context.Context) (bool, error) { return true, nil }),
+		nil,
+		nil,
+	)
+	if scheduler == nil {
+		t.Fatal("NewSchedulerWithLifecycleHooks returned nil")
+	}
+	if scheduler.Phase() != LifecycleInitializing {
+		t.Fatalf("initial scheduler phase = %v", scheduler.Phase())
+	}
+}

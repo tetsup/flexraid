@@ -11,10 +11,11 @@ produce, recover, and maintain those states.
 - `layout.cue`: parameterized placement capacity and persisted stripe-layout integrity.
 - `physical_layout.cue`: physical layout reconstructed from LayoutID.
 - `distribution.cue`: Distribution Stripe / Chunk structure, Version validity, recoverability, watermark selection, and identity ownership.
-- `write.cue`: Write-start eligibility derived from the Object lock observation, watermark, and all recognized physical Versions.
+- `write.cue`: Write-start eligibility derived from the Object lock observation, watermark, and all recognized physical Versions; commit ordering and the incremental in-memory selected-Version transition for only the updated Stripes.
 - `durability.cue`: Fsync durability required to reconstruct the same logical file state through ordinary Read after cache loss.
+- `object_cache_resolution.cue`: distinct cache contracts for Initialize, Read, Write, and Sync; shared read-through behavior for requested Stripes.
 - `cache_lifecycle.cue`: Runtime Object Cache eviction eligibility and the implementation-independent memory bound.
-- `concurrency.cue`: lock-dependency forests, acquisition / release order, mutation overlap, and concurrent mutation safety.
+- `concurrency.cue`: lock-dependency forests, acquisition / release order, mutation overlap, concurrent mutation safety, and the complete lock scope for a multi-Stripe commit.
 - `cleanup_recovery.cue`: Stripe recovery states, Version cleanup classification (including retained physical Stripes outside the latest logical Stripe count), and runtime cleanup eligibility decisions.
 - `logical_object.cue`: composition of selected Distribution Versions with the recovered logical-file layout.
 - `lifecycle.cue`: Lifecycle phases and transitions; OperationNature catalog; parallel execution condition / Background-or-Foreground mode / Foreground response profile; AdmissionMatrix derived from the same execution conditions; phase-specific Snapshot integrity; per-Map-entry consecutive integrity-anomaly counters; and system-wide Failed conditions.
@@ -84,15 +85,27 @@ projection agrees field-by-field with the Version record stored in the Stripe ma
 `#StripeRecoverability` distinguishes structurally valid evidence from evidence
 that can reconstruct a complete Stripe. `#LatestVersionSelection` and
 `#VersionConsistency` define the Stripe 0 commit watermark and per-Stripe
-selection rule. The selection definitions use a list projection of recoverable
-candidates so CUE can calculate the numeric maximum without relying on
-lexicographic map-key ordering; this does not change the persisted map identity.
+selection rule used when reconstructing the complete selection state. The
+selection definitions use a list projection of recoverable candidates so CUE
+can calculate the numeric maximum without relying on lexicographic map-key
+ordering; this does not change the persisted map identity. They do not require
+recomputing every Stripe selection after each foreground commit; that runtime
+transition is separately constrained by `#WriteCommitSelectionTransition`.
 Version numbers need not match across data Stripes. `#DistributionObjectIntegrity`
 composes the actual Stripe maps with the selection model: Stripe 0 must be present, every selected data Stripe must physically exist, and every selected Version must exist in its owning Stripe and be recoverable. Physical Stripes may remain beyond the current logical layout after shrink. `#StripeCleanupClassification` classifies Versions on those extra Stripes below the Object watermark as `OldVersion`; `#VersionCleanupEligibility` allows such an OldVersion to be deleted even when it is the newest recoverable Version local to that physical Stripe. `#DistributionState` closes the ObjectID → StripeID → Version ownership hierarchy over the actual physical records. `#LogicalObjectIntegrity` then joins selected Version records to `#RecoveredObjectLayout`: every logical Stripe must exist physically and have a selected Version, while extra physical Stripes are permitted. The logical Stripe set must consist of Stripe 0 plus exactly the selected data-Stripe set, and remain contiguous from zero. Each selected logical Version must match its logical Stripe's Layout and ChunkSize. It also checks exact per-Stripe data lengths: Stripe 0
 fills its available data area when later Stripes exist, intermediate data
 Stripes are full, and the final Stripe contains exactly the remaining logical
 data. Capacity boundaries remain parameterized by `#RecoveredObjectLayout`;
 Distribution does not interpret file offsets.
+
+Runtime Read failure does not silently fall back to another Version. If a selected
+data Stripe becomes unrecoverable, that Stripe Read fails and the selected
+Version is not replaced by an older candidate. If Stripe 0 becomes
+unrecoverable, the Object is marked failed because its commit watermark is no
+longer trustworthy; subsequent ordinary Distribution operations on that
+Object fail. Version reselection is reserved for initialization and explicit
+Recovery. This is
+formalized by `#RuntimeReadFailure`.
 
 The CUE selection model validates the set of recoverable Version candidates
 provided as evidence. A Version contains a physical Layout, ChunkSize, logical
@@ -148,10 +161,71 @@ must include at least one common lock identity where one side is exclusive. An
 ancestor lock does not automatically exclude a separately acquired descendant
 lock.
 
+`#WriteCommitLockScope` specializes this model for a multi-Stripe foreground
+write. It requires one exclusive Stripe lock and one exclusive target-Version
+lock for every updated Stripe, including Stripe 0, and records that the complete
+set remains held through the Stripe 0 commit. The locks are acquired in the
+common parent-to-child and ascending-key order, then released in reverse order.
+
 `write.cue` keeps write-start eligibility separate from commit ordering.
 `#WriteCommitOrder` requires every updated data Stripe to be successfully
 written and recoverable at `watermark + 1` before Stripe 0 writing can start;
 Stripe 0 becoming recoverable at that Version is the commit point.
+`#WriteCommitSelectionTransition` defines the post-commit in-memory update:
+only data Stripes written by the transaction move to the target Version, while
+all other selected Versions remain unchanged. This is not a physical scan or a
+recalculation from every Stripe candidate. It is safe because WriteStartEligibility
+removes every Version above the old watermark before a write begins, so an
+untouched Stripe cannot gain a newly eligible candidate when the watermark
+advances by one. Full candidate enumeration and selection reconstruction are
+reserved for initialization / recovery. `#WriteCommitLockScope` ensures that
+concurrent cleanup or another writer cannot alter any updated Version between
+its physical write and that commit.
+
+## Public API contracts and test evidence
+
+`public_api_inventory.json` is the mechanically checked inventory of exported
+runtime operations in all `pkg/` packages, including Management, Orchestration, Distribution,
+IO, Platform, FUSE, shared types, storage, and benchmark APIs. The Go AST scanner in `spec/cmd/public-api-inventory` includes
+exported package functions, exported methods on exported receiver types, and
+methods declared by exported interfaces. It excludes exported methods on
+unexported implementation types and test-only declarations. `spec/test.sh`
+regenerates the inventory and compares it byte-for-byte, so adding, removing,
+or renaming an exported operation requires an intentional inventory update.
+Exported data types and their fields are not operations and are outside this
+operation inventory.
+
+`#PublicAPIOperation` is the detailed contract record for an operation whose
+lock, dependency, concurrency, failure, and test obligations have been audited.
+It declares lock resource scope, shared/exclusive mode, ownership (`Operation`
+or `Caller`), and lifetime. A caller-owned lock is an explicit precondition,
+not an implicit guarantee that the callee acquires it. APIs without lock
+requirements still need a public contract test. `#PublicAPICatalog` prevents
+duplicate detailed-contract IDs and names within a layer.
+
+The detailed test record separates independent evidence: `contract` verifies
+observable inputs, outputs, errors, and state changes; `mockedDependencies`
+isolates lower-layer calls, call ordering, and injected failures;
+`lockProtocol` checks lock acquisition responsibility and hold/release
+boundaries; and `callerLockPrecondition` verifies caller-owned locking.
+`realConcurrency` must use the real synchronization implementation to prove
+exclusion and consistency under overlap. `failureInjection` verifies declared
+failure modes. A mocked dependency or lock observer is not evidence of real
+mutual exclusion, and a race-detector pass is not a substitute for a targeted
+concurrency assertion.
+
+The symbol inventory is exhaustive for the declared runtime package boundary.
+The detailed lock/test audit is a separate, incremental task: an operation's
+presence in the inventory does not imply that its lock requirements or test
+evidence have been audited. The current detailed catalog includes the IO device
+probe and monitoring APIs, IO trace/root accessors, Orchestration trace propagation, and the shared
+default placement API. Shared interface method behavior is exercised by tests in the packages that
+implement those interfaces. The remaining inventoried operations are not
+represented as audited or verified by this change. Only audited operations should be added to
+the detailed `#PublicAPIOperation` catalog; missing evidence remains visible as
+work rather than being represented as verified. The CUE fixtures reject
+incomplete evidence for every detailed operation, while Go tests prove runtime
+behavior.
 
 ## Fsync durability and cache lifecycle
 
@@ -161,10 +235,53 @@ logical file state, using all data required for that reconstruction from
 persistent storage. The specification defines the observable guarantee, not
 the physical write set or write algorithm.
 
-`#CacheEvictionEligibility` permits cache release only when the entry is clean
-and its Object is not locked. `#CacheMemoryBound` requires cache management to
-keep memory usage within an implementation-defined limit. Eviction order,
-policy, and scheduling remain implementation choices.
+The cache contracts are operation-specific; Initialize, Read, and Write do
+not load the same set of Stripes. The minimal-cache invariant for ordinary
+Read / Write operations is that the latest Version of Stripe 0 is always kept
+in cache, while only the minimum data-Stripe set required by the operation is
+cached. Explicit instructions such as prefetch or maintenance may define a
+different cache scope. `#ObjectInitializeCache` requires Initialize to retain
+each Object's logical state and Stripe 0. `#ObjectHeaderCache` requires every
+Object's own latest Header to remain in its Stripe 0 Cache; a HardLink's
+namespace Header Cache is distinct from the shared backing File data Cache.
+Header-changing operations first update this Cache and keep the Runtime Header
+consistent with it. Deferred changes remain Dirty until commit; immediate
+operations publish their staged Cache only after persistence succeeds.
+`#ObjectCreateCache` additionally requires a newly created File to
+be published with its committed Stripe 0 already retained in its Runtime
+Cache, including the Header used by subsequent operations.
+`#ObjectReadStripeCache` resolves
+the data Stripes required by the Read request. `#ObjectWriteStripeCache`
+resolves the target data Stripes and requires edits to be made in their cached
+contents without persisting a new Version. A Sync is not required for every
+Write; dirty cache may accumulate across multiple Writes until a persistence
+request is made. `#ObjectCacheSync` persists the accumulated edited data
+Stripes as a new Version and composes `#WriteCommitOrder`, which makes the
+final Stripe 0 watermark update the commit point. Synchronous write modes such
+as O_SYNC / O_DSYNC follow their own completion requirements.
+
+`#ObjectStripeRead` is the shared read-through rule: use a Stripe's cache
+entry when present, otherwise read it from persistent storage, and retain the
+resolved Stripe in cache. Every operation-specific contract validates
+selected Versions against the Distribution selection derived from the Stripe
+0 watermark. `#CacheEvictionEligibility` and `#CacheMemoryBound` separately
+define when entries may be evicted and the implementation-independent memory
+bound.
+
+The cache fixtures exercise the contract boundaries independently:
+
+- Initialize: persistent-load and cache-hit paths, Stripe 0 watermark matching,
+  and rejection of eager data-Stripe loading.
+- Read: one- and multi-Stripe requests, cache-hit and persistent-load paths,
+  exact requested-set coverage, duplicate / out-of-layout IDs, and
+  selected-Version matching. A missing unrequested Stripe is valid; a missing
+  requested Stripe is not.
+- Write: cache-hit and persistent-load paths, exact target-set coverage,
+  duplicate / out-of-layout targets, selected-Version matching, and no new-Version
+  persistence before Sync.
+- Sync: new-Version assignment, edited-cache prerequisite, successful and
+  recoverable data writes, unique data Stripe IDs, and Stripe 0 commit ordering.
+
 
 ## Placement and capacity model
 
@@ -300,18 +417,17 @@ contents with parity contents.
 ## Mapping specifications to Go
 
 Use Go doc comments on the function that owns or enforces a responsibility.
-Add one `@spec` tag for each CUE constraint the function is responsible for:
+Add one bracketed CUE identifier tag for each constraint the function owns:
 
     // planPlacement determines a permitted layout for new data.
-    //
-    // @spec NewPlacementCandidate
+    // [NewPlacementCandidate]
     func planPlacement(size uint64, overrides ...cfg.Placement) ([]stripePlacement, error) {
         // implementation
     }
 
 The tag value is the CUE definition name without the leading `#`. Tags are
 project conventions, not Go language directives. A function may have multiple
-`@spec` tags, and one specification may be implemented by multiple functions.
+bracketed tags, and one specification may be implemented by multiple functions.
 Do not add tags merely because a function happens to call another tagged
 function; tag the function that owns the guarantee.
 
@@ -319,8 +435,7 @@ Use the same tag in a test function's comment to identify the specification
 whose behavior the test verifies:
 
     // TestPlanPlacementMirrorBoundary checks the small-file placement constraint.
-    //
-    // @spec NewPlacementCandidate
+    // [NewPlacementCandidate]
     func TestPlanPlacementMirrorBoundary(t *testing.T) {
         // test body
     }

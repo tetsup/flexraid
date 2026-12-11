@@ -16,6 +16,14 @@ FlexRAID の設計・実装は、以下の基本原則を満たさなければ�
 
 永続データおよび再構築される論理データは、構造・意味・回復可能性の観点で整合していなければならない。構造上の正しさだけでなく、各データが表す意味と、障害・中断後に正しい状態を選択または回復できることを保証する。
 
+### Minimal Cache Integrity
+
+特段の明示的な指示がない通常の Read / Write 操作では、各 Object の Stripe 0 は常に最新 Version を Cache に保持する。それ以外の Stripe は、当該操作に必要な最小限を Cache に保持して処理する。先読みやメンテナンスなど、通常の Read / Write と異なる明示的な指示がある場合の Cache 対象は、その指示に従う。
+
+### Write Cache Consistency
+
+通常の Write は Cache を正とし、永続化より先に Cache を更新する。Write ごとに永続化を要求するものではなく、永続化要求がない間は更新結果を dirty Cache として保持する。永続化要求があった場合は、更新済み Cache の内容を永続化する。
+
 ### Concurrency Integrity
 
 並行処理によってデータの整合性を損なわず、処理の進行を相互に阻害する状態を生じさせてはならない。ロックやその他の同期機構は、競合する変更を安全に制御するとともに、取得・解放の依存関係によって処理が相互に進行不能となる構造を作ってはならない。
@@ -244,6 +252,7 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - 初期化では Header の読み込み・解析・検証、Namespace 構築、HardLink 解決、整合性検査を行う。Deleted Header を持つ ObjectID は Namespace 整合性検証に優先して一時的な削除待ちキューへ登録し、Name 等の Namespace 不整合を理由に保護しない。未削除 Object の不整合保護対象は削除待ちキューから除外する。削除待ちキューは Orchestration 内部に保持し、削除実行時に許可ドライブと Header / Namespace の状態から削除可能な ObjectID を一括選択する。
 - 論理削除操作では Header の Deleted 状態、Namespace の変更、および削除待ちキューへの登録を担当する。論理削除 Object の物理削除では、Orchestration が Management から受け取った許可ドライブ情報と自身の Header / Namespace 状態を照合し、削除可能な ObjectID をすべて選択して Distribution へ一括要求する。Distribution の ObjectID 単位の削除が完了した後、Orchestration は対象 Object の Runtime 状態と削除待ちキューを確定する。
 - Distribution の API は論理ストライプ単位で利用する。チャンク番号、StripeVersion、物理配置の内部表現を持ち込まない。
+- [ObjectHeaderCache] すべての Object は自身の最新 Header を Stripe 0 Cache に保持する。File は共有 RuntimeFile の Stripe 0 Cache、Directory / Symlink / HardLink は各 Namespace Object 自身の Stripe 0 Cache を使う。HardLink の Header Cache と参照先 File のデータ Cache は別物として保持する。Header を変更する操作は、永続 Storage を直接読み書きせず、まず Stripe 0 Cache の Header を更新し Runtime Header と一致させる。その後に永続化する。遅延永続化として公開された変更は Dirty で保持し、commit 成功後に Clean とする。即時永続化する操作は Cache 上で先に変更を組み立て、成功時に Runtime へ公開する。操作が失敗した場合は未公開の staged Cache を破棄し、従来の Runtime / Cache を維持する。新規 Object は公開時点でコミット済み Stripe 0 Cache を持つ。
 - 通常の書き込みは変更対象ストライプだけを読み取り・変更・書き戻す。通常書き込みのためにファイル全体を RAM に読み込んで再構築しない。
 - ファイルサイズ変更などで配置計画が変わる場合は、必要な既存データを新しいストライプ境界・チャンクサイズへ移行する。サイズを変えない上書きでは配置計画を再計算しない。
 - [HeaderLayout] Header の `chunkSize` は Stripe 1 以降に共通する ChunkSize とし、設定された `blockSize` の整数倍とする。Stripe 0 の ChunkSize は Header の `chunkSize` とは独立したフォーマット定数 `stripe0ChunkSize` に従う。
@@ -261,10 +270,12 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 ### Distribution
 
 - 論理ストライプ単位で読み書きする。論理ファイル offset、ファイルサイズ、Namespace、Header の形式を扱わない。
-- `WriteStripes` は一つの Object に対する更新対象 Stripe の集合を受け取り、各 Stripe の Layout / ChunkSize / I/O 配置方針に従ってチャンクへ分割し、必要な冗長データを生成して永続化する。ファイル内 offset の分割や既存ストライプとのマージは行わない。要求には Stripe 0 を必ず含め、単独 Stripe の永続化 API は公開しない。
+- `WriteStripeSet` は一つの Object に対する更新対象 Stripe の集合を受け取り、各 Stripe の Layout / ChunkSize / I/O 配置方針に従ってチャンクへ分割し、必要な冗長データを生成して永続化する。ファイル内 offset の分割や既存ストライプとのマージは行わない。要求には Stripe 0 を必ず含め、単独 Stripe の永続化 API は公開しない。
 - ストライプのバージョン・チャンク・物理配置情報を管理し、起動時に I/O の全件列挙結果からメモリ上へ再構築する。永続インデックスを別途持たない。
-- [WriteStartEligibility] WriteStripes は、呼び出し元 Orchestration が Object ロックグループを取得した後、そのロックを保持したまま Stripe 0 の最新 recoverable Version を watermark として確定する。ロック取得時点で Object の全 Stripe の通常物理スキャン対象に存在する Version のうち watermark より大きいものは、Chunk の構造的有効性・recoverability にかかわらずすべて破損 Version とみなし、Write 自身が削除または保全領域へ退避して通常スキャン対象から除外する。対象 Version が残っている間は新しい書き込みを開始しない。除外処理は Cleanup の候補キュー・分類・許可設定に依存しない。CUE の WriteStartEligibility はこの開始条件を表す。
-- [WriteCommitOrder] WriteStripes は watermark + 1 の Version を一度だけ採番し、更新対象の全データ Stripe を同一 Version で先に永続化する。すべての対象データ Stripe の書き込みが成功し、recoverable であることを確認してから Stripe 0 を最後に永続化する。Stripe 0 の当該 Version が recoverable になった時点を commit とし、更新対象 Stripe の選択済み Version をまとめて公開する。Stripe 0 の書き込み開始前に対象データ Stripe の成功を確認できない場合、commit してはならない。Object ロックは watermark 確定前に取得し、commit 成立または失敗確定まで保持する。ロック解放後の次の書き込みは、Stripe 0 から改めて watermark を確定する。CUE の WriteCommitOrder はこの commit 条件を表す。
+- [WriteStartEligibility] Orchestration は Object ロックグループを取得した後、そのロックを保持したまま Distribution の PrepareWriteStart を呼び出し、Stripe 0 の最新 recoverable Version を watermark として確定する。Object の全 Stripe の通常物理スキャン対象に存在する Version のうち watermark より大きいものは、Chunk の構造的有効性・recoverability にかかわらずすべて破損 Version とみなし、通常スキャン対象から物理削除する。対象 Version が残っている間は新しい書き込みを開始しない。除外処理は Cleanup の候補キュー・分類・許可設定に依存しない。CUE の WriteStartEligibility はこの開始条件を表す。
+- [WriteCommitOrder] Orchestration は PrepareWriteStart 後に watermark + 1 の Version を一度だけ採番し、WriteStripeSet へ渡す。WriteStripeSet は更新対象の全データ Stripe を同一 Version で先に永続化し、すべての書き込みが成功して recoverable であることを確認してから Stripe 0 を最後に永続化する。Stripe 0 の当該 Version が recoverable になった時点を commit とする。Stripe 0 の書き込み開始前に対象データ Stripe の成功を確認できない場合、commit してはならない。Object ロックは watermark 確定前に取得し、commit 成立または失敗確定まで保持する。ロック解放後の次の書き込みは、Stripe 0 から改めて watermark を確定する。commit 後の選択状態更新は `#WriteCommitSelectionTransition` に従う。CUE の WriteCommitOrder は commit の順序・成立条件を表す。
+- [WriteCommitSelectionTransition] Stripe 0 の commit 成功後、watermark と Stripe 0 の選択 Version を新 Version に更新し、今回書き込んだデータ Stripe の選択 Version だけを同じ新 Version にメモリ上で更新する。未更新 Stripe の選択 Version は維持する。Write 開始前に Object 全体の watermark 超過 Version を除外済みであるため、watermark の進行によって未更新 Stripe に新たな選択候補が生じることはない。通常 commit では Object 全体の Version 候補を再走査・再選択せず、物理ディスク走査も行わない。全 Stripe の候補列挙・選択再構築は初期化・復旧時に限る。CUE の WriteCommitSelectionTransition はこのメモリ状態遷移を表す。
+- [RuntimeReadFailure] 通常 Read 中に選択済み Version が復元不能と判明しても、Distribution は別 Version への自動再選択・再試行を行わない。データ Stripe は選択済み Stripe の失敗として扱い、Stripe 0 が復元不能なら commit watermark を失った Object 全体を Failed として以後の通常操作を拒否する。別 Version の選択・復旧は明示的な Recovery の責務とする。CUE の RuntimeReadFailure を正とする。
 - [StripePlacementCapacity] Stripe の物理配置は、選択した各 Drive が Available であり、その Drive の配置可能容量が当該 Stripe の物理割当要求量以上である場合にのみ成立する。Unavailable・0容量・要求量未満の Drive は、その配置計画の候補にできない。
 - [VersionPlacementPlan] Version ごとに独立した物理配置計画を持てる。各 Stripe の物理配置は ObjectPlacementPlan の Layout / ChunkSize と整合し、Version 全体の Drive 別必要容量は各 Stripe の要求量の合計とする。Version 全体の Drive 別必要容量を予約し、Reserved / Writing の間は予約を保持する。Commit 後も新規データの容量消費が最新の AvailableBytes に反映されるまでは予約を保持し、反映後に予約から実使用量へ移す。Aborted でも部分書き込みが残り、その容量が物理空き容量へ反映されていない間は予約を保持する。新 Version の commit 前に旧 Version のデータを解放してはならず、旧 Version の配置は既存 Version の有効期間中変更しない。旧 Version の解放は新 Version の commit 後に限り、既存 Version の再配置は別のライフサイクルとする。
 - [CommittedVersionPlacementImmutable] commit 済み Version の Object Layout と Stripe ごとの物理 Drive 配置は不変とする。同じ Version 番号の配置を更新してはならない。新しい Version 番号では新しい物理配置を選択できる。
@@ -282,9 +293,9 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - [PhysicalLayout] 物理 Layout はチャンクファイル名に含まれる LayoutID から復元する。LayoutID は Mirror / XOR 1-parity の方式と DriveCount を識別する。Mirror の DriveCount は複製数で2以上、Parity の DriveCount はデータ Chunk 数とパリティ Chunk 数の合計で3以上とする。
 - データ Stripe の起動時復旧では、watermark を超える Version は復元可能性にかかわらず無効とする。watermark 以下では最大の recoverable Version を選択し、より新しい候補が復元不能なら、その次に新しい recoverable Version へフォールバックする。Stripe 0 自身は最新の recoverable Version が watermark となる。Stripe 0 に recoverable Version が一つもなければ、その File の watermark を確定できず、データ Stripe を通常利用可能として公開しない。
 - Cleanup の Version 分類は Object 全体の一括処理ではなく、ObjectID + StripeID ごとに、その Stripe の最新有効 Version が確定した時点で行う。起動時は全物理チャンクの列挙・Version 集約・復元可能性判定を先に完了させ、各 Stripe の最新有効 Version を確定した後、Stripe ごとに同じ分類処理を実行する。起動時に全 Stripe の分類を一度に行う専用ロジックを設けない。
-- [StripeCleanupClassification] Stripe の分類処理は初期化時と Foreground Write の watermark commit 成功時で共通化する。最新 Header の Stripe 数以内では、選択済み recoverable Version を ActiveVersion、その Version より小さい Version を OldVersion、その Version より大きい Version を AbnormalVersion とする。最新 Header の Stripe 数を超える物理 Stripe では、Watermark 未満の Version を OldVersion、Watermark 以上の Version を AbnormalVersion とする。Stripe 0 は Watermark 自身を ActiveVersion とする。Watermark または論理 Stripe の選択 Version を確定できない場合は分類・Cleanup を保留する。
-- commit 成功後の分類では、各データ Stripe の Version > watermark を AbnormalVersion、watermark 以下で選択された Version より古い候補を OldVersion とする。commit 前に失敗した候補は有効 Version として公開せず、トランザクション終了後に AbnormalVersion として Cleanup queue へ登録する。候補整理・分類・Cleanup queue 登録は Distribution の Stripe 状態同期に従って行う。Write 開始時の watermark 超過 Version の除外は別責務であり、Write は Cleanup queue を参照せずに対象を再確認・除外する。
-- 共通分類処理は Stripe 内の Version 全体から分類結果を導出する。初期化時は既存 Version 全体が初回の対象となり、Write 時は更新後の全体状態から新たに発生した候補を追加する。候補キューへの登録は冪等とし、同一候補の重複登録で処理が重複しないようにする。
+- [StripeCleanupClassification] Stripe の分類処理は初期化時に全物理 Stripe を対象として行い、Foreground Write の watermark commit 成功時は今回更新した Stripe だけを対象として行う。最新 Header の Stripe 数以内では、選択済み recoverable Version を ActiveVersion、その Version より小さい Version を OldVersion、その Version より大きい Version を AbnormalVersion とする。最新 Header の Stripe 数を超える物理 Stripe では、Watermark 未満の Version を OldVersion、Watermark 以上の Version を AbnormalVersion とする。Stripe 0 は Watermark 自身を ActiveVersion とする。Watermark または論理 Stripe の選択 Version を確定できない場合は分類・Cleanup を保留する。
+- commit 成功後の分類では、今回更新したデータ Stripe の Version > watermark を AbnormalVersion、watermark 以下で選択された Version より古い候補を OldVersion とする。commit 前に失敗した候補は有効 Version として公開せず、トランザクション終了後に AbnormalVersion として Cleanup queue へ登録する。候補整理・分類・Cleanup queue 登録は Distribution の Stripe 状態同期に従って行う。Write 開始時の watermark 超過 Version の除外は別責務であり、Write は Cleanup queue を参照せずに対象を再確認・除外する。
+- 共通分類処理は対象 Stripe 内の Version 全体から分類結果を導出する。初期化時は全物理 Stripe を対象とし、Foreground Write の commit 後は今回更新した Stripe だけを対象として、新たに発生した候補を追加する。未更新 Stripe の選択状態・分類状態を watermark 更新だけを理由に再計算しない。候補キューへの登録は冪等とし、同一候補の重複登録で処理が重複しないようにする。
 - [CleanupCandidateIdentity] 分類された Version の物理チャンクは IOIndex（Drive）ごとに分割し、IOIndex + ObjectID + StripeID + Method を Cleanup 候補の識別単位とする。キュー項目は物理ファイル一覧を固定的に保持せず、処理時に対象 Stripe の最新状態から対象ファイルを再確定するための識別情報とする。
 - [CleanupMethod] DeleteOldVersion は許可された Drive 上で物理削除し、PreserveAbnormal は通常の削除対象にせず、同じ Drive 内の保全領域へ元の物理ファイル名を維持して Rename する。保全領域は通常の Distribution スキャン対象から除外する。
 - Distribution は IOIndex + ObjectID + StripeID + Method を指定して一件の Cleanup 候補を処理する API を提供する。DeleteOldVersion は Delete、PreserveAbnormal は Preserve（同一物理ファイルシステム内の Rename）で処理し、対象チャンクのヘッダーや内容を Cleanup のために再解析しない。対象は Stripe の分類情報と物理 FileKey から特定する。
@@ -299,7 +310,7 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - Distribution の Stripe ロックは、選択中 Version の確定、Stripe の状態変更・commit、および複数 Version にまたがる判断など、同一 Stripe の状態整合性を保護する。個別 Version の物理 Chunk へのアクセスは Version ロックでも保護する。異なる ObjectID + StripeID の処理は、共有 map ロックやデバイス側の制約がない限り並行可能とする。
 - [ConcurrentMutationSafety] 同時実行可能な処理ペアが同じ物理状態範囲を変更する場合、両処理が取得するロックは同時保持できない関係でなければならない。変更対象の重複は Object → Stripe → Version の包含関係で判定し、異なるロック識別子は同じデータを保護しているとはみなさない。
 - Write が既存の watermark 超過 Version を除外するときは対象 Version の排他ロックを取得してから通常スキャン対象への残存を再確認し、削除または退避する。Foreground Write は Object ロックを保持した状態で Stripe 0 を含む更新対象 Stripe のロックを取得し、さらに書き換える全 Version の排他ロックを同時に取得してから物理更新を開始する。Stripe ロックは (ObjectID, StripeID)、Version ロックは (ObjectID, StripeID, Version) の昇順で取得し、共通の LockAcquisitionOrder / LockReleaseOrder に従う。これらのロックは Stripe 0 の commit 成立または失敗確定まで保持する。自律 Cleanup も同じ Version 排他ロックを使用し、取得後に最新の Stripe 分類と物理残存を再確認する。これにより Cleanup queue に残る古い候補が、同じ Version 番号で再利用された書き込み中データを処理しない。
-- Foreground の Read / Write / Recovery は Stripe 0 watermark を基準にする。ReadStripe は Distribution が選択済みの最新 recoverable Version を返し、Distribution 自身がその Version を watermark 以下に制限する。WriteStripes は全更新 Stripe を同一 Version で保存し、Stripe 0 の commit 完了前に選択済み Version 索引を変更しない。commit 成功後、Distribution は Object 内の各 Stripe の選択済み Version を watermark 以下の最大 recoverable Version に揃える。読み込みで選択中 Version が復元不能と判明した場合は、同じ watermark 以下のより古い recoverable Version へ再選択する。途中失敗時は従来の watermark と有効 Version 選択を維持する。
+- Foreground の Read / Write / Recovery は Stripe 0 watermark を基準にする。ReadStripe は Distribution が選択済みの Version を返し、Distribution 自身がその Version を watermark 以下に制限する。WriteStripeSet は全更新 Stripe を同一 Version で保存し、Stripe 0 の commit 完了前に選択済み Version 索引を変更しない。Read 中に選択済み Version が復元不能と判明しても、通常 Read 経路で別 Version への再選択を行わない。Stripe 0 が読み出せない場合は Stripe 0 と Object を Fail として扱い、その Object の処理を終了する。データ Stripe の障害からの復旧・再選択は、別途定義された Recovery 処理の責務とする。途中失敗時は従来の watermark と有効 Version 選択を維持する。通常 commit 後の選択状態更新は WriteCommitSelectionTransition に従う。
 
 - Cleanup には、Distribution が自律実行する不要 Version 等の物理 Cleanup と、Orchestration が対象 ObjectID を選択する論理削除 Object の物理 Cleanup の2種類がある。候補の所有者・実行制御・削除順序を混同しない。不要 Version 等は Distribution のバックグラウンドループが Stripe 単位で選択・処理する。論理削除 Object は Orchestration が削除可能な ObjectID を一括選択し、Distribution に ObjectID 単位で削除を依頼する。Management は両方に Drive 単位の許可情報を与えるだけで、ObjectID / StripeID / Chunk の選択や個別削除の dispatch を行わない。
 - [DeletedObjectCleanupEligibility] 論理削除 Object は Header を正常に読み取れて Deleted が設定され、open handle が残っておらず、対象 Object の物理データが存在するすべての Drive で DeleteLogicalObjectsAllowed の場合に削除可能とする。Deleted Header は Namespace 整合性検証より優先し、Name 等の Namespace 不整合を理由に保護しない。未削除で Namespace 整合性保護された Object は削除対象にしない。
@@ -334,8 +345,9 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - regular file の Read / Write は有効な Management 経由の FileHandle を必須とする。独立した Open ごとに handle を作り、dup は同じ open-file description / handle を共有する。
 - Read / Write の offset は kernel から渡された値を正とし、handle 内の cursor を位置の正として扱わない。
 - Dirty stripe cache は FileHandle ごとではなく Runtime file 実体ごとに共有し、HardLink 間でも同じ cache を参照する。キャッシュの所有者は論理ファイル状態を管理する Orchestration とし、Management / FUSE が独自の複製を持たない。
-- Flush は複数回呼ばれ得るため反復可能とし、handle を解放しない。
-- [FsyncDurability] Fsync 成功後は、Orchestration のキャッシュがすべて失われても、特別な復旧操作を介さず通常の Read だけで Fsync 完了時点と同じ論理ファイル状態を復元できなければならない。その復元に必要なデータをすべて永続化し、復元に不要なデータまで永続化することは要件としない。
+- Flush は複数回呼ばれ得るため反復可能とし、handle を解放しない。Write ごとに Flush / Fsync が必ず続くとは限らないため、Write は永続化要求の有無にかかわらず Cache を更新し、未永続化の変更を dirty Cache として保持する。
+- Fsync は明示的な永続化要求であり、成功後は Orchestration のキャッシュがすべて失われても、特別な復旧操作を介さず通常の Read だけで Fsync 完了時点と同じ論理ファイル状態を復元できなければならない。その復元に必要なデータをすべて永続化し、復元に不要なデータまで永続化することは要件としない。
+- O_SYNC / O_DSYNC で開かれた handle の Write は、それぞれの同期書き込み契約に従い、Write の完了前に必要な永続化を行う。通常の非同期 Write にこの条件を拡張しない。
 - Release は最終的な handle cleanup とし、失敗し得る永続化を Release だけに依存させない。
 - FUSE の `default_permissions` に OS の権限判定を委ねる。FlexRAID 独自の permission 判定を重複実装しない。
 - Advisory lock forwarding、Direct I/O、KEEP_CACHE、ExplicitDataCacheControl、parallel direct writes は、対応する整合性契約とテストが揃うまで有効化しない。
@@ -405,6 +417,11 @@ I/O -> Platform
 ### Orchestration の Runtime Object Cache
 
 - Runtime Object Cache は ObjectID をキーとする共有 Map とし、Map 構造の同期と各 Object の論理的な排他を分離する。Map 構造は専用の RWMutex で保護し、Map 要素の内容・更新競合・削除との競合は対象 ObjectID を含む Object ロックグループで保護する。
+- [ObjectStripeRead] Stripe の取得元は Cache または PersistentStorage とし、解決した Stripe を Cache に保持する。
+- [ObjectInitializeCache] Initialize は各 Object の論理状態と Stripe 0 を Runtime Object Cache に保持する。Stripe 0 の Version はその Header の watermark と一致させる。
+- [ObjectReadStripeCache] Read は読み出しに必要なデータ Stripe を Cache に解決し、Stripe 0 は最新 Version を保持する。データ Stripe の Version は Stripe 0 watermark に基づく Distribution の選択結果と一致させる。
+- [ObjectWriteStripeCache] Write は更新に必要な最小範囲のデータ Stripe を Cache に解決し、Cache 上のデータを更新する。Cache に対象 Stripe が存在する場合はその内容を正とし、Storage から読み直さない。Cache に存在せず既存データが必要な場合は必要な既存データを読み込んで Cache を構築する。全量上書きなど既存データが不要な場合は Storage から読み込まず、新しい内容から Cache を構築する。更新結果は dirty Cache として保持し、Stripe 0 は最新 Version を保持する。Write ごとに Sync が続くことを前提とせず、永続化要求がない Write の結果も Cache に保持する。対象データ Stripe の Version は編集開始時点の Distribution 選択結果と一致させる。
+- [ObjectCacheSync] Sync は永続化要求に応じて更新済み dirty Cache を正として、その内容を新 Version として永続化する。Sync は Write と一対一に対応する必要はなく、複数の Write の結果をまとめて永続化できる。データ Stripe の書き込みと recoverability を確認した後に Stripe 0 を最後に書き込み、Stripe 0 の watermark 更新を Commit とする。Commit の順序・成立条件は `#WriteCommitOrder` に従う。
 - [CacheEvictionEligibility] キャッシュは dirty ではなく、かつ対象 Object がロックされていない場合に限り、解放可能とする。解放可否の判定と解放は、Object の利用・ロック取得との競合で使用中のキャッシュを解放しないよう同期する。
 - [CacheMemoryBound] Runtime Object Cache のメモリ使用量は実装で定める上限を超えてはならず、上限を超えないよう解放可能なキャッシュを適宜解放する。解放方式・順序・タイミングの具体的なアルゴリズムは規定しない。
 - Cache の Get / Put / Delete を含む各操作は、対象 ObjectID の Object ロックグループを先に取得してから Map ロックを取得する。ロック順序は常に Object ロックグループ → Map RWMutex とし、Map ロックを保持したまま Object ロックグループの取得を待たない。
@@ -426,7 +443,8 @@ I/O -> Platform
 - Distribution は Version 単位の RWMutex を所有し、ロックキーは ObjectID + StripeID + Version とする。この Version ロックは Distribution の内部だけで管理し、Management / Orchestration へ公開しない。同じ ObjectID + StripeID の Stripe ロックに従属する。
 - Object ロック、Stripe ロック、Version ロックはそれぞれ異なる範囲を保護するが、依存関係は Object → Stripe → Version の順とする。Foreground 操作が複数階層を保持する場合はこの順序に従う。自律 Cleanup は Orchestration の Object ロックや Foreground の Stripe ロックを取得せず、Version ロックだけで対象物理データを保護してよい。Version ロックは論理 Object 全体の同時実行制御を担わない。
 - [VersionOwnership] Distribution の Version は ObjectID → StripeID → Version の階層で識別し、各 Version はその一つの Object / Stripe の配下にのみ属する。各階層の識別子は Map key で表し、値に重複して保持しない。この所属関係とロック依存関係は別の概念であり、ロック依存関係は Object → Stripe → Version として別途定義する。
-- Foreground Read / Recovery は対象 Version の共有ロックを物理 Chunk の読み込み・復元など必要な物理アクセスが完了するまで保持する。Foreground Write は新しい Version の作成・物理 Chunk の書き込み、および同じ Version を再利用する場合の物理更新について、対象 Version の排他ロックを保持する。書き込み対象が複数ある場合は必要な Version ロックを同時に保持し、物理更新と Stripe 0 の commit が成立または失敗確定するまで解放しない。選択済み Version の公開は commit 成立後に行う。
+- Foreground Read / Recovery は対象 Version の共有ロックを物理 Chunk の読み込み・復元など必要な物理アクセスが完了するまで保持する。
+- [WriteCommitLockScope] Foreground Write は新しい Version の作成・物理 Chunk の書き込み、および同じ Version を再利用する場合の物理更新について、対象 Version の排他ロックを保持する。書き込み対象が複数ある場合は必要な Stripe / Version ロックをそれぞれ昇順で同時に取得し、Stripe 0 の commit が成立または失敗確定するまで保持する。解放は Version、Stripe の順にそれぞれ降順とする。選択済み Version の公開は commit 成立後に行う。
 - 自律 Cleanup は対象 Version の排他ロックを取得してから、その Version が属する Stripe の有効状態を再確認する。ロックを取得でき、かつ対象 Stripe が有効な Stripe ではない場合に限り、対象 Version の物理 Chunk を Delete または Preserve 領域へ Rename する。この2条件が Cleanup 実行の唯一の条件である。
 - Version ロックの registry は、ロックを保持している処理だけでなく、取得待ちの処理も含めて entry の参照寿命を管理する。参照中の entry を削除・置換して同じキーに別の Mutex を生成してはならない。entry の解放・削除は保持者と待機者がいなくなった後に行う。
 - Version ロック取得待ちの間、Distribution の map RWMutex / Cleanup queue mutex を保持しない。Stripe の有効状態確認に必要な map ロックは短時間だけ取得し、物理 I/O 中は保持しない。
@@ -451,6 +469,10 @@ CUE タグの付いていない項目は、現時点で CUE による仕様定�
 CUE で定義された条件は Go 実装も満たさなければならず、CUE による検証は Go の実装・テストを代替しない。CUE は要件・状態の成立条件を定義し、ロック取得手順、処理手順、物理 I/O などの実行機構を定義するものではない。
 
 - 実装した操作・機能には対応する単体 / 統合テストを用意し、内部実装だけでなく公開 API と外部から観測できる振る舞いを検証する。
+- [PublicAPISymbolInventory] `pkg/` 配下の公開 runtime 操作は `spec/public_api_inventory.json` にすべて登録する。対象は package-level の公開関数、公開型の公開メソッド、公開 interface のメソッドとし、コンストラクタ・初期化 API・ロックに関与しない API も除外しない。Go AST scanner と CUE inventory の一致を `spec/test.sh` で検証する。公開データ型・フィールドは操作 inventory の対象外とする。
+- [PublicAPILockContract] inventory に登録された各 API のロック・依存・並行性・失敗条件を監査し、詳細が確定した API を `#PublicAPIOperation` として CUE に登録する。ロックが不要な API は `locks: []` と明示する。必要な Object / Stripe / Version ロック、shared / exclusive、取得責務（API 自身 / 呼び出し元）、保持境界を明示し、呼び出し元所有のロックは API の事前条件として扱う。inventory 登録だけで詳細監査済みとはみなさない。
+- [PublicAPITestCoverage] すべての公開 API に公開契約テストを用意する。下位層依存がある API はモックで呼び出し順序・引数・戻り値・失敗伝播を独立して検証し、ロック要件がある API は取得責務と保持境界を検証する。呼び出し元所有ロックがある場合は、その事前条件を呼び出し側も含めて検証する。並行実行可能な API の排他性・整合性は実ロックを使う並行テストで検証し、モックだけで代替しない。宣言した失敗モードは依存先の失敗注入で検証する。
+- モックは下位層の振る舞いを制御し、API の責務・順序・エラー処理を独立検証するために使う。モックによるロック要求の観測はロックプロトコルの検証に使えるが、実ロックの排他性・待機・競合解消を証明するものではない。
 - Go テストは `go test ./...` で実行できる状態を維持する。
 - Go ソースを変更・生成したら `gofmt -w` を実行し、続けて `gofmt -l` の出力が空であることを確認する。フォーマット確認はコミット前の必須条件とする。
 - POSIX 互換性の回帰確認には、リポジトリで固定した pjdfstest revision と FlexRAID 専用 skiplist を使用する。

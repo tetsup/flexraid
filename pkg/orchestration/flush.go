@@ -32,16 +32,20 @@ func (o *Orchestration) flushLocked(r FlushRequest) (FlushResponse, error) {
 		return out, os.ErrInvalid
 	}
 	h := r.Handle
+	h.mu.RLock()
+	defer h.mu.RUnlock()
 	if h.closed || h.runtimeFile == nil {
 		return out, os.ErrInvalid
 	}
 	f := h.runtimeFile
+	f.mu.Lock()
+	defer f.mu.Unlock()
 
 	// FUSE may interrupt a redundant Flush after a preceding Fsync has
 	// already persisted every dirty stripe. A clean, non-syncing Flush has
 	// no work to cancel and must remain idempotent.
 	if !r.Sync {
-		hasDirtyStripes := false
+		hasDirtyStripes := len(f.zeroStripeRanges) > 0
 		for _, entry := range f.stripeCache {
 			if entry != nil && entry.state == stripeCacheDirty {
 				hasDirtyStripes = true
@@ -56,6 +60,18 @@ func (o *Orchestration) flushLocked(r FlushRequest) (FlushResponse, error) {
 		return out, err
 	}
 
+	hasPendingWrites := len(f.zeroStripeRanges) > 0
+	for _, entry := range f.stripeCache {
+		if entry != nil && entry.state == stripeCacheDirty {
+			hasPendingWrites = true
+			break
+		}
+	}
+	if hasPendingWrites {
+		if err := o.prepareFileWriteLocked(ctx, f); err != nil {
+			return out, err
+		}
+	}
 	persisted, err := o.persistDirtyStripesLocked(ctx, f, r.Sync)
 	if err != nil {
 		return out, err

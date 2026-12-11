@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"sync"
 	"syscall"
 	"testing"
 
@@ -49,20 +50,22 @@ func newWriteFixture(t *testing.T) writeFixture {
 	logical := make([]byte, int(cfg.HeaderReservedSize)+len(payload))
 	copy(logical, headerData)
 	copy(logical[int(cfg.HeaderReservedSize):], payload)
-	_, err = distributed.Layer.WriteStripe(distribution.WriteStripeRequest{
+	writeCommittedStripesForTest(t, distributed.Layer, fileID, 1, distribution.WriteStripeRequest{
 		Context: ctx, ObjectID: fileID, StripeID: 0, ChunkSize: 4096,
 		Layout:    distribution.Layout{Type: distribution.LayoutMirror, NumChunks: 2},
 		IOIndexes: []int{0, 1}, Data: logical,
 	})
+	stripe0Read, err := distributed.Layer.ReadStripe(distribution.ReadStripeRequest{Context: ctx, ObjectID: fileID, StripeID: 0, ChunkSize: 4096})
 	if err != nil {
 		t.Fatal(err)
 	}
-	file := &runtimeFile{objectID: fileID, header: h, stripeCache: make(map[uint64]*stripeCacheEntry)}
+	stripe0 := &stripeCacheEntry{data: append([]byte(nil), stripe0Read.Data...), version: stripe0Read.Version, state: stripeCacheClean}
+	file := &runtimeFile{objectID: fileID, header: h, stripeCache: map[uint64]*stripeCacheEntry{0: stripe0}}
 	linkID := testID("42345678-9abc-4def-8abc-1234567890ab")
 	layer := &Orchestration{
 		distribution: distributed.Layer,
 		objects: map[shared.ObjectID]*runtimeObject{
-			fileID: {header: h, file: file},
+			fileID: {header: h, file: file, stripe0Cache: stripe0},
 			linkID: {header: testHeader(objectKindHardLink, linkID, &parentID, &fileID, "alias"), file: file},
 		},
 	}
@@ -118,6 +121,57 @@ func TestWriteUpdatesSharedCacheVisibleToOtherHandle(t *testing.T) {
 	copy(original[int(cfg.HeaderReservedSize):], fixture.payload)
 	if !bytes.Equal(persisted.Data, original) {
 		t.Fatal("Write changed persisted data before Flush/Fsync")
+	}
+}
+
+func TestConcurrentReadWriteFlushAndMetricsShareObjectLock(t *testing.T) {
+	fixture := newWriteFixture(t)
+	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
+	reader := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDONLY))
+	var group sync.WaitGroup
+	errorsFound := make(chan error, 5)
+	for worker := 0; worker < 3; worker++ {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			for index := 0; index < 30; index++ {
+				if _, err := fixture.layer.ReadLocked(ReadRequest{Handle: reader, ObjectID: fixture.fileID, Offset: 0, Size: 32}); err != nil {
+					errorsFound <- err
+					return
+				}
+			}
+		}()
+	}
+	group.Add(1)
+	go func() {
+		defer group.Done()
+		for index := 0; index < 20; index++ {
+			if _, err := fixture.layer.WriteLocked(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Offset: 4, Data: []byte("lock")}); err != nil {
+				errorsFound <- err
+				return
+			}
+			if index%5 == 4 {
+				if _, err := fixture.layer.FlushLocked(FlushRequest{Handle: writer}); err != nil {
+					errorsFound <- err
+					return
+				}
+			}
+		}
+	}()
+	group.Add(1)
+	go func() {
+		defer group.Done()
+		for index := 0; index < 30; index++ {
+			if _, err := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true}); err != nil {
+				errorsFound <- err
+				return
+			}
+		}
+	}()
+	group.Wait()
+	close(errorsFound)
+	for err := range errorsFound {
+		t.Error(err)
 	}
 }
 
@@ -214,7 +268,7 @@ func TestWriteCancellationDoesNotChangeCache(t *testing.T) {
 		t.Fatalf("canceled Write = %v", err)
 	}
 	file := fixture.layer.objects[fixture.fileID].file
-	if len(file.stripeCache) != 0 || file.header.Size != uint64(len(fixture.payload)) {
+	if len(file.stripeCache) != 1 || file.stripeCache[0] == nil || file.stripeCache[0].state != stripeCacheClean || file.header.Size != uint64(len(fixture.payload)) {
 		t.Fatal("canceled Write changed runtime file state")
 	}
 }
@@ -233,7 +287,8 @@ func TestWriteReplansAndFlushesAcrossMirrorParityBoundary(t *testing.T) {
 	if err != nil || flushed.PersistedStripes != 1 {
 		t.Fatalf("Flush = %+v, %v", flushed, err)
 	}
-	file.stripeCache = make(map[uint64]*stripeCacheEntry)
+	stripe0 := file.stripeCache[0]
+	file.stripeCache = map[uint64]*stripeCacheEntry{0: stripe0}
 	reader := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDONLY))
 	got, err := fixture.layer.ReadLocked(ReadRequest{Handle: reader, ObjectID: fixture.fileID, Offset: 3072, Size: 1})
 	if err != nil || !bytes.Equal(got.Data, []byte("x")) {
@@ -340,5 +395,95 @@ func TestFlushWithDirtyDataStillHonorsCanceledRequest(t *testing.T) {
 	entry := fixture.layer.objects[fixture.fileID].file.stripeCache[0]
 	if entry == nil || entry.state != stripeCacheDirty {
 		t.Fatalf("stripe cache after canceled Flush = %#v, want dirty entry preserved", entry)
+	}
+}
+
+// [WriteCommitOrder]
+func TestFailedStripe0CommitKeepsCacheDirtyAndRetriesSameVersion(t *testing.T) {
+	fixture, payload := newMultiStripeWriteFixture(t, 16*1024, 3, 777)
+	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
+	firstCapacity := uint64(cfg.MinimumChunkSize)*3 - cfg.HeaderReservedSize
+	patch := []byte("commit-retry")
+	if _, err := fixture.layer.WriteLocked(WriteRequest{
+		Handle: writer, ObjectID: fixture.fileID,
+		Offset: firstCapacity + 17, Data: patch,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	file := fixture.layer.objects[fixture.fileID].file
+	stripe0 := file.stripeCache[0]
+	stripe1 := file.stripeCache[1]
+	if stripe0 == nil || stripe1 == nil || stripe0.state != stripeCacheDirty || stripe1.state != stripeCacheDirty {
+		t.Fatalf("pre-commit cache state: stripe0=%#v stripe1=%#v", stripe0, stripe1)
+	}
+	stripe0Length := len(stripe0.data)
+	stripe0.data = append(stripe0.data, 0) // Force Stripe 0 to reject after data Stripe 1 was written.
+	if _, err := fixture.layer.FlushLocked(FlushRequest{Handle: writer}); err == nil {
+		t.Fatal("Flush succeeded with an oversized Stripe 0 payload")
+	}
+	if stripe0.state != stripeCacheDirty || stripe1.state != stripeCacheDirty {
+		t.Fatalf("failed commit cleared dirty state: stripe0=%#v stripe1=%#v", stripe0, stripe1)
+	}
+	watermarkBeforeResponse, err := fixture.layer.distribution.ObjectWatermark(distribution.ObjectWatermarkRequest{
+		Context: context.Background(), ObjectID: fixture.fileID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	watermarkBefore := watermarkBeforeResponse.Version
+	if stripe0.version != watermarkBefore || stripe1.version != watermarkBefore {
+		t.Fatalf("failed commit advanced cached Versions: stripe0=%d stripe1=%d; watermark=%d", stripe0.version, stripe1.version, watermarkBefore)
+	}
+	watermarkResponse, err := fixture.layer.distribution.ObjectWatermark(distribution.ObjectWatermarkRequest{
+		Context: context.Background(), ObjectID: fixture.fileID,
+	})
+	if err != nil || watermarkResponse.Version != watermarkBefore {
+		t.Fatalf("watermark after failed commit = %d, %v; want %d", watermarkResponse.Version, err, watermarkBefore)
+	}
+	selected, err := fixture.layer.distribution.GetStripeInfo(distribution.GetStripeInfoRequest{
+		Context: context.Background(), ObjectID: fixture.fileID, StripeID: 1,
+	})
+	if err != nil || selected.Version != watermarkBefore {
+		t.Fatalf("selected data Version after failed commit = %+v, %v; want Version %d", selected, err, watermarkBefore)
+	}
+
+	stripe0.data = stripe0.data[:stripe0Length]
+	if result, err := fixture.layer.FlushLocked(FlushRequest{Handle: writer}); err != nil || result.PersistedStripes != 2 {
+		t.Fatalf("retry Flush = %+v, %v; want two committed Stripes", result, err)
+	}
+	targetVersion := watermarkBefore + 1
+	if stripe0.state != stripeCacheClean || stripe1.state != stripeCacheClean || stripe0.version != targetVersion || stripe1.version != targetVersion {
+		t.Fatalf("cache after successful commit: stripe0=%#v stripe1=%#v; target Version=%d", stripe0, stripe1, targetVersion)
+	}
+	watermarkResponse, err = fixture.layer.distribution.ObjectWatermark(distribution.ObjectWatermarkRequest{
+		Context: context.Background(), ObjectID: fixture.fileID,
+	})
+	if err != nil || watermarkResponse.Version != targetVersion {
+		t.Fatalf("watermark after retry = %d, %v; want %d", watermarkResponse.Version, err, targetVersion)
+	}
+	read, err := fixture.layer.distribution.ReadStripe(distribution.ReadStripeRequest{
+		Context: context.Background(), ObjectID: fixture.fileID, StripeID: 1, ChunkSize: 16 * 1024,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read.Version != targetVersion {
+		t.Fatalf("read selected Version %d after commit; want %d", read.Version, targetVersion)
+	}
+	want := append([]byte(nil), payload[firstCapacity:firstCapacity+uint64(len(read.Data))]...)
+	copy(want[17:], patch)
+	if !bytes.Equal(read.Data, want) {
+		t.Fatalf("committed data = %q, want patched data", read.Data)
+	}
+}
+
+func TestWriteDoesNotReloadStripeZeroWhenCacheIsMissing(t *testing.T) {
+	fixture := newWriteFixture(t)
+	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
+	fixture.layer.objects[fixture.fileID].file.stripeCache = make(map[uint64]*stripeCacheEntry)
+	_, err := fixture.layer.WriteLocked(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Offset: 0, Data: []byte("x")})
+	if !errors.Is(err, distribution.ErrDataCorrupted) {
+		t.Fatalf("Write without Stripe 0 cache = %v, want ErrDataCorrupted", err)
 	}
 }

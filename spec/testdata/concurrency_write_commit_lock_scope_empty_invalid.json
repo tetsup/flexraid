@@ -1,0 +1,11 @@
+{
+  "analysis": {
+    "objectID": "123e4567-e89b-42d3-a456-426614174000",
+    "required": true,
+    "targetVersion": 8,
+    "updatedStripeIDs": [],
+    "stripeLocks": [],
+    "versionLocks": [],
+    "lockLifetime": "ThroughStripe0Commit"
+  }
+}

@@ -1,0 +1,706 @@
+{
+  "catalog": {
+    "inventory": [
+      {
+        "package": "pkg/benchmark",
+        "name": "Run"
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.Cleanup"
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.CleanupStripeDrive"
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.DeleteObject"
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.DeleteObjects"
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.GetCapacity"
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.GetMetrics"
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.GetStripeInfo"
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.ListObjects"
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.ListStripeInfos"
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.NotifyCleanupPermissionsChanged"
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.ObjectDriveIndexes"
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.ObjectWatermark"
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.PrepareWriteStart"
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.ReadStripe"
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.SetCleanupPermissionStore"
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.SetTraceRecorder"
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.StartCleanupWorker"
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.StopCleanupWorker"
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.StripeIOIndexes"
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.SyncObject"
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.ValidateWriteStart"
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.WriteStripeSet"
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "New"
+      },
+      {
+        "package": "pkg/fuse",
+        "name": "FileSystem.Mount"
+      },
+      {
+        "package": "pkg/fuse",
+        "name": "FileSystem.Root"
+      },
+      {
+        "package": "pkg/fuse",
+        "name": "MountOptions"
+      },
+      {
+        "package": "pkg/fuse",
+        "name": "New"
+      },
+      {
+        "package": "pkg/fuse",
+        "name": "ParseObjectID"
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.Delete"
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.GetDeviceStatus"
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.GetMetrics"
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.InitializeDevice"
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.ListChunks"
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.Preserve"
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.Read"
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.RootPath"
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.ScanHeaders"
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.SetTraceRecorder"
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.StartMonitoring"
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.StopMonitoring"
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.Sync"
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.Write"
+      },
+      {
+        "package": "pkg/io",
+        "name": "New"
+      },
+      {
+        "package": "pkg/management",
+        "name": "BackgroundTask.Next"
+      },
+      {
+        "package": "pkg/management",
+        "name": "BackgroundTaskFunc.Next"
+      },
+      {
+        "package": "pkg/management",
+        "name": "ExclusiveHandle.Wait"
+      },
+      {
+        "package": "pkg/management",
+        "name": "ExclusiveTask.Next"
+      },
+      {
+        "package": "pkg/management",
+        "name": "ExclusiveTaskFunc.Next"
+      },
+      {
+        "package": "pkg/management",
+        "name": "ForegroundHandle.Wait"
+      },
+      {
+        "package": "pkg/management",
+        "name": "InitializationTask.Next"
+      },
+      {
+        "package": "pkg/management",
+        "name": "InitializationTaskFunc.Next"
+      },
+      {
+        "package": "pkg/management",
+        "name": "LifecycleMachine.Transition"
+      },
+      {
+        "package": "pkg/management",
+        "name": "LifecycleTransitionExecutor.Transition"
+      },
+      {
+        "package": "pkg/management",
+        "name": "LoadConfig"
+      },
+      {
+        "package": "pkg/management",
+        "name": "MaintenanceExecutor.ExecuteNext"
+      },
+      {
+        "package": "pkg/management",
+        "name": "MaintenanceExecutor.Next"
+      },
+      {
+        "package": "pkg/management",
+        "name": "MaintenanceWorkProvider.ExecuteUnit"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Cleanup"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.CompletePlacementReservation"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Create"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Flush"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Fsync"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.GetAttr"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.GetDetailedStatus"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.GetDriveCleanupPermissions"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.GetMetrics"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.GetStatus"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.GetTrace"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Inspect"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.LifecycleErrno"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Link"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Lookup"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Mkdir"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Open"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Phase"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.PlacementCapacitySnapshot"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Read"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.ReadDir"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.ReadLink"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Release"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.ReleasePlacementCapacity"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Rename"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.ReservePlacementCapacity"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Rmdir"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.SetAttr"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.SetDistribution"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.SetDriveAbnormalDataPreservationPermission"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.SetDriveDeprecatedVersionDeletionPermission"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.SetDriveLogicalObjectDeletionPermission"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.SetIOs"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.SetOrchestration"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.SpinDown"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.SpinUp"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Start"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.StartBackgroundProcesses"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.StartDistributionCleanupWorker"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.StartTrace"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.StatFs"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Stop"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.StopBackgroundProcesses"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.StopDistributionCleanupWorker"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.StopTrace"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Symlink"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Truncate"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Unlink"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.WaitReady"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Write"
+      },
+      {
+        "package": "pkg/management",
+        "name": "New"
+      },
+      {
+        "package": "pkg/management",
+        "name": "NewMaintenanceExecutor"
+      },
+      {
+        "package": "pkg/management",
+        "name": "NewScheduler"
+      },
+      {
+        "package": "pkg/management",
+        "name": "NewSchedulerWithInitialization"
+      },
+      {
+        "package": "pkg/management",
+        "name": "NewSchedulerWithLifecycleHooks"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Scheduler.BackgroundError"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Scheduler.InitializationError"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Scheduler.Phase"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Scheduler.Start"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Scheduler.Stop"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Scheduler.SubmitExclusive"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Scheduler.SubmitForeground"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Scheduler.WaitReady"
+      },
+      {
+        "package": "pkg/management",
+        "name": "StateMachine.Transition"
+      },
+      {
+        "package": "pkg/management",
+        "name": "ValidateDriveMappings"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "CreateRoot"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "New"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.CleanupLocked"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.CreateLocked"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.FlushLocked"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.FsyncLocked"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.GetAttrLocked"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.GetMetrics"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.InspectNamespace"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.LinkLocked"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.LookupLocked"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.MkdirLocked"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.OpenLocked"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.ReadDirLocked"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.ReadLinkLocked"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.ReadLocked"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.ReleaseLocked"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.RenameLocked"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.RmdirLocked"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.SetAttrLocked"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.SetCleanupPermissionStore"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.SetPlacementReservationCoordinator"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.SetTraceRecorder"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.StartCleanupWorker"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.StatFsLocked"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.StopCleanupWorker"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.SymlinkLocked"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.TruncateLocked"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.UnlinkLocked"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.WriteLocked"
+      },
+      {
+        "package": "pkg/platform",
+        "name": "GetCapacity"
+      },
+      {
+        "package": "pkg/platform",
+        "name": "ResolveDrive"
+      },
+      {
+        "package": "pkg/platform",
+        "name": "SpinDown"
+      },
+      {
+        "package": "pkg/platform",
+        "name": "SpinUp"
+      },
+      {
+        "package": "pkg/shared",
+        "name": "CleanupPermissionStore.Replace"
+      },
+      {
+        "package": "pkg/shared",
+        "name": "CleanupPermissionStore.Snapshot"
+      },
+      {
+        "package": "pkg/shared",
+        "name": "NewCleanupPermissionStore"
+      },
+      {
+        "package": "pkg/shared",
+        "name": "NewObjectID"
+      },
+      {
+        "package": "pkg/shared",
+        "name": "ObjectID.MarshalBinary"
+      },
+      {
+        "package": "pkg/shared",
+        "name": "ObjectID.String"
+      },
+      {
+        "package": "pkg/shared",
+        "name": "ObjectID.UnmarshalBinary"
+      },
+      {
+        "package": "pkg/shared",
+        "name": "ParseObjectID"
+      },
+      {
+        "package": "pkg/shared",
+        "name": "PlacementReservationCoordinator.CompletePlacementReservation"
+      },
+      {
+        "package": "pkg/shared",
+        "name": "PlacementReservationCoordinator.PlacementCapacitySnapshot"
+      },
+      {
+        "package": "pkg/shared",
+        "name": "PlacementReservationCoordinator.ReleasePlacementCapacity"
+      },
+      {
+        "package": "pkg/shared",
+        "name": "PlacementReservationCoordinator.ReservePlacementCapacity"
+      },
+      {
+        "package": "pkg/shared",
+        "name": "TraceRecorder.Record"
+      },
+      {
+        "package": "pkg/shared/config",
+        "name": "DefaultPlacement"
+      },
+      {
+        "package": "pkg/storage",
+        "name": "FileKey.Path"
+      },
+      {
+        "package": "pkg/storage",
+        "name": "LayoutID.String"
+      },
+      {
+        "package": "pkg/storage",
+        "name": "ParseFileKey"
+      },
+      {
+        "package": "pkg/storage",
+        "name": "ParseLayoutID"
+      }
+    ]
+  }
+}

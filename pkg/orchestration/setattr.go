@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -54,6 +55,17 @@ func (layer *Orchestration) setAttrLocked(request SetAttrRequest) (response SetA
 	object, exists := layer.objects[request.ObjectID]
 	if !exists {
 		return response, os.ErrNotExist
+	}
+	if request.Handle != nil {
+		request.Handle.mu.RLock()
+		defer request.Handle.mu.RUnlock()
+	}
+	if object.file != nil {
+		object.file.mu.Lock()
+		defer object.file.mu.Unlock()
+		if err := layer.prepareFileWriteLocked(ctx, object.file); err != nil {
+			return response, err
+		}
 	}
 	if object.header.Deleted &&
 		(request.Handle == nil || object.file == nil || openHandleCount(object.file) == 0) {
@@ -160,15 +172,7 @@ func (layer *Orchestration) setAttrLocked(request SetAttrRequest) (response SetA
 	if next == object.header {
 		return response, nil
 	}
-	temporary := &runtimeFile{
-		objectID:    request.ObjectID,
-		header:      next,
-		stripeCache: make(map[uint64]*stripeCacheEntry),
-	}
-	if err = layer.updateHeaderStripeLocked(ctx, temporary, next); err != nil {
-		return response, err
-	}
-	if _, err = layer.persistDirtyStripesLocked(ctx, temporary); err != nil {
+	if err = layer.persistObjectHeader(ctx, next); err != nil {
 		return response, err
 	}
 	object.header = next
@@ -214,21 +218,27 @@ func applyAttributeChanges(next *header, request SetAttrRequest, now time.Time) 
 }
 
 func (layer *Orchestration) updateHeaderStripeLocked(ctx context.Context, file *runtimeFile, next header) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	headerBytes, err := next.MarshalBinary()
 	if err != nil {
 		return err
 	}
+	if uint64(len(headerBytes)) > cfg.HeaderReservedSize {
+		return fmt.Errorf("serialized Header exceeds reserved area")
+	}
 	if file.stripeCache == nil {
 		file.stripeCache = make(map[uint64]*stripeCacheEntry)
 	}
-	geometry, err := geometryFor(next, storage.StripeID(0))
-	if err != nil {
+	if _, err := geometryFor(next, storage.StripeID(0)); err != nil {
 		return err
 	}
-	entry, err := layer.loadStripeForWriteLocked(ctx, file, geometry)
-	if err != nil {
-		return err
+	entry := file.stripeCache[0]
+	if entry == nil {
+		return fmt.Errorf("Stripe 0 cache is missing for Object %s: %w", file.objectID.String(), distribution.ErrDataCorrupted)
 	}
+	entry = &stripeCacheEntry{data: append([]byte(nil), entry.data...), version: entry.version, state: entry.state}
 	if len(entry.data) < int(cfg.HeaderReservedSize) {
 		entry.data = append(entry.data, make([]byte, int(cfg.HeaderReservedSize)-len(entry.data))...)
 	}
@@ -241,6 +251,9 @@ func (layer *Orchestration) updateHeaderStripeLocked(ctx context.Context, file *
 // persistDirtyStripesLocked persists the dirty cache entries in StripeID order.
 func (layer *Orchestration) persistDirtyStripesLocked(ctx context.Context, file *runtimeFile, syncToDisk ...bool) (uint32, error) {
 	sync := len(syncToDisk) > 0 && syncToDisk[0]
+	if file.stripeCache == nil {
+		file.stripeCache = make(map[uint64]*stripeCacheEntry)
+	}
 	work := append([]stripeRange(nil), file.zeroStripeRanges...)
 	for id, entry := range file.stripeCache {
 		if entry != nil && entry.state == stripeCacheDirty {
@@ -267,6 +280,36 @@ func (layer *Orchestration) persistDirtyStripesLocked(ctx context.Context, file 
 		merged = append(merged, item)
 	}
 
+	hasStripe0 := false
+	hasDataStripe := false
+	for _, item := range merged {
+		hasStripe0 = hasStripe0 || item.start == 0
+		hasDataStripe = hasDataStripe || item.end >= 1
+	}
+	if hasDataStripe && !hasStripe0 {
+		stripe0, err := layer.loadStripeForWriteLocked(ctx, file, mustGeometry(file.header, 0))
+		if err != nil {
+			return 0, fmt.Errorf("load Stripe 0 commit record: %w", err)
+		}
+		stripe0.state = stripeCacheDirty
+		file.stripeCache[0] = stripe0
+		merged = append(merged, stripeRange{start: 0, end: 0})
+		sort.Slice(merged, func(i, j int) bool { return merged[i].start < merged[j].start })
+	}
+
+	targetVersion := storage.StripeVersion(1)
+	watermarkResponse, watermarkErr := layer.distribution.ObjectWatermark(distribution.ObjectWatermarkRequest{
+		Context: ctx, ObjectID: file.objectID,
+	})
+	if watermarkErr == nil {
+		if stripe0 := file.stripeCache[0]; stripe0 != nil && stripe0.version != watermarkResponse.Version {
+			return 0, fmt.Errorf("cached Stripe 0 Version %d differs from committed watermark %d: %w", stripe0.version, watermarkResponse.Version, distribution.ErrDataCorrupted)
+		}
+		targetVersion = watermarkResponse.Version + 1
+	} else if !errors.Is(watermarkErr, distribution.ErrStripeNotFound) {
+		return 0, fmt.Errorf("get Stripe 0 watermark for Object %s: %w", file.objectID.String(), watermarkErr)
+	}
+
 	placementPlan, err := layer.reserveDirtyStripePlacement(ctx, file, merged)
 	if err != nil {
 		return 0, err
@@ -282,20 +325,62 @@ func (layer *Orchestration) persistDirtyStripesLocked(ctx context.Context, file 
 		}()
 	}
 
-	// Persist only dirty stripes and zero ranges, in StripeID order. Stripe 0
-	// therefore remains the first commit and the zero payload stays O(1) in RAM.
-	var zeroData []byte
-	var persisted uint32
+	stripeIDs := make([]storage.StripeID, 0)
 	for _, item := range merged {
 		for id := item.start; ; id++ {
-			if err := ctx.Err(); err != nil {
-				return persisted, err
+			stripeIDs = append(stripeIDs, storage.StripeID(id))
+			if id == item.end {
+				break
 			}
+		}
+	}
+
+	indexesByStripe := placementPlan.indexesByStripe
+	if layer.placementReservations == nil {
+		indexesByStripe = make(map[uint64][]int, len(stripeIDs))
+		var capacity distribution.CapacityResponse
+		capacityLoaded := false
+		for _, stripeID := range stripeIDs {
+			id := uint64(stripeID)
+			geometry, geometryErr := geometryFor(file.header, stripeID)
+			if geometryErr != nil {
+				return 0, geometryErr
+			}
+			required := int(geometry.Layout.NumChunks)
+			if geometry.Layout.Type == distribution.LayoutParity {
+				required++
+			}
+			placement, placementErr := layer.distribution.StripeIOIndexes(distribution.StripeIOIndexesRequest{
+				Context: ctx, ObjectID: file.objectID, StripeID: stripeID,
+			})
+			indexes := placement.IOIndexes
+			if placementErr != nil || len(indexes) != required {
+				if !capacityLoaded {
+					capacity, err = layer.distribution.GetCapacity(distribution.CapacityRequest{Context: ctx})
+					if err != nil {
+						return 0, fmt.Errorf("read I/O capacities: %w", err)
+					}
+					capacityLoaded = true
+				}
+				indexes, err = selectIOIndexes(capacity.Capacities, required)
+				if err != nil {
+					return 0, fmt.Errorf("select I/O devices for stripe %d: %w", id, err)
+				}
+			}
+			indexesByStripe[id] = indexes
+		}
+	}
+
+	var zeroData []byte
+	writeResponse, writeErr := layer.distribution.WriteStripeSet(distribution.WriteStripeSetRequest{
+		Context: ctx, ObjectID: file.objectID, Version: targetVersion, Sync: sync, StripeIDs: stripeIDs,
+		LoadStripe: func(ctx context.Context, stripeID storage.StripeID) (distribution.WriteStripeRequest, error) {
+			id := uint64(stripeID)
 			entry := file.stripeCache[id]
 			isZero := containsStripeRange(file.zeroStripeRanges, id)
-			geometry, err := geometryFor(file.header, storage.StripeID(id))
-			if err != nil {
-				return persisted, err
+			geometry, geometryErr := geometryFor(file.header, stripeID)
+			if geometryErr != nil {
+				return distribution.WriteStripeRequest{}, geometryErr
 			}
 			data := []byte(nil)
 			if entry != nil && entry.state == stripeCacheDirty {
@@ -306,64 +391,39 @@ func (layer *Orchestration) persistDirtyStripesLocked(ctx context.Context, file 
 				}
 				data = zeroData
 			} else {
-				if id == item.end {
-					break
-				}
-				continue
+				return distribution.WriteStripeRequest{}, fmt.Errorf("Stripe %d is not dirty", stripeID)
 			}
+
 			required := int(geometry.Layout.NumChunks)
 			if geometry.Layout.Type == distribution.LayoutParity {
 				required++
 			}
-			indexes, planned := placementPlan.indexesByStripe[id]
-			if layer.placementReservations != nil && !planned {
-				return persisted, fmt.Errorf("stripe %d is missing from the reserved placement plan", id)
+			indexes, planned := indexesByStripe[id]
+			if !planned || len(indexes) != required {
+				return distribution.WriteStripeRequest{}, fmt.Errorf("stripe %d is missing a valid placement plan", id)
 			}
-			if layer.placementReservations == nil {
-				placement, placementErr := layer.distribution.StripeIOIndexes(distribution.StripeIOIndexesRequest{ObjectID: file.objectID, StripeID: storage.StripeID(id)})
-				indexes = placement.IOIndexes
-				if placementErr != nil || len(indexes) != required {
-					capacity, capacityErr := layer.distribution.GetCapacity(distribution.CapacityRequest{})
-					if capacityErr != nil {
-						return persisted, fmt.Errorf("read I/O capacities for stripe %d: %w", id, capacityErr)
-					}
-					indexes, err = selectIOIndexes(capacity.Capacities, required)
-					if err != nil {
-						return persisted, fmt.Errorf("select I/O devices for stripe %d: %w", id, err)
-					}
-				}
-			}
-			writeResponse, writeErr := layer.distribution.WriteStripe(distribution.WriteStripeRequest{
-				Context: ctx, ObjectID: file.objectID, StripeID: storage.StripeID(id),
-				ChunkSize: geometry.ChunkSize, Layout: geometry.Layout,
-				IOIndexes: indexes, Data: data, Sync: sync,
-			})
-			if writeResponse.WrittenChunks > 0 {
-				attemptedWrite = true
-			}
-			if writeErr != nil {
-				return persisted, fmt.Errorf("persist stripe %d: %w", id, writeErr)
-			}
-			if entry != nil {
-				entry.state = stripeCacheClean
-			}
-			if isZero {
-				file.zeroStripeRanges = removeStripeFromRanges(file.zeroStripeRanges, id)
-			}
-			persisted++
-			if id == item.end {
-				break
-			}
-		}
+			return distribution.WriteStripeRequest{
+				Context: ctx, ObjectID: file.objectID, StripeID: stripeID,
+				ChunkSize: geometry.ChunkSize, Version: targetVersion, Layout: geometry.Layout,
+				IOIndexes: indexes, Data: data,
+			}, nil
+		},
+	})
+	if writeResponse.WrittenChunks > 0 {
+		attemptedWrite = true
 	}
-	return persisted, nil
-}
+	if writeErr != nil {
+		return writeResponse.WrittenStripes, fmt.Errorf("persist Object %s Version %d: %w", file.objectID.String(), targetVersion, writeErr)
+	}
 
-func sortStripeIDs(ids []uint64) {
-	// Insertion sort keeps this helper dependency-free for the tiny dirty set.
-	for i := 1; i < len(ids); i++ {
-		for j := i; j > 0 && ids[j] < ids[j-1]; j-- {
-			ids[j], ids[j-1] = ids[j-1], ids[j]
+	// Cache entries become clean only after Stripe 0 has committed the same
+	// Version. On any earlier failure, every edited entry remains dirty.
+	for _, entry := range file.stripeCache {
+		if entry != nil && entry.state == stripeCacheDirty {
+			entry.version = targetVersion
+			entry.state = stripeCacheClean
 		}
 	}
+	file.zeroStripeRanges = nil
+	return writeResponse.WrittenStripes, nil
 }

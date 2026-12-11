@@ -59,6 +59,20 @@ func (layer *Orchestration) initialize(initialObjects []initialObject) error {
 	}
 
 	buildNamespace(state.objects, state.protectedObjects)
+	for _, initial := range initialObjects {
+		object := state.objects[initial.objectID]
+		if object == nil || len(initial.stripe0Data) == 0 {
+			continue
+		}
+		entry := &stripeCacheEntry{
+			data: append([]byte(nil), initial.stripe0Data...), version: initial.stripe0Version, state: stripeCacheClean,
+		}
+		if object.header.Kind == objectKindFile && object.file != nil {
+			object.file.stripeCache[0] = entry
+		} else {
+			object.stripe0Cache = entry
+		}
+	}
 	if err := state.inspect(); err != nil {
 		return err
 	}

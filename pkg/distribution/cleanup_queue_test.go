@@ -21,17 +21,19 @@ func TestWriteStripeRefreshesPerDriveCleanupQueue(t *testing.T) {
 		Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1},
 		Data: []byte("first version"),
 	}
-	if _, err := created.Layer.WriteStripe(request); err != nil {
+	if _, err := created.Layer.writeStripe(request); err != nil {
 		t.Fatal(err)
 	}
+	commitTestWatermark(t, created.Layer, request.ObjectID)
 	if got := created.Layer.cleanupCandidates(); len(got) != 0 {
 		t.Fatalf("first version unexpectedly queued cleanup candidates: %+v", got)
 	}
 	request.Data = []byte("second version")
-	if _, err := created.Layer.WriteStripe(request); err != nil {
+	if _, err := created.Layer.writeStripe(request); err != nil {
 		t.Fatal(err)
 	}
-	got := created.Layer.cleanupCandidates()
+	commitTestWatermark(t, created.Layer, request.ObjectID)
+	got := cleanupCandidatesForStripe(created.Layer.cleanupCandidates(), request.StripeID)
 	if len(got) != 2 {
 		t.Fatalf("got %d candidates, want one per drive: %+v", len(got), got)
 	}
@@ -50,7 +52,7 @@ func TestWriteStripeRefreshesPerDriveCleanupQueue(t *testing.T) {
 	created.Layer.mapMu.Lock()
 	created.Layer.refreshStripeCleanupQueueLocked(stripeIDKey{objectID: request.ObjectID, stripeID: request.StripeID})
 	created.Layer.mapMu.Unlock()
-	if after := created.Layer.cleanupCandidates(); len(after) != 2 {
+	if after := cleanupCandidatesForStripe(created.Layer.cleanupCandidates(), request.StripeID); len(after) != 2 {
 		t.Fatalf("refresh duplicated candidates: %+v", after)
 	}
 }
@@ -66,18 +68,20 @@ func TestNewRebuildsCleanupQueuePerStripe(t *testing.T) {
 		Context: ctx, ObjectID: testObjectID(), StripeID: storage.StripeID(7), ChunkSize: 16,
 		Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte("old"),
 	}
-	if _, err := created.Layer.WriteStripe(request); err != nil {
+	if _, err := created.Layer.writeStripe(request); err != nil {
 		t.Fatal(err)
 	}
+	commitTestWatermark(t, created.Layer, request.ObjectID)
 	request.Data = []byte("new")
-	if _, err := created.Layer.WriteStripe(request); err != nil {
+	if _, err := created.Layer.writeStripe(request); err != nil {
 		t.Fatal(err)
 	}
+	commitTestWatermark(t, created.Layer, request.ObjectID)
 	restarted, err := New(NewRequest{IOs: ios})
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := restarted.Layer.cleanupCandidates()
+	got := cleanupCandidatesForStripe(restarted.Layer.cleanupCandidates(), request.StripeID)
 	if len(got) != 2 {
 		t.Fatalf("startup rebuilt %d candidates, want two drive candidates: %+v", len(got), got)
 	}
@@ -93,10 +97,12 @@ func TestCleanupQueueClassifiesNewerVersionAsAbnormal(t *testing.T) {
 		objects:  make(map[shared.ObjectID]map[storage.StripeID]*stripeInfo),
 		versions: make(map[stripeIDKey]map[storage.StripeVersion]*versionInfo),
 		orphans:  make(map[shared.ObjectID][]chunkLocation), cleanupQueue: newCleanupQueue(),
+		watermarks: make(map[shared.ObjectID]storage.StripeVersion),
 	}
 	id := testObjectID()
 	key := stripeIDKey{objectID: id, stripeID: 5}
 	layer.objects[id] = map[storage.StripeID]*stripeInfo{5: {version: 2}}
+	layer.watermarks[id] = 3
 	layer.versions[key] = map[storage.StripeVersion]*versionInfo{
 		1: {chunks: map[chunkNo]chunkLocation{0: {ioIndex: 0}}},
 		2: {recoverable: true, chunks: map[chunkNo]chunkLocation{0: {ioIndex: 0}}},

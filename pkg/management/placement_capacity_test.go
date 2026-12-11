@@ -323,3 +323,27 @@ func TestCompletedReservationRemainsWhenCapacityHasNotDecreased(t *testing.T) {
 		t.Fatalf("reservation remained after capacity reduction: %d", got)
 	}
 }
+
+func TestPublicPlacementReservationAPIUsesAtomicLedger(t *testing.T) {
+	layer := newPlacementCapacityManagement(t, 2)
+	setPlacementCapacities(layer, 1000, 2000)
+
+	if err := layer.ReservePlacementCapacity(context.Background(), "public-plan", map[string]uint64{
+		"wwn-0": 250, "wwn-1": 500,
+	}); err != nil {
+		t.Fatalf("ReservePlacementCapacity: %v", err)
+	}
+	snapshot, err := layer.PlacementCapacitySnapshot(context.Background())
+	if err != nil {
+		t.Fatalf("PlacementCapacitySnapshot: %v", err)
+	}
+	if len(snapshot) != 2 || snapshot[0].ReservedBytes != 250 || snapshot[1].ReservedBytes != 500 {
+		t.Fatalf("public placement snapshot = %+v", snapshot)
+	}
+	if !layer.ReleasePlacementCapacity("public-plan") {
+		t.Fatal("ReleasePlacementCapacity did not remove the reservation")
+	}
+	if layer.ReleasePlacementCapacity("public-plan") {
+		t.Fatal("ReleasePlacementCapacity was not idempotent")
+	}
+}

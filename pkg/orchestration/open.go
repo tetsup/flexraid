@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"sync"
 	"syscall"
 	"time"
 
@@ -29,6 +30,7 @@ const (
 // FileHandle represents one independent open-file description.
 // Its concrete state is owned by Orchestration, never by the FUSE adapter.
 type FileHandle struct {
+	mu          sync.RWMutex
 	runtimeFile *runtimeFile
 	closed      bool
 	directory   bool
@@ -123,7 +125,9 @@ func (layer *Orchestration) openLocked(request OpenRequest) (response OpenRespon
 		append:      request.Flags&uint32(syscall.O_APPEND) != 0,
 		syncMode:    syncMode,
 	}
+	object.file.mu.Lock()
 	object.file.openCount++
+	object.file.mu.Unlock()
 	return OpenResponse{Handle: handle}, nil
 }
 
@@ -147,6 +151,8 @@ func (layer *Orchestration) releaseLocked(request ReleaseRequest) (response Rele
 	}
 
 	handle := request.Handle
+	handle.mu.Lock()
+	defer handle.mu.Unlock()
 	if handle.closed {
 		return response, nil
 	}
@@ -157,6 +163,8 @@ func (layer *Orchestration) releaseLocked(request ReleaseRequest) (response Rele
 	handle.closed = true
 	handle.hasActiveStripeID = false
 	file := handle.runtimeFile
+	file.mu.Lock()
+	defer file.mu.Unlock()
 	if file.openCount > 0 {
 		file.openCount--
 	}

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tetsup/flexraid/pkg/shared"
 	"github.com/tetsup/flexraid/pkg/shared/config"
@@ -122,6 +123,29 @@ func TestListChunksIncludesEveryStripe(t *testing.T) {
 	}
 	if response.Entries != 3 || count != 3 {
 		t.Fatalf("entries=%d callbacks=%d", response.Entries, count)
+	}
+}
+
+func TestListChunksMetadataOnlyReadsEncodedLengthPrefix(t *testing.T) {
+	layer := newTestLayer(t, t.TempDir())
+	ctx := context.Background()
+	key := testFileKey(3)
+	payload := []byte("payload that must not be loaded during metadata scan")
+	encoded := make([]byte, 8+len(payload))
+	copy(encoded[8:], payload)
+	if _, err := layer.Write(WriteRequest{Context: ctx, Key: key, Data: encoded}); err != nil {
+		t.Fatal(err)
+	}
+	var found ScanEntry
+	_, err := layer.ListChunks(ListChunksRequest{
+		Context: ctx, MetadataOnly: true,
+		Callback: func(entry ScanEntry) error { found = entry; return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found.Data) != 8 || found.SizeBytes != uint64(len(encoded)) {
+		t.Fatalf("metadata entry = data %d bytes, size %d; want 8-byte prefix and %d-byte file size", len(found.Data), found.SizeBytes, len(encoded))
 	}
 }
 
@@ -312,4 +336,64 @@ func TestPhysicalOperationsRecordAccess(t *testing.T) {
 		_, err := layer.Delete(DeleteRequest{Context: ctx, Key: key})
 		return err
 	})
+}
+
+type recordingTraceRecorder struct {
+	operations []string
+}
+
+func (recorder *recordingTraceRecorder) Record(operation string, _ time.Time, _ error) {
+	recorder.operations = append(recorder.operations, operation)
+}
+
+// [IORootPath]
+func TestRootPathReturnsConfiguredRoot(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "storage-root")
+	layer := New(NewRequest{Root: root}).Layer
+	if got := layer.RootPath(); got != root {
+		t.Fatalf("RootPath() = %q, want %q", got, root)
+	}
+}
+
+// [IOSetTraceRecorder]
+func TestSetTraceRecorderReceivesCompletedOperations(t *testing.T) {
+	layer := New(NewRequest{Root: t.TempDir()}).Layer
+	recorder := &recordingTraceRecorder{}
+	layer.SetTraceRecorder(recorder)
+
+	if _, err := layer.Write(WriteRequest{
+		Context: context.Background(), Key: testFileKey(0), Data: []byte("trace me"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(recorder.operations) != 1 || recorder.operations[0] != "IO.Write" {
+		t.Fatalf("recorded operations = %v, want [IO.Write]", recorder.operations)
+	}
+
+	layer.SetTraceRecorder(nil)
+	if _, err := layer.Write(WriteRequest{
+		Context: context.Background(), Key: testFileKey(1), Data: []byte("without trace"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(recorder.operations) != 1 {
+		t.Fatalf("clearing the recorder still emitted spans: %v", recorder.operations)
+	}
+}
+
+// [IORootPath]
+func TestRootPathSupportsConcurrentReads(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "storage-root")
+	layer := New(NewRequest{Root: root}).Layer
+
+	const readers = 32
+	results := make(chan string, readers)
+	for range readers {
+		go func() { results <- layer.RootPath() }()
+	}
+	for range readers {
+		if got := <-results; got != root {
+			t.Fatalf("concurrent RootPath() = %q, want %q", got, root)
+		}
+	}
 }

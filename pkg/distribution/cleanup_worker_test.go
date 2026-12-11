@@ -22,15 +22,17 @@ func TestCleanupWorkerRespectsDrivePermissionsAndStops(t *testing.T) {
 		Context: ctx, ObjectID: testObjectID(), StripeID: storage.StripeID(31), ChunkSize: 32,
 		Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte("old"),
 	}
-	first, err := created.Layer.WriteStripe(request)
+	first, err := created.Layer.writeStripe(request)
 	if err != nil {
 		t.Fatal(err)
 	}
+	commitTestWatermark(t, created.Layer, request.ObjectID)
 	request.Data = []byte("new")
-	second, err := created.Layer.WriteStripe(request)
+	second, err := created.Layer.writeStripe(request)
 	if err != nil {
 		t.Fatal(err)
 	}
+	commitTestWatermark(t, created.Layer, request.ObjectID)
 	oldKey := storage.FileKey{ObjectID: request.ObjectID, StripeVersion: first.Version, StripeID: request.StripeID,
 		LayoutID: storage.LayoutID{Type: storage.LayoutType(LayoutMirror), DriveCount: 2, Role: storage.ChunkRoleData, Index: 1}}
 

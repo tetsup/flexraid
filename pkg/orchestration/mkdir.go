@@ -85,12 +85,12 @@ func (layer *Orchestration) mkdirLocked(request MkdirRequest) (response MkdirRes
 		Mtime:         now,
 		Ctime:         now,
 	}
-	objectHeader, err = layer.persistNewObject(ctx, objectHeader, nil)
+	objectHeader, stripe0Cache, err := layer.persistNewObject(ctx, objectHeader, nil)
 	if err != nil {
 		return response, fmt.Errorf("persist directory %q: %w", request.Name, err)
 	}
 
-	object := &runtimeObject{header: objectHeader, children: make(map[string]*runtimeObject)}
+	object := &runtimeObject{header: objectHeader, stripe0Cache: stripe0Cache, children: make(map[string]*runtimeObject)}
 	if layer.objects == nil {
 		layer.objects = make(map[shared.ObjectID]*runtimeObject)
 	}

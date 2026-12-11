@@ -10,6 +10,7 @@ import (
 	"github.com/tetsup/flexraid/pkg/distribution"
 )
 
+// [ObjectCreateCache]
 func TestCreatePersistsAndPublishesFileWithDerivedNlink(t *testing.T) {
 	fixture := newNamespaceFixture(t)
 	rootNlink := func() uint32 {
@@ -43,6 +44,18 @@ func TestCreatePersistsAndPublishesFileWithDerivedNlink(t *testing.T) {
 	}
 	if got := rootNlink(); got != 2 {
 		t.Fatalf("root Nlink after file Create = %d, want unchanged 2", got)
+	}
+	createdFile := fixture.layer.objects[created.ObjectID].file
+	stripe0 := createdFile.stripeCache[0]
+	if stripe0 == nil || stripe0.state != stripeCacheClean || stripe0.version == 0 {
+		t.Fatalf("new File Stripe 0 cache = %+v, want committed clean entry", stripe0)
+	}
+	wantHeader, err := createdFile.header.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(stripe0.data[:len(wantHeader)]) != string(wantHeader) {
+		t.Fatal("new File Stripe 0 cache does not contain the Runtime Header")
 	}
 
 	restartedDistribution, err := distribution.New(distribution.NewRequest{IOs: fixture.ios})

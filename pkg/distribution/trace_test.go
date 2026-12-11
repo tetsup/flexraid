@@ -23,10 +23,10 @@ func (r *testTraceRecorder) Record(operation string, _ time.Time, _ error) {
 
 func TestLockStripeRecordsWaitAndHoldWhenTracingEnabled(t *testing.T) {
 	recorder := &testTraceRecorder{enabled: true}
-	layer := &Distribution{stripeLocks: make(map[stripeIDKey]*sync.Mutex), trace: recorder}
+	layer := &Distribution{stripeLocks: make(map[stripeIDKey]*sync.RWMutex), versionLocks: make(map[versionIDKey]*versionLockEntry), trace: recorder}
 	key := stripeIDKey{}
 
-	unlockStripe, unlockMap := layer.lockStripe(key)
+	unlockStripe, unlockMap := layer.lockStripe(key, false)
 	unlockMap()
 	unlockStripe()
 
@@ -61,7 +61,7 @@ func TestReadWriteRecordsInternalProcessingSpans(t *testing.T) {
 	recorder := &testTraceRecorder{enabled: true}
 	created.Layer.SetTraceRecorder(recorder)
 	objectID := testObjectID()
-	if _, err := created.Layer.WriteStripe(WriteStripeRequest{
+	if _, err := created.Layer.writeStripe(WriteStripeRequest{
 		Context: ctx, ObjectID: objectID, StripeID: 0, ChunkSize: 8,
 		Layout: Layout{Type: LayoutParity, NumChunks: 3}, IOIndexes: []int{0, 1, 2, 3}, Data: []byte("internal trace"),
 	}); err != nil {
@@ -93,10 +93,11 @@ func TestReadWriteRecordsInternalProcessingSpans(t *testing.T) {
 		"Distribution.StripeLockHold",
 		"Distribution.StripeVersionAllocate",
 		"Distribution.StripeVersionPublish",
+		"Distribution.StripeVersionSelect",
 		"Distribution.StripeSplit",
 		"Distribution.ParityGenerate",
 		"Distribution.ChunkEncode",
-		"Distribution.StripeCacheLoad",
+		"Distribution.VersionLockWait",
 		"Distribution.ChunkDecode",
 		"Distribution.StripeRestore",
 		"IO.Write",

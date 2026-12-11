@@ -21,7 +21,7 @@ type GetStripeInfoResponse struct {
 	ChunkSize uint32
 }
 
-// GetStripeInfo returns the newest recoverable version's persisted layout metadata.
+// GetStripeInfo returns selected-version metadata without loading Stripe payloads.
 func (d *Distribution) GetStripeInfo(request GetStripeInfoRequest) (response GetStripeInfoResponse, err error) {
 	started := time.Now()
 	defer func() {
@@ -31,12 +31,21 @@ func (d *Distribution) GetStripeInfo(request GetStripeInfoRequest) (response Get
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if err = ctx.Err(); err != nil {
+		return response, err
+	}
 	key := stripeIDKey{objectID: request.ObjectID, stripeID: request.StripeID}
-	unlockStripe, unlockMap := d.lockStripe(key)
+	d.mapMu.RLock()
+	_, objectFailed := d.failedObjects[request.ObjectID]
+	d.mapMu.RUnlock()
+	if objectFailed {
+		return response, ErrObjectFailed
+	}
+	unlockStripe, unlockMap := d.lockStripe(key, false)
 	defer unlockStripe()
-	if err = d.cacheStripeLocked(ctx, key); err != nil {
+	if _, failed := d.failedObjects[request.ObjectID]; failed {
 		unlockMap()
-		return GetStripeInfoResponse{}, err
+		return response, ErrObjectFailed
 	}
 	stripes := d.objects[request.ObjectID]
 	if stripes == nil || stripes[request.StripeID] == nil {

@@ -46,6 +46,8 @@ func (layer *Orchestration) writeLocked(request WriteRequest) (response WriteRes
 		return response, fmt.Errorf("write request exceeds maximum size: %w", os.ErrInvalid)
 	}
 	handle := request.Handle
+	handle.mu.RLock()
+	defer handle.mu.RUnlock()
 	if handle.closed || handle.runtimeFile == nil {
 		return response, os.ErrInvalid
 	}
@@ -66,6 +68,11 @@ func (layer *Orchestration) writeLocked(request WriteRequest) (response WriteRes
 	}
 
 	file := handle.runtimeFile
+	file.mu.Lock()
+	defer file.mu.Unlock()
+	if err = layer.prepareFileWriteLocked(ctx, file); err != nil {
+		return response, err
+	}
 	if err = ctx.Err(); err != nil {
 		return response, err
 	}
@@ -202,17 +209,20 @@ func mustGeometry(h header, id storage.StripeID) stripeGeometry {
 
 func (layer *Orchestration) loadStripeForWriteLocked(ctx context.Context, file *runtimeFile, g stripeGeometry) (*stripeCacheEntry, error) {
 	if cached := file.stripeCache[uint64(g.StripeID)]; cached != nil {
-		return &stripeCacheEntry{data: append([]byte(nil), cached.data...), state: cached.state}, nil
+		return &stripeCacheEntry{data: append([]byte(nil), cached.data...), version: cached.version, state: cached.state}, nil
+	}
+	if g.StripeID == 0 {
+		return nil, fmt.Errorf("Stripe 0 cache is missing for Object %s: %w", file.objectID.String(), distribution.ErrDataCorrupted)
 	}
 	if containsStripeRange(file.zeroStripeRanges, uint64(g.StripeID)) {
 		file.zeroStripeRanges = removeStripeFromRanges(file.zeroStripeRanges, uint64(g.StripeID))
 		return &stripeCacheEntry{data: make([]byte, int(g.Capacity)), state: stripeCacheDirty}, nil
 	}
-	data, err := layer.readStripeValidated(ctx, file.objectID, file.header, g)
+	data, version, err := layer.readStripeValidatedWithVersion(ctx, file.objectID, file.header, g)
 	if err != nil {
 		return nil, err
 	}
-	return &stripeCacheEntry{data: append([]byte(nil), data...), state: stripeCacheClean}, nil
+	return &stripeCacheEntry{data: append([]byte(nil), data...), version: version, state: stripeCacheClean}, nil
 }
 
 // rebuildFileCacheFromStripes maps old logical ranges to the new stripe geometry.
@@ -229,6 +239,10 @@ func (layer *Orchestration) rebuildFileCacheFromStripes(
 	headerBytes, err := newHeader.MarshalBinary()
 	if err != nil {
 		return err
+	}
+	stripe0Cache := file.stripeCache[0]
+	if stripe0Cache == nil {
+		return fmt.Errorf("Stripe 0 cache is missing for Object %s: %w", file.objectID.String(), distribution.ErrDataCorrupted)
 	}
 	cache := make(map[uint64]*stripeCacheEntry)
 	var zeroRanges []stripeRange
@@ -309,7 +323,11 @@ func (layer *Orchestration) rebuildFileCacheFromStripes(
 			dstStart := prefix + overlapStart - destinationOffset
 			copy(stripeData[int(dstStart):int(dstStart+overlapEnd-overlapStart)], writeData[int(srcStart):int(srcStart+overlapEnd-overlapStart)])
 		}
-		cache[placement.StripeID] = &stripeCacheEntry{data: stripeData, state: stripeCacheDirty}
+		entryVersion := storage.StripeVersion(0)
+		if placement.StripeID == 0 {
+			entryVersion = stripe0Cache.version
+		}
+		cache[placement.StripeID] = &stripeCacheEntry{data: stripeData, version: entryVersion, state: stripeCacheDirty}
 		destinationOffset += placement.DataSize
 	}
 	file.stripeCache = cache
@@ -383,8 +401,9 @@ func cloneStripeCache(source map[uint64]*stripeCacheEntry) map[uint64]*stripeCac
 			continue
 		}
 		clone[id] = &stripeCacheEntry{
-			data:  append([]byte(nil), entry.data...),
-			state: entry.state,
+			data:    append([]byte(nil), entry.data...),
+			version: entry.version,
+			state:   entry.state,
 		}
 	}
 	return clone

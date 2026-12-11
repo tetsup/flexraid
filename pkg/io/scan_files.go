@@ -2,6 +2,7 @@ package io
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,7 @@ func (layer *IO) walkFiles(
 	include func(storage.FileKey) bool,
 	callback func(ScanEntry) error,
 	onReadError func(storage.FileKey),
+	readData bool,
 ) (int, error) {
 	count := 0
 	err := filepath.WalkDir(layer.root, func(path string, entry os.DirEntry, walkErr error) error {
@@ -54,7 +56,23 @@ func (layer *IO) walkFiles(
 			return infoErr
 		}
 		sizeBytes := uint64(info.Size())
-		data, readErr := os.ReadFile(path)
+		var data []byte
+		if readData {
+			data, err = os.ReadFile(path)
+		} else {
+			data = make([]byte, 8)
+			file, openErr := os.Open(path)
+			if openErr != nil {
+				err = openErr
+			} else {
+				_, err = io.ReadFull(file, data)
+				closeErr := file.Close()
+				if err == nil {
+					err = closeErr
+				}
+			}
+		}
+		readErr := err
 		if readErr != nil {
 			if onReadError != nil {
 				onReadError(key)

@@ -90,7 +90,8 @@ func (layer *Orchestration) createLocked(request CreateRequest) (response Create
 		Mtime:         now,
 		Ctime:         now,
 	}
-	objectHeader, err = layer.persistNewObject(ctx, objectHeader, nil)
+	var stripe0Cache *stripeCacheEntry
+	objectHeader, stripe0Cache, err = layer.persistNewObject(ctx, objectHeader, nil)
 	if err != nil {
 		return response, fmt.Errorf("persist file %q: %w", request.Name, err)
 	}
@@ -98,7 +99,7 @@ func (layer *Orchestration) createLocked(request CreateRequest) (response Create
 	file := &runtimeFile{
 		objectID:    objectID,
 		header:      objectHeader,
-		stripeCache: make(map[uint64]*stripeCacheEntry),
+		stripeCache: map[uint64]*stripeCacheEntry{0: stripe0Cache},
 	}
 	object := &runtimeObject{header: objectHeader, file: file}
 	if layer.objects == nil {

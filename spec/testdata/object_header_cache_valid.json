@@ -1,0 +1,8 @@
+{
+  "objects": [
+    {"objectKind": "File", "stripe0Cached": true, "cachedHeaderMatchesRuntime": true, "cacheState": "Dirty"},
+    {"objectKind": "Directory", "stripe0Cached": true, "cachedHeaderMatchesRuntime": true, "cacheState": "Clean"},
+    {"objectKind": "Symlink", "stripe0Cached": true, "cachedHeaderMatchesRuntime": true, "cacheState": "Clean"},
+    {"objectKind": "HardLink", "stripe0Cached": true, "cachedHeaderMatchesRuntime": true, "cacheState": "Clean"}
+  ]
+}

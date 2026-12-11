@@ -1,0 +1,21 @@
+{
+  "transition": {
+    "watermark": 10,
+    "targetVersion": 11,
+    "stripe0Committed": true,
+    "updatedStripeIDs": [1, 3],
+    "selectionBefore": [
+      {"stripeID": 1, "version": 10},
+      {"stripeID": 2, "version": 8},
+      {"stripeID": 3, "version": 10},
+      {"stripeID": 4, "version": 9}
+    ],
+    "selectionAfter": [
+      {"stripeID": 1, "version": 11},
+      {"stripeID": 2, "version": 8},
+      {"stripeID": 3, "version": 11},
+      {"stripeID": 4, "version": 9},
+      {"stripeID": 5, "version": 11}
+    ]
+  }
+}

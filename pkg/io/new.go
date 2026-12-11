@@ -30,6 +30,7 @@ func New(request NewRequest) NewResponse {
 		preservationRoot: preservationRoot,
 		logger:           logger,
 		metrics:          newMetricsCollector(),
+		deviceProbe:      probeDevice,
 	}
 	logResult(logger, "New", nil, "root", request.Root, "preservation_root", preservationRoot)
 	return NewResponse{Layer: layer}

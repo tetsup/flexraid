@@ -36,6 +36,8 @@ func (layer *Orchestration) truncateLocked(request TruncateRequest) (TruncateRes
 		return TruncateResponse{}, os.ErrInvalid
 	}
 	handle := request.Handle
+	handle.mu.RLock()
+	defer handle.mu.RUnlock()
 	if handle.closed || handle.runtimeFile == nil {
 		return TruncateResponse{}, os.ErrInvalid
 	}
@@ -50,6 +52,11 @@ func (layer *Orchestration) truncateLocked(request TruncateRequest) (TruncateRes
 		return TruncateResponse{}, fmt.Errorf("handle does not refer to writable file %s: %w", request.ObjectID.String(), os.ErrInvalid)
 	}
 	file := handle.runtimeFile
+	file.mu.Lock()
+	defer file.mu.Unlock()
+	if err := layer.prepareFileWriteLocked(ctx, file); err != nil {
+		return TruncateResponse{}, err
+	}
 	if request.Size == file.header.Size {
 		return TruncateResponse{}, nil
 	}

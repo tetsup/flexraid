@@ -38,6 +38,7 @@ func (layer *IO) ScanHeaders(req ScanHeadersRequest) (res ScanHeadersResponse, e
 			readErrors++
 			layer.recordReadErrorFile(OperationScanHeaders, key)
 		},
+		true,
 	)
 	return res, err
 }

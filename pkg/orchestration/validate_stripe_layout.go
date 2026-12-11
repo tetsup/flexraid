@@ -7,6 +7,7 @@ import (
 
 	"github.com/tetsup/flexraid/pkg/distribution"
 	"github.com/tetsup/flexraid/pkg/shared"
+	"github.com/tetsup/flexraid/pkg/storage"
 )
 
 // validateHeaderStripeLayouts checks every stripe that belongs to the logical
@@ -73,26 +74,31 @@ func validateHeaderStripeLayouts(ctx context.Context, layer *distribution.Distri
 	return nil
 }
 
-func (layer *Orchestration) readStripeValidated(ctx context.Context, objectID shared.ObjectID, h header, geometry stripeGeometry) (data []byte, err error) {
+func (layer *Orchestration) readStripeValidated(ctx context.Context, objectID shared.ObjectID, h header, geometry stripeGeometry) ([]byte, error) {
+	data, _, err := layer.readStripeValidatedWithVersion(ctx, objectID, h, geometry)
+	return data, err
+}
+
+func (layer *Orchestration) readStripeValidatedWithVersion(ctx context.Context, objectID shared.ObjectID, h header, geometry stripeGeometry) (data []byte, version storage.StripeVersion, err error) {
 	defer func() { layer.recordReadError(objectID, err) }()
 	info, err := layer.distribution.GetStripeInfo(distribution.GetStripeInfoRequest{
 		Context: ctx, ObjectID: objectID, StripeID: geometry.StripeID,
 	})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if info.Layout != geometry.Layout {
-		return nil, fmt.Errorf("%w: stripe %d layout does not match header", distribution.ErrDataCorrupted, geometry.StripeID)
+		return nil, 0, fmt.Errorf("%w: stripe %d layout does not match header", distribution.ErrDataCorrupted, geometry.StripeID)
 	}
 	if geometry.StripeID > 0 && info.ChunkSize != geometry.ChunkSize {
-		return nil, fmt.Errorf("%w: stripe %d chunk size %d does not match header chunk size %d",
+		return nil, 0, fmt.Errorf("%w: stripe %d chunk size %d does not match header chunk size %d",
 			distribution.ErrDataCorrupted, geometry.StripeID, info.ChunkSize, geometry.ChunkSize)
 	}
 	stripe, err := layer.distribution.ReadStripe(distribution.ReadStripeRequest{
 		Context: ctx, ObjectID: objectID, StripeID: geometry.StripeID, ChunkSize: geometry.ChunkSize,
 	})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return stripe.Data, nil
+	return stripe.Data, stripe.Version, nil
 }
