@@ -18,7 +18,7 @@ FlexRAID の設計・実装は、以下の基本原則を満たさなければ�
 
 ### Minimal Cache Integrity
 
-キャッシュは永続データの複製を常時保持する場所ではなく、明示的な処理要求を成立させるために必要な範囲だけを保持する。通常時に常駐させる Stripe は各 Object の Stripe 0 のみとし、データ Stripe はその Stripe 自身を対象とする読み書き、明示的な先読み要求、またはメンテナンス処理によって必要と判断された場合に限って保持する。Object 全体の初期化・検証・索引構築などを理由に、データ Stripe を一括してロードまたは常駐させてはならない。明示的な需要が終了した clean なデータ Stripe は常駐させ続けず、dirty なデータ Stripe は Sync による永続化または失敗処理が確定するまで必要な範囲で保持する。
+特段の明示的な指示がない通常の Read / Write 操作では、各 Object の Stripe 0 は常に最新 Version を Cache に保持する。それ以外の Stripe は、当該操作に必要な最小限を Cache に保持して処理する。先読みやメンテナンスなど、通常の Read / Write と異なる明示的な指示がある場合の Cache 対象は、その指示に従う。
 
 ### Concurrency Integrity
 
@@ -410,12 +410,10 @@ I/O -> Platform
 ### Orchestration の Runtime Object Cache
 
 - Runtime Object Cache は ObjectID をキーとする共有 Map とし、Map 構造の同期と各 Object の論理的な排他を分離する。Map 構造は専用の RWMutex で保護し、Map 要素の内容・更新競合・削除との競合は対象 ObjectID を含む Object ロックグループで保護する。
-- [ObjectStripeRead] 読み書き・先読み・メンテナンスのいずれかが明示的に要求した Stripe だけを解決する。要求中は Cache に存在する場合は Cache から、存在しない場合は PersistentStorage から取得する。要求されていない Stripe を隣接関係や Object 全体の都合から暗黙にロードしない。
-- [ObjectInitializeCache] Initialize は各 Object の論理状態と Stripe 0 のみを Runtime Object Cache に常駐させる。データ Stripe は Initialize の対象に含めず、全データ Stripe を一括ロード・常駐させない。Stripe 0 の Version はその Header の watermark と一致させる。
-- [ObjectReadStripeCache] Read は読み出しに必要なデータ Stripe だけを要求単位で解決し、読み出し処理中に必要な間だけ Cache に保持する。要求が完了した clean なデータ Stripe は常駐させ続けない。要求していないデータ Stripe を Read の必須処理としてロードしない。各 Stripe の Version は Stripe 0 watermark に基づく Distribution の選択結果と一致させる。
-- [ObjectWriteStripeCache] Write は更新対象のデータ Stripe だけを Cache に保持し、その Cache 上のデータを編集する。dirty なデータ Stripe は Sync による永続化または失敗処理が確定するまで保持する。Write の段階では編集結果を新 Version として永続化せず、永続化は Sync の責務とする。対象 Stripe の Version は編集開始時点の Distribution 選択結果と一致させる。
-- 明示的な先読み要求は対象 Stripe の需要として扱い、その要求が有効な間に限って対象 Stripe の Cache 保持を許可する。先読み対象外の Stripe へ需要を波及させない。
-- メンテナンス処理は、その処理が明示的に対象とした Stripe だけを必要な処理期間中に保持できる。メンテナンス対象外の Stripe を一括ロードしない。
+- [ObjectStripeRead] Stripe の取得元は Cache または PersistentStorage とし、解決した Stripe を Cache に保持する。
+- [ObjectInitializeCache] Initialize は各 Object の論理状態と Stripe 0 を Runtime Object Cache に保持する。Stripe 0 の Version はその Header の watermark と一致させる。
+- [ObjectReadStripeCache] Read は読み出しに必要なデータ Stripe を Cache に解決し、Stripe 0 は最新 Version を保持する。データ Stripe の Version は Stripe 0 watermark に基づく Distribution の選択結果と一致させる。
+- [ObjectWriteStripeCache] Write は更新に必要なデータ Stripe を Cache に解決し、その Cache 上のデータを編集する。Write の段階では編集結果を新 Version として永続化せず、永続化は Sync の責務とする。Stripe 0 は最新 Version を保持し、対象データ Stripe の Version は編集開始時点の Distribution 選択結果と一致させる。
 - [ObjectCacheSync] Sync は編集済み Cache のデータ Stripe を新 Version として永続化する。データ Stripe の書き込みと recoverability を確認した後に Stripe 0 を最後に書き込み、Stripe 0 の watermark 更新を Commit とする。Commit の順序・成立条件は `#WriteCommitOrder` に従う。
 - [CacheEvictionEligibility] キャッシュは dirty ではなく、かつ対象 Object がロックされていない場合に限り、解放可能とする。解放可否の判定と解放は、Object の利用・ロック取得との競合で使用中のキャッシュを解放しないよう同期する。
 - [CacheMemoryBound] Runtime Object Cache のメモリ使用量は実装で定める上限を超えてはならず、上限を超えないよう解放可能なキャッシュを適宜解放する。解放方式・順序・タイミングの具体的なアルゴリズムは規定しない。

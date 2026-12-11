@@ -227,42 +227,34 @@ persistent storage. The specification defines the observable guarantee, not
 the physical write set or write algorithm.
 
 The cache contracts are operation-specific; Initialize, Read, and Write do
-not load the same set of Stripes. The minimal-cache invariant is that Stripe 0
-is the only data Stripe kept resident by default. `#ObjectInitializeCache`
-requires Initialize to retain each Object's logical state and Stripe 0, and
-explicitly excludes data Stripes. This avoids making startup memory usage
-proportional to all file data. A data Stripe may be loaded and retained only
-when that Stripe is explicitly needed by its own Read or Write, an explicit
-prefetch request, or a maintenance operation. Object-wide initialization,
-validation, or index construction does not create demand for data Stripes.
+not load the same set of Stripes. The minimal-cache invariant for ordinary
+Read / Write operations is that the latest Version of Stripe 0 is always kept
+in cache, while only the minimum data-Stripe set required by the operation is
+cached. Explicit instructions such as prefetch or maintenance may define a
+different cache scope. `#ObjectInitializeCache` requires Initialize to retain
+each Object's logical state and Stripe 0. `#ObjectReadStripeCache` resolves
+the data Stripes required by the Read request. `#ObjectWriteStripeCache`
+resolves the target data Stripes and requires edits to be made in their cached
+contents without persisting a new Version. `#ObjectCacheSync` persists those
+edited data Stripes as a new Version and composes `#WriteCommitOrder`, which
+makes the final Stripe 0 watermark update the commit point.
 
-`#ObjectReadStripeCache` resolves only data Stripes needed by the active Read
-request; clean data Stripes are not kept resident after that demand ends.
-`#ObjectWriteStripeCache` resolves only target data Stripes and requires edits
-to be made in their cached contents without persisting a new Version. Dirty
-Stripes remain resident until Sync persistence or failure handling completes.
-`#ObjectCacheSync` persists those edited data Stripes as a new Version and
-composes `#WriteCommitOrder`, which makes the final Stripe 0 watermark update
-the commit point.
-
-`#ObjectStripeRead` is the shared read-through rule for a Stripe explicitly
-requested by an active operation: use its cache entry when present, otherwise
-read it from persistent storage, and retain it only while that demand remains
-active. An explicit prefetch request or maintenance operation may establish
-its own Stripe-scoped demand; neither may implicitly load neighboring Stripes.
-Every operation-specific contract validates selected Versions against the
-Distribution selection derived from the Stripe 0 watermark.
-`#CacheEvictionEligibility` and `#CacheMemoryBound` separately define when
-entries may be evicted and the implementation-independent memory bound.
+`#ObjectStripeRead` is the shared read-through rule: use a Stripe's cache
+entry when present, otherwise read it from persistent storage, and retain the
+resolved Stripe in cache. Every operation-specific contract validates
+selected Versions against the Distribution selection derived from the Stripe
+0 watermark. `#CacheEvictionEligibility` and `#CacheMemoryBound` separately
+define when entries may be evicted and the implementation-independent memory
+bound.
 
 The cache fixtures exercise the contract boundaries independently:
 
 - Initialize: persistent-load and cache-hit paths, Stripe 0 watermark matching,
   and rejection of eager data-Stripe loading.
 - Read: one- and multi-Stripe requests, cache-hit and persistent-load paths,
-  exact requested-set coverage, duplicate / out-of-layout IDs, selected-Version
-  matching, and retention after resolution. A missing unrequested Stripe is
-  valid; a missing requested Stripe is not.
+  exact requested-set coverage, duplicate / out-of-layout IDs, and
+  selected-Version matching. A missing unrequested Stripe is valid; a missing
+  requested Stripe is not.
 - Write: cache-hit and persistent-load paths, exact target-set coverage,
   duplicate / out-of-layout targets, selected-Version matching, and no new-Version
   persistence before Sync.

@@ -1,9 +1,8 @@
 package spec
 
 // [ObjectStripeRead]
-// A Stripe explicitly requested by an active read, write, prefetch, or
-// maintenance demand is read from cache when present, otherwise from storage.
-// Retention after resolution is limited to the lifetime of that demand.
+// Resolve a Stripe from cache when present, otherwise from persistent storage,
+// and retain the resolved Stripe in cache.
 #ObjectStripeRead: close({
 	stripeID:     int & >=0
 	version:      int & >=0 & <=18446744073709551615
@@ -40,8 +39,8 @@ package spec
 })
 
 // [ObjectReadStripeCache]
-// Read resolves and retains only the data Stripes required while that Read
-// is active; clean data Stripes are not kept resident after the demand ends.
+// Normal Read keeps the latest Stripe 0 Version cached and resolves the
+// minimum data-Stripe set required by the Read operation.
 #ObjectReadStripeCache: close({
 	logicalObject: #LogicalObjectIntegrity
 	requestedStripeIDs: [...(int & >=1)]
@@ -68,9 +67,9 @@ package spec
 })
 
 // [ObjectWriteStripeCache]
-// Write resolves only its target data Stripes, retains dirty data until Sync
-// or failure handling completes, and edits the cached Stripe data. Persistence
-// as a new Version belongs to Sync.
+// Normal Write keeps the latest Stripe 0 Version cached and resolves the
+// minimum data-Stripe set required by the Write operation. It edits cached
+// Stripe data; persistence as a new Version belongs to Sync.
 #ObjectWriteStripeCache: close({
 	logicalObject: #LogicalObjectIntegrity
 	targetStripeIDs: [...(int & >=1)]
