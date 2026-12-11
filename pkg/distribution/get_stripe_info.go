@@ -43,6 +43,10 @@ func (d *Distribution) GetStripeInfo(request GetStripeInfoRequest) (response Get
 	}
 	unlockStripe, unlockMap := d.lockStripe(key, false)
 	defer unlockStripe()
+	if _, failed := d.failedObjects[request.ObjectID]; failed {
+		unlockMap()
+		return response, ErrObjectFailed
+	}
 	stripes := d.objects[request.ObjectID]
 	if stripes == nil || stripes[request.StripeID] == nil {
 		unlockMap()

@@ -32,6 +32,11 @@ func (d *Distribution) ObjectWatermark(request ObjectWatermarkRequest) (ObjectWa
 		return ObjectWatermarkResponse{}, ErrObjectFailed
 	}
 	unlockStripe, unlockMap := d.lockStripe(stripeIDKey{objectID: request.ObjectID, stripeID: 0}, false)
+	if _, failed := d.failedObjects[request.ObjectID]; failed {
+		unlockMap()
+		unlockStripe()
+		return ObjectWatermarkResponse{}, ErrObjectFailed
+	}
 	watermark, exists := d.watermarks[request.ObjectID]
 	unlockMap()
 	unlockStripe()

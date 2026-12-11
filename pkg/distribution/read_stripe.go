@@ -68,11 +68,11 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 	unlockVersion := d.lockVersion(key, versionNo, exclusive)
 	markUnrecoverableAfterUnlock := false
 	defer func() {
+		if markUnrecoverableAfterUnlock {
+			d.markStripeUnrecoverableLocked(key, versionNo)
+		}
 		unlockVersion()
 		unlockStripe()
-		if markUnrecoverableAfterUnlock {
-			d.markStripeUnrecoverable(key, versionNo)
-		}
 	}()
 	d.mapMu.Lock()
 	current := d.objects[request.ObjectID][request.StripeID]
@@ -199,12 +199,9 @@ func (d *Distribution) markChunkPresent(key stripeIDKey, version storage.StripeV
 	}
 }
 
-func (d *Distribution) markStripeUnrecoverable(key stripeIDKey, versionNo storage.StripeVersion) {
-	unlockStripe, unlockMap := d.lockStripe(key, true)
-	unlockMap()
-	unlockVersion := d.lockVersion(key, versionNo, true)
-	defer unlockStripe()
-	defer unlockVersion()
+// markStripeUnrecoverableLocked updates failure state while ReadStripe still
+// holds the Stripe and selected-Version locks.
+func (d *Distribution) markStripeUnrecoverableLocked(key stripeIDKey, versionNo storage.StripeVersion) {
 	d.mapMu.Lock()
 	if versions := d.versions[key]; versions != nil {
 		if version := versions[versionNo]; version != nil {
