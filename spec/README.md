@@ -241,7 +241,10 @@ Read / Write operations is that the latest Version of Stripe 0 is always kept
 in cache, while only the minimum data-Stripe set required by the operation is
 cached. Explicit instructions such as prefetch or maintenance may define a
 different cache scope. `#ObjectInitializeCache` requires Initialize to retain
-each Object's logical state and Stripe 0. `#ObjectReadStripeCache` resolves
+each Object's logical state and Stripe 0. `#ObjectCreateCache` requires a newly
+created File to be published with its committed Stripe 0 already retained in
+its Runtime Cache, including the Header used by subsequent operations.
+`#ObjectReadStripeCache` resolves
 the data Stripes required by the Read request. `#ObjectWriteStripeCache`
 resolves the target data Stripes and requires edits to be made in their cached
 contents without persisting a new Version. A Sync is not required for every

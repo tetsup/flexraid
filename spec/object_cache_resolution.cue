@@ -38,6 +38,17 @@ package spec
 	}
 })
 
+// [ObjectCreateCache]
+// A newly created File is published only after its initial Version is
+// committed, and its Runtime Cache already contains that committed Stripe 0.
+#ObjectCreateCache: close({
+	filePublished:                    true
+	stripe0Cached:                    true
+	stripe0Version:                   int & >=1
+	stripe0State:                     "Clean"
+	cachedStripe0ContainsRuntimeHeader: true
+})
+
 // [ObjectReadStripeCache]
 // Normal Read keeps the latest Stripe 0 Version cached and resolves the
 // minimum data-Stripe set required by the Read operation.
