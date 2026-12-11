@@ -154,7 +154,7 @@ func (d *Distribution) removeWriteStartVersion(ctx context.Context, objectID sha
 	} else {
 		d.orphans[objectID] = remaining
 	}
-	d.selectObjectVersionsLocked(objectID)
+	d.refreshStripeCleanupQueueLocked(candidate.key)
 	d.mapMu.Unlock()
 	return nil
 }

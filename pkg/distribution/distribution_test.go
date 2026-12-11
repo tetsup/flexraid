@@ -493,10 +493,71 @@ func TestWriteStripeSetHoldsStripeAndVersionLocksUntilStripe0Commit(t *testing.T
 	}
 }
 
-// [WriteCommitOrder]
-func TestWriteStripeSetSelectsObjectOnlyAtStripeZeroCommit(t *testing.T) {
+// [WriteCommitSelectionTransition]
+func TestWriteStripeSetFailureKeepsPreviousSelectionUntilRetryCommits(t *testing.T) {
 	ctx := context.Background()
 	created, err := New(NewRequest{IOs: makeIOs(t, 2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	objectID := testObjectID()
+	layout := Layout{Type: LayoutMirror, NumChunks: 2}
+	writeSet := func(version storage.StripeVersion, failStripeZero bool) error {
+		_, writeErr := created.Layer.WriteStripeSet(WriteStripeSetRequest{
+			Context: ctx, ObjectID: objectID, Version: version, StripeIDs: []storage.StripeID{0, 1},
+			LoadStripe: func(_ context.Context, stripeID storage.StripeID) (WriteStripeRequest, error) {
+				if stripeID == 0 && failStripeZero {
+					return WriteStripeRequest{}, fmt.Errorf("injected Stripe 0 load failure")
+				}
+				data := fmt.Sprintf("data-v%d", version)
+				if stripeID == 0 {
+					data = fmt.Sprintf("header-v%d", version)
+				}
+				return WriteStripeRequest{StripeID: stripeID, ChunkSize: 32, Layout: layout, IOIndexes: []int{0, 1}, Data: []byte(data)}, nil
+			},
+		})
+		return writeErr
+	}
+	selectedVersion := func(stripeID storage.StripeID) storage.StripeVersion {
+		t.Helper()
+		selected, getErr := created.Layer.GetStripeInfo(GetStripeInfoRequest{Context: ctx, ObjectID: objectID, StripeID: stripeID})
+		if getErr != nil {
+			t.Fatalf("GetStripeInfo(%d): %v", stripeID, getErr)
+		}
+		return selected.Version
+	}
+
+	if err := writeSet(1, false); err != nil {
+		t.Fatalf("initial WriteStripeSet: %v", err)
+	}
+	if err := writeSet(2, true); err == nil {
+		t.Fatal("WriteStripeSet succeeded despite injected Stripe 0 load failure")
+	}
+	watermark, err := created.Layer.ObjectWatermark(ObjectWatermarkRequest{Context: ctx, ObjectID: objectID})
+	if err != nil || watermark.Version != 1 {
+		t.Fatalf("watermark after failed commit = %+v, %v; want Version 1", watermark, err)
+	}
+	if got := selectedVersion(1); got != 1 {
+		t.Fatalf("selected data Version after failed commit = %d, want 1", got)
+	}
+
+	if err := created.Layer.PrepareWriteStart(PrepareWriteStartRequest{Context: ctx, ObjectID: objectID}); err != nil {
+		t.Fatalf("PrepareWriteStart before retry: %v", err)
+	}
+	if err := writeSet(2, false); err != nil {
+		t.Fatalf("retry WriteStripeSet: %v", err)
+	}
+	if got := selectedVersion(1); got != 2 {
+		t.Fatalf("selected data Version after retry commit = %d, want 2", got)
+	}
+}
+
+// [WriteCommitOrder]
+// [WriteCommitSelectionTransition]
+func TestWriteStripeSetSelectsOnlyUpdatedStripesAtStripeZeroCommit(t *testing.T) {
+	ctx := context.Background()
+	ios := makeIOs(t, 2)
+	created, err := New(NewRequest{IOs: ios})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -504,10 +565,9 @@ func TestWriteStripeSetSelectsObjectOnlyAtStripeZeroCommit(t *testing.T) {
 	created.Layer.SetTraceRecorder(recorder)
 	objectID := testObjectID()
 	layout := Layout{Type: LayoutMirror, NumChunks: 2}
-	writeSet := func(version storage.StripeVersion, waitForCommit bool, commitStarted chan struct{}, allowCommit <-chan struct{}) error {
+	writeSet := func(version storage.StripeVersion, stripeIDs []storage.StripeID, waitForCommit bool, commitStarted chan struct{}, allowCommit <-chan struct{}) error {
 		_, writeErr := created.Layer.WriteStripeSet(WriteStripeSetRequest{
-			Context: ctx, ObjectID: objectID, Version: version,
-			StripeIDs: []storage.StripeID{0, 1, 2},
+			Context: ctx, ObjectID: objectID, Version: version, StripeIDs: stripeIDs,
 			LoadStripe: func(_ context.Context, stripeID storage.StripeID) (WriteStripeRequest, error) {
 				if stripeID == 0 && waitForCommit {
 					close(commitStarted)
@@ -533,34 +593,69 @@ func TestWriteStripeSetSelectsObjectOnlyAtStripeZeroCommit(t *testing.T) {
 		}
 		return count
 	}
+	selectedVersion := func(stripeID storage.StripeID) storage.StripeVersion {
+		t.Helper()
+		selected, getErr := created.Layer.GetStripeInfo(GetStripeInfoRequest{Context: ctx, ObjectID: objectID, StripeID: stripeID})
+		if getErr != nil {
+			t.Fatalf("GetStripeInfo(%d): %v", stripeID, getErr)
+		}
+		return selected.Version
+	}
 
-	if err := writeSet(1, false, nil, nil); err != nil {
+	if err := writeSet(1, []storage.StripeID{0, 1, 2}, false, nil, nil); err != nil {
 		t.Fatalf("initial WriteStripeSet: %v", err)
 	}
-	if got := selectionCount(); got != 1 {
-		t.Fatalf("Object selection count after initial commit = %d, want 1", got)
+	if got := selectionCount(); got != 0 {
+		t.Fatalf("full Object selection count after initial commit = %d, want 0", got)
 	}
 
 	commitStarted := make(chan struct{})
 	allowCommit := make(chan struct{})
 	writeDone := make(chan error, 1)
-	go func() { writeDone <- writeSet(2, true, commitStarted, allowCommit) }()
-	<-commitStarted // Data Stripes are published; Stripe 0 has not been written.
-	if got := selectionCount(); got != 1 {
+	go func() { writeDone <- writeSet(2, []storage.StripeID{0, 1}, true, commitStarted, allowCommit) }()
+	<-commitStarted // Data Stripe 1 is published; Stripe 0 has not been written.
+	if got := selectionCount(); got != 0 {
 		close(allowCommit)
-		t.Fatalf("Object selection count before Stripe 0 commit = %d, want 1", got)
+		t.Fatalf("full Object selection count before Stripe 0 commit = %d, want 0", got)
 	}
 	close(allowCommit)
 	if err := <-writeDone; err != nil {
 		t.Fatalf("second WriteStripeSet: %v", err)
 	}
-	if got := selectionCount(); got != 2 {
-		t.Fatalf("Object selection count after second commit = %d, want 2", got)
+	if got := selectionCount(); got != 0 {
+		t.Fatalf("full Object selection count after second commit = %d, want 0", got)
 	}
-	for _, stripeID := range []storage.StripeID{1, 2} {
-		selected, getErr := created.Layer.GetStripeInfo(GetStripeInfoRequest{Context: ctx, ObjectID: objectID, StripeID: stripeID})
-		if getErr != nil || selected.Version != 2 {
-			t.Fatalf("selected data Stripe %d = %+v, %v; want Version 2", stripeID, selected, getErr)
+	if got := selectedVersion(1); got != 2 {
+		t.Fatalf("updated data Stripe 1 selected Version = %d, want 2", got)
+	}
+	if got := selectedVersion(2); got != 1 {
+		t.Fatalf("untouched data Stripe 2 selected Version = %d, want 1", got)
+	}
+
+	if err := writeSet(3, []storage.StripeID{0, 1, 3}, false, nil, nil); err != nil {
+		t.Fatalf("third WriteStripeSet: %v", err)
+	}
+	if got := selectedVersion(1); got != 3 {
+		t.Fatalf("updated data Stripe 1 selected Version = %d, want 3", got)
+	}
+	if got := selectedVersion(2); got != 1 {
+		t.Fatalf("untouched data Stripe 2 selected Version = %d, want 1", got)
+	}
+	if got := selectedVersion(3); got != 3 {
+		t.Fatalf("new data Stripe 3 selected Version = %d, want 3", got)
+	}
+	if got := selectionCount(); got != 0 {
+		t.Fatalf("full Object selection count after third commit = %d, want 0", got)
+	}
+
+	restarted, err := New(NewRequest{IOs: ios})
+	if err != nil {
+		t.Fatalf("restart Distribution: %v", err)
+	}
+	for stripeID, want := range map[storage.StripeID]storage.StripeVersion{1: 3, 2: 1, 3: 3} {
+		selected, getErr := restarted.Layer.GetStripeInfo(GetStripeInfoRequest{Context: ctx, ObjectID: objectID, StripeID: stripeID})
+		if getErr != nil || selected.Version != want {
+			t.Errorf("recovered Stripe %d selection = %+v, %v; want Version %d", stripeID, selected, getErr, want)
 		}
 	}
 }

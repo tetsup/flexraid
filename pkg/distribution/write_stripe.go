@@ -58,11 +58,10 @@ func (d *Distribution) writeStripe(request WriteStripeRequest) (response WriteSt
 	}
 	unlockVersion := d.lockVersion(key, version, true)
 	defer unlockVersion()
-	response, err = d.writeStripeLocked(request, version, validateVersion)
-	// This package-private helper is used by tests to build arbitrary physical
-	// states one Stripe at a time. Production commits go through WriteStripeSet,
-	// which publishes selection only when its final Stripe 0 is written.
-	if err == nil && request.StripeID != 0 {
+	response, err = d.writeStripeLocked(request, version, validateVersion, nil)
+	// This package-private helper builds arbitrary test states one Stripe at a
+	// time. Production commits use WriteStripeSet and publish incrementally.
+	if err == nil {
 		d.mapMu.Lock()
 		d.selectObjectVersionsLocked(request.ObjectID)
 		d.mapMu.Unlock()
@@ -70,7 +69,7 @@ func (d *Distribution) writeStripe(request WriteStripeRequest) (response WriteSt
 	return response, err
 }
 
-func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version storage.StripeVersion, validateVersion bool) (response WriteStripeResponse, err error) {
+func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version storage.StripeVersion, validateVersion bool, commitStripeIDs []storage.StripeID) (response WriteStripeResponse, err error) {
 	if request.Context == nil {
 		request.Context = context.Background()
 	}
@@ -212,12 +211,10 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 		d.versions[key] = versions
 	}
 	versions[version] = &versionInfo{method: method, chunkSize: request.ChunkSize, totalLength: uint64(len(request.Data)), hasTotalLength: true, chunks: cloneChunks(written), recoverable: true}
-	if request.StripeID == 0 {
-		d.watermarks[request.ObjectID] = version
-		// Only Stripe 0 changes the Object watermark. Data Stripe publication
-		// cannot change the selected Version set, so rebuilding every Stripe
-		// after each data Stripe would add repeated Object-wide work before commit.
-		d.selectObjectVersionsLocked(request.ObjectID)
+	if request.StripeID == 0 && len(commitStripeIDs) > 0 {
+		if err = d.commitStripeSetSelectionLocked(request.ObjectID, version, commitStripeIDs); err != nil {
+			return response, err
+		}
 	}
 	response.Version = version
 	return response, nil

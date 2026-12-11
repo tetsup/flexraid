@@ -127,12 +127,17 @@ func (d *Distribution) WriteStripeSet(request WriteStripeSetRequest) (response W
 		stripeRequest.ObjectID = request.ObjectID
 		stripeRequest.Version = request.Version
 		stripeRequest.Sync = request.Sync
-		written, writeErr := d.writeStripeLocked(stripeRequest, request.Version, true)
+		var commitStripeIDs []storage.StripeID
+		if stripeID == 0 {
+			commitStripeIDs = stripeIDs
+		}
+		written, writeErr := d.writeStripeLocked(stripeRequest, request.Version, true, commitStripeIDs)
 		response.WrittenChunks += written.WrittenChunks
 		if writeErr != nil {
 			return response, fmt.Errorf("write Stripe %d: %w", stripeID, writeErr)
 		}
 		response.WrittenStripes++
 	}
+
 	return response, nil
 }

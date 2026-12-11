@@ -195,7 +195,14 @@ func (d *Distribution) markStripeUnrecoverable(key stripeIDKey, versionNo storag
 			version.recoverable = false
 		}
 	}
-	d.selectObjectVersionsLocked(key.objectID)
+	if key.stripeID == 0 {
+		// Losing the committed Stripe 0 changes the Object watermark, so full
+		// recovery selection is required to constrain every data Stripe again.
+		d.selectObjectVersionsLocked(key.objectID)
+	} else {
+		watermark, hasWatermark := d.watermarks[key.objectID]
+		d.selectStripeVersionLocked(key, watermark, hasWatermark)
+	}
 	d.mapMu.Unlock()
 }
 

@@ -241,7 +241,8 @@ func versionMetadataRecoverable(version *versionInfo) bool {
 	}
 }
 
-// selectObjectVersionsLocked applies the Stripe 0 watermark to every data Stripe.
+// selectObjectVersionsLocked reconstructs every selected Stripe from physical
+// Version metadata. It is reserved for initialization and full recovery.
 // The caller holds mapMu when the selected maps are shared with runtime operations.
 func (d *Distribution) selectObjectVersionsLocked(objectID shared.ObjectID) {
 	finishSelect := d.startTraceSpan("StripeVersionSelect")
@@ -258,46 +259,89 @@ func (d *Distribution) selectObjectVersionsLocked(objectID shared.ObjectID) {
 	} else {
 		delete(d.watermarks, objectID)
 	}
-	selectedStripes := make(map[storage.StripeID]*stripeInfo)
-	for key, versions := range d.versions {
-		if key.objectID != objectID {
-			continue
-		}
-		var selected storage.StripeVersion
-		var selectedInfo *versionInfo
-		for versionNo, candidate := range versions {
-			if !candidate.recoverable {
-				continue
-			}
-			if hasWatermark {
-				if key.stripeID == 0 && versionNo != watermark {
-					continue
-				}
-				if key.stripeID != 0 && versionNo > watermark {
-					continue
-				}
-			}
-			if selectedInfo == nil || versionNo > selected {
-				selected, selectedInfo = versionNo, candidate
-			}
-		}
-		if selectedInfo != nil {
-			selectedStripes[key.stripeID] = &stripeInfo{
-				version: selected, method: selectedInfo.method, chunkSize: selectedInfo.chunkSize,
-				chunks: cloneChunks(selectedInfo.chunks),
-			}
-		}
-	}
-	if len(selectedStripes) == 0 {
-		delete(d.objects, objectID)
-	} else {
-		d.objects[objectID] = selectedStripes
-	}
+
+	delete(d.objects, objectID)
 	for key := range d.versions {
 		if key.objectID == objectID {
-			d.refreshStripeCleanupQueueLocked(key)
+			d.selectStripeVersionLocked(key, watermark, hasWatermark)
 		}
 	}
+}
+
+// selectStripeVersionLocked reconstructs one Stripe selection from its known
+// Version candidates. The caller holds mapMu.
+func (d *Distribution) selectStripeVersionLocked(key stripeIDKey, watermark storage.StripeVersion, hasWatermark bool) {
+	versions := d.versions[key]
+	var selected storage.StripeVersion
+	var selectedInfo *versionInfo
+	for versionNo, candidate := range versions {
+		if !candidate.recoverable {
+			continue
+		}
+		if hasWatermark {
+			if key.stripeID == 0 && versionNo != watermark {
+				continue
+			}
+			if key.stripeID != 0 && versionNo > watermark {
+				continue
+			}
+		}
+		if selectedInfo == nil || versionNo > selected {
+			selected, selectedInfo = versionNo, candidate
+		}
+	}
+	if selectedInfo == nil {
+		if stripes := d.objects[key.objectID]; stripes != nil {
+			delete(stripes, key.stripeID)
+			if len(stripes) == 0 {
+				delete(d.objects, key.objectID)
+			}
+		}
+	} else {
+		stripes := d.objects[key.objectID]
+		if stripes == nil {
+			stripes = make(map[storage.StripeID]*stripeInfo)
+			d.objects[key.objectID] = stripes
+		}
+		stripes[key.stripeID] = &stripeInfo{
+			version: selected, method: selectedInfo.method, chunkSize: selectedInfo.chunkSize,
+			chunks: cloneChunks(selectedInfo.chunks),
+		}
+	}
+	d.refreshStripeCleanupQueueLocked(key)
+}
+
+// [WriteCommitSelectionTransition]
+// commitStripeSetSelectionLocked publishes the in-memory selection after Stripe
+// 0 has been persisted. All selected Version metadata is already registered by
+// writeStripeLocked; only the Stripes in this transaction are changed here.
+// The caller holds mapMu and the transaction's Stripe / Version locks.
+func (d *Distribution) commitStripeSetSelectionLocked(objectID shared.ObjectID, version storage.StripeVersion, stripeIDs []storage.StripeID) error {
+	for _, stripeID := range stripeIDs {
+		candidate := d.versions[stripeIDKey{objectID: objectID, stripeID: stripeID}][version]
+		if candidate == nil || !candidate.recoverable {
+			return fmt.Errorf("committed Stripe %d Version %d is not recoverable: %w", stripeID, version, ErrDataCorrupted)
+		}
+	}
+
+	stripes := d.objects[objectID]
+	if stripes == nil {
+		stripes = make(map[storage.StripeID]*stripeInfo)
+		d.objects[objectID] = stripes
+	}
+	d.watermarks[objectID] = version
+	for _, stripeID := range stripeIDs {
+		key := stripeIDKey{objectID: objectID, stripeID: stripeID}
+		candidate := d.versions[key][version]
+		stripes[stripeID] = &stripeInfo{
+			version: version, method: candidate.method, chunkSize: candidate.chunkSize,
+			chunks: cloneChunks(candidate.chunks),
+		}
+	}
+	for _, stripeID := range stripeIDs {
+		d.refreshStripeCleanupQueueLocked(stripeIDKey{objectID: objectID, stripeID: stripeID})
+	}
+	return nil
 }
 
 func methodFromLayout(layout storage.LayoutID) (distributionMethod, chunkNo, error) {
