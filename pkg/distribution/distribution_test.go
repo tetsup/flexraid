@@ -240,6 +240,93 @@ func TestStripeZeroWatermarkControlsDataStripeSelection(t *testing.T) {
 	}
 }
 
+// [RuntimeReadFailure]
+func TestReadFailureDoesNotReselectOlderDataStripeVersion(t *testing.T) {
+	ctx := context.Background()
+	ios := makeIOs(t, 2)
+	created, err := New(NewRequest{IOs: ios})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := testObjectID()
+	write := func(stripeID storage.StripeID, version storage.StripeVersion, data []byte) {
+		t.Helper()
+		if _, err := created.Layer.writeStripe(WriteStripeRequest{
+			Context: ctx, ObjectID: id, StripeID: stripeID, Version: version,
+			ChunkSize: 16, Layout: Layout{Type: LayoutMirror, NumChunks: 2},
+			IOIndexes: []int{0, 1}, Data: data,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(1, 1, []byte("data-v1"))
+	write(0, 1, []byte("header-v1"))
+	write(1, 2, []byte("data-v2"))
+	write(0, 2, []byte("header-v2"))
+
+	restarted, err := New(NewRequest{IOs: ios})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index := range ios {
+		key := storage.FileKey{ObjectID: id, StripeVersion: 2, LayoutID: storage.LayoutID{Type: storage.LayoutType(LayoutMirror), DriveCount: 2, Role: storage.ChunkRoleData, Index: uint8(index + 1)}, StripeID: 1}
+		if _, err := ios[index].Delete(physicalio.DeleteRequest{Context: ctx, Key: key}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := restarted.Layer.ReadStripe(ReadStripeRequest{Context: ctx, ObjectID: id, StripeID: 1, ChunkSize: 16}); !errors.Is(err, ErrDataCorrupted) {
+		t.Fatalf("ReadStripe error = %v, want ErrDataCorrupted", err)
+	}
+	info, err := restarted.Layer.GetStripeInfo(GetStripeInfoRequest{Context: ctx, ObjectID: id, StripeID: 1})
+	if err != nil || info.Version != 2 {
+		t.Fatalf("selected Version after failed Read = %+v, %v; want failed Version 2 without fallback", info, err)
+	}
+	if _, err := restarted.Layer.ReadStripe(ReadStripeRequest{Context: ctx, ObjectID: id, StripeID: 1, ChunkSize: 16}); !errors.Is(err, ErrDataCorrupted) {
+		t.Fatalf("subsequent ReadStripe error = %v, want ErrDataCorrupted", err)
+	}
+}
+
+// [RuntimeReadFailure]
+func TestStripeZeroReadFailureFailsObjectWithoutWatermarkReselection(t *testing.T) {
+	ctx := context.Background()
+	ios := makeIOs(t, 2)
+	created, err := New(NewRequest{IOs: ios})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := testObjectID()
+	for version, data := range []string{"header-v1", "header-v2"} {
+		if _, err := created.Layer.writeStripe(WriteStripeRequest{
+			Context: ctx, ObjectID: id, StripeID: 0, Version: storage.StripeVersion(version + 1), ChunkSize: 16,
+			Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte(data),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restarted, err := New(NewRequest{IOs: ios})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index := range ios {
+		key := storage.FileKey{ObjectID: id, StripeVersion: 2, LayoutID: storage.LayoutID{Type: storage.LayoutType(LayoutMirror), DriveCount: 2, Role: storage.ChunkRoleData, Index: uint8(index + 1)}, StripeID: 0}
+		if _, err := ios[index].Delete(physicalio.DeleteRequest{Context: ctx, Key: key}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := restarted.Layer.ReadStripe(ReadStripeRequest{Context: ctx, ObjectID: id, StripeID: 0, ChunkSize: 16}); !errors.Is(err, ErrDataCorrupted) {
+		t.Fatalf("Stripe 0 Read error = %v, want ErrDataCorrupted", err)
+	}
+	if _, err := restarted.Layer.ReadStripe(ReadStripeRequest{Context: ctx, ObjectID: id, StripeID: 0, ChunkSize: 16}); !errors.Is(err, ErrObjectFailed) {
+		t.Fatalf("subsequent Object Read error = %v, want ErrObjectFailed", err)
+	}
+	if _, err := restarted.Layer.ObjectWatermark(ObjectWatermarkRequest{Context: ctx, ObjectID: id}); !errors.Is(err, ErrObjectFailed) {
+		t.Fatalf("ObjectWatermark error = %v, want ErrObjectFailed", err)
+	}
+	if _, err := restarted.Layer.GetStripeInfo(GetStripeInfoRequest{Context: ctx, ObjectID: id, StripeID: 0}); !errors.Is(err, ErrObjectFailed) {
+		t.Fatalf("GetStripeInfo error = %v, want ErrObjectFailed", err)
+	}
+}
+
 func TestDeleteObjectRemovesHeaderLastAndAllVersions(t *testing.T) {
 	ctx := context.Background()
 	ios := makeIOs(t, 2)

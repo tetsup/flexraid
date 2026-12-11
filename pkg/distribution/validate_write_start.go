@@ -23,6 +23,10 @@ func (d *Distribution) ValidateWriteStart(request ValidateWriteStartRequest) err
 		return err
 	}
 	d.mapMu.RLock()
+	if _, failed := d.failedObjects[request.ObjectID]; failed {
+		d.mapMu.RUnlock()
+		return ErrObjectFailed
+	}
 	defer d.mapMu.RUnlock()
 	watermark, exists := d.watermarks[request.ObjectID]
 	if !exists {

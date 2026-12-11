@@ -39,6 +39,10 @@ func (d *Distribution) ListStripeInfos(request ListStripeInfosRequest) (response
 		return response, err
 	}
 	d.mapMu.Lock()
+	if _, failed := d.failedObjects[request.ObjectID]; failed {
+		d.mapMu.Unlock()
+		return response, ErrObjectFailed
+	}
 	for id, info := range d.objects[request.ObjectID] {
 		if info != nil {
 			response.Stripes = append(response.Stripes, StripeInfo{StripeID: id, Version: info.version, Layout: info.method.layout(), ChunkSize: info.chunkSize})

@@ -144,6 +144,18 @@ import "list"
 	_recoverability: #StripeRecoverability & {version: d}
 }
 
+// [RuntimeReadFailure]
+// Runtime read failures never trigger implicit Version fallback. An
+// unrecoverable data Stripe remains failed until explicit Recovery handles it;
+// an unrecoverable Stripe 0 fails the entire Object because it owns the commit
+// watermark. Full Version selection is reserved for initialization / Recovery.
+#RuntimeReadFailure: close({
+	dataStripe: "FailSelectedStripe"
+	stripe0:    "FailObject"
+	fallback:   false
+	reselection: "ExplicitRecoveryOnly"
+})
+
 // #Stripe0VersionSelection defines the commit watermark as the greatest
 // recoverable Version candidate on Stripe 0.
 #Stripe0VersionSelection: {
@@ -159,7 +171,8 @@ import "list"
 }
 
 // #DataStripeVersionSelection selects the greatest recoverable Version not
-// greater than the Object's Stripe 0 watermark. Newer candidates are ignored.
+// greater than the Object's Stripe 0 watermark while reconstructing selection
+// during initialization or explicit Recovery. Runtime Read does not reselect.
 #DataStripeVersionSelection: {
 	stripeID:  int & >=1
 	watermark: int & >=0 & <=18446744073709551615
@@ -175,7 +188,8 @@ import "list"
 	}
 }
 
-// #LatestVersionSelection checks each Stripe's locally selected Version.
+// #LatestVersionSelection checks each Stripe's locally selected Version during
+// initialization or explicit Recovery. Runtime Read does not invoke selection.
 // Stripe 0 selects its greatest recoverable candidate. Each data Stripe selects
 // its greatest recoverable candidate not above the supplied watermark.
 // [LatestVersionSelection]

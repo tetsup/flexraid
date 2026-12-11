@@ -31,6 +31,7 @@ type Distribution struct {
 	objects                map[shared.ObjectID]map[storage.StripeID]*stripeInfo
 	versions               map[stripeIDKey]map[storage.StripeVersion]*versionInfo
 	watermarks             map[shared.ObjectID]storage.StripeVersion
+	failedObjects          map[shared.ObjectID]struct{}
 	metrics                *metricsCollector
 	trace                  shared.TraceRecorder
 	metricsOnce            sync.Once
@@ -96,8 +97,8 @@ func New(request NewRequest) (NewResponse, error) {
 	d := &Distribution{stripeLocks: make(map[stripeIDKey]*sync.RWMutex), versionLocks: make(map[versionIDKey]*versionLockEntry), ios: append([]*physicalio.IO(nil), request.IOs...), logger: logger,
 		objects:    make(map[shared.ObjectID]map[storage.StripeID]*stripeInfo),
 		versions:   make(map[stripeIDKey]map[storage.StripeVersion]*versionInfo),
-		watermarks: make(map[shared.ObjectID]storage.StripeVersion),
-		metrics:    newMetricsCollector(), orphans: make(map[shared.ObjectID][]chunkLocation), cleanupQueue: newCleanupQueue(), cleanupPermissionStore: request.CleanupPermissions, cleanupWake: make(chan struct{}, 1)}
+		watermarks: make(map[shared.ObjectID]storage.StripeVersion), failedObjects: make(map[shared.ObjectID]struct{}),
+		metrics: newMetricsCollector(), orphans: make(map[shared.ObjectID][]chunkLocation), cleanupQueue: newCleanupQueue(), cleanupPermissionStore: request.CleanupPermissions, cleanupWake: make(chan struct{}, 1)}
 	if d.cleanupPermissionStore == nil {
 		d.cleanupPermissionStore = shared.NewCleanupPermissionStore(make([]shared.DriveCleanupPermission, len(request.IOs)))
 	}
@@ -245,6 +246,7 @@ func versionMetadataRecoverable(version *versionInfo) bool {
 // Version metadata. It is reserved for initialization and full recovery.
 // The caller holds mapMu when the selected maps are shared with runtime operations.
 func (d *Distribution) selectObjectVersionsLocked(objectID shared.ObjectID) {
+	delete(d.failedObjects, objectID)
 	finishSelect := d.startTraceSpan("StripeVersionSelect")
 	defer finishSelect(nil)
 	var watermark storage.StripeVersion

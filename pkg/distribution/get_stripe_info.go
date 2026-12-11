@@ -35,6 +35,12 @@ func (d *Distribution) GetStripeInfo(request GetStripeInfoRequest) (response Get
 		return response, err
 	}
 	key := stripeIDKey{objectID: request.ObjectID, stripeID: request.StripeID}
+	d.mapMu.RLock()
+	_, objectFailed := d.failedObjects[request.ObjectID]
+	d.mapMu.RUnlock()
+	if objectFailed {
+		return response, ErrObjectFailed
+	}
 	unlockStripe, unlockMap := d.lockStripe(key, false)
 	defer unlockStripe()
 	stripes := d.objects[request.ObjectID]

@@ -98,6 +98,15 @@ Stripes are full, and the final Stripe contains exactly the remaining logical
 data. Capacity boundaries remain parameterized by `#RecoveredObjectLayout`;
 Distribution does not interpret file offsets.
 
+Runtime Read failure does not silently fall back to another Version. If a selected
+data Stripe becomes unrecoverable, that Stripe Read fails and the selected
+Version is not replaced by an older candidate. If Stripe 0 becomes
+unrecoverable, the Object is marked failed because its commit watermark is no
+longer trustworthy; subsequent ordinary Distribution operations on that
+Object fail. Version reselection is reserved for initialization and explicit
+Recovery. This is
+formalized by `#RuntimeReadFailure`.
+
 The CUE selection model validates the set of recoverable Version candidates
 provided as evidence. A Version contains a physical Layout, ChunkSize, logical
 `dataLength`, and Chunk descriptors. A Chunk descriptor records its LayoutID

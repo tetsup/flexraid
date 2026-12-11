@@ -33,6 +33,10 @@ func (d *Distribution) PrepareWriteStart(request PrepareWriteStartRequest) error
 		return err
 	}
 	d.mapMu.RLock()
+	if _, failed := d.failedObjects[request.ObjectID]; failed {
+		d.mapMu.RUnlock()
+		return ErrObjectFailed
+	}
 	watermark, exists := d.watermarks[request.ObjectID]
 	if !exists {
 		for key := range d.versions {

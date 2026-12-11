@@ -39,7 +39,18 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 		return response, err
 	}
 	key := stripeIDKey{objectID: request.ObjectID, stripeID: request.StripeID}
+	d.mapMu.RLock()
+	_, objectFailed := d.failedObjects[request.ObjectID]
+	d.mapMu.RUnlock()
+	if objectFailed {
+		return response, ErrObjectFailed
+	}
 	unlockStripe, unlockMap := d.lockStripe(key, len(request.RepairIOIndexes) > 0)
+	if _, failed := d.failedObjects[request.ObjectID]; failed {
+		unlockMap()
+		unlockStripe()
+		return response, ErrObjectFailed
+	}
 	info := d.objects[request.ObjectID][request.StripeID]
 	if info == nil {
 		unlockMap()
@@ -47,6 +58,11 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 		return response, ErrStripeNotFound
 	}
 	versionNo := info.version
+	if versions := d.versions[key]; versions == nil || versions[versionNo] == nil || !versions[versionNo].recoverable {
+		unlockMap()
+		unlockStripe()
+		return response, ErrDataCorrupted
+	}
 	unlockMap()
 	exclusive := len(request.RepairIOIndexes) > 0
 	unlockVersion := d.lockVersion(key, versionNo, exclusive)
@@ -196,12 +212,9 @@ func (d *Distribution) markStripeUnrecoverable(key stripeIDKey, versionNo storag
 		}
 	}
 	if key.stripeID == 0 {
-		// Losing the committed Stripe 0 changes the Object watermark, so full
-		// recovery selection is required to constrain every data Stripe again.
-		d.selectObjectVersionsLocked(key.objectID)
-	} else {
-		watermark, hasWatermark := d.watermarks[key.objectID]
-		d.selectStripeVersionLocked(key, watermark, hasWatermark)
+		// Stripe 0 is the Object commit record. Losing it fails the Object;
+		// ordinary reads must not silently select an older watermark.
+		d.failedObjects[key.objectID] = struct{}{}
 	}
 	d.mapMu.Unlock()
 }

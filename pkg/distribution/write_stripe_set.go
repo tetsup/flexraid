@@ -50,6 +50,12 @@ func (d *Distribution) WriteStripeSet(request WriteStripeSetRequest) (response W
 	if request.Version == 0 {
 		return response, fmt.Errorf("Stripe Version must be positive")
 	}
+	d.mapMu.RLock()
+	_, objectFailed := d.failedObjects[request.ObjectID]
+	d.mapMu.RUnlock()
+	if objectFailed {
+		return response, ErrObjectFailed
+	}
 	if len(request.StripeIDs) == 0 || request.LoadStripe == nil {
 		return response, fmt.Errorf("Stripe IDs and loader are required")
 	}
@@ -81,6 +87,12 @@ func (d *Distribution) WriteStripeSet(request WriteStripeSetRequest) (response W
 		unlockStripe, unlockMap := d.lockStripe(key, true)
 		unlockMap()
 		stripeUnlocks = append(stripeUnlocks, unlockStripe)
+	}
+	d.mapMu.RLock()
+	_, objectFailed = d.failedObjects[request.ObjectID]
+	d.mapMu.RUnlock()
+	if objectFailed {
+		return response, ErrObjectFailed
 	}
 
 	versionUnlocks := make([]func(), 0, len(stripeIDs))
