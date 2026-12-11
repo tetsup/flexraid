@@ -11,7 +11,7 @@ produce, recover, and maintain those states.
 - `layout.cue`: parameterized placement capacity and persisted stripe-layout integrity.
 - `physical_layout.cue`: physical layout reconstructed from LayoutID.
 - `distribution.cue`: Distribution Stripe / Chunk structure, Version validity, recoverability, watermark selection, and identity ownership.
-- `write.cue`: Write-start eligibility derived from the Object lock observation, watermark, and all recognized physical Versions.
+- `write.cue`: Write-start eligibility derived from the Object lock observation, watermark, and all recognized physical Versions; commit ordering and the incremental in-memory selected-Version transition for only the updated Stripes.
 - `durability.cue`: Fsync durability required to reconstruct the same logical file state through ordinary Read after cache loss.
 - `object_cache_resolution.cue`: distinct cache contracts for Initialize, Read, Write, and Sync; shared read-through behavior for requested Stripes.
 - `cache_lifecycle.cue`: Runtime Object Cache eviction eligibility and the implementation-independent memory bound.
@@ -85,9 +85,12 @@ projection agrees field-by-field with the Version record stored in the Stripe ma
 `#StripeRecoverability` distinguishes structurally valid evidence from evidence
 that can reconstruct a complete Stripe. `#LatestVersionSelection` and
 `#VersionConsistency` define the Stripe 0 commit watermark and per-Stripe
-selection rule. The selection definitions use a list projection of recoverable
-candidates so CUE can calculate the numeric maximum without relying on
-lexicographic map-key ordering; this does not change the persisted map identity.
+selection rule used when reconstructing the complete selection state. The
+selection definitions use a list projection of recoverable candidates so CUE
+can calculate the numeric maximum without relying on lexicographic map-key
+ordering; this does not change the persisted map identity. They do not require
+recomputing every Stripe selection after each foreground commit; that runtime
+transition is separately constrained by `#WriteCommitSelectionTransition`.
 Version numbers need not match across data Stripes. `#DistributionObjectIntegrity`
 composes the actual Stripe maps with the selection model: Stripe 0 must be present, every selected data Stripe must physically exist, and every selected Version must exist in its owning Stripe and be recoverable. Physical Stripes may remain beyond the current logical layout after shrink. `#StripeCleanupClassification` classifies Versions on those extra Stripes below the Object watermark as `OldVersion`; `#VersionCleanupEligibility` allows such an OldVersion to be deleted even when it is the newest recoverable Version local to that physical Stripe. `#DistributionState` closes the ObjectID → StripeID → Version ownership hierarchy over the actual physical records. `#LogicalObjectIntegrity` then joins selected Version records to `#RecoveredObjectLayout`: every logical Stripe must exist physically and have a selected Version, while extra physical Stripes are permitted. The logical Stripe set must consist of Stripe 0 plus exactly the selected data-Stripe set, and remain contiguous from zero. Each selected logical Version must match its logical Stripe's Layout and ChunkSize. It also checks exact per-Stripe data lengths: Stripe 0
 fills its available data area when later Stripes exist, intermediate data
@@ -159,8 +162,16 @@ common parent-to-child and ascending-key order, then released in reverse order.
 `#WriteCommitOrder` requires every updated data Stripe to be successfully
 written and recoverable at `watermark + 1` before Stripe 0 writing can start;
 Stripe 0 becoming recoverable at that Version is the commit point.
-`#WriteCommitLockScope` ensures that concurrent cleanup or another writer
-cannot alter any updated Version between its physical write and that commit.
+`#WriteCommitSelectionTransition` defines the post-commit in-memory update:
+only data Stripes written by the transaction move to the target Version, while
+all other selected Versions remain unchanged. This is not a physical scan or a
+recalculation from every Stripe candidate. It is safe because WriteStartEligibility
+removes every Version above the old watermark before a write begins, so an
+untouched Stripe cannot gain a newly eligible candidate when the watermark
+advances by one. Full candidate enumeration and selection reconstruction are
+reserved for initialization / recovery. `#WriteCommitLockScope` ensures that
+concurrent cleanup or another writer cannot alter any updated Version between
+its physical write and that commit.
 
 ## Public API contracts and test evidence
 

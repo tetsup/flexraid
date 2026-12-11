@@ -1118,6 +1118,27 @@ run_case \
   "reject"
 
 run_case \
+  "write-commit-selection-incremental-valid" \
+  "spec/write.cue" \
+  "spec/testdata/write_commit_selection_incremental_valid.json" \
+  "transition: #WriteCommitSelectionTransition" \
+  "pass"
+
+run_case \
+  "write-commit-selection-unmodified-changed-invalid" \
+  "spec/write.cue" \
+  "spec/testdata/write_commit_selection_unmodified_changed_invalid.json" \
+  "transition: #WriteCommitSelectionTransition" \
+  "reject"
+
+run_case \
+  "write-commit-selection-new-stripe-unwritten-invalid" \
+  "spec/write.cue" \
+  "spec/testdata/write_commit_selection_new_stripe_unwritten_invalid.json" \
+  "transition: #WriteCommitSelectionTransition" \
+  "reject"
+
+run_case \
   "fsync-durability-after-cache-loss-valid" \
   "spec/durability.cue" \
   "spec/testdata/fsync_durability_after_cache_loss_valid.json" \
