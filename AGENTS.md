@@ -16,6 +16,10 @@ FlexRAID の設計・実装は、以下の基本原則を満たさなければ�
 
 永続データおよび再構築される論理データは、構造・意味・回復可能性の観点で整合していなければならない。構造上の正しさだけでなく、各データが表す意味と、障害・中断後に正しい状態を選択または回復できることを保証する。
 
+### Minimal Cache Integrity
+
+キャッシュは永続データの複製を常時保持する場所ではなく、明示的な処理要求を成立させるために必要な範囲だけを保持する。通常時に常駐させる Stripe は各 Object の Stripe 0 のみとし、データ Stripe はその Stripe 自身を対象とする読み書き、明示的な先読み要求、またはメンテナンス処理によって必要と判断された場合に限って保持する。Object 全体の初期化・検証・索引構築などを理由に、データ Stripe を一括してロードまたは常駐させてはならない。明示的な需要が終了した clean なデータ Stripe は常駐させ続けず、dirty なデータ Stripe は Sync による永続化または失敗処理が確定するまで必要な範囲で保持する。
+
 ### Concurrency Integrity
 
 並行処理によってデータの整合性を損なわず、処理の進行を相互に阻害する状態を生じさせてはならない。ロックやその他の同期機構は、競合する変更を安全に制御するとともに、取得・解放の依存関係によって処理が相互に進行不能となる構造を作ってはならない。
@@ -300,7 +304,7 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - Distribution の Stripe ロックは、選択中 Version の確定、Stripe の状態変更・commit、および複数 Version にまたがる判断など、同一 Stripe の状態整合性を保護する。個別 Version の物理 Chunk へのアクセスは Version ロックでも保護する。異なる ObjectID + StripeID の処理は、共有 map ロックやデバイス側の制約がない限り並行可能とする。
 - [ConcurrentMutationSafety] 同時実行可能な処理ペアが同じ物理状態範囲を変更する場合、両処理が取得するロックは同時保持できない関係でなければならない。変更対象の重複は Object → Stripe → Version の包含関係で判定し、異なるロック識別子は同じデータを保護しているとはみなさない。
 - Write が既存の watermark 超過 Version を除外するときは対象 Version の排他ロックを取得してから通常スキャン対象への残存を再確認し、削除または退避する。Foreground Write は Object ロックを保持した状態で Stripe 0 を含む更新対象 Stripe のロックを取得し、さらに書き換える全 Version の排他ロックを同時に取得してから物理更新を開始する。Stripe ロックは (ObjectID, StripeID)、Version ロックは (ObjectID, StripeID, Version) の昇順で取得し、共通の LockAcquisitionOrder / LockReleaseOrder に従う。これらのロックは Stripe 0 の commit 成立または失敗確定まで保持する。自律 Cleanup も同じ Version 排他ロックを使用し、取得後に最新の Stripe 分類と物理残存を再確認する。これにより Cleanup queue に残る古い候補が、同じ Version 番号で再利用された書き込み中データを処理しない。
-- Foreground の Read / Write / Recovery は Stripe 0 watermark を基準にする。ReadStripe は Distribution が選択済みの最新 recoverable Version を返し、Distribution 自身がその Version を watermark 以下に制限する。WriteStripeSet は全更新 Stripe を同一 Version で保存し、Stripe 0 の commit 完了前に選択済み Version 索引を変更しない。読み込みで選択中 Version が復元不能と判明した場合は、同じ watermark 以下のより古い recoverable Version へ当該 Stripe だけを再選択する。途中失敗時は従来の watermark と有効 Version 選択を維持する。通常 commit 後の選択状態更新は WriteCommitSelectionTransition に従う。
+- Foreground の Read / Write / Recovery は Stripe 0 watermark を基準にする。ReadStripe は Distribution が選択済みの Version を返し、Distribution 自身がその Version を watermark 以下に制限する。WriteStripeSet は全更新 Stripe を同一 Version で保存し、Stripe 0 の commit 完了前に選択済み Version 索引を変更しない。Read 中に選択済み Version が復元不能と判明しても、通常 Read 経路で別 Version への再選択を行わない。Stripe 0 が読み出せない場合は Stripe 0 と Object を Fail として扱い、その Object の処理を終了する。データ Stripe の障害からの復旧・再選択は、別途定義された Recovery 処理の責務とする。途中失敗時は従来の watermark と有効 Version 選択を維持する。通常 commit 後の選択状態更新は WriteCommitSelectionTransition に従う。
 
 - Cleanup には、Distribution が自律実行する不要 Version 等の物理 Cleanup と、Orchestration が対象 ObjectID を選択する論理削除 Object の物理 Cleanup の2種類がある。候補の所有者・実行制御・削除順序を混同しない。不要 Version 等は Distribution のバックグラウンドループが Stripe 単位で選択・処理する。論理削除 Object は Orchestration が削除可能な ObjectID を一括選択し、Distribution に ObjectID 単位で削除を依頼する。Management は両方に Drive 単位の許可情報を与えるだけで、ObjectID / StripeID / Chunk の選択や個別削除の dispatch を行わない。
 - [DeletedObjectCleanupEligibility] 論理削除 Object は Header を正常に読み取れて Deleted が設定され、open handle が残っておらず、対象 Object の物理データが存在するすべての Drive で DeleteLogicalObjectsAllowed の場合に削除可能とする。Deleted Header は Namespace 整合性検証より優先し、Name 等の Namespace 不整合を理由に保護しない。未削除で Namespace 整合性保護された Object は削除対象にしない。
@@ -406,10 +410,12 @@ I/O -> Platform
 ### Orchestration の Runtime Object Cache
 
 - Runtime Object Cache は ObjectID をキーとする共有 Map とし、Map 構造の同期と各 Object の論理的な排他を分離する。Map 構造は専用の RWMutex で保護し、Map 要素の内容・更新競合・削除との競合は対象 ObjectID を含む Object ロックグループで保護する。
-- [ObjectStripeRead] 操作が要求する Stripe は、既に Cache に存在する場合は Cache から、存在しない場合は PersistentStorage から取得し、解決後は Cache に保持する。
-- [ObjectInitializeCache] Initialize は各 Object の論理状態と Stripe 0 を Runtime Object Cache に保持する。データ Stripe は Initialize の対象に含めず、全データ Stripe を一括ロードしない。Stripe 0 の Version はその Header の watermark と一致させる。
-- [ObjectReadStripeCache] Read は読み出しに必要なデータ Stripe だけを要求単位で解決し、復元・取得した Stripe を Cache に保持する。要求していないデータ Stripe を Read の必須処理としてロードしない。各 Stripe の Version は Stripe 0 watermark に基づく Distribution の選択結果と一致させる。
-- [ObjectWriteStripeCache] Write は更新対象のデータ Stripe だけを Cache に保持し、その Cache 上のデータを編集する。Write の段階では編集結果を新 Version として永続化せず、永続化は Sync の責務とする。対象 Stripe の Version は編集開始時点の Distribution 選択結果と一致させる。
+- [ObjectStripeRead] 読み書き・先読み・メンテナンスのいずれかが明示的に要求した Stripe だけを解決する。要求中は Cache に存在する場合は Cache から、存在しない場合は PersistentStorage から取得する。要求されていない Stripe を隣接関係や Object 全体の都合から暗黙にロードしない。
+- [ObjectInitializeCache] Initialize は各 Object の論理状態と Stripe 0 のみを Runtime Object Cache に常駐させる。データ Stripe は Initialize の対象に含めず、全データ Stripe を一括ロード・常駐させない。Stripe 0 の Version はその Header の watermark と一致させる。
+- [ObjectReadStripeCache] Read は読み出しに必要なデータ Stripe だけを要求単位で解決し、読み出し処理中に必要な間だけ Cache に保持する。要求が完了した clean なデータ Stripe は常駐させ続けない。要求していないデータ Stripe を Read の必須処理としてロードしない。各 Stripe の Version は Stripe 0 watermark に基づく Distribution の選択結果と一致させる。
+- [ObjectWriteStripeCache] Write は更新対象のデータ Stripe だけを Cache に保持し、その Cache 上のデータを編集する。dirty なデータ Stripe は Sync による永続化または失敗処理が確定するまで保持する。Write の段階では編集結果を新 Version として永続化せず、永続化は Sync の責務とする。対象 Stripe の Version は編集開始時点の Distribution 選択結果と一致させる。
+- 明示的な先読み要求は対象 Stripe の需要として扱い、その要求が有効な間に限って対象 Stripe の Cache 保持を許可する。先読み対象外の Stripe へ需要を波及させない。
+- メンテナンス処理は、その処理が明示的に対象とした Stripe だけを必要な処理期間中に保持できる。メンテナンス対象外の Stripe を一括ロードしない。
 - [ObjectCacheSync] Sync は編集済み Cache のデータ Stripe を新 Version として永続化する。データ Stripe の書き込みと recoverability を確認した後に Stripe 0 を最後に書き込み、Stripe 0 の watermark 更新を Commit とする。Commit の順序・成立条件は `#WriteCommitOrder` に従う。
 - [CacheEvictionEligibility] キャッシュは dirty ではなく、かつ対象 Object がロックされていない場合に限り、解放可能とする。解放可否の判定と解放は、Object の利用・ロック取得との競合で使用中のキャッシュを解放しないよう同期する。
 - [CacheMemoryBound] Runtime Object Cache のメモリ使用量は実装で定める上限を超えてはならず、上限を超えないよう解放可能なキャッシュを適宜解放する。解放方式・順序・タイミングの具体的なアルゴリズムは規定しない。

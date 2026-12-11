@@ -227,24 +227,33 @@ persistent storage. The specification defines the observable guarantee, not
 the physical write set or write algorithm.
 
 The cache contracts are operation-specific; Initialize, Read, and Write do
-not load the same set of Stripes. `#ObjectInitializeCache` requires Initialize
-to retain each Object's logical state and Stripe 0, and explicitly excludes
-data Stripes. This avoids making startup memory usage proportional to all file
-data. `#ObjectReadStripeCache` resolves only data Stripes needed by the Read
-request and retains each resolved Stripe in cache. `#ObjectWriteStripeCache`
-resolves only target data Stripes and requires edits to be made in their cached
-contents without persisting a new Version. `#ObjectCacheSync` persists those
-edited data Stripes as a new Version and composes `#WriteCommitOrder`, which
-makes the final Stripe 0 watermark update the commit point.
+not load the same set of Stripes. The minimal-cache invariant is that Stripe 0
+is the only data Stripe kept resident by default. `#ObjectInitializeCache`
+requires Initialize to retain each Object's logical state and Stripe 0, and
+explicitly excludes data Stripes. This avoids making startup memory usage
+proportional to all file data. A data Stripe may be loaded and retained only
+when that Stripe is explicitly needed by its own Read or Write, an explicit
+prefetch request, or a maintenance operation. Object-wide initialization,
+validation, or index construction does not create demand for data Stripes.
 
-`#ObjectStripeRead` is the shared read-through rule for a Stripe actually
-requested by one of these operations: use its cache entry when present,
-otherwise read it from persistent storage, and retain it after resolution.
+`#ObjectReadStripeCache` resolves only data Stripes needed by the active Read
+request; clean data Stripes are not kept resident after that demand ends.
+`#ObjectWriteStripeCache` resolves only target data Stripes and requires edits
+to be made in their cached contents without persisting a new Version. Dirty
+Stripes remain resident until Sync persistence or failure handling completes.
+`#ObjectCacheSync` persists those edited data Stripes as a new Version and
+composes `#WriteCommitOrder`, which makes the final Stripe 0 watermark update
+the commit point.
+
+`#ObjectStripeRead` is the shared read-through rule for a Stripe explicitly
+requested by an active operation: use its cache entry when present, otherwise
+read it from persistent storage, and retain it only while that demand remains
+active. An explicit prefetch request or maintenance operation may establish
+its own Stripe-scoped demand; neither may implicitly load neighboring Stripes.
 Every operation-specific contract validates selected Versions against the
-Distribution selection derived from the Stripe 0 watermark. Prefetching
-unrequested data Stripes is optional and is not part of the mandatory cache
-contract. `#CacheEvictionEligibility` and `#CacheMemoryBound` separately define
-when entries may be evicted and the implementation-independent memory bound.
+Distribution selection derived from the Stripe 0 watermark.
+`#CacheEvictionEligibility` and `#CacheMemoryBound` separately define when
+entries may be evicted and the implementation-independent memory bound.
 
 The cache fixtures exercise the contract boundaries independently:
 
