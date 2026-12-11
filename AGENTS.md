@@ -20,6 +20,10 @@ FlexRAID の設計・実装は、以下の基本原則を満たさなければ�
 
 特段の明示的な指示がない通常の Read / Write 操作では、各 Object の Stripe 0 は常に最新 Version を Cache に保持する。それ以外の Stripe は、当該操作に必要な最小限を Cache に保持して処理する。先読みやメンテナンスなど、通常の Read / Write と異なる明示的な指示がある場合の Cache 対象は、その指示に従う。
 
+### Write Cache Consistency
+
+通常の Write は Cache を正とし、Cache の更新を永続化より先に行う。永続化は更新済み Cache の内容を反映する。
+
 ### Concurrency Integrity
 
 並行処理によってデータの整合性を損なわず、処理の進行を相互に阻害する状態を生じさせてはならない。ロックやその他の同期機構は、競合する変更を安全に制御するとともに、取得・解放の依存関係によって処理が相互に進行不能となる構造を作ってはならない。
@@ -413,8 +417,8 @@ I/O -> Platform
 - [ObjectStripeRead] Stripe の取得元は Cache または PersistentStorage とし、解決した Stripe を Cache に保持する。
 - [ObjectInitializeCache] Initialize は各 Object の論理状態と Stripe 0 を Runtime Object Cache に保持する。Stripe 0 の Version はその Header の watermark と一致させる。
 - [ObjectReadStripeCache] Read は読み出しに必要なデータ Stripe を Cache に解決し、Stripe 0 は最新 Version を保持する。データ Stripe の Version は Stripe 0 watermark に基づく Distribution の選択結果と一致させる。
-- [ObjectWriteStripeCache] Write は更新に必要なデータ Stripe を Cache に解決し、その Cache 上のデータを編集する。Write の段階では編集結果を新 Version として永続化せず、永続化は Sync の責務とする。Stripe 0 は最新 Version を保持し、対象データ Stripe の Version は編集開始時点の Distribution 選択結果と一致させる。
-- [ObjectCacheSync] Sync は編集済み Cache のデータ Stripe を新 Version として永続化する。データ Stripe の書き込みと recoverability を確認した後に Stripe 0 を最後に書き込み、Stripe 0 の watermark 更新を Commit とする。Commit の順序・成立条件は `#WriteCommitOrder` に従う。
+- [ObjectWriteStripeCache] Write は更新に必要な最小範囲のデータ Stripe を Cache に解決し、Cache 上のデータを更新する。Cache に対象 Stripe が存在する場合はその内容を正とし、Storage から読み直さない。Cache に存在せず既存データが必要な場合は必要な既存データを読み込んで Cache を構築する。全量上書きなど既存データが不要な場合は Storage から読み込まず、新しい内容から Cache を構築する。更新結果は dirty Cache として保持し、Stripe 0 は最新 Version を保持する。対象データ Stripe の Version は編集開始時点の Distribution 選択結果と一致させる。
+- [ObjectCacheSync] Sync は更新済み dirty Cache を正として、その内容を新 Version として永続化する。Write による Cache 更新を永続化より先に行い、Sync は Cache を Storage へ反映する。データ Stripe の書き込みと recoverability を確認した後に Stripe 0 を最後に書き込み、Stripe 0 の watermark 更新を Commit とする。Commit の順序・成立条件は `#WriteCommitOrder` に従う。
 - [CacheEvictionEligibility] キャッシュは dirty ではなく、かつ対象 Object がロックされていない場合に限り、解放可能とする。解放可否の判定と解放は、Object の利用・ロック取得との競合で使用中のキャッシュを解放しないよう同期する。
 - [CacheMemoryBound] Runtime Object Cache のメモリ使用量は実装で定める上限を超えてはならず、上限を超えないよう解放可能なキャッシュを適宜解放する。解放方式・順序・タイミングの具体的なアルゴリズムは規定しない。
 - Cache の Get / Put / Delete を含む各操作は、対象 ObjectID の Object ロックグループを先に取得してから Map ロックを取得する。ロック順序は常に Object ロックグループ → Map RWMutex とし、Map ロックを保持したまま Object ロックグループの取得を待たない。
