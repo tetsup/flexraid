@@ -22,7 +22,7 @@ FlexRAID の設計・実装は、以下の基本原則を満たさなければ�
 
 ### Write Cache Consistency
 
-通常の Write は Cache を正とし、Cache の更新を永続化より先に行う。永続化は更新済み Cache の内容を反映する。
+通常の Write は Cache を正とし、永続化より先に Cache を更新する。Write ごとに永続化を要求するものではなく、永続化要求がない間は更新結果を dirty Cache として保持する。永続化要求があった場合は、更新済み Cache の内容を永続化する。
 
 ### Concurrency Integrity
 
@@ -343,8 +343,9 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - regular file の Read / Write は有効な Management 経由の FileHandle を必須とする。独立した Open ごとに handle を作り、dup は同じ open-file description / handle を共有する。
 - Read / Write の offset は kernel から渡された値を正とし、handle 内の cursor を位置の正として扱わない。
 - Dirty stripe cache は FileHandle ごとではなく Runtime file 実体ごとに共有し、HardLink 間でも同じ cache を参照する。キャッシュの所有者は論理ファイル状態を管理する Orchestration とし、Management / FUSE が独自の複製を持たない。
-- Flush は複数回呼ばれ得るため反復可能とし、handle を解放しない。
-- [FsyncDurability] Fsync 成功後は、Orchestration のキャッシュがすべて失われても、特別な復旧操作を介さず通常の Read だけで Fsync 完了時点と同じ論理ファイル状態を復元できなければならない。その復元に必要なデータをすべて永続化し、復元に不要なデータまで永続化することは要件としない。
+- Flush は複数回呼ばれ得るため反復可能とし、handle を解放しない。Write ごとに Flush / Fsync が必ず続くとは限らないため、Write は永続化要求の有無にかかわらず Cache を更新し、未永続化の変更を dirty Cache として保持する。
+- Fsync は明示的な永続化要求であり、成功後は Orchestration のキャッシュがすべて失われても、特別な復旧操作を介さず通常の Read だけで Fsync 完了時点と同じ論理ファイル状態を復元できなければならない。その復元に必要なデータをすべて永続化し、復元に不要なデータまで永続化することは要件としない。
+- O_SYNC / O_DSYNC で開かれた handle の Write は、それぞれの同期書き込み契約に従い、Write の完了前に必要な永続化を行う。通常の非同期 Write にこの条件を拡張しない。
 - Release は最終的な handle cleanup とし、失敗し得る永続化を Release だけに依存させない。
 - FUSE の `default_permissions` に OS の権限判定を委ねる。FlexRAID 独自の permission 判定を重複実装しない。
 - Advisory lock forwarding、Direct I/O、KEEP_CACHE、ExplicitDataCacheControl、parallel direct writes は、対応する整合性契約とテストが揃うまで有効化しない。
@@ -417,8 +418,8 @@ I/O -> Platform
 - [ObjectStripeRead] Stripe の取得元は Cache または PersistentStorage とし、解決した Stripe を Cache に保持する。
 - [ObjectInitializeCache] Initialize は各 Object の論理状態と Stripe 0 を Runtime Object Cache に保持する。Stripe 0 の Version はその Header の watermark と一致させる。
 - [ObjectReadStripeCache] Read は読み出しに必要なデータ Stripe を Cache に解決し、Stripe 0 は最新 Version を保持する。データ Stripe の Version は Stripe 0 watermark に基づく Distribution の選択結果と一致させる。
-- [ObjectWriteStripeCache] Write は更新に必要な最小範囲のデータ Stripe を Cache に解決し、Cache 上のデータを更新する。Cache に対象 Stripe が存在する場合はその内容を正とし、Storage から読み直さない。Cache に存在せず既存データが必要な場合は必要な既存データを読み込んで Cache を構築する。全量上書きなど既存データが不要な場合は Storage から読み込まず、新しい内容から Cache を構築する。更新結果は dirty Cache として保持し、Stripe 0 は最新 Version を保持する。対象データ Stripe の Version は編集開始時点の Distribution 選択結果と一致させる。
-- [ObjectCacheSync] Sync は更新済み dirty Cache を正として、その内容を新 Version として永続化する。Write による Cache 更新を永続化より先に行い、Sync は Cache を Storage へ反映する。データ Stripe の書き込みと recoverability を確認した後に Stripe 0 を最後に書き込み、Stripe 0 の watermark 更新を Commit とする。Commit の順序・成立条件は `#WriteCommitOrder` に従う。
+- [ObjectWriteStripeCache] Write は更新に必要な最小範囲のデータ Stripe を Cache に解決し、Cache 上のデータを更新する。Cache に対象 Stripe が存在する場合はその内容を正とし、Storage から読み直さない。Cache に存在せず既存データが必要な場合は必要な既存データを読み込んで Cache を構築する。全量上書きなど既存データが不要な場合は Storage から読み込まず、新しい内容から Cache を構築する。更新結果は dirty Cache として保持し、Stripe 0 は最新 Version を保持する。Write ごとに Sync が続くことを前提とせず、永続化要求がない Write の結果も Cache に保持する。対象データ Stripe の Version は編集開始時点の Distribution 選択結果と一致させる。
+- [ObjectCacheSync] Sync は永続化要求に応じて更新済み dirty Cache を正として、その内容を新 Version として永続化する。Sync は Write と一対一に対応する必要はなく、複数の Write の結果をまとめて永続化できる。データ Stripe の書き込みと recoverability を確認した後に Stripe 0 を最後に書き込み、Stripe 0 の watermark 更新を Commit とする。Commit の順序・成立条件は `#WriteCommitOrder` に従う。
 - [CacheEvictionEligibility] キャッシュは dirty ではなく、かつ対象 Object がロックされていない場合に限り、解放可能とする。解放可否の判定と解放は、Object の利用・ロック取得との競合で使用中のキャッシュを解放しないよう同期する。
 - [CacheMemoryBound] Runtime Object Cache のメモリ使用量は実装で定める上限を超えてはならず、上限を超えないよう解放可能なキャッシュを適宜解放する。解放方式・順序・タイミングの具体的なアルゴリズムは規定しない。
 - Cache の Get / Put / Delete を含む各操作は、対象 ObjectID の Object ロックグループを先に取得してから Map ロックを取得する。ロック順序は常に Object ロックグループ → Map RWMutex とし、Map ロックを保持したまま Object ロックグループの取得を待たない。

@@ -69,7 +69,9 @@ package spec
 // [ObjectWriteStripeCache]
 // Normal Write keeps the latest Stripe 0 Version cached and resolves the
 // minimum data-Stripe set required by the Write operation. It edits cached
-// Stripe data; persistence as a new Version belongs to Sync.
+// Stripe data; persistence as a new Version belongs to Sync. A Sync is not
+// required for every Write: dirty cache may accumulate across multiple Writes
+// until a persistence request is made.
 #ObjectWriteStripeCache: close({
 	logicalObject: #LogicalObjectIntegrity
 	targetStripeIDs: [...(int & >=1)]
@@ -98,8 +100,10 @@ package spec
 })
 
 // [ObjectCacheSync]
-// Sync persists edited cached data Stripes as one new Version. The existing
-// WriteCommitOrder contract makes Stripe 0 the final commit record.
+// Sync persists the accumulated edited cached data Stripes as one new
+// Version when persistence is requested. It need not correspond one-to-one
+// with Write calls. The existing WriteCommitOrder contract makes Stripe 0 the
+// final commit record.
 #ObjectCacheSync: close({
 	watermark:     int & >=0 & <=18446744073709551614
 	targetVersion: watermark + 1

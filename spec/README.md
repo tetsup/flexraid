@@ -235,9 +235,12 @@ different cache scope. `#ObjectInitializeCache` requires Initialize to retain
 each Object's logical state and Stripe 0. `#ObjectReadStripeCache` resolves
 the data Stripes required by the Read request. `#ObjectWriteStripeCache`
 resolves the target data Stripes and requires edits to be made in their cached
-contents without persisting a new Version. `#ObjectCacheSync` persists those
-edited data Stripes as a new Version and composes `#WriteCommitOrder`, which
-makes the final Stripe 0 watermark update the commit point.
+contents without persisting a new Version. A Sync is not required for every
+Write; dirty cache may accumulate across multiple Writes until a persistence
+request is made. `#ObjectCacheSync` persists the accumulated edited data
+Stripes as a new Version and composes `#WriteCommitOrder`, which makes the
+final Stripe 0 watermark update the commit point. Synchronous write modes such
+as O_SYNC / O_DSYNC follow their own completion requirements.
 
 `#ObjectStripeRead` is the shared read-through rule: use a Stripe's cache
 entry when present, otherwise read it from persistent storage, and retain the
