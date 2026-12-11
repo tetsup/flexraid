@@ -95,12 +95,12 @@ func (layer *Orchestration) symlinkLocked(request SymlinkRequest) (response Syml
 		Mtime:         now,
 		Ctime:         now,
 	}
-	objectHeader, err = layer.persistNewObject(ctx, objectHeader, []byte(request.Target))
+	objectHeader, stripe0Cache, err := layer.persistNewObject(ctx, objectHeader, []byte(request.Target))
 	if err != nil {
 		return response, fmt.Errorf("persist symlink %q: %w", request.Name, err)
 	}
 
-	object := &runtimeObject{header: objectHeader, linkTarget: request.Target, linkTargetLoaded: true}
+	object := &runtimeObject{header: objectHeader, stripe0Cache: stripe0Cache, linkTarget: request.Target, linkTargetLoaded: true}
 	if layer.objects == nil {
 		layer.objects = make(map[shared.ObjectID]*runtimeObject)
 	}

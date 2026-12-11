@@ -36,11 +36,11 @@ func newNamespaceFixture(t *testing.T) namespaceFixture {
 	rootHeader := testHeader(objectKindDirectory, rootID, nil, nil, "")
 	rootHeader.Mode, rootHeader.UID, rootHeader.GID, rootHeader.Size = 0755, 100, 200, 0
 	layer := &Orchestration{distribution: distributed.Layer}
-	rootHeader, err = layer.persistNewObject(context.Background(), rootHeader, nil)
+	rootHeader, stripe0Cache, err := layer.persistNewObject(context.Background(), rootHeader, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := &runtimeObject{header: rootHeader, children: make(map[string]*runtimeObject)}
+	root := &runtimeObject{header: rootHeader, stripe0Cache: stripe0Cache, children: make(map[string]*runtimeObject)}
 	layer.objects = map[shared.ObjectID]*runtimeObject{rootID: root}
 	layer.root = root
 	layer.headers = map[shared.ObjectID]header{rootID: rootHeader}

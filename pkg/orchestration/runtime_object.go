@@ -11,8 +11,21 @@ type runtimeObject struct {
 	header           header
 	children         map[string]*runtimeObject
 	file             *runtimeFile
+	stripe0Cache     *stripeCacheEntry
 	linkTarget       string
 	linkTargetLoaded bool
+}
+
+// stripe0Entry returns this namespace Object's own Header cache entry. A HardLink
+// has its own entry even though file points at the shared backing File runtime.
+func (object *runtimeObject) stripe0Entry() *stripeCacheEntry {
+	if object == nil {
+		return nil
+	}
+	if object.header.Kind == objectKindFile && object.file != nil {
+		return object.file.stripeCache[0]
+	}
+	return object.stripe0Cache
 }
 
 type runtimeFile struct {

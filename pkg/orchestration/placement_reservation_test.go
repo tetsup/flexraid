@@ -100,8 +100,11 @@ func TestPersistHeaderUpdateRejectsInsufficientCapacityBeforeWrite(t *testing.T)
 	if coordinator.reserveCalls != 0 || len(coordinator.reserved) != 0 {
 		t.Fatalf("insufficient capacity attempted reservation: %+v", coordinator)
 	}
-	if file.header.Mtime == next.Mtime {
-		t.Fatal("Header was published despite rejected placement")
+	if file.header.Mtime != next.Mtime {
+		t.Fatal("Header was not reflected in Runtime after cache update")
+	}
+	if entry := file.stripeCache[0]; entry == nil || entry.state != stripeCacheDirty {
+		t.Fatalf("Stripe 0 cache after rejected persistence = %+v, want dirty", entry)
 	}
 }
 func TestSelectReservedIOIndexesUsesAvailableUnreservedCapacity(t *testing.T) {

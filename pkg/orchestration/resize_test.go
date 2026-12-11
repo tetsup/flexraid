@@ -53,7 +53,14 @@ func newMultiStripeWriteFixture(t *testing.T, chunkSize uint32, regularStripes i
 	writeCommittedStripesForTest(t, fixture.layer.distribution, fixture.fileID, 2, requests...)
 	file := fixture.layer.objects[fixture.fileID].file
 	file.header = h
-	file.stripeCache = make(map[uint64]*stripeCacheEntry)
+	stripe0Read, err := fixture.layer.distribution.ReadStripe(distribution.ReadStripeRequest{
+		Context: context.Background(), ObjectID: fixture.fileID, StripeID: 0, ChunkSize: cfg.MinimumChunkSize,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stripe0 := &stripeCacheEntry{data: append([]byte(nil), stripe0Read.Data...), version: stripe0Read.Version, state: stripeCacheClean}
+	file.stripeCache = map[uint64]*stripeCacheEntry{0: stripe0}
 	fixture.layer.objects[fixture.fileID].header = h
 	return fixture, payload
 }
@@ -133,7 +140,8 @@ func TestSparseWriteSharesSingleZeroStripeBuffer(t *testing.T) {
 	if _, err := fixture.layer.FlushLocked(FlushRequest{Handle: writer}); err != nil {
 		t.Fatal(err)
 	}
-	fixture.layer.objects[fixture.fileID].file.stripeCache = make(map[uint64]*stripeCacheEntry)
+	file = fixture.layer.objects[fixture.fileID].file
+	file.stripeCache = map[uint64]*stripeCacheEntry{0: file.stripeCache[0]}
 	reader := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDONLY))
 	gapStart := uint64(len(payload))
 	gapSize := offset - gapStart
@@ -173,7 +181,7 @@ func TestTruncateToOneStripeDropsTailCacheAndPreservesPrefix(t *testing.T) {
 	if _, err := fixture.layer.FlushLocked(FlushRequest{Handle: handle}); err != nil {
 		t.Fatal(err)
 	}
-	file.stripeCache = make(map[uint64]*stripeCacheEntry)
+	file.stripeCache = map[uint64]*stripeCacheEntry{0: file.stripeCache[0]}
 	got, err := fixture.layer.ReadLocked(ReadRequest{Handle: reader, ObjectID: fixture.fileID, Offset: 0, Size: uint32(size)})
 	if err != nil {
 		t.Fatal(err)

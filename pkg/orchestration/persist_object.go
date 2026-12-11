@@ -7,17 +7,10 @@ import (
 	cfg "github.com/tetsup/flexraid/pkg/shared/config"
 )
 
-// persistNewObject writes every stripe of a new object before the caller exposes
-// it in the in-memory namespace. The returned Header contains its final layout.
-func (layer *Orchestration) persistNewObject(ctx context.Context, objectHeader header, content []byte) (header, error) {
-	updated, _, err := layer.persistNewObjectWithStripe0Cache(ctx, objectHeader, content)
-	return updated, err
-}
-
 // [ObjectCreateCache]
-// persistNewObjectWithStripe0Cache also returns the committed Stripe 0 entry
-// so a newly published File Runtime starts with its mandatory cache populated.
-func (layer *Orchestration) persistNewObjectWithStripe0Cache(ctx context.Context, objectHeader header, content []byte) (header, *stripeCacheEntry, error) {
+// persistNewObject writes every stripe before publication and returns the
+// committed Stripe 0 entry so every new Runtime Object can retain its Header.
+func (layer *Orchestration) persistNewObject(ctx context.Context, objectHeader header, content []byte) (header, *stripeCacheEntry, error) {
 	plan, err := planPlacement(objectHeader.Size)
 	if err != nil {
 		return header{}, nil, err

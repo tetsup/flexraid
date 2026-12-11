@@ -38,6 +38,21 @@ package spec
 	}
 })
 
+// [ObjectHeaderCache]
+// Every live Object retains its latest Header in its own Stripe 0 cache.
+// HardLinks keep their namespace Header cache separate from their shared
+// backing File data cache.
+#ObjectHeaderCache: close({
+	objectKind: "File" | "Directory" | "Symlink" | "HardLink"
+	stripe0Cached: true
+	cachedHeaderMatchesRuntime: true
+	cacheState: "Clean" | "Dirty"
+})
+
+#ObjectHeaderCacheSet: close({
+	objects: [...#ObjectHeaderCache]
+})
+
 // [ObjectCreateCache]
 // A newly created File is published only after its initial Version is
 // committed, and its Runtime Cache already contains that committed Stripe 0.

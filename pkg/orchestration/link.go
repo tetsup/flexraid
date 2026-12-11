@@ -8,8 +8,6 @@ import (
 	"time"
 
 	"github.com/tetsup/flexraid/pkg/shared"
-	cfg "github.com/tetsup/flexraid/pkg/shared/config"
-	"github.com/tetsup/flexraid/pkg/storage"
 )
 
 type LinkRequest struct {
@@ -131,12 +129,12 @@ func (layer *Orchestration) linkLocked(request LinkRequest) (response LinkRespon
 		Ctime:         now,
 		Layout:        backingHeader.Layout,
 	}
-	linkHeader, err = layer.persistNewObject(ctx, linkHeader, nil)
+	linkHeader, stripe0Cache, err := layer.persistNewObject(ctx, linkHeader, nil)
 	if err != nil {
 		return response, fmt.Errorf("persist HardLink %q: %w", request.Name, err)
 	}
 
-	newLink := &runtimeObject{header: linkHeader, file: file}
+	newLink := &runtimeObject{header: linkHeader, stripe0Cache: stripe0Cache, file: file}
 	parent.children[request.Name] = newLink
 	layer.objects[linkID] = newLink
 	layer.headers[linkID] = linkHeader
@@ -144,42 +142,22 @@ func (layer *Orchestration) linkLocked(request LinkRequest) (response LinkRespon
 }
 
 // persistHeaderUpdateLocked writes the authoritative Header to Stripe 0.
-// The caller holds file.mu; the in-memory Header changes only after persistence.
-func (layer *Orchestration) persistHeaderUpdateLocked(ctx context.Context, file *runtimeFile, next header) error {
+// The caller holds file.mu. The new Header is staged in Stripe 0 Cache before persistence.
+func (layer *Orchestration) stageHeaderUpdateLocked(ctx context.Context, file *runtimeFile, next header) error {
 	if err := layer.prepareFileWriteLocked(ctx, file); err != nil {
 		return err
 	}
-	headerBytes, err := next.MarshalBinary()
-	if err != nil {
+	if err := layer.updateHeaderStripeLocked(ctx, file, next); err != nil {
 		return err
 	}
-	if uint64(len(headerBytes)) > cfg.HeaderReservedSize {
-		return fmt.Errorf("serialized Header exceeds reserved area")
-	}
-	geometry, err := geometryFor(file.header, storage.StripeID(0))
-	if err != nil {
-		return err
-	}
-	entry, err := layer.loadStripeForWriteLocked(ctx, file, geometry)
-	if err != nil {
-		return err
-	}
-	if len(entry.data) < int(cfg.HeaderReservedSize) {
-		entry.data = append(entry.data, make([]byte, int(cfg.HeaderReservedSize)-len(entry.data))...)
-	}
-	copy(entry.data[:len(headerBytes)], headerBytes)
-
-	entry.state = stripeCacheDirty
-	temporary := &runtimeFile{
-		objectID:    file.objectID,
-		header:      file.header,
-		stripeCache: map[uint64]*stripeCacheEntry{0: entry},
-	}
-	if _, err := layer.persistDirtyStripesLocked(ctx, temporary); err != nil {
-		return err
-	}
-	entry.state = stripeCacheClean
-	file.stripeCache[0] = entry
 	file.header = next
 	return nil
+}
+
+func (layer *Orchestration) persistHeaderUpdateLocked(ctx context.Context, file *runtimeFile, next header) error {
+	if err := layer.stageHeaderUpdateLocked(ctx, file, next); err != nil {
+		return err
+	}
+	_, err := layer.persistDirtyStripesLocked(ctx, file)
+	return err
 }

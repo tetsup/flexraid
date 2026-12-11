@@ -32,6 +32,7 @@ func TestCreateRootCreatesAndRestoresEmptyFilesystem(t *testing.T) {
 	if created.Layer == nil {
 		t.Fatal("CreateRoot returned a nil Orchestration layer")
 	}
+	assertObjectHeaderCache(t, created.Layer, created.RootID, stripeCacheClean)
 	if _, err := created.RootID.MarshalBinary(); err != nil {
 		t.Fatalf("root ObjectID is invalid: %v", err)
 	}

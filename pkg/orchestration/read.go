@@ -130,6 +130,9 @@ func (layer *Orchestration) getStripeData(ctx context.Context, file *runtimeFile
 	}
 	file.stripeCacheMu.Unlock()
 
+	if key == 0 {
+		return nil, fmt.Errorf("Stripe 0 cache is missing for Object %s: %w", file.objectID.String(), distribution.ErrDataCorrupted)
+	}
 	if containsStripeRange(file.zeroStripeRanges, key) {
 		return make([]byte, int(geometry.Capacity)), nil
 	}

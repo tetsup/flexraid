@@ -1160,6 +1160,19 @@ run_case \
   "reject"
 
 run_case \
+  "object-header-cache-valid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_header_cache_valid.json" \
+  "cache: #ObjectHeaderCacheSet" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
   "object-cache-create-valid" \
   "spec/object_cache_resolution.cue" \
   "spec/testdata/object_cache_create_valid.json" \

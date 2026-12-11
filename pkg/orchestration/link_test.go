@@ -87,6 +87,8 @@ func TestLinkKeepsFileKindAndSharesData(t *testing.T) {
 	if err != nil || restoredAlias.Kind != objectKindHardLink {
 		t.Fatalf("restored alias = %+v, %v", restoredAlias, err)
 	}
+	assertObjectHeaderCache(t, restarted.Layer, created.ObjectID, stripeCacheClean)
+	assertObjectHeaderCache(t, restarted.Layer, linked.ObjectID, stripeCacheClean)
 	handle, err := restarted.Layer.OpenLocked(OpenRequest{ObjectID: restoredAlias.ObjectID, Flags: syscall.O_RDONLY})
 	if err != nil {
 		t.Fatal(err)

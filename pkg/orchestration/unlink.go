@@ -202,24 +202,45 @@ func (layer *Orchestration) enqueueDeletion(objectID shared.ObjectID) {
 }
 
 func (layer *Orchestration) persistObjectHeader(ctx context.Context, next header) error {
-	// Data-bearing objects have a shared runtimeFile. Persist their Header
-	// through that cache so pending stripe writes are not overwritten by a
-	// stale read from Distribution.
-	if next.Kind == objectKindFile {
-		if object := layer.objects[next.ObjectID]; object != nil && object.file != nil {
-			file := object.file
-			return layer.persistHeaderUpdateLocked(ctx, file, next)
+	object := layer.objects[next.ObjectID]
+	if next.Kind == objectKindFile && object != nil && object.file != nil {
+		current := object.file
+		staged := &runtimeFile{
+			objectID: current.objectID, header: current.header, openCount: current.openCount,
+			stripeCache:      cloneStripeCache(current.stripeCache),
+			zeroStripeRanges: cloneStripeRanges(current.zeroStripeRanges),
 		}
+		if err := layer.persistHeaderUpdateLocked(ctx, staged, next); err != nil {
+			return err
+		}
+		current.header = staged.header
+		current.stripeCache = staged.stripeCache
+		current.zeroStripeRanges = staged.zeroStripeRanges
+		object.header = next
+		layer.headers[next.ObjectID] = next
+		return nil
 	}
 
-	// Namespace-only objects (HardLink and Symlink) have their own Header
-	// storage but no shared data runtime.
-	file := &runtimeFile{
-		objectID:    next.ObjectID,
-		header:      next,
-		stripeCache: make(map[uint64]*stripeCacheEntry),
+	var cache map[uint64]*stripeCacheEntry
+	if object != nil && object.stripe0Cache != nil {
+		cache = cloneStripeCache(map[uint64]*stripeCacheEntry{0: object.stripe0Cache})
+	} else {
+		cache = make(map[uint64]*stripeCacheEntry)
 	}
-	return layer.persistHeaderUpdateLocked(ctx, file, next)
+	currentHeader := next
+	if object != nil {
+		currentHeader = object.header
+	}
+	staged := &runtimeFile{objectID: next.ObjectID, header: currentHeader, stripeCache: cache}
+	if err := layer.persistHeaderUpdateLocked(ctx, staged, next); err != nil {
+		return err
+	}
+	if object != nil {
+		object.stripe0Cache = staged.stripeCache[0]
+		object.header = next
+		layer.headers[next.ObjectID] = next
+	}
+	return nil
 }
 
 func openHandleCount(file *runtimeFile) uint64 {

@@ -172,15 +172,7 @@ func (layer *Orchestration) setAttrLocked(request SetAttrRequest) (response SetA
 	if next == object.header {
 		return response, nil
 	}
-	temporary := &runtimeFile{
-		objectID:    request.ObjectID,
-		header:      next,
-		stripeCache: make(map[uint64]*stripeCacheEntry),
-	}
-	if err = layer.updateHeaderStripeLocked(ctx, temporary, next); err != nil {
-		return response, err
-	}
-	if _, err = layer.persistDirtyStripesLocked(ctx, temporary); err != nil {
+	if err = layer.persistObjectHeader(ctx, next); err != nil {
 		return response, err
 	}
 	object.header = next
@@ -226,21 +218,27 @@ func applyAttributeChanges(next *header, request SetAttrRequest, now time.Time) 
 }
 
 func (layer *Orchestration) updateHeaderStripeLocked(ctx context.Context, file *runtimeFile, next header) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	headerBytes, err := next.MarshalBinary()
 	if err != nil {
 		return err
 	}
+	if uint64(len(headerBytes)) > cfg.HeaderReservedSize {
+		return fmt.Errorf("serialized Header exceeds reserved area")
+	}
 	if file.stripeCache == nil {
 		file.stripeCache = make(map[uint64]*stripeCacheEntry)
 	}
-	geometry, err := geometryFor(next, storage.StripeID(0))
-	if err != nil {
+	if _, err := geometryFor(next, storage.StripeID(0)); err != nil {
 		return err
 	}
-	entry, err := layer.loadStripeForWriteLocked(ctx, file, geometry)
-	if err != nil {
-		return err
+	entry := file.stripeCache[0]
+	if entry == nil {
+		return fmt.Errorf("Stripe 0 cache is missing for Object %s: %w", file.objectID.String(), distribution.ErrDataCorrupted)
 	}
+	entry = &stripeCacheEntry{data: append([]byte(nil), entry.data...), version: entry.version, state: entry.state}
 	if len(entry.data) < int(cfg.HeaderReservedSize) {
 		entry.data = append(entry.data, make([]byte, int(cfg.HeaderReservedSize)-len(entry.data))...)
 	}

@@ -91,7 +91,7 @@ func (layer *Orchestration) createLocked(request CreateRequest) (response Create
 		Ctime:         now,
 	}
 	var stripe0Cache *stripeCacheEntry
-	objectHeader, stripe0Cache, err = layer.persistNewObjectWithStripe0Cache(ctx, objectHeader, nil)
+	objectHeader, stripe0Cache, err = layer.persistNewObject(ctx, objectHeader, nil)
 	if err != nil {
 		return response, fmt.Errorf("persist file %q: %w", request.Name, err)
 	}

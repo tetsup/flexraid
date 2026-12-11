@@ -87,11 +87,11 @@ func CreateRoot(request CreateRootRequest) (response CreateRootResponse, err err
 		metrics:      newMetricsCollector(),
 		logger:       logger,
 	}
-	rootHeader, err = layer.persistNewObject(ctx, rootHeader, nil)
+	rootHeader, stripe0Cache, err := layer.persistNewObject(ctx, rootHeader, nil)
 	if err != nil {
 		return response, fmt.Errorf("persist root directory: %w", err)
 	}
-	root := &runtimeObject{header: rootHeader, children: make(map[string]*runtimeObject)}
+	root := &runtimeObject{header: rootHeader, stripe0Cache: stripe0Cache, children: make(map[string]*runtimeObject)}
 	layer.headers = map[shared.ObjectID]header{objectID: rootHeader}
 	layer.objects = map[shared.ObjectID]*runtimeObject{objectID: root}
 	layer.root = root

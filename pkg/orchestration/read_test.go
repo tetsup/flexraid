@@ -43,10 +43,12 @@ func TestReadReturnsLogicalRangeAcrossStripesAndHardLinks(t *testing.T) {
 		IOIndexes: []int{0, 1}, Data: logical,
 	})
 
+	stripe0 := &stripeCacheEntry{data: append([]byte(nil), logical...), version: 1, state: stripeCacheClean}
+	file := &runtimeFile{objectID: fileID, header: h, stripeCache: map[uint64]*stripeCacheEntry{0: stripe0}}
 	layer := &Orchestration{
 		distribution: distributed.Layer,
 		objects: map[shared.ObjectID]*runtimeObject{
-			fileID: {header: h, file: &runtimeFile{objectID: fileID, header: h}},
+			fileID: {header: h, file: file},
 		},
 	}
 	linkID := testID("42345678-9abc-4def-8abc-1234567890ab")
@@ -192,5 +194,16 @@ func TestOpenDirectoryReadOnlyAndRejectsWrites(t *testing.T) {
 	}
 	if _, err := layer.OpenLocked(OpenRequest{ObjectID: id, Flags: uint32(syscall.O_ACCMODE)}); !errors.Is(err, syscall.EINVAL) {
 		t.Errorf("Open directory with invalid access mode = %v, want EINVAL", err)
+	}
+}
+
+func TestReadDoesNotReloadStripeZeroWhenCacheIsMissing(t *testing.T) {
+	fixture := newWriteFixture(t)
+	file := fixture.layer.objects[fixture.fileID].file
+	file.stripeCache = make(map[uint64]*stripeCacheEntry)
+	handle := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDONLY))
+	_, err := fixture.layer.ReadLocked(ReadRequest{Handle: handle, ObjectID: fixture.fileID, Offset: 0, Size: 1})
+	if !errors.Is(err, distribution.ErrDataCorrupted) {
+		t.Fatalf("Read without Stripe 0 cache = %v, want ErrDataCorrupted", err)
 	}
 }
