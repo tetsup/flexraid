@@ -626,14 +626,19 @@ Their callers must explicitly request Maintenance first; these operations do not
 implicitly perform the Draining → Maintenance transition and do not automatically
 Reinitialize when they complete.
 
-Distribution physical Cleanup, Orchestration logical-deleted-Object Cleanup, and
-Management-owned background work are Background operations that run while the
-Worker is Ready. Cleanup candidate selection, queues, and actual execution remain
-owned by their respective layers. `CleanupExecution` represents the synchronous request to the owning Cleanup worker
-while Ready. It is not admitted in Maintenance because Ready-dependent workers
-have stopped, and it does not create a second Management Task or bypass the
-autonomous worker's ownership. Cleanup progress is observed from the worker's
-status.
+Orchestration Cleanup and Management-owned background work are Background
+operations that run while the Worker is Ready. Orchestration owns the single
+Cleanup worker, candidate queues, Watermark-based classification, drive-permission
+checks, and logical eligibility decisions for both physical Version cleanup and
+logical Object deletion. It holds the target Object lock from the cached Stripe 0
+Watermark read through completion of the delegated physical operation. Distribution
+does not run an autonomous Cleanup worker or classify candidates; it executes the
+explicit Object / Stripe / Version / Method selected by Orchestration under its
+internal Version lock. `CleanupExecution` represents the synchronous request to
+the Orchestration Cleanup worker while Ready. It is not admitted in Maintenance
+because Ready-dependent workers have stopped, and it does not create a second
+Management Task or bypass worker ownership. Cleanup progress is observed from the
+Orchestration worker's status.
 
 The current CLI command tree names `system`, `drive`, `cleanup`, and `config`.
 MaintenanceRequest, Reinitialize, and Recovery / Scrub task operations are

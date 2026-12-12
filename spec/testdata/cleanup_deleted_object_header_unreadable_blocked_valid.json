@@ -22,6 +22,7 @@
     ],
     "namespaceProtectionApplies": false,
     "eligible": false,
-    "effectiveNamespaceProtection": false
+    "effectiveNamespaceProtection": false,
+    "objectLockAcquired": true
   }
 }

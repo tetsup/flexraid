@@ -265,6 +265,9 @@
       "5": "AbnormalVersion",
       "6": "AbnormalVersion"
     },
-    "logicalStripeCount": 3
+    "logicalStripeCount": 3,
+    "objectLockAcquired": true,
+    "watermarkStable": true,
+    "watermark": 5
   }
 }

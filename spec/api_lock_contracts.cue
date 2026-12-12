@@ -86,7 +86,7 @@ package spec
 		for _, lock in contract.locks if lock.scope == "Version" {true},
 	]
 	_oneTargetStripeSharedLock: len(stripeLocks) == 1
-	_noVersionLock:            len(versionLocks) == 0
+	_noVersionLock:             len(versionLocks) == 0
 })
 
 // [DistributionReadOnlyMapSnapshot]
@@ -135,9 +135,11 @@ package spec
 	let distWriteVersionLocks = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.WriteStripeSet" for _, l in c.locks if l.scope == "Version" && l.acquiredBy == "Distribution" && l.mode == "exclusive" {true}]
 	let distReadStripeLocks = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.ReadStripe" for _, l in c.locks if l.scope == "Stripe" && l.mode == "shared-or-exclusive" {true}]
 	let distReadVersionLocks = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.ReadStripe" for _, l in c.locks if l.scope == "Version" && l.mode == "shared-or-exclusive" {true}]
-	let cleanupStripeLocks = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.CleanupStripeDrive" for _, l in c.locks if l.scope == "Stripe" {true}]
-	let cleanupVersionLocks = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.CleanupStripeDrive" for _, l in c.locks if l.scope == "Version" && l.mode == "exclusive" {true}]
-	let cleanupLockCounts = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.CleanupStripeDrive" {len(c.locks)}]
+	let cleanupObjectLocks = [for _, c in contracts if c.package == "pkg/distribution" && (c.name == "Distribution.Cleanup" || c.name == "Distribution.CleanupStripeDrive") for _, l in c.locks if l.scope == "Object" && l.acquiredBy == "Caller" && l.mode == "exclusive" {true}]
+	let cleanupVersionLocks = [for _, c in contracts if c.package == "pkg/distribution" && (c.name == "Distribution.Cleanup" || c.name == "Distribution.CleanupStripeDrive") for _, l in c.locks if l.scope == "Version" && l.mode == "exclusive" {true}]
+	let cleanupLockCounts = [for _, c in contracts if c.package == "pkg/distribution" && (c.name == "Distribution.Cleanup" || c.name == "Distribution.CleanupStripeDrive") {len(c.locks)}]
+	let orchestrationCleanupObjectLocks = [for _, c in contracts if c.package == "pkg/orchestration" && c.name == "Orchestration.CleanupLocked" for _, l in c.locks if l.scope == "Object" && l.acquiredBy == "Orchestration" && l.mode == "exclusive" && l.lifetime == "CommitBoundary" {true}]
+	let distributionCleanupCallerObjectLocks = [for _, c in contracts if c.package == "pkg/distribution" && (c.name == "Distribution.Cleanup" || c.name == "Distribution.CleanupStripeDrive") for _, l in c.locks if l.scope == "Object" && l.acquiredBy == "Caller" && l.mode == "exclusive" {true}]
 	let writeStartObjectLocks = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.PrepareWriteStart" for _, l in c.locks if l.scope == "Object" && l.acquiredBy == "Caller" && l.mode == "exclusive" {true}]
 	let writeStartVersionLocks = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.PrepareWriteStart" for _, l in c.locks if l.scope == "Version" && l.mode == "exclusive" {true}]
 	let writeStartStripeLocks = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.PrepareWriteStart" for _, l in c.locks if l.scope == "Stripe" {true}]
@@ -147,11 +149,12 @@ package spec
 	_distribution_write_locks_commit_set:      len(distWriteStripeLocks) == 1 && len(distWriteVersionLocks) == 1
 	_distribution_read_locks_selected_version: len(distReadStripeLocks) == 1 && len(distReadVersionLocks) == 1
 	placementRead: #DistributionStripePlacementRead & {contracts: contracts}
-	_cleanup_locks_only_target_version: len(cleanupVersionLocks) == 1 && len(cleanupStripeLocks) == 0 && len([for _, size in cleanupLockCounts if size != 1 {true}]) == 0
-	_write_start_requires_object_and_candidate_versions: len(writeStartObjectLocks) == 1 && len(writeStartVersionLocks) == 1 && len(writeStartStripeLocks) == 0
-	duplicateAPICount:                                   len(duplicateAPIs) & 0
-	missingAPICount:                                     len(missingAPIs) & 0
-	invalidDelegateCount:                                len(invalidDelegates) & 0
-	_uniqueAPIs:                                         true & (len(duplicateAPIs) == 0)
-	contractCount:                                       len(contracts) & len(inventory)
+	_cleanup_requires_stable_object_and_target_version: len(cleanupObjectLocks) == 2 && len(cleanupVersionLocks) == 2 && len([for _, size in cleanupLockCounts if size != 2 {true}]) == 0
+	_orchestration_cleanup_holds_object_through_physical_completion: len(orchestrationCleanupObjectLocks) == 1 && len(distributionCleanupCallerObjectLocks) == 2
+	_write_start_requires_object_and_candidate_versions:             len(writeStartObjectLocks) == 1 && len(writeStartVersionLocks) == 1 && len(writeStartStripeLocks) == 0
+	duplicateAPICount:                                               len(duplicateAPIs) & 0
+	missingAPICount:                                                 len(missingAPIs) & 0
+	invalidDelegateCount:                                            len(invalidDelegates) & 0
+	_uniqueAPIs:                                                     true & (len(duplicateAPIs) == 0)
+	contractCount:                                                   len(contracts) & len(inventory)
 })

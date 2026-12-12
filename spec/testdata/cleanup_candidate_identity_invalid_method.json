@@ -3,6 +3,7 @@
     "ioIndex": 0,
     "objectID": "11111111-1111-4111-8111-111111111111",
     "stripeID": 0,
-    "method": "DeleteEverything"
+    "method": "DeleteEverything",
+    "version": 5
   }
 }

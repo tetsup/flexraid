@@ -9,6 +9,9 @@
       "preserveAllowed": true,
       "deleteLogicalObjectsAllowed": true
     },
-    "eligible": false
+    "eligible": false,
+    "objectLockAcquired": true,
+    "watermarkStable": true,
+    "executable": false
   }
 }

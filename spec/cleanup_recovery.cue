@@ -8,26 +8,36 @@ package spec
 	ioIndex:  int & >=0
 	objectID: #ObjectID
 	stripeID: int & >=0
+	version:  int & >=0 & <=18446744073709551615
 	method:   #CleanupMethod
 })
 
 // [StripeCleanupClassification]
+// Orchestration classifies physical Versions while holding the Object lock.
+// The cached Stripe 0 watermark and latest Header therefore remain stable
+// through the delegated Distribution operation.
 #StripeCleanupClassification: {
-	distribution: #DistributionObjectIntegrity
-	stripeID:     int & >=0
+	objectLockAcquired: bool
+	watermarkStable:    bool
+	watermark:          int & >=0 & <=18446744073709551615
+	_objectLockHeld:    objectLockAcquired == true
+	_watermarkStable:   watermarkStable == true
+	distribution:       #DistributionObjectIntegrity
+	stripeID:           int & >=0
 	// Stripe count recovered from the latest Header selected by Stripe 0's watermark.
 	logicalStripeCount: int & >=1
 	selectedVersion?:   int & >=0 & <=18446744073709551615
 	versionNumbers: [int, ...int & >=0 & <=18446744073709551615]
 
 	let stripe = distribution.stripes["\(stripeID)"]
+	_watermarkMatchesDistributionSelection: distribution.selection.watermark == watermark
 	let versionNumberSet = {for _, version in versionNumbers {"\(version)": true}}
 	_versionNumbersUnique:   len(versionNumberSet) == len(versionNumbers)
 	_versionNumbersCoverMap: len(versionNumberSet) == len(stripe.versions)
 	_versionRecords: {for _, version in versionNumbers {"\(version)": stripe.versions["\(version)"]}}
 	if stripeID < logicalStripeCount {
 		if stripeID == 0 {
-			selectedVersion: distribution.selection.watermark
+			selectedVersion: watermark
 		}
 		if stripeID > 0 {
 			let selectedItems = [for _, item in distribution.selection.selection.stripes if item.stripeID == stripeID {item}]
@@ -54,10 +64,10 @@ package spec
 				}
 			}
 			if stripeID >= logicalStripeCount {
-				if version < distribution.selection.watermark {
+				if version < watermark {
 					"\(version)": "OldVersion"
 				}
-				if version >= distribution.selection.watermark {
+				if version >= watermark {
 					"\(version)": "AbnormalVersion"
 				}
 			}
@@ -66,9 +76,15 @@ package spec
 }
 
 // [VersionCleanupEligibility]
+// Logical eligibility is decided by Orchestration under the Object lock;
+// Distribution's Version lock only serializes the physical operation.
 #VersionCleanupEligibility: {
-	classification: "OldVersion" | "AbnormalVersion"
-	stripeID:       int & >=0
+	objectLockAcquired: bool
+	watermarkStable:    bool
+	_objectLockHeld:    objectLockAcquired == true
+	_watermarkStable:   watermarkStable == true
+	classification:     "OldVersion" | "AbnormalVersion"
+	stripeID:           int & >=0
 	// Stripe count recovered from the latest Header selected by Stripe 0's watermark.
 	logicalStripeCount:            int & >=1
 	versionLockAcquired:           bool
@@ -87,11 +103,14 @@ package spec
 		method: "PreserveAbnormal"
 	}
 	stripeInvalid: !targetVersionRecoverable || newerRecoverableVersionExists || (classification == "OldVersion" && outsideLogicalRange)
-	eligible:      versionLockAcquired && stripeInvalid && ((classification == "OldVersion" && permission.deleteAllowed) || (classification == "AbnormalVersion" && permission.preserveAllowed))
+	eligible:      objectLockAcquired && watermarkStable && stripeInvalid && ((classification == "OldVersion" && permission.deleteAllowed) || (classification == "AbnormalVersion" && permission.preserveAllowed))
+	executable:    eligible && versionLockAcquired
 }
 
 // [DeletedObjectCleanupEligibility]
 #DeletedObjectCleanupEligibility: {
+	objectLockAcquired: bool
+	_objectLockHeld:    objectLockAcquired == true
 	headerReadable:     bool
 	headerDeleted:      bool
 	namespaceProtected: bool
@@ -109,7 +128,7 @@ package spec
 	// undeleted Object, a Namespace-protected state must never be reclaimed.
 	namespaceProtectionApplies:   !headerDeleted
 	effectiveNamespaceProtection: namespaceProtected && !headerDeleted
-	eligible:                     headerReadable && headerDeleted && openHandleCount == 0 && len(deniedDrives) == 0 && !effectiveNamespaceProtection
+	eligible:                     objectLockAcquired && headerReadable && headerDeleted && openHandleCount == 0 && len(deniedDrives) == 0 && !effectiveNamespaceProtection
 }
 
 // [StripeRecoveryState]

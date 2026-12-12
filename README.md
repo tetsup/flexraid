@@ -43,7 +43,7 @@ flowchart TD
 
 ### 操作経路と責務境界
 
-通常の FUSE ファイル操作は `FUSE -> Management -> Orchestration -> Distribution -> I/O` の経路を通ります。Distribution と Management は物理ドライブ操作を I/O に依頼します。Management は Orchestration と Distribution の両方を直接利用できる統括レイヤーですが、Orchestration と Distribution の親子関係は維持します。Management から Distribution への直接呼び出しは、論理ファイル操作を必要としない Cleanup の物理処理や監視情報の取得などに限定し、通常のファイルデータ操作を Orchestration 経由から迂回させません。
+通常の FUSE ファイル操作および Cleanup は `FUSE / Management -> Orchestration -> Distribution -> I/O` の責務経路を通ります。Management は Orchestration と Distribution を統括しますが、Cleanup の論理判断は Orchestration に集約し、Management から Distribution へ Cleanup を直接実行しません。Distribution と Orchestration は物理ドライブ操作を I/O に依頼します。監視情報の取得など論理判断を伴わない API に限り、Management から各所有レイヤーを直接利用できます。
 
 Management が提供する外部 API は次の領域を想定します。
 
@@ -56,13 +56,13 @@ Management が提供する外部 API は次の領域を想定します。
 
 業務の性質を `OperationNature` として定義し、その性質に対して実行条件と実行形態を並列に定めます。CUE の `#OperationCatalog` が業務と Nature の対応を持ち、Nature ごとの ExecutionProfile が `condition`（実行可能 Lifecycle Phase）と `mode`（Background / Foreground）を定義します。Admission Matrix は同じ `condition` から導出し、受付条件を別途重複定義しません。
 
-- **Background** — Initialize 済みの Ready 中に継続・反復実行する処理です。要求ごとの Task としては管理しません。Distribution の物理 Cleanup、Orchestration の論理削除 Object Cleanup、Management 所有の Background work が該当します。
+- **Background** — Initialize 済みの Ready 中に継続・反復実行する処理です。要求ごとの Task としては管理しません。Orchestration が判断・調整する Cleanup（旧 Version の削除、異常 Version の保全、論理削除 Object の物理削除）と、Management 所有の Background work が該当します。
 - **Foreground** — 明示要求で開始する一回の処理です。短時間の OneShot と長時間の Workflow は同じ Foreground に属します。
   - **Synchronous** — 一回の要求内で結果を返す方式です。Status、Inspect、設定変更、Cleanup cycle 要求などが該当します。
   - **Task** — Task ID を返し、進捗・完了・キャンセルを個別に管理する方式です。Recovery / Scrub は現時点で Maintenance 専用の Foreground Task とし、Ready からの要求で自動的に Maintenance へ移行しません。ここでいう Recovery は明示的な全体 Workflow であり、通常 Read 中の Stripe 再構築・repair とは区別します。Scrub は走査・修復と通常 I/O の排他要件が確定するまで保守的に Maintenance 専用とします。
   - Task の進捗照会は Observation、キャンセル要求は TaskControl として扱います。キャンセルは Worker Stop とは別で、安全な実行境界で反映します。
 
-Maintenance 専用 Task は、利用者が先に MaintenanceRequest を行い、Draining → Maintenance の遷移完了後に開始します。Task 完了後も Maintenance に留まり、Ready へ戻す場合は Reinitialize を明示的に要求します。Cleanup は Ready 中の Background worker が実行主体であり、`cleanup run` は Ready 中に所有 worker へ同期的に cycle を要求します。Ready 依存 worker が停止する Maintenance 中は要求できません。`cleanup status` はその worker の状態観測です。Cleanup を Recovery / Scrub と同じ Task として二重管理しません。`MaintenancePolicy` / `MaintenanceExecutor` は Management が所有する Background work の仕組みであり、Lifecycle の Maintenance Phase を意味しません。
+Maintenance 専用 Task は、利用者が先に MaintenanceRequest を行い、Draining → Maintenance の遷移完了後に開始します。Task 完了後も Maintenance に留まり、Ready へ戻す場合は Reinitialize を明示的に要求します。Cleanup は Orchestration の単一 Background worker が実行主体であり、`cleanup run` は Ready 中にその worker へ同期的に cycle を要求します。Ready 依存 worker が停止する Maintenance 中は要求できません。`cleanup status` はその worker の状態観測です。Cleanup を Recovery / Scrub と同じ Task として二重管理しません。`MaintenancePolicy` / `MaintenanceExecutor` は Management が所有する Background work の仕組みであり、Lifecycle の Maintenance Phase を意味しません。
 
 通常のファイル操作は結果・エラーを同期的に返します。Foreground Task は呼び出し元を長時間拘束せず、有限単位の処理と進捗を扱える API とします。
 
@@ -74,13 +74,13 @@ Namespace / Header / Runtime の論理状態と Object ロックグループは 
 
 Orchestration の Stripe Cache ロックと Distribution 内部の Stripe ロックは別のロックです。前者は Runtime Stripe Cache entry、後者は Distribution の選択済み Stripe 状態と物理アクセスを保護します。同じ Stripe について両方が必要な場合は Object → Orchestration Stripe Cache → Distribution Stripe → Distribution Version の順に取得し、逆順で解放します。I/O は物理ファイル操作を実行し、上位層の Object / Stripe / Version ロックを管理しません。
 
-Sync および永続化を伴う同期書き込みモードの永続化トランザクションは、Orchestration の Object ロック取得から Distribution の Commit 成立または失敗確定までを一つの処理単位とします。永続化開始時点で全 Stripe の通常スキャン対象に残っている Stripe 0 watermark より新しい物理 Version は、Chunk の有効性や復元可能性にかかわらず破損 Version とみなし、永続化処理自身が削除または保全領域へ退避して通常スキャン対象から除外します。この処理は Cleanup の候補キューや Cleanup 許可設定に依存しません。Cleanup は独立した保守処理として同じ物理状態を参照しますが、永続化処理と Cleanup が同一 Version を操作する場合は Distribution の Version 排他ロックで直列化し、実行時に残存状態を再確認します。永続化処理は更新対象の各 Stripe で新規 Version の最初の物理書き込み前に同じロックを取得し、Stripe 0 の Commit 成立または失敗確定まで保持します。
+Sync および永続化を伴う同期書き込みモードの永続化トランザクションは、Orchestration の Object ロック取得から Distribution の Commit 成立または失敗確定までを一つの処理単位とします。永続化開始時点で全 Stripe の通常スキャン対象に残っている Stripe 0 watermark より新しい物理 Version は、Chunk の有効性や復元可能性にかかわらず破損 Version とみなし、永続化処理自身が削除または保全領域へ退避して通常スキャン対象から除外します。この処理は Cleanup の候補キューや Cleanup 許可設定に依存しません。Cleanup も Orchestration の Object ロックを取得し、キャッシュされた Stripe 0 の Watermark と Header から対象 Version の分類・削除可否を判断します。Object ロックは判断開始から Distribution の物理処理完了まで保持し、Watermark と論理 Stripe 範囲が途中で変化しないようにします。Distribution は指定された Version の物理処理を Version 排他ロックで Foreground と直列化し、Watermark に基づく Cleanup 判断は行いません。永続化処理は更新対象の各 Stripe で新規 Version の最初の物理書き込み前に同じロックを取得し、Stripe 0 の Commit 成立または失敗確定まで保持します。
 
 Runtime Object Cache は Object 単位の論理状態と Stripe データを保持します。Object ロックは Header Cache を保護し、Stripe Cache ロックは各 Stripe Cache entry を保護します。Version ロックは永続化済みの対象 Version の物理データを保護します。すべての Object は自身の最新 Header を Stripe 0 Cache に保持し、Header を変更する操作は Object ロックと Stripe 0 Cache ロックを取得し、Cache を先に更新して Runtime Header と一致させてから永続化します。File は共有 RuntimeFile の Cache、Directory / Symlink / HardLink は各 Object 自身の Header Cache を使い、HardLink の Header Cache は参照先 File のデータ Cache と分離します。通常の Read / Write では各 Object の最新 Stripe 0 Version を常に Cache に保持し、それ以外の Stripe は操作に必要な最小限を Cache に保持します。Initialize は Object の論理状態と Stripe 0 を Cache に保持し、全データ Stripe の payload は読み込みません。Read は要求範囲に必要なデータ Stripe を Cache に解決します。Write は Cache を正として先に更新し、永続化要求がない間は dirty Cache を保持します。Cache Miss 時は既存データの保持が必要な範囲だけを読み込み、全上書きでは既存 Storage を読み込まず新しい内容から Cache を作成します。Write は Version ロックを取得せず、Dirty Cache を更新します。Write ごとに Sync が必要なわけではなく、Sync は対象 Object の排他ロックと全 Dirty Stripe Cache（Stripe 0 を含む）の排他ロックを保持し、複数 Write の Dirty Cache をまとめて新 Version として永続化できます。Distribution は永続化対象の各 Stripe と target Version の Stripe / Version ロックを Commit まで保持します。一つの Object の Sync は Stripe 0 を含む全 Dirty Stripe を同じ Version で永続化し、一部の Dirty Stripe を残したまま Watermark を進めません。Watermark は最後に Commit された Version を示し、Dirty Cache は watermark + 1 を永続化先とします。Write では Watermark を変更せず、Sync でデータ Stripe の書き込みと recoverability を確認した後、Stripe 0 の watermark を最後に更新します。この Stripe 0 の Commit 成功時に Watermark を一度だけ進め、対象 Stripe の DirtyState を解除します。Sync が失敗した場合は Watermark と DirtyState を維持します。O_SYNC / O_DSYNC は通常の非同期 Write とは異なり、それぞれの同期完了要件に従います。
 
 通常 Read 中に選択済み Version が復元不能と判明しても、Distribution は古い Version へ自動的に再選択しません。データ Stripe の Read は失敗し、Stripe 0 が復元不能なら commit watermark を失った Object 全体を Failed とし、以後の通常 Distribution 操作を拒否します。別 Version の選択・復旧は明示的な Recovery の責務です。
 
-削除は論理削除と物理削除を分離します。Orchestration は Header の Deleted 状態と、そこから再構築可能な一時的削除待ちキューを所有します。Orchestration は Header / Namespace とドライブ別 Cleanup 許可を照合して削除可能な ObjectID を選択し、Distribution へ一括要求します。Distribution は Stripe / Chunk 単位の物理削除を実行し、Object 全体の物理削除では Stripe 0 / Header を最後に処理します。Management は各所有レイヤーの Cleanup worker の起動・停止とドライブ別許可情報の更新を担い、削除候補やキューを複製しません。
+削除は論理削除と物理削除を分離します。Orchestration は旧 Version・異常 Version・論理削除 Object の全 Cleanup 候補を判断し、削除待ちキューを所有します。物理 Version の Cleanup では、対象 Object の Object ロックを取得してキャッシュされた Stripe 0 の Watermark と最新 Header を安定させ、Stripe の有効性・論理範囲・ドライブ別許可から対象 Version と処理方法を決定します。Object ロックは Distribution の物理処理完了まで保持します。Distribution は Orchestration が指定した Object / Stripe / Version / 処理方法に従って Version ロックを取得し、Chunk / FileKey の削除または保全領域への退避と Distribution 内部 index の更新を行います。Distribution は Cleanup 候補の選定、Watermark に基づく分類、削除可否の判断を行いません。論理削除 Object の物理削除も同じ Orchestration worker が Object ごとに実行し、Stripe 0 / Header を最後に処理します。Management は Orchestration Cleanup worker の起動・停止とドライブ別許可情報の更新を担い、削除候補やキューを複製しません。
 
 Management と I/O を含む構成は今後の目標アーキテクチャです。現行実装では FUSE が Orchestration を直接呼び出し、Orchestration が mutex と削除待ちキューを所有しており、システム状態による受付制御も Management には集約されていません。また、物理ファイル操作と OS 固有の環境情報取得は I/O に集約し、OS 差異は I/O パッケージ内の非公開実装で吸収します。Management 導入時は、操作受付判断・システム状態・初期化ライフサイクルを段階的に移行します。Orchestration のロックと削除待ちキューは引き続き Orchestration が所有し、永続 Header の Deleted 状態から Orchestration 内のキューを再構築できるようにします。
 
@@ -409,10 +409,10 @@ Management は用途別に3つの公開 API を提供します。
 
 - `GetStatus`: Lifecycle と Distribution の集約異常数だけを返す簡易確認。物理デバイスや容量の問い合わせは行いません。
 - `GetDetailedStatus`: Distribution の集約統計と、I/O が保持する設定順の各物理ドライブの物理操作統計、WWN 解決結果、ファイルシステム容量を返します。個別取得に失敗した項目は、そのドライブの取得エラーとして返し、他ドライブの情報を隠しません。
-- `Inspect`: 詳細監視に加え、Distribution の Object / Stripe / Version / Chunk の物理配置情報と、Orchestration が保持する論理 Namespace / Object / 初期化時警告、Cleanup worker の稼働状態、ドライブ別 Cleanup 許可設定、Orchestration が算出する現在の論理空き容量を返す監査 API です。
+- `Inspect`: 詳細監視に加え、Distribution の Object / Stripe / Version / Chunk の物理配置情報と、Orchestration が保持する論理 Namespace / Object / 初期化時警告、Orchestration Cleanup worker の稼働状態、ドライブ別 Cleanup 許可設定、Orchestration が算出する現在の論理空き容量を返す監査 API です。
 
-物理ドライブ情報の取得に失敗した値は補完・推測しません。容量には取得元と取得時刻を付けます。これらの監視 API は standby デバイスを起こすための SpinUp を実行しません。物理操作統計は I/O が保持する Drive 順で返します。 `GetStatus` は Distribution の累積異常カウンターを使うため Stripe map を走査せず、Stripe 数などの inventory は含めません。`GetDetailedStatus` は全体 I/O / 容量集計とドライブ別 Cleanup 許可・現在の論理空き容量を含みます。`Inspect` は Distribution のメモリ上の物理配置 snapshot と Orchestration の Namespace snapshot を返します。Namespace の到達可能性は root からの探索と HardLink 参照を考慮します。Distribution の Cleanup 候補件数・物理ファイルサイズは種別別・ドライブ別に集計し、削除候補のファイルサイズを加算した物理空き容量と、その容量を使った Mirror / Parity の論理空き容量を見積もります。この容量見積もりはファイル長に基づく概算であり、ファイルシステムの実割当ブロック数を保証するものではありません。
+物理ドライブ情報の取得に失敗した値は補完・推測しません。容量には取得元と取得時刻を付けます。これらの監視 API は standby デバイスを起こすための SpinUp を実行しません。物理操作統計は I/O が保持する Drive 順で返します。 `GetStatus` は Distribution の累積異常カウンターを使うため Stripe map を走査せず、Stripe 数などの inventory は含めません。`GetDetailedStatus` は全体 I/O / 容量集計とドライブ別 Cleanup 許可・現在の論理空き容量を含みます。`Inspect` は Distribution のメモリ上の物理配置 snapshot と Orchestration の Namespace snapshot を返します。Namespace の到達可能性は root からの探索と HardLink 参照を考慮します。Cleanup 候補件数・物理ファイルサイズは Orchestration の分類結果と Distribution の物理配置情報から種別別・ドライブ別に集計し、削除候補のファイルサイズを加算した物理空き容量と、その容量を使った Mirror / Parity の論理空き容量を見積もります。この容量見積もりはファイル長に基づく概算であり、ファイルシステムの実割当ブロック数を保証するものではありません。
 
-簡易 Status は Distribution のメモリ上の異常カウンターと Lifecycle / Cleanup worker 状態のみを参照し、Stripe map の全走査を行いません。詳細 Status はドライブ別 Cleanup 許可設定、論理空き容量、物理容量と I/O の全体集計を返します。
+簡易 Status は Distribution のメモリ上の異常カウンターと Lifecycle / Orchestration Cleanup worker 状態のみを参照し、Stripe map の全走査を行いません。詳細 Status はドライブ別 Cleanup 許可設定、論理空き容量、物理容量と I/O の全体集計を返します。
 
 公開 API ごとの Object / Stripe / Version ロック範囲は `spec/api_lock_contracts.json` に全件定義します。

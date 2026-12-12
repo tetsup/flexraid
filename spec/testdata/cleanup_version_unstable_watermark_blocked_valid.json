@@ -1,0 +1,20 @@
+{
+  "decision": {
+    "classification": "OldVersion",
+    "versionLockAcquired": true,
+    "targetVersionRecoverable": true,
+    "newerRecoverableVersionExists": true,
+    "permission": {
+      "deleteAllowed": true,
+      "preserveAllowed": true,
+      "deleteLogicalObjectsAllowed": true
+    },
+    "method": "DeleteOldVersion",
+    "eligible": false,
+    "stripeID": 1,
+    "logicalStripeCount": 3,
+    "objectLockAcquired": true,
+    "watermarkStable": false,
+    "executable": false
+  }
+}

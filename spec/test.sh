@@ -1910,6 +1910,28 @@ run_case \
   "spec/drive_state.cue"
 
 run_case \
+  "cleanup-version-without-object-lock-blocked" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_version_without_object_lock_blocked_valid.json" \
+  "decision: #VersionCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "cleanup-version-unstable-watermark-blocked" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_version_unstable_watermark_blocked_valid.json" \
+  "decision: #VersionCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
+
+run_case \
   "cleanup-version-permission-denied-blocked" \
   "spec/cleanup_recovery.cue" \
   "spec/testdata/cleanup_version_permission_denied_blocked_valid.json" \
@@ -1924,6 +1946,17 @@ run_case \
   "cleanup-deleted-object-eligible" \
   "spec/cleanup_recovery.cue" \
   "spec/testdata/cleanup_deleted_object_eligible_valid.json" \
+  "objectCleanup: #DeletedObjectCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "cleanup-deleted-object-without-object-lock-blocked" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_deleted_object_without_object_lock_blocked_valid.json" \
   "objectCleanup: #DeletedObjectCleanupEligibility" \
   "pass" \
   "spec/object_namespace.cue" \

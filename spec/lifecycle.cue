@@ -7,7 +7,7 @@ import "list"
 
 // [OperationNature]
 // The nature of work is the canonical key for execution requirements and admission.
-#OperationNature: "POSIX" | "Bookkeeping" | "Observation" | "Audit" | "MaintenanceRequest" | "Reinitialize" | "Stop" | "CleanupExecution" | "CleanupPolicyMutation" | "TaskControl" | "DistributionCleanup" | "LogicalObjectCleanup" | "ManagementBackgroundWork" | "Recovery" | "Scrub"
+#OperationNature: "POSIX" | "Bookkeeping" | "Observation" | "Audit" | "MaintenanceRequest" | "Reinitialize" | "Stop" | "CleanupExecution" | "CleanupPolicyMutation" | "TaskControl" | "OrchestrationCleanup" | "ManagementBackgroundWork" | "Recovery" | "Scrub"
 
 // [ExecutionMode]
 #ExecutionMode: "Background" | "Foreground"
@@ -80,11 +80,7 @@ import "list"
 		mode:     "Foreground"
 		response: "Synchronous"
 	}
-	DistributionCleanup: #ExecutionProfile & {
-		condition: ["Ready"]
-		mode: "Background"
-	}
-	LogicalObjectCleanup: #ExecutionProfile & {
+	OrchestrationCleanup: #ExecutionProfile & {
 		condition: ["Ready"]
 		mode: "Background"
 	}
@@ -123,8 +119,7 @@ import "list"
 	CleanupCycleRequest: #OperationDefinition & {nature: "CleanupExecution"}
 	CleanupPolicyRead: #OperationDefinition & {nature: "Observation"}
 	CleanupPolicyMutation: #OperationDefinition & {nature: "CleanupPolicyMutation"}
-	DistributionCleanupWorker: #OperationDefinition & {nature: "DistributionCleanup"}
-	LogicalObjectCleanupWorker: #OperationDefinition & {nature: "LogicalObjectCleanup"}
+	OrchestrationCleanupWorker: #OperationDefinition & {nature: "OrchestrationCleanup"}
 	ManagementBackgroundWork: #OperationDefinition & {nature: "ManagementBackgroundWork"}
 	Recovery: #OperationDefinition & {nature: "Recovery"}
 	RecoveryStatus: #OperationDefinition & {nature: "Observation"}
@@ -298,8 +293,9 @@ transitions: #TransitionSet & [
 // CleanupExecution: synchronous request to the owning Cleanup loop; it does not select candidates,
 // bypass loop ownership, or become a Management Task.
 // CleanupPolicyMutation: update permission flags only; it does not invoke Cleanup. Policy reads are Observation.
-// DistributionCleanup / LogicalObjectCleanup / ManagementBackgroundWork: Background mode in Ready;
-// Distribution and Orchestration retain their respective Cleanup ownership.
+// OrchestrationCleanup / ManagementBackgroundWork: Background mode in Ready.
+// Orchestration owns the single Cleanup worker and all candidate classification / eligibility
+// decisions. Distribution only executes explicitly selected physical Version operations.
 // Recovery: explicit full workflow, not on-demand Stripe reconstruction / same-Version repair in Read.
 // Recovery is Foreground / Task and Maintenance-only.
 // Scrub is currently Foreground / Task and conservatively Maintenance-only until its scan / repair
