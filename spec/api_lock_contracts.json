@@ -1500,7 +1500,7 @@
             "acquiredBy": "Orchestration",
             "lifetime": "Call",
             "protectedData": "HeaderAndNamespace",
-            "condition": "only the actual traversal set for the source kind and replacement path"
+            "condition": "only when source is a Directory; strict destination ancestors are traversed for descendant validation"
           },
           {
             "scope": "Object",

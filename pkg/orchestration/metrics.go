@@ -501,14 +501,14 @@ func (layer *Orchestration) cleanupCandidateMetrics(ctx context.Context) ([]Clea
 			continue
 		}
 		file := object.file
-		file.mu.Lock()
+		file.mu.RLock()
 		eligible, err := layer.cleanupCandidatesForObjectLocked(ctx, objectID, file)
 		if err != nil {
-			file.mu.Unlock()
+			file.mu.RUnlock()
 			return nil, err
 		}
 		inventory, err := layer.distribution.ListObjectPhysicalVersions(distribution.ListObjectPhysicalVersionsRequest{Context: ctx, ObjectID: objectID})
-		file.mu.Unlock()
+		file.mu.RUnlock()
 		if err != nil {
 			return nil, err
 		}

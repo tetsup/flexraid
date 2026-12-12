@@ -2805,6 +2805,14 @@ run_case \
   "spec/object_namespace.cue"
 
 run_case \
+  "cleanup-candidate-snapshot-lock-scope" \
+  "spec/concurrency.cue" \
+  "spec/testdata/cleanup_candidate_snapshot_lock_scope_valid.json" \
+  "scope: #CleanupCandidateSnapshotLockScope" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
   "orchestration-auxiliary-state-lock-catalog" \
   "spec/concurrency.cue" \
   "spec/testdata/orchestration_auxiliary_state_lock_catalog_valid.json" \

@@ -219,7 +219,7 @@ func (layer *Orchestration) rebuildCleanupCandidateQueue(ctx context.Context) er
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		group, lockErr := layer.lockObjects(objectLockMemberRequest{id: objectID, mode: objectLockExclusive})
+		group, lockErr := layer.lockObjects(objectLockMemberRequest{id: objectID, mode: objectLockShared})
 		if lockErr != nil {
 			return lockErr
 		}
@@ -229,9 +229,9 @@ func (layer *Orchestration) rebuildCleanupCandidateQueue(ctx context.Context) er
 			continue
 		}
 		file := object.file
-		file.mu.Lock()
+		file.mu.RLock()
 		candidates, err := layer.cleanupCandidatesForObjectLocked(ctx, objectID, file)
-		file.mu.Unlock()
+		file.mu.RUnlock()
 		group.Unlock()
 		if err != nil {
 			return err
@@ -265,10 +265,12 @@ func (layer *Orchestration) removeCleanupCandidates(candidates []cleanupCandidat
 }
 
 // cleanupCandidatesForObjectLocked derives logical eligibility from the cached
-// Stripe 0 Watermark and Header. The caller must hold file.mu exclusively.
+// Stripe 0 Watermark and Header. The caller must hold file.mu for reading or writing.
 func (layer *Orchestration) cleanupCandidatesForObjectLocked(ctx context.Context, objectID shared.ObjectID, file *runtimeFile) (map[cleanupCandidateKey]struct{}, error) {
 	result := make(map[cleanupCandidateKey]struct{})
+	file.stripeCacheMu.Lock()
 	stripe0 := file.stripeCache[0]
+	file.stripeCacheMu.Unlock()
 	if stripe0 == nil || len(stripe0.data) == 0 {
 		return result, nil
 	}

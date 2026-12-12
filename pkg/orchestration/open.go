@@ -146,11 +146,6 @@ type ReleaseResponse struct{}
 
 func (layer *Orchestration) ReleaseLocked(request ReleaseRequest) (response ReleaseResponse, err error) {
 	started := time.Now()
-	group, lockErr := layer.lockHandleObject(request.Handle, objectLockExclusive)
-	if lockErr != nil {
-		return response, lockErr
-	}
-	defer group.Unlock()
 	defer func() { layer.recordOperation("Release", started, err) }()
 	return layer.releaseLocked(request)
 }
@@ -163,25 +158,52 @@ func (layer *Orchestration) releaseLocked(request ReleaseRequest) (response Rele
 
 	handle := request.Handle
 	handle.mu.Lock()
-	defer handle.mu.Unlock()
 	if handle.closed {
+		handle.mu.Unlock()
 		return response, nil
 	}
 	if handle.directory {
 		handle.closed = true
+		handle.mu.Unlock()
 		return response, nil
+	}
+	file := handle.runtimeFile
+	if file == nil {
+		handle.mu.Unlock()
+		return response, os.ErrInvalid
 	}
 	handle.closed = true
 	handle.hasActiveStripeID = false
-	file := handle.runtimeFile
+	handle.mu.Unlock()
+
+	// Most Releases only update the open-handle count. They do not need an
+	// Object lock and must not serialize with unrelated operations on the File.
 	file.mu.Lock()
-	defer file.mu.Unlock()
-	if file.openCount > 0 {
-		file.openCount--
-	}
-	shouldEnqueue := file.openCount == 0 && file.header.Deleted
-	if shouldEnqueue {
-		layer.enqueueDeletion(file.objectID)
+	needsDeletionLock := file.openCount == 1 && file.header.Deleted
+	if !needsDeletionLock {
+		if file.openCount > 0 {
+			file.openCount--
+		}
+		file.mu.Unlock()
+	} else {
+		// Never wait for an Object lock while holding runtimeFile.mu. Recheck
+		// the last-handle condition after acquiring the Object lock because
+		// handle bookkeeping may have changed while this Release was waiting.
+		file.mu.Unlock()
+		group, lockErr := layer.lockObjects(objectLockMemberRequest{id: file.objectID, mode: objectLockExclusive})
+		if lockErr != nil {
+			return response, lockErr
+		}
+		defer group.Unlock()
+		file.mu.Lock()
+		if file.openCount > 0 {
+			file.openCount--
+		}
+		shouldEnqueue := file.openCount == 0 && file.header.Deleted
+		if shouldEnqueue {
+			layer.enqueueDeletion(file.objectID)
+		}
+		file.mu.Unlock()
 	}
 
 	if layer.logger != nil {

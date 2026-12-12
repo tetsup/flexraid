@@ -189,6 +189,13 @@ queue snapshots copy map structure before Object locks are acquired.
 needs independent synchronization. InitializationWarnings is protected by
 `warningsMu` and is read only through a locked count or detached snapshot.
 
+The public API lock catalog also constrains conditional scopes: non-syncing
+Flush takes an Object lock only when dirty cache exists; Release takes one only
+for the last handle of a deleted File; empty Write takes none; and Rename locks
+strict destination ancestors only when moving a Directory. Cleanup candidate
+discovery uses shared Object and runtimeFile locks plus `stripeCacheMu` for
+cache-map lookup, while physical cleanup uses exclusive locks.
+
 `#WriteCommitLockScope` specializes this model for a multi-Stripe foreground
 write. It requires one exclusive Stripe lock and one exclusive target-Version
 lock for every updated Stripe, including Stripe 0, and records that the complete

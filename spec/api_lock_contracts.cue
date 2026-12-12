@@ -104,6 +104,39 @@ package spec
 // Every exported API in public_api_inventory.json has exactly one entry here.
 // An empty lock list means no Object / Stripe / Version lock is required; it
 // does not imply the API has no other internal synchronization.
+// [FlushObjectLockCondition]
+#FlushObjectLockCondition: close({
+	api: "Orchestration.FlushLocked"
+	scope: "Object"
+	mode: "exclusive"
+	condition: "only when Sync is requested or the backing File has at least one Dirty Stripe"
+})
+
+// [ReleaseObjectLockCondition]
+#ReleaseObjectLockCondition: close({
+	api: "Orchestration.ReleaseLocked"
+	scope: "Object"
+	mode: "exclusive"
+	condition: "only when Release drops the last open handle of a logically deleted File and enqueues it for physical deletion"
+})
+
+// [WriteObjectLockCondition]
+#WriteObjectLockCondition: close({
+	api: "Orchestration.WriteLocked"
+	scope: "Object"
+	mode: "exclusive"
+	condition: "only for non-empty writes that can change file state"
+})
+
+// [RenameAncestorLockCondition]
+#RenameAncestorLockCondition: close({
+	api: "Orchestration.RenameLocked"
+	scope: "Object"
+	mode: "shared"
+	objectSelector: "strict ancestors of destination ParentID for Directory descendant validation"
+	condition: "only when source is a Directory; strict destination ancestors are traversed for descendant validation"
+})
+
 #APILockCatalog: close({
 	inventory: [...#PublicAPISymbol]
 	contracts: [...#APILockContract]
@@ -131,6 +164,16 @@ package spec
 	let syncObjectExclusive = [for _, c in contracts if c.package == "pkg/orchestration" && (c.name == "Orchestration.FlushLocked" || c.name == "Orchestration.FsyncLocked") for _, l in c.locks if l.scope == "Object" && l.mode == "exclusive" {true}]
 	let syncStripeExclusive = [for _, c in contracts if c.package == "pkg/orchestration" && (c.name == "Orchestration.FlushLocked" || c.name == "Orchestration.FsyncLocked") for _, l in c.locks if l.scope == "Stripe" && l.mode == "exclusive" && l.stripeSelector == "all Dirty StripeIDs, including Stripe 0" {true}]
 	let syncVersionLocks = [for _, c in contracts if c.package == "pkg/orchestration" && (c.name == "Orchestration.FlushLocked" || c.name == "Orchestration.FsyncLocked") for _, l in c.locks if l.scope == "Version" {true}]
+	let flushObjectLocks = [for _, c in contracts if c.package == "pkg/orchestration" && c.name == "Orchestration.FlushLocked" for _, l in c.locks if l.scope == "Object" {l}]
+	let fsyncObjectLocks = [for _, c in contracts if c.package == "pkg/orchestration" && c.name == "Orchestration.FsyncLocked" for _, l in c.locks if l.scope == "Object" {l}]
+	let releaseObjectLocks = [for _, c in contracts if c.package == "pkg/orchestration" && c.name == "Orchestration.ReleaseLocked" for _, l in c.locks if l.scope == "Object" {l}]
+	let writeObjectLocks = [for _, c in contracts if c.package == "pkg/orchestration" && c.name == "Orchestration.WriteLocked" for _, l in c.locks if l.scope == "Object" && l.mode == "exclusive" {l}]
+	let renameAncestorLocks = [for _, c in contracts if c.package == "pkg/orchestration" && c.name == "Orchestration.RenameLocked" for _, l in c.locks if l.scope == "Object" && l.objectSelector == "strict ancestors of destination ParentID for Directory descendant validation" {true}]
+	let flushConditionalLocks = [for _, c in contracts if c.package == "pkg/orchestration" && c.name == "Orchestration.FlushLocked" for _, l in c.locks if l.scope == #FlushObjectLockCondition.scope && l.mode == #FlushObjectLockCondition.mode && l.acquiredBy == "Orchestration" && l.condition == #FlushObjectLockCondition.condition {true}]
+	let fsyncUnconditionalLocks = [for _, c in contracts if c.package == "pkg/orchestration" && c.name == "Orchestration.FsyncLocked" for _, l in c.locks if l.scope == "Object" && l.mode == "exclusive" && l.acquiredBy == "Orchestration" && l.condition == null {true}]
+	let releaseConditionalLocks = [for _, c in contracts if c.package == "pkg/orchestration" && c.name == "Orchestration.ReleaseLocked" for _, l in c.locks if l.scope == #ReleaseObjectLockCondition.scope && l.mode == #ReleaseObjectLockCondition.mode && l.acquiredBy == "Orchestration" && l.condition == #ReleaseObjectLockCondition.condition {true}]
+	let writeNonEmptyLocks = [for _, c in contracts if c.package == "pkg/orchestration" && c.name == "Orchestration.WriteLocked" for _, l in c.locks if l.scope == #WriteObjectLockCondition.scope && l.mode == #WriteObjectLockCondition.mode && l.acquiredBy == "Orchestration" && l.condition == #WriteObjectLockCondition.condition {true}]
+	let renameDirectoryAncestorLocks = [for _, c in contracts if c.package == "pkg/orchestration" && c.name == "Orchestration.RenameLocked" for _, l in c.locks if l.scope == #RenameAncestorLockCondition.scope && l.mode == #RenameAncestorLockCondition.mode && l.acquiredBy == "Orchestration" && l.objectSelector == #RenameAncestorLockCondition.objectSelector && l.condition == #RenameAncestorLockCondition.condition {true}]
 	let distWriteStripeLocks = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.WriteStripeSet" for _, l in c.locks if l.scope == "Stripe" && l.acquiredBy == "Distribution" && l.mode == "exclusive" {true}]
 	let distWriteVersionLocks = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.WriteStripeSet" for _, l in c.locks if l.scope == "Version" && l.acquiredBy == "Distribution" && l.mode == "exclusive" {true}]
 	let distReadStripeLocks = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.ReadStripe" for _, l in c.locks if l.scope == "Stripe" && l.mode == "shared-or-exclusive" {true}]
@@ -147,6 +190,11 @@ package spec
 	_writeHasExactObjectAndCacheScope:         len(writeObjectExclusive) == 1 && len(writeStripeExclusive) == 1 && len(writeVersionLocks) == 0
 	_readHasExactRequestedRange:               len(readObjectShared) >= 1 && len(readStripeShared) == 1 && len(readVersionLocks) == 0
 	_syncUsesOnlyDirtyCacheSet:                len(syncObjectExclusive) == 2 && len(syncStripeExclusive) == 2 && len(syncVersionLocks) == 0
+	_flushObjectLockIsConditional:              len(flushObjectLocks) == 1 && len(flushConditionalLocks) == 1
+	_fsyncObjectLockIsUnconditional:            len(fsyncObjectLocks) == 1 && len(fsyncUnconditionalLocks) == 1
+	_releaseObjectLockIsLastDeletedHandleOnly:  len(releaseObjectLocks) == 1 && len(releaseConditionalLocks) == 1
+	_writeObjectLockExcludesEmptyWrites:        len(writeObjectLocks) == 1 && len(writeNonEmptyLocks) == 1
+	_renameAncestorLockIsDirectoryOnly:        len(renameAncestorLocks) == 1 && len(renameDirectoryAncestorLocks) == 1
 	_distribution_write_locks_commit_set:      len(distWriteStripeLocks) == 1 && len(distWriteVersionLocks) == 1
 	_distribution_read_locks_selected_version: len(distReadStripeLocks) == 1 && len(distReadVersionLocks) == 1
 	placementRead: #DistributionStripePlacementRead & {contracts: contracts}

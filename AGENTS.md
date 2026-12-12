@@ -248,6 +248,11 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 ### Orchestration
 
 - [ObjectLockGroup] すべての公開 Object / Namespace 操作は、必要な Object を ObjectID の16バイト値の昇順で一括取得し、逆順で解放する Object ロックグループを使用する。同一 Object の複数要求は統合し、Exclusive を優先する。複数 Namespace entry を扱う場合は親 Directory、entry Object、および HardLink の参照先 File Object を含め、ロック取得後に対象 entry の同一性を再検証する。File データ・Cache の同期は既存の backing runtimeFile ロックと組み合わせ、Namespace Object ロックより後に取得する。
+- [FlushObjectLockCondition] Flush は Sync 要求または Dirty Stripe がある場合だけ backing File Object の排他ロックを取得する。Sync なしで Cache が Clean の場合は Object ロックを取得せず、その時点で処理を完了する。
+- [ReleaseObjectLockCondition] Release は通常の openCount 更新に Object ロックを取得しない。論理削除済み File の最後の open handle を閉じ、削除キューへ登録する場合だけ backing File Object の排他ロックを取得し、取得後に openCount と Deleted 状態を再確認する。
+- [WriteObjectLockCondition] 空データの Write は Object / Stripe のロックを取得しない。非空 Write は backing File Object の排他ロックと必要な Stripe Cache ロックを取得する。
+- [RenameAncestorLockCondition] Rename は source が Directory の場合に限り、Directory descendant 検証で実際にたどる destination ParentID の祖先を共有ロックする。File / HardLink / Symlink の Rename では strict ancestor をロックしない。
+- [CleanupCandidateSnapshotLockScope] Cleanup 候補の再構築・Metrics 用候補評価は読み取り処理として Object と runtimeFile の共有ロックを使い、Stripe Cache Map の参照は stripeCacheMu で保護する。実際の物理 Cleanup は別途排他ロックを取得する。候補キュー Mutex を保持したまま Object ロックを待たない。
 - [HardLinkCount] 各 backing File の reachable な直接名と HardLink 名の合計は runtimeFile に保持し、backing File の排他 Object ロックおよび runtimeFile.mu の下で Link / Unlink / Rename の遷移時に増減させる。初期化時に Namespace から再構築し、GetAttr はこの値を参照する。通常 API で Namespace 全体を走査して HardLink 数を再計算しない。
 - [OrchestrationMapSynchronization] ObjectMap / HeaderMap / DeletionQueueMap / ProtectedObjectsMap / CleanupCandidateQueue は、それぞれ独立した Map 専用 Mutex で保護する。DirectoryChildrenMap は親 runtimeObject の Object ロック、StripeCacheMap は backing runtimeFile と Stripe Cache の同期で保護する。Map Mutex は Map の Snapshot / Get / Put / Delete の短時間だけ保持し、Object ロック取得待ち・物理 I/O・下位レイヤー呼び出し中に保持しない。Object ロック取得前の Map Snapshot は Map 構造のコピーとして取得し、Object ロック取得後に参照・更新する対象の同一性を再検証する。
 - [OrchestrationAuxiliaryStateSynchronization] InitializationWarnings は専用 RWMutex で保護し、読み取りはロック下での件数取得または detached copy の取得、更新はロック下で行う。内部 slice をロック外で直接走査・変更しない。

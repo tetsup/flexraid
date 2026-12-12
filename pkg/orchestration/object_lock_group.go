@@ -266,25 +266,33 @@ func (layer *Orchestration) lockRenameEntries(sourceParentID shared.ObjectID, so
 			parentID *shared.ObjectID
 		}
 		ancestors := make([]ancestorSnapshot, 0)
-		seen := make(map[shared.ObjectID]struct{})
-		for current := destinationParent; current != nil; {
-			id := current.header.ObjectID
-			if _, exists := seen[id]; exists {
-				break
+		needsAncestorChain := false
+		if source != nil {
+			source.mu.RLock()
+			needsAncestorChain = source.header.Kind == objectKindDirectory
+			source.mu.RUnlock()
+		}
+		if needsAncestorChain {
+			seen := make(map[shared.ObjectID]struct{})
+			for current := destinationParent; current != nil; {
+				id := current.header.ObjectID
+				if _, exists := seen[id]; exists {
+					break
+				}
+				seen[id] = struct{}{}
+				current.mu.RLock()
+				var parentID *shared.ObjectID
+				if current.header.ParentID != nil {
+					value := *current.header.ParentID
+					parentID = &value
+				}
+				current.mu.RUnlock()
+				ancestors = append(ancestors, ancestorSnapshot{id: id, object: current, parentID: parentID})
+				if parentID == nil {
+					break
+				}
+				current = layer.getObject(*parentID)
 			}
-			seen[id] = struct{}{}
-			current.mu.RLock()
-			var parentID *shared.ObjectID
-			if current.header.ParentID != nil {
-				value := *current.header.ParentID
-				parentID = &value
-			}
-			current.mu.RUnlock()
-			ancestors = append(ancestors, ancestorSnapshot{id: id, object: current, parentID: parentID})
-			if parentID == nil {
-				break
-			}
-			current = layer.getObject(*parentID)
 		}
 
 		requests := []objectLockMemberRequest{

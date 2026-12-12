@@ -1,8 +1,10 @@
 package orchestration
 
 import (
+	"context"
 	"fmt"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -326,5 +328,481 @@ func TestObjectLockGroupRejectsUnknownLockModes(t *testing.T) {
 	group := newObjectLockGroup(&Orchestration{})
 	if err := group.Add(testObjectID(1), objectLockMode(2)); err == nil {
 		t.Fatal("accepted an unknown Object lock mode")
+	}
+}
+
+// [ObjectLockGroup]
+func TestReadDirWaitsForImmediateChildObjectLock(t *testing.T) {
+	layer, rootID, dirID, _ := initializedReadLayer(t)
+	group, err := layer.lockObjects(objectLockMemberRequest{id: dirID, mode: objectLockExclusive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	result := make(chan error, 1)
+	go func() {
+		close(started)
+		_, readErr := layer.ReadDirLocked(ReadDirRequest{ObjectID: rootID})
+		result <- readErr
+	}()
+	<-started
+	select {
+	case err := <-result:
+		group.Unlock()
+		t.Fatalf("ReadDir completed while an immediate child was exclusively locked: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	group.Unlock()
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// [ObjectLockGroup]
+func TestHardLinkAliasesShareBackingFileLock(t *testing.T) {
+	fixture := newNamespaceFixture(t)
+	created, err := fixture.layer.CreateLocked(CreateRequest{ParentID: fixture.rootID, Name: "source", Mode: 0644})
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias, err := fixture.layer.LinkLocked(LinkRequest{SourceID: created.ObjectID, ParentID: fixture.rootID, Name: "alias"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, err := fixture.layer.lockFileObjectsWithModes(alias.ObjectID, objectLockShared, objectLockExclusive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer group.Unlock()
+
+	locked := make(map[shared.ObjectID]objectLockMode, len(group.locked))
+	for _, member := range group.locked {
+		locked[member.id] = member.mode
+	}
+	if locked[alias.ObjectID] != objectLockShared || locked[created.ObjectID] != objectLockExclusive {
+		t.Fatalf("HardLink lock set = %#v, want shared alias and exclusive backing File", locked)
+	}
+
+	started := make(chan struct{})
+	completed := make(chan error, 1)
+	go func() {
+		close(started)
+		other, lockErr := fixture.layer.lockFileObjects(created.ObjectID, objectLockShared)
+		if lockErr == nil {
+			other.Unlock()
+		}
+		completed <- lockErr
+	}()
+	<-started
+	select {
+	case err := <-completed:
+		t.Fatalf("direct File operation bypassed the backing lock held through its HardLink: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	group.Unlock()
+	if err := <-completed; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// [ObjectLockGroup] [RenameAncestorLockCondition]
+func TestRenameWaitsForDestinationAncestorLock(t *testing.T) {
+	fixture := newNamespaceFixture(t)
+	ancestor, err := fixture.layer.MkdirLocked(MkdirRequest{ParentID: fixture.rootID, Name: "destination-ancestor", Mode: 0755})
+	if err != nil {
+		t.Fatal(err)
+	}
+	directory, err := fixture.layer.MkdirLocked(MkdirRequest{ParentID: ancestor.ObjectID, Name: "destination", Mode: 0755})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := fixture.layer.MkdirLocked(MkdirRequest{ParentID: fixture.rootID, Name: "source-directory", Mode: 0755})
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, err := fixture.layer.lockObjects(objectLockMemberRequest{id: ancestor.ObjectID, mode: objectLockExclusive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	completed := make(chan error, 1)
+	go func() {
+		close(started)
+		_, renameErr := fixture.layer.RenameLocked(RenameRequest{
+			SourceParentID: fixture.rootID, SourceName: "source-directory",
+			DestinationParentID: directory.ObjectID, DestinationName: "moved",
+		})
+		completed <- renameErr
+	}()
+	<-started
+	select {
+	case err := <-completed:
+		group.Unlock()
+		t.Fatalf("Rename completed while its destination ancestor was exclusively locked: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	group.Unlock()
+	if err := <-completed; err != nil {
+		t.Fatal(err)
+	}
+	moved, err := fixture.layer.LookupLocked(LookupRequest{ParentID: directory.ObjectID, Name: "moved"})
+	if err != nil || moved.ObjectID != source.ObjectID {
+		t.Fatalf("Lookup(moved) = %+v, %v; expected the moved Directory", moved, err)
+	}
+}
+
+// [ObjectLockGroup] [RenameAncestorLockCondition]
+func TestFileRenameDoesNotLockStrictDestinationAncestors(t *testing.T) {
+	fixture := newNamespaceFixture(t)
+	sourceParent, err := fixture.layer.MkdirLocked(MkdirRequest{ParentID: fixture.rootID, Name: "source-parent", Mode: 0755})
+	if err != nil {
+		t.Fatal(err)
+	}
+	destinationParent, err := fixture.layer.MkdirLocked(MkdirRequest{ParentID: fixture.rootID, Name: "destination-parent", Mode: 0755})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.layer.CreateLocked(CreateRequest{ParentID: sourceParent.ObjectID, Name: "source", Mode: 0644}); err != nil {
+		t.Fatal(err)
+	}
+	group, err := fixture.layer.lockObjects(objectLockMemberRequest{id: fixture.rootID, mode: objectLockExclusive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	completed := make(chan error, 1)
+	go func() {
+		_, renameErr := fixture.layer.RenameLocked(RenameRequest{
+			SourceParentID: sourceParent.ObjectID, SourceName: "source",
+			DestinationParentID: destinationParent.ObjectID, DestinationName: "moved",
+		})
+		completed <- renameErr
+	}()
+	select {
+	case err := <-completed:
+		if err != nil {
+			group.Unlock()
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		group.Unlock()
+		t.Fatal("File Rename waited for a strict destination ancestor that it does not traverse")
+	}
+	group.Unlock()
+}
+
+// [ObjectLockGroup]
+func TestUnlinkHardLinkWaitsForBackingFileObjectLock(t *testing.T) {
+	fixture := newNamespaceFixture(t)
+	created, err := fixture.layer.CreateLocked(CreateRequest{ParentID: fixture.rootID, Name: "source", Mode: 0644})
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias, err := fixture.layer.LinkLocked(LinkRequest{SourceID: created.ObjectID, ParentID: fixture.rootID, Name: "alias"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, err := fixture.layer.lockObjects(objectLockMemberRequest{id: created.ObjectID, mode: objectLockExclusive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	completed := make(chan error, 1)
+	go func() {
+		close(started)
+		_, unlinkErr := fixture.layer.UnlinkLocked(UnlinkRequest{ParentID: fixture.rootID, Name: "alias"})
+		completed <- unlinkErr
+	}()
+	<-started
+	select {
+	case err := <-completed:
+		group.Unlock()
+		t.Fatalf("Unlink completed while backing File was exclusively locked: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	group.Unlock()
+	if err := <-completed; err != nil {
+		t.Fatal(err)
+	}
+	if fixture.layer.getObject(alias.ObjectID).header.Deleted != true {
+		t.Fatal("HardLink was not deleted after backing File lock became available")
+	}
+}
+
+// [ObjectLockGroup] [ReleaseObjectLockCondition]
+func TestReleaseTakesObjectLockOnlyForLastDeletedFileHandle(t *testing.T) {
+	fixture := newNamespaceFixture(t)
+	created, err := fixture.layer.CreateLocked(CreateRequest{ParentID: fixture.rootID, Name: "open-file", Mode: 0644})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := fixture.layer.OpenLocked(OpenRequest{ObjectID: created.ObjectID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := fixture.layer.OpenLocked(OpenRequest{ObjectID: created.ObjectID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.layer.UnlinkLocked(UnlinkRequest{ParentID: fixture.rootID, Name: "open-file"}); err != nil {
+		t.Fatal(err)
+	}
+
+	group, err := fixture.layer.lockObjects(objectLockMemberRequest{id: created.ObjectID, mode: objectLockExclusive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstStarted := make(chan struct{})
+	firstReleased := make(chan error, 1)
+	go func() {
+		close(firstStarted)
+		_, releaseErr := fixture.layer.ReleaseLocked(ReleaseRequest{Handle: first.Handle})
+		firstReleased <- releaseErr
+	}()
+	<-firstStarted
+	select {
+	case err := <-firstReleased:
+		if err != nil {
+			group.Unlock()
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		group.Unlock()
+		t.Fatal("non-last Release waited for the backing Object lock")
+	}
+
+	lastStarted := make(chan struct{})
+	lastReleased := make(chan error, 1)
+	go func() {
+		close(lastStarted)
+		_, releaseErr := fixture.layer.ReleaseLocked(ReleaseRequest{Handle: second.Handle})
+		lastReleased <- releaseErr
+	}()
+	<-lastStarted
+	select {
+	case err := <-lastReleased:
+		group.Unlock()
+		t.Fatalf("last deleted-file Release completed without its Object lock: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	group.Unlock()
+	if err := <-lastReleased; err != nil {
+		t.Fatal(err)
+	}
+	if fixture.layer.deletionCount() != 1 {
+		t.Fatalf("deletion queue count = %d, want 1", fixture.layer.deletionCount())
+	}
+}
+
+// [ObjectLockGroup] [FlushObjectLockCondition]
+func TestCleanFlushDoesNotTakeObjectLockAndDirtyFlushDoes(t *testing.T) {
+	fixture := newNamespaceFixture(t)
+	created, err := fixture.layer.CreateLocked(CreateRequest{ParentID: fixture.rootID, Name: "flush-file", Mode: 0644})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, err := fixture.layer.OpenLocked(OpenRequest{ObjectID: created.ObjectID, Flags: uint32(syscall.O_RDWR)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fixture.layer.ReleaseLocked(ReleaseRequest{Handle: opened.Handle})
+
+	group, err := fixture.layer.lockObjects(objectLockMemberRequest{id: created.ObjectID, mode: objectLockExclusive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanFlush := make(chan error, 1)
+	go func() {
+		_, flushErr := fixture.layer.FlushLocked(FlushRequest{Handle: opened.Handle})
+		cleanFlush <- flushErr
+	}()
+	select {
+	case err := <-cleanFlush:
+		if err != nil {
+			group.Unlock()
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		group.Unlock()
+		t.Fatal("clean non-sync Flush waited for the backing Object lock")
+	}
+	group.Unlock()
+
+	if _, err := fixture.layer.WriteLocked(WriteRequest{Handle: opened.Handle, ObjectID: created.ObjectID, Data: []byte("dirty")}); err != nil {
+		t.Fatal(err)
+	}
+	group, err = fixture.layer.lockObjects(objectLockMemberRequest{id: created.ObjectID, mode: objectLockExclusive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirtyStarted := make(chan struct{})
+	dirtyFlush := make(chan error, 1)
+	go func() {
+		close(dirtyStarted)
+		_, flushErr := fixture.layer.FlushLocked(FlushRequest{Handle: opened.Handle})
+		dirtyFlush <- flushErr
+	}()
+	<-dirtyStarted
+	select {
+	case err := <-dirtyFlush:
+		group.Unlock()
+		t.Fatalf("dirty Flush completed without the backing Object lock: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	group.Unlock()
+	if err := <-dirtyFlush; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// [ObjectLockGroup] [CleanupCandidateSnapshotLockScope]
+func TestCleanupCandidateRebuildUsesSharedObjectLock(t *testing.T) {
+	fixture := newNamespaceFixture(t)
+	created, err := fixture.layer.CreateLocked(CreateRequest{ParentID: fixture.rootID, Name: "cleanup-scan", Mode: 0644})
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, err := fixture.layer.lockObjects(objectLockMemberRequest{id: created.ObjectID, mode: objectLockShared})
+	if err != nil {
+		t.Fatal(err)
+	}
+	completed := make(chan error, 1)
+	go func() {
+		completed <- fixture.layer.rebuildCleanupCandidateQueue(context.Background())
+	}()
+	select {
+	case err := <-completed:
+		if err != nil {
+			group.Unlock()
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		group.Unlock()
+		t.Fatal("read-only Cleanup candidate rebuild required an exclusive Object lock")
+	}
+	group.Unlock()
+}
+
+// [ObjectLockGroup] [WriteObjectLockCondition]
+func TestEmptyWriteDoesNotTakeObjectLock(t *testing.T) {
+	fixture := newNamespaceFixture(t)
+	created, err := fixture.layer.CreateLocked(CreateRequest{ParentID: fixture.rootID, Name: "empty-write", Mode: 0644})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, err := fixture.layer.OpenLocked(OpenRequest{ObjectID: created.ObjectID, Flags: uint32(syscall.O_RDWR)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fixture.layer.ReleaseLocked(ReleaseRequest{Handle: opened.Handle})
+	group, err := fixture.layer.lockObjects(objectLockMemberRequest{id: created.ObjectID, mode: objectLockExclusive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	completed := make(chan error, 1)
+	go func() {
+		_, writeErr := fixture.layer.WriteLocked(WriteRequest{Handle: opened.Handle, ObjectID: created.ObjectID})
+		completed <- writeErr
+	}()
+	select {
+	case err := <-completed:
+		if err != nil {
+			group.Unlock()
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		group.Unlock()
+		t.Fatal("empty Write waited for the backing Object lock")
+	}
+	group.Unlock()
+}
+
+// [CleanupCandidateSnapshotLockScope] [OrchestrationMapSynchronization]
+func TestCleanupCandidateSnapshotSynchronizesWithReadThroughCacheInsertion(t *testing.T) {
+	fixture := newWriteFixture(t)
+	file := fixture.layer.getObject(fixture.fileID).file
+	file.mu.RLock()
+	var wait sync.WaitGroup
+	wait.Add(1)
+	go func() {
+		defer wait.Done()
+		for index := 0; index < 1000; index++ {
+			file.stripeCacheMu.Lock()
+			file.stripeCache[uint64(index+1)] = &stripeCacheEntry{data: []byte{byte(index)}}
+			delete(file.stripeCache, uint64(index+1))
+			file.stripeCacheMu.Unlock()
+		}
+	}()
+	for index := 0; index < 20; index++ {
+		_ = hasDirtyStripeCacheLocked(file)
+		if _, err := fixture.layer.cleanupCandidatesForObjectLocked(context.Background(), fixture.fileID, file); err != nil {
+			file.mu.RUnlock()
+			wait.Wait()
+			t.Fatal(err)
+		}
+	}
+	file.mu.RUnlock()
+	wait.Wait()
+}
+
+// [ObjectLockGroup]
+func TestGetAttrDirectoryWaitsForImmediateChildObjectLock(t *testing.T) {
+	layer, rootID, dirID, _ := initializedReadLayer(t)
+	group, err := layer.lockObjects(objectLockMemberRequest{id: dirID, mode: objectLockExclusive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	completed := make(chan error, 1)
+	go func() {
+		close(started)
+		_, attrErr := layer.GetAttrLocked(GetAttrRequest{ObjectID: rootID})
+		completed <- attrErr
+	}()
+	<-started
+	select {
+	case err := <-completed:
+		group.Unlock()
+		t.Fatalf("GetAttr completed while a Directory child was exclusively locked: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	group.Unlock()
+	if err := <-completed; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// [ObjectLockGroup]
+func TestFsyncTakesObjectLockEvenWhenCacheIsClean(t *testing.T) {
+	fixture := newNamespaceFixture(t)
+	created, err := fixture.layer.CreateLocked(CreateRequest{ParentID: fixture.rootID, Name: "fsync-file", Mode: 0644})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, err := fixture.layer.OpenLocked(OpenRequest{ObjectID: created.ObjectID, Flags: uint32(syscall.O_RDWR)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fixture.layer.ReleaseLocked(ReleaseRequest{Handle: opened.Handle})
+	group, err := fixture.layer.lockObjects(objectLockMemberRequest{id: created.ObjectID, mode: objectLockShared})
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	completed := make(chan error, 1)
+	go func() {
+		close(started)
+		_, fsyncErr := fixture.layer.FsyncLocked(FsyncRequest{Handle: opened.Handle})
+		completed <- fsyncErr
+	}()
+	<-started
+	select {
+	case err := <-completed:
+		group.Unlock()
+		t.Fatalf("Fsync completed without the Object lock: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	group.Unlock()
+	if err := <-completed; err != nil {
+		t.Fatal(err)
 	}
 }

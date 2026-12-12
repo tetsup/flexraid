@@ -452,6 +452,17 @@ import "list"
 	_noMapLockHeldWhileWaiting: true & (len(invalidMapWait) == 0)
 })
 
+// [CleanupCandidateSnapshotLockScope]
+// Candidate discovery reads cached Header / Watermark state and physical
+// inventory. It shares Object and runtimeFile locks; exclusive locks are
+// reserved for the subsequent physical cleanup commit.
+#CleanupCandidateSnapshotLockScope: close({
+	objectMode: "shared"
+	runtimeFileMode: "shared"
+	stripeCacheMapMutex: "stripeCacheMu"
+	queueMutexHeldWhileWaitingForObject: false
+})
+
 // [OrchestrationAuxiliaryStateSynchronization]
 // Mutable diagnostic state is independently synchronized and exposed only as
 // detached snapshots; readers never traverse the backing slice concurrently
