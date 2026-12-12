@@ -353,6 +353,48 @@ run_case \
   "reject"
 
 run_case \
+  "lifecycle-admission-initializing-status-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_initializing_status_valid.json" \
+  "$admission_harness" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-initializing-stop-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_initializing_stop_valid.json" \
+  "$admission_harness" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-initializing-bookkeeping-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_initializing_bookkeeping_invalid.json" \
+  "$admission_harness" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-initializing-observation-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_initializing_observation_invalid.json" \
+  "$admission_harness" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-initializing-task-control-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_initializing_task_control_invalid.json" \
+  "$admission_harness" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-initializing-policy-mutation-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_initializing_policy_mutation_invalid.json" \
+  "$admission_harness" \
+  "pass"
+
+run_case \
   "lifecycle-admission-failed-observation-valid" \
   "spec/lifecycle.cue" \
   "spec/testdata/lifecycle_admission_failed_observation_valid.json" \

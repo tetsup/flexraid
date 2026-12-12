@@ -7,7 +7,7 @@ import "list"
 
 // [OperationNature]
 // The nature of work is the canonical key for execution requirements and admission.
-#OperationNature: "POSIX" | "Bookkeeping" | "Observation" | "Audit" | "MaintenanceRequest" | "Reinitialize" | "Stop" | "CleanupExecution" | "CleanupPolicyMutation" | "TaskControl" | "OrchestrationCleanup" | "ManagementBackgroundWork" | "Recovery" | "Scrub"
+#OperationNature: "POSIX" | "Bookkeeping" | "Status" | "Observation" | "Audit" | "MaintenanceRequest" | "Reinitialize" | "Stop" | "CleanupExecution" | "CleanupPolicyMutation" | "TaskControl" | "OrchestrationCleanup" | "ManagementBackgroundWork" | "Recovery" | "Scrub"
 
 // [ExecutionMode]
 #ExecutionMode: "Background" | "Foreground"
@@ -36,12 +36,17 @@ import "list"
 		response: "Synchronous"
 	}
 	Bookkeeping: #ExecutionProfile & {
+		condition: ["Ready", "Draining", "Maintenance", "Failed"]
+		mode:     "Foreground"
+		response: "Synchronous"
+	}
+	Status: #ExecutionProfile & {
 		condition: ["Initializing", "Ready", "Draining", "Maintenance", "Failed"]
 		mode:     "Foreground"
 		response: "Synchronous"
 	}
 	Observation: #ExecutionProfile & {
-		condition: ["Initializing", "Ready", "Draining", "Maintenance", "Failed"]
+		condition: ["Ready", "Draining", "Maintenance", "Failed"]
 		mode:     "Foreground"
 		response: "Synchronous"
 	}
@@ -66,7 +71,7 @@ import "list"
 		response: "Synchronous"
 	}
 	TaskControl: #ExecutionProfile & {
-		condition: ["Initializing", "Ready", "Draining", "Maintenance", "Failed"]
+		condition: ["Ready", "Draining", "Maintenance", "Failed"]
 		mode:     "Foreground"
 		response: "Synchronous"
 	}
@@ -76,7 +81,7 @@ import "list"
 		response: "Synchronous"
 	}
 	CleanupPolicyMutation: #ExecutionProfile & {
-		condition: ["Initializing", "Ready", "Draining", "Maintenance", "Failed"]
+		condition: ["Ready", "Draining", "Maintenance", "Failed"]
 		mode:     "Foreground"
 		response: "Synchronous"
 	}
@@ -111,7 +116,8 @@ import "list"
 #OperationCatalog: close({
 	Filesystem: #OperationDefinition & {nature: "POSIX"}
 	KernelBookkeeping: #OperationDefinition & {nature: "Bookkeeping"}
-	Status: #OperationDefinition & {nature: "Observation"}
+	Status: #OperationDefinition & {nature: "Status"}
+	DetailedStatus: #OperationDefinition & {nature: "Observation"}
 	Inspect: #OperationDefinition & {nature: "Audit"}
 	MaintenanceRequest: #OperationDefinition & {nature: "MaintenanceRequest"}
 	Reinitialize: #OperationDefinition & {nature: "Reinitialize"}
@@ -282,14 +288,16 @@ transitions: #TransitionSet & [
 //       reducer は settleLifecycle / 次要求起動を含む複合処理のため、単一の Phase 間遷移だけでは表現しきれない。
 // Operation scopes:
 // POSIX: ordinary FUSE filesystem operations, including Flush; Foreground / Synchronous.
-// Bookkeeping: Release / Releasedir / Forget / Interrupt; Foreground / Synchronous in every phase.
-// Observation: low-cost status, list, metrics, and cleanup-progress queries; Foreground / Synchronous.
+// Bookkeeping: Release / Releasedir / Forget / Interrupt; Foreground / Synchronous after initialization.
+// Status: lifecycle-only status query; Foreground / Synchronous in every phase.
+// Observation: low-cost metrics, list, and cleanup-progress queries; Foreground / Synchronous after initialization.
 // Audit: potentially expensive read-only inspection/scan; Foreground / Synchronous.
 // MaintenanceRequest: explicit request for the common Draining -> Maintenance path; it does not
 // implicitly wrap a Recovery / Scrub operation. A request may join Draining or be idempotent in Maintenance.
 // Reinitialize: Maintenance -> Initializing only; Ready follows only on successful initialization.
-// Stop: request Worker shutdown at a safe boundary; Foreground / Synchronous.
-// TaskControl: cancel a foreground Task at a safe boundary; status queries are Observation.
+// Stop: request Worker shutdown at a safe boundary; Foreground / Synchronous in every phase.
+// During Initializing, only Status and Stop are admitted; the FUSE mount is deferred until Ready.
+// TaskControl: cancel a foreground Task at a safe boundary; task progress queries are Observation.
 // CleanupExecution: synchronous request to the owning Cleanup loop; it does not select candidates,
 // bypass loop ownership, or become a Management Task.
 // CleanupPolicyMutation: update permission flags only; it does not invoke Cleanup. Policy reads are Observation.

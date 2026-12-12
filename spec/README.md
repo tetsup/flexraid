@@ -19,7 +19,7 @@ produce, recover, and maintain those states.
 - `api_lock_contracts.cue` / `api_lock_contracts.json`: the lock scope of every exported API in the mechanically checked inventory, including explicit empty lock sets and Management-to-Orchestration delegation.
 - `cleanup_recovery.cue`: Stripe recovery states, Version cleanup classification (including retained physical Stripes outside the latest logical Stripe count), and runtime cleanup eligibility decisions.
 - `logical_object.cue`: composition of selected Distribution Versions with the recovered logical-file layout.
-- `lifecycle.cue`: Lifecycle phases and transitions; OperationNature catalog; parallel execution condition / Background-or-Foreground mode / Foreground response profile; AdmissionMatrix derived from the same execution conditions; phase-specific Snapshot integrity; per-Map-entry consecutive integrity-anomaly counters; and system-wide Failed conditions.
+- `lifecycle.cue`: Lifecycle phases and transitions; OperationNature catalog (including lifecycle-only Status); parallel execution condition / Background-or-Foreground mode / Foreground response profile; AdmissionMatrix derived from the same execution conditions; phase-specific Snapshot integrity; per-Map-entry consecutive integrity-anomaly counters; and system-wide Failed conditions.
 - `drive_state.cue`: per-drive physical observations, observation certainty, and derived I/O / Cleanup control permissions.
 - `placement.cue`: Object placement policy, per-Stripe physical placement capacity checks, per-Version capacity reservations, atomic multi-Drive reservation admission, and write outcome separation.
 - `test.sh`: valid/invalid fixture runner used locally and by CI.
@@ -620,11 +620,14 @@ execution condition and admission rule cannot drift apart. `#AdmissionRule`
 fixtures are checked against this generated matrix by `spec/test.sh`.
 
 The catalog currently classifies ordinary FUSE operations as Foreground /
-Synchronous in Ready; Bookkeeping and Observation as Foreground / Synchronous in
-all phases; Audit as Foreground / Synchronous in Ready, Maintenance, and Failed;
-Lifecycle controls according to their transition-specific conditions; and
-Cleanup policy mutation and TaskControl as Foreground / Synchronous in all phases.
-Recovery and Scrub are Foreground / Task and currently Maintenance-only; their status queries
+Synchronous in Ready; Bookkeeping and Observation as Foreground / Synchronous
+after initialization; lifecycle-only Status and Stop as Foreground / Synchronous
+in every phase; Audit as Foreground / Synchronous in Ready, Maintenance, and
+Failed; and other Lifecycle controls according to their transition-specific
+conditions. Cleanup policy mutation and TaskControl are Foreground / Synchronous
+after initialization. During Initializing, Status and Stop are the only admitted
+operation natures; FUSE is mounted only after Ready.
+Recovery and Scrub are Foreground / Task and currently Maintenance-only; their progress queries
 use Observation and their cancellation requests use TaskControl. Recovery here
 means an explicit full workflow, not Distribution's on-demand Stripe reconstruction
 or same-Version repair during an ordinary Read. Scrub remains conservatively

@@ -171,7 +171,7 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - Stop は最優先の Exclusive 要求として安全単位の境界で実行し、Lifecycle に停止専用の状態を追加しない。
 - [Transition] Lifecycle の遷移条件は定義された from / to / trigger の組み合わせに従う。Ready / Failed から Maintenance への同一の遷移要求は Draining を経由する。Ready では受付済み処理の完了を待ち、Failed では既に処理停止済みとして Draining を直ちに完了させる。Maintenance から Ready へは必ず Initializing を経由し、初期化完了時だけ Ready とする。初期化失敗時は、システム Failed 条件に該当すれば Failed、該当しない回復可能な失敗なら Maintenance に留まる。
 - [TransitionSet] 実際の遷移は StateMachine の状態判断と、副作用を実行する Transition Coordinator / Hook Executor を分離して扱う。
-- Worker の通常 gRPC サーバーは Management が所有し、Management の `Start()` で起動、`Stop()` で停止する。Lifecycle Phase とは独立して常時 RPC を受け付け、Initializing / Ready / Draining / Maintenance / Failed のどの Phase でも接続可能とする。
+- Worker の通常 gRPC サーバーは Management が所有し、Management の `Start()` で起動、`Stop()` で停止する。Lifecycle Phase とは独立して常時接続可能とするが、各 RPC の受付可否は Admission Matrix に従う。Initializing 中に実行できる RPC は Lifecycle Phase のみを返す `GetStatus` と Worker 停止要求に限る。
 - gRPC サーバーはファイルシステム初期化の完了を待たずに起動する。停止時は新規要求の受付を止め、受付済み要求を安全に終了させてから GracefulStop し、期限内に終了しない場合のみ強制停止へ移行する。
 - WorkerService の gRPC transport / handler 実装は Management パッケージ内部に閉じる。外部に公開する契約は Protocol Buffers の service / message 定義と Management の公開 API とし、gRPC 用 handler を Management の別の公開操作層として露出させない。
 - gRPC handler は RPC メッセージと Management Request / Response の変換・入力検証を担い、操作の受付可否・排他・Lifecycle 判定・実行優先順位は Management の既存 Scheduler / admission 経路に従う。handler から下位レイヤーを直接呼び出さない。Worker の UDS は OS のソケットファイル権限で接続元を制限し、Web 認証・セッション認証は frcon が担当する。
@@ -187,7 +187,7 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - `OnExit` が失敗した場合は遷移先へ進まず、遷移失敗として扱う。終了処理が一部だけ成功した可能性を考慮し、状態と実プロセスの不一致を黙って通常運用へ戻さない。必要な復旧または Failed への遷移は、明示的なエラー処理として行う。
 - 同じ状態に留まる要求では Hook を実行しない。実際の状態変更一回につき各 Hook は一度だけ実行し、並行する遷移要求による二重実行を防ぐ。Hook 実行中に同じ StateMachine の別遷移を並行実行しない。
 - Hook は StateMachine 内部の状態 Mutex を保持したまま実行しない。遷移の直列化は別の仕組みで保証し、Hook から Lifecycle / Management API を呼び出しても状態 Mutex の自己デッドロックを起こさないようにする。
-- Ready に依存する worker は Ready の `OnEnter` で起動し、Ready の `OnExit` で停止する。gRPC サーバーは Ready 依存 worker ではなく、Lifecycle Hook で起動・停止しない。初期化処理は Ready への遷移前に完了させる。main や FUSE mount 処理に worker の個別起動・停止順序を重複して持たせず、main は Management の Lifecycle 開始・停止 API を呼び出す。
+- Ready に依存する worker は Ready の `OnEnter` で起動し、Ready の `OnExit` で停止する。gRPC サーバーは Ready 依存 worker ではなく、Lifecycle Hook で起動・停止しない。初期化処理は Ready への遷移前に完了させる。main や FUSE mount 処理に worker の個別起動・停止順序を重複して持たせず、main は Management の Lifecycle 開始・停止 API を呼び出す。Initializing 中は Stop と Lifecycle Phase のみを返す Status だけを受け付け、FUSE は Ready への遷移後に mount する。
 
 - [OperationNature] 操作の性質は、処理効果と安全境界に基づいて分類する。Nature の集合は `spec/lifecycle.cue` の `#OperationNature` を正とする。
 - [OperationProfiles] 各 Nature に対応する実行 Profile は一つだけとし、`spec/lifecycle.cue` の `#OperationProfiles` を正とする。
@@ -197,7 +197,8 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - [AdmissionMatrix] Phase × OperationNature の受付可否は ExecutionProfile の `condition` から `spec/lifecycle.cue` 内で導出する。Admission と実行条件に別々の許可 Phase を定義しない。
 - [ExecutionMode] Background は Initialize 済みの Ready 中に継続・反復実行する処理。Foreground は明示要求による一回の処理であり、短い OneShot も長時間 Task も同じ Foreground に属する。
 - [ExecutionResponse] Foreground / Synchronous は要求内で結果を返す。Foreground / Task は Task ID を返し、進捗・完了・キャンセルを別途管理する。Task は ExecutionMode ではなく応答・管理方式である。
-- TaskControl: Recovery / Scrub の進捗照会は Observation、キャンセル要求は TaskControl として扱う。TaskControl は Foreground / Synchronous で全 Phase から受け付け、安全な実行境界でキャンセルを反映する。Worker Stop とは別操作とする。
+- Status: Initializing 中に許可する Status は Lifecycle Phase のみを返し、初期化途中の下位レイヤー状態を照会しない。Status は Foreground / Synchronous で全 Phase から受け付ける。
+- TaskControl: Recovery / Scrub の進捗照会は Observation、キャンセル要求は TaskControl として扱う。TaskControl は Foreground / Synchronous で初期化完了後に受け付け、安全な実行境界でキャンセルを反映する。Worker Stop とは別操作とする。
 - Recovery: 明示的な全体 Recovery workflow は Foreground / Task かつ Maintenance 専用とする。Distribution Read 中の Stripe 再構築・同一 Version 内 repair は通常 Read の一部であり、この Recovery workflow とは区別する。Ready からの要求で自動的に Maintenance へ遷移させず、MaintenanceRequest と Reinitialize を明示的に別操作として扱う。
 - Scrub: Scrub は現時点では保守的に Foreground / Task かつ Maintenance 専用とする。走査・修復の詳細と通常 I/O との排他要件が確定し、安全な共存を証明できた場合にのみ condition を Ready へ広げる。Ready からの要求で自動的に Maintenance へ遷移させない。
 - OrchestrationCleanup: Orchestration の Cleanup は Background として Ready 中に実行し、旧 Version の削除・異常 Version の保全・論理削除 Object の物理削除を含む全候補・queue・処理判断を Orchestration が所有する。Distribution は指定された物理 Version の処理だけを実行する。
@@ -233,7 +234,7 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - [PlacementReservationAdmission] 配置予約は計画IDごと・Driveごとの容量として台帳に保持し、予約容量合計は各予約値から導出する。一つの計画に必要な複数Driveの予約は全Driveで一括して成立または不成立とし、いずれか一つでも不足・Unavailable・予約ID重複なら台帳を一切変更しない。成立時は必要な全Driveの予約を一度に反映し、並行計画が同じ空き容量を重複使用しないようにする。
 - 初期実装に学習、適応的な効率推定、複雑な最適化アルゴリズムを持ち込まない。効率計算・アルゴリズム比較は外部シミュレータで行う。Policy は差し替え可能にし、判断入力・Plan・実行結果を観測できるようにする。
 
-起動・初期化・停止のライフサイクルを統括する。下位レイヤーの初期化を適切な順序で実行し、Orchestration に Header の読み込み・検証、Namespace 構築・整合性検査を行わせる。Orchestration は Deleted Header と物理 Version の状態から Cleanup 候補を再構築する。Management は `CleanupPermissionStore` を所有して更新し、Orchestration に共有する。削除候補の選択・分類・削除ワークフローは Orchestration に集約し、Management は削除キューや ObjectID / StripeID の候補を複製しない。全レイヤーの初期化と整合性確認が成功するまで外部操作を Ready として受け付けず、途中失敗時は部分初期化状態を公開しない。初期化完了後に Lifecycle が Ready へ遷移し、その後 Management が Orchestration の Cleanup worker を起動する。停止時および起動途中の失敗時は、起動済み worker を停止する。バックグラウンドプロセスの起動が完了するまでは FUSE mount を行わず、外部操作を受け付けない。
+起動・初期化・停止のライフサイクルを統括する。下位レイヤーの初期化を適切な順序で実行し、Orchestration に Header の読み込み・検証、Namespace 構築・整合性検査を行わせる。Orchestration は Deleted Header と物理 Version の状態から Cleanup 候補を再構築する。Management は `CleanupPermissionStore` を所有して更新し、Orchestration に共有する。削除候補の選択・分類・削除ワークフローは Orchestration に集約し、Management は削除キューや ObjectID / StripeID の候補を複製しない。全レイヤーの初期化と整合性確認が成功するまで外部操作を Ready として受け付けず、Initializing 中に受け付ける API は Stop と Lifecycle Phase のみを返す Status に限定し、途中の下位レイヤー状態を公開しない。初期化完了後に Lifecycle が Ready へ遷移し、その後 Management が Orchestration の Cleanup worker を起動する。停止時および起動途中の失敗時は、起動済み worker を停止する。バックグラウンドプロセスの起動が完了するまでは FUSE mount を行わず、通常の外部操作を受け付けない。
 - 起動時に Management が設定を読み込み、各ストレージのマウントポイントと物理ドライブ WWN を一組として保持する。マウントポイントごとに対応する WWN を明示し、自動推測で補完しない。設定内でマウントポイントまたは WWN が重複する場合、WWN を I/O 経由で一意に解決できない場合、対応デバイスを確認できない場合は Ready にせず初期化を失敗させる。Management はこの対応付けを WWN をキーとするドライブ状態管理・電源制御の基礎情報として所有する。
 - 各ストレージ設定は FlexRAID の I/O root、物理ファイルシステムの mountpoint、WWN の3項目を必須とする。設定読み込み後、物理ストレージディレクトリの作成や Distribution の初期化など副作用を伴う処理より前に、重複・欠落を検証し I/O の公開 API で WWN を解決する。
 - I/O の WWN 解決は Linux の `/dev/disk/by-id/wwn-*` を基準とし、パーティションではなく物理ブロックデバイスを対象とする。別識別子へのフォールバックは禁止する。
@@ -419,7 +420,7 @@ I/O -> Platform
 - Object ロックグループの Add に伴う再取得や Unlock は、その Object ロック配下で保持している Stripe / Version ロックをすべて解放してから行う。再取得後は Object → Stripe → Version の順で下位ロックを取得し直し、解放中に変化し得た前提を再検証する。
 - 全操作・全レイヤーで同じロックグループ API と順序規則を使用する。グループ Context を引き継ぐ入れ子の API 呼び出しは同じグループを再利用する。Object ロックを保持したまま別経路から Object ロックを直接取得したり、逆順で取得したりしない。
 - Management は Lifecycle admission、Foreground / Background の優先順位、Exclusive / Stop の drain を担当するが、通常操作の Object ロックを所有・代替しない。Exclusive / Stop は新規操作の受付を止め、受付済み操作がロックグループを解放して終了するのを待つ。
-- Release / Releasedir / Forget / Interrupt 等の kernel bookkeeping と handle teardown は Lifecycle admission の例外として停止・Failed 状態でも実行可能にする。Release は通常、handle / runtime-file mutex で handle と openCount を更新する。最後の open handle を閉じた結果、論理削除済み Object を deletion queue に登録する場合だけ、その Object の排他ロックを取得して queue への反映を保護する。Flush は通常操作として扱い、Release の代替にしない。
+- Release / Releasedir / Forget / Interrupt 等の kernel bookkeeping と handle teardown は、FUSE mount 後の停止・Draining・Maintenance・Failed 状態でも実行可能にする。Initializing 中は FUSE を mount しないため、Bookkeeping は受け付けない。Release は通常、handle / runtime-file mutex で handle と openCount を更新する。最後の open handle を閉じた結果、論理削除済み Object を deletion queue に登録する場合だけ、その Object の排他ロックを取得して queue への反映を保護する。Flush は通常操作として扱い、Release の代替にしない。
 - FUSE callback は Management の公開 API を呼び出すアダプターであり、ロック機構・順序制御・再検証を実装しない。単一の Management API で完結しない callback は、開始時に Management の Object ロックグループ API を呼び出し、返された Context を同一 callback 内のすべての Management API 呼び出しへ伝播する。入れ子の Management API は既存グループを再利用し、callback の最後に外側だけが解放する。Object の追加・再取得・整合性検証は Orchestration が行う。
 
 ### Orchestration の Runtime Object Cache
@@ -551,7 +552,7 @@ CUE で定義された条件は Go 実装も満たさなければならず、CUE
 
 - Worker は Unix Domain Socket 上で通常の gRPC サーバーを提供する。CLI の `frcon` と常駐 `frcon serve` は gRPC クライアントとして WorkerService を呼び出す。
 - RPC のメッセージ形式には Protocol Buffers を使用する。RPC 契約は Protocol Buffers の service / message 定義を正とし、Go の RPC コードは定義から生成する。生成コードを手編集しない。
-- WorkerService は `GetStatus` / `GetDetailedStatus` / `Inspect` による状態監視・診断、`SpinUp` / `SpinDown` によるドライブ電源制御、Drive ごとの Cleanup 許可情報の取得・更新を提供する。Lifecycle MaintenanceRequest / Reinitialize と Recovery / Scrub の RPC はまだ定義されていない。追加時も同じ WorkerService / UDS / frcon 経路を使用し、別の制御経路を設けない。ファイルの作成・削除・内容変更など、ユーザーデータを直接操作する API は公開しない。
+- WorkerService は `GetStatus` / `GetDetailedStatus` / `Inspect` による状態監視・診断（Initializing 中は `GetStatus` の Lifecycle Phase のみ受付）、`SpinUp` / `SpinDown` によるドライブ電源制御、Drive ごとの Cleanup 許可情報の取得・更新を提供する。Lifecycle MaintenanceRequest / Reinitialize と Recovery / Scrub の RPC はまだ定義されていない。追加時も同じ WorkerService / UDS / frcon 経路を使用し、別の制御経路を設けない。ファイルの作成・削除・内容変更など、ユーザーデータを直接操作する API は公開しない。
 - Status と Inspect は用途を分けた RPC とする。簡易状態、詳細状態、完全監査の情報を一つの RPC のフラグで切り替えない。
 - `frcon` は Worker 名から接続先 UDS を解決し、対象 Worker の WorkerService を呼び出す。Worker の UDS は内部 RPC 用であり、Web ブラウザから直接接続させない。
 - Worker の UDS パスは必須設定 `grpc_socket_path` から Management の `GRPCSocketPath` に渡す。親ディレクトリは必要に応じて作成し、Socket は `0600` で作成する。起動時に同じパスの Socket が存在する場合は接続を試み、接続可能なら既存 Worker として起動を拒否する。接続拒否を確認できた stale Socket だけを削除して再作成する。通常ファイルやシンボリックリンクは削除しない。PID ファイルの存在だけで Worker の稼働を断定しない。
@@ -706,7 +707,7 @@ frcon
 ### Status / Inspect の情報契約
 
 - Management の公開監視 API は `GetStatus` / `GetDetailedStatus` / `Inspect` の3種類に分ける。これらはそれぞれ簡易ヘルスチェック、運用監視 snapshot、完全監査 snapshot であり、一つの API のフラグで用途を切り替えない。
-- `GetStatus` は Lifecycle Phase を常に返す。初期化前・初期化中・Failed 等で下位レイヤーの情報を取得できない場合も RPC 自体は成功させ、取得できた情報だけを返す。各情報の取得可否と理由を明示し、未取得値をゼロや正常値として偽装しない。Lifecycle とメモリ上の累積異常カウンターを用いる低コストな要約とし、物理デバイス照会・容量照会・ストレージ全走査を行わない。
+- `GetStatus` は Lifecycle Phase を常に返す。Initializing 中はこの Phase のみを返し、下位レイヤーの状態・メトリクス・初期化途中の情報を取得しない。その他の Phase では、下位レイヤーの情報を取得できない場合も RPC 自体は成功させ、取得できた情報だけを返す。各情報の取得可否と理由を明示し、未取得値をゼロや正常値として偽装しない。Lifecycle とメモリ上の累積異常カウンターを用いる低コストな要約とし、物理デバイス照会・容量照会・ストレージ全走査を行わない。
 - `GetDetailedStatus` は Lifecycle Phase を必ず返し、Distribution と I/O の `GetMetrics` snapshot、および I/O のデバイス識別・容量情報を取得できた範囲で drive_name / WWN ごとに返す。レイヤー未初期化・取得失敗は項目単位の unavailable / error とし、他項目の情報を捨てない。I/O の Drive 順序は設定ドライブ順と一致させ、Distribution が設定されている場合は件数不一致を初期化時に拒否する。
 - `Inspect` は Lifecycle Phase を必ず返し、詳細監視に加えて取得可能な Distribution の物理 Object / Stripe / Version / Chunk 情報と Orchestration の論理 Namespace / Object / 初期化警告を含める。未初期化・取得失敗の項目は理由を明示し、取得可能な情報は返す。詳細状態 API の単なる別名にしない。
 - 物理情報の取得失敗は項目ごとに取得不能として返し、他ドライブの情報を捨てない。値を推測で埋めず、取得元・最終取得時刻を明示する。監視・監査のためだけに standby デバイスを SpinUp しない。 詳細状態は取得できた I/O の物理操作統計・物理容量のドライブ別内訳と全体集計、Orchestration Cleanup worker 稼働状態、Drive ごとの Cleanup 許可設定、Orchestration が算出する現在の論理空き容量も含める。Cleanup 候補件数・物理ファイルサイズ・DeleteOldVersion の物理解放見込みは Orchestration の分類結果と Distribution の物理配置 Snapshot から算出する。PreserveAbnormal は解放見込みに含めない。サイズは I/O の走査結果または書き込み時に取得した物理ファイル長であり、ファイルシステムの実割当ブロック数や論理容量の増加量とは区別する。物理デバイス属性など未実装・未取得の情報はゼロや推測値で代用しない。
