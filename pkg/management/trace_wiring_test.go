@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/tetsup/flexraid/pkg/distribution"
 	physicalio "github.com/tetsup/flexraid/pkg/io"
@@ -47,9 +48,22 @@ func TestTraceRecorderPropagatesToLayersPublishedDuringInitialization(t *testing
 	if err := layer.SetOrchestration(root.Layer); err != nil {
 		t.Fatal(err)
 	}
+	if err := layer.Start(); err != nil {
+		t.Fatal(err)
+	}
+	readyCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := layer.WaitReady(readyCtx); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := layer.StartTrace(StartTraceRequest{Context: ctx}); err != nil {
 		t.Fatal(err)
 	}
+	defer func() {
+		if err := layer.Stop(readyCtx); err != nil {
+			t.Errorf("stop Management: %v", err)
+		}
+	}()
 
 	if _, err := distributed.Layer.ListObjects(distribution.ListObjectsRequest{Context: ctx}); err != nil {
 		t.Fatal(err)

@@ -60,6 +60,9 @@ func (layer *Management) SetDriveLogicalObjectDeletionPermission(request SetDriv
 	return SetDriveLogicalObjectDeletionPermissionResponse{WWN: request.WWN, Allowed: request.Allowed}, nil
 }
 func (layer *Management) updateDriveCleanupPermission(ctx context.Context, wwn string, update func(*shared.DriveCleanupPermission)) error {
+	if err := layer.admit(operationNatureCleanupPolicyMutation); err != nil {
+		return err
+	}
 	if ctx == nil {
 		return fmt.Errorf("context is required")
 	}
@@ -84,9 +87,6 @@ func (layer *Management) updateDriveCleanupPermission(ctx context.Context, wwn s
 		return err
 	}
 	layer.updateDriveControlStateCleanupPolicy(wwn, snapshot.Drives[index])
-	if layer.distribution != nil {
-		layer.distribution.NotifyCleanupPermissionsChanged()
-	}
 	return nil
 }
 
@@ -100,6 +100,9 @@ type GetDriveCleanupPermissionsResponse struct {
 }
 
 func (layer *Management) GetDriveCleanupPermissions(request GetDriveCleanupPermissionsRequest) (GetDriveCleanupPermissionsResponse, error) {
+	if err := layer.admit(operationNatureObservation); err != nil {
+		return GetDriveCleanupPermissionsResponse{}, err
+	}
 	if request.Context == nil {
 		return GetDriveCleanupPermissionsResponse{}, fmt.Errorf("context is required")
 	}
@@ -123,10 +126,4 @@ func (layer *Management) cleanupDriveIndex(wwn string) int {
 		}
 	}
 	return -1
-}
-func (layer *Management) StopDistributionCleanupWorker(ctx context.Context) error {
-	return layer.StopBackgroundProcesses(ctx)
-}
-func (layer *Management) StartDistributionCleanupWorker(ctx context.Context) error {
-	return layer.StartBackgroundProcesses(ctx)
 }

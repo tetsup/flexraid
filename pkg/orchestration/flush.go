@@ -19,7 +19,56 @@ type FlushResponse struct{ PersistedStripes uint32 }
 func (o *Orchestration) FlushLocked(r FlushRequest) (response FlushResponse, err error) {
 	started := time.Now()
 	defer func() { o.recordOperation("Flush", started, err) }()
+
+	if r.Sync {
+		group, lockErr := o.lockHandleObject(r.Handle, objectLockExclusive)
+		if lockErr != nil {
+			return response, lockErr
+		}
+		defer group.Unlock()
+		return o.flushLocked(r)
+	}
+
+	if r.Handle == nil {
+		return o.flushLocked(r)
+	}
+	r.Handle.mu.RLock()
+	if r.Handle.closed || r.Handle.runtimeFile == nil {
+		r.Handle.mu.RUnlock()
+		return o.flushLocked(r)
+	}
+	file := r.Handle.runtimeFile
+	r.Handle.mu.RUnlock()
+
+	file.mu.RLock()
+	hasDirtyStripes := hasDirtyStripeCacheLocked(file)
+	file.mu.RUnlock()
+	if !hasDirtyStripes {
+		return response, nil
+	}
+
+	// The cache may become clean while this call waits for the Object lock;
+	// flushLocked rechecks it under runtimeFile.mu before persisting anything.
+	group, lockErr := o.lockObjects(objectLockMemberRequest{id: file.objectID, mode: objectLockExclusive})
+	if lockErr != nil {
+		return response, lockErr
+	}
+	defer group.Unlock()
 	return o.flushLocked(r)
+}
+
+func hasDirtyStripeCacheLocked(file *runtimeFile) bool {
+	if len(file.zeroStripeRanges) > 0 {
+		return true
+	}
+	file.stripeCacheMu.Lock()
+	defer file.stripeCacheMu.Unlock()
+	for _, entry := range file.stripeCache {
+		if entry != nil && entry.state == stripeCacheDirty {
+			return true
+		}
+	}
+	return false
 }
 
 func (o *Orchestration) flushLocked(r FlushRequest) (FlushResponse, error) {
@@ -44,17 +93,8 @@ func (o *Orchestration) flushLocked(r FlushRequest) (FlushResponse, error) {
 	// FUSE may interrupt a redundant Flush after a preceding Fsync has
 	// already persisted every dirty stripe. A clean, non-syncing Flush has
 	// no work to cancel and must remain idempotent.
-	if !r.Sync {
-		hasDirtyStripes := len(f.zeroStripeRanges) > 0
-		for _, entry := range f.stripeCache {
-			if entry != nil && entry.state == stripeCacheDirty {
-				hasDirtyStripes = true
-				break
-			}
-		}
-		if !hasDirtyStripes {
-			return out, nil
-		}
+	if !r.Sync && !hasDirtyStripeCacheLocked(f) {
+		return out, nil
 	}
 	if err := ctx.Err(); err != nil {
 		return out, err
@@ -72,6 +112,9 @@ func (o *Orchestration) flushLocked(r FlushRequest) (FlushResponse, error) {
 			return out, err
 		}
 	}
+	dirtyStripeIDs := dirtyStripeCacheIDs(f)
+	stripeUnlocks := lockStripeCacheIDs(f, dirtyStripeIDs, true)
+	defer unlockStripeCacheIDs(stripeUnlocks)
 	persisted, err := o.persistDirtyStripesLocked(ctx, f, r.Sync)
 	if err != nil {
 		return out, err
@@ -93,6 +136,11 @@ type FsyncResponse struct{ PersistedStripes uint32 }
 
 func (o *Orchestration) FsyncLocked(r FsyncRequest) (response FsyncResponse, err error) {
 	started := time.Now()
+	group, lockErr := o.lockHandleObject(r.Handle, objectLockExclusive)
+	if lockErr != nil {
+		return response, lockErr
+	}
+	defer group.Unlock()
 	defer func() {
 		o.recordOperation("Fsync", started, err)
 		if err != nil {

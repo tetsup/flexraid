@@ -36,6 +36,11 @@ type SetAttrResponse struct{}
 // setattr for path-based operations without an open file description.
 func (layer *Orchestration) SetAttrLocked(request SetAttrRequest) (response SetAttrResponse, err error) {
 	started := time.Now()
+	group, lockErr := layer.lockFileObjectsWithModes(request.ObjectID, objectLockShared, objectLockExclusive)
+	if lockErr != nil {
+		return response, lockErr
+	}
+	defer group.Unlock()
 	defer func() { layer.recordOperation("SetAttr", started, err) }()
 	return layer.setAttrLocked(request)
 }
@@ -52,7 +57,8 @@ func (layer *Orchestration) setAttrLocked(request SetAttrRequest) (response SetA
 		return response, os.ErrInvalid
 	}
 
-	object, exists := layer.objects[request.ObjectID]
+	object := layer.getObject(request.ObjectID)
+	exists := object != nil
 	if !exists {
 		return response, os.ErrNotExist
 	}
@@ -153,10 +159,7 @@ func (layer *Orchestration) setAttrLocked(request SetAttrRequest) (response SetA
 		file.header = staged.header
 		file.stripeCache = staged.stripeCache
 		file.zeroStripeRanges = staged.zeroStripeRanges
-		if layer.headers == nil {
-			layer.headers = make(map[shared.ObjectID]header)
-		}
-		layer.headers[file.objectID] = staged.header
+		layer.putHeader(file.objectID, staged.header)
 		return response, nil
 	}
 
@@ -176,10 +179,7 @@ func (layer *Orchestration) setAttrLocked(request SetAttrRequest) (response SetA
 		return response, err
 	}
 	object.header = next
-	if layer.headers == nil {
-		layer.headers = make(map[shared.ObjectID]header)
-	}
-	layer.headers[request.ObjectID] = next
+	layer.putHeader(request.ObjectID, next)
 	return response, nil
 }
 

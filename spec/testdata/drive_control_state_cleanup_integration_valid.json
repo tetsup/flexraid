@@ -73,7 +73,9 @@
     },
     "method": "DeleteOldVersion",
     "stripeInvalid": true,
-    "eligible": true
+    "eligible": true,
+    "objectLockAcquired": true,
+    "watermarkStable": true
   },
   "objectCleanup": {
     "headerReadable": true,
@@ -92,6 +94,7 @@
     ],
     "namespaceProtectionApplies": false,
     "effectiveNamespaceProtection": false,
-    "eligible": true
+    "eligible": true,
+    "objectLockAcquired": true
   }
 }

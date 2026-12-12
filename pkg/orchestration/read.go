@@ -27,6 +27,11 @@ type ReadResponse struct {
 // A valid handle from Open is mandatory.
 func (layer *Orchestration) ReadLocked(request ReadRequest) (response ReadResponse, err error) {
 	started := time.Now()
+	group, lockErr := layer.lockFileObjects(request.ObjectID, objectLockShared)
+	if lockErr != nil {
+		return response, lockErr
+	}
+	defer group.Unlock()
 	defer func() { layer.recordOperation("Read", started, err) }()
 	return layer.readLocked(request)
 }
@@ -65,7 +70,8 @@ func (layer *Orchestration) readLocked(request ReadRequest) (response ReadRespon
 		return response, os.ErrPermission
 	}
 
-	object, exists := layer.objects[request.ObjectID]
+	object := layer.getObject(request.ObjectID)
+	exists := object != nil
 	if !exists {
 		return response, os.ErrNotExist
 	}
@@ -121,7 +127,24 @@ func (layer *Orchestration) readLocked(request ReadRequest) (response ReadRespon
 
 func (layer *Orchestration) getStripeData(ctx context.Context, file *runtimeFile, geometry stripeGeometry) ([]byte, error) {
 	key := uint64(geometry.StripeID)
+	lock := stripeCacheLock(file, key)
+	lock.RLock()
+	file.stripeCacheMu.Lock()
+	entry := file.stripeCache[key]
+	if entry != nil {
+		data := append([]byte(nil), entry.data...)
+		file.stripeCacheMu.Unlock()
+		lock.RUnlock()
+		return data, nil
+	}
+	file.stripeCacheMu.Unlock()
+	lock.RUnlock()
 
+	if key == 0 {
+		return nil, fmt.Errorf("Stripe 0 cache is missing for Object %s: %w", file.objectID.String(), distribution.ErrDataCorrupted)
+	}
+	lock.Lock()
+	defer lock.Unlock()
 	file.stripeCacheMu.Lock()
 	if entry := file.stripeCache[key]; entry != nil {
 		data := append([]byte(nil), entry.data...)
@@ -129,10 +152,6 @@ func (layer *Orchestration) getStripeData(ctx context.Context, file *runtimeFile
 		return data, nil
 	}
 	file.stripeCacheMu.Unlock()
-
-	if key == 0 {
-		return nil, fmt.Errorf("Stripe 0 cache is missing for Object %s: %w", file.objectID.String(), distribution.ErrDataCorrupted)
-	}
 	if containsStripeRange(file.zeroStripeRanges, key) {
 		return make([]byte, int(geometry.Capacity)), nil
 	}
@@ -143,9 +162,6 @@ func (layer *Orchestration) getStripeData(ctx context.Context, file *runtimeFile
 
 	file.stripeCacheMu.Lock()
 	defer file.stripeCacheMu.Unlock()
-	if entry := file.stripeCache[key]; entry != nil {
-		return append([]byte(nil), entry.data...), nil
-	}
 	if file.stripeCache == nil {
 		file.stripeCache = make(map[uint64]*stripeCacheEntry)
 	}

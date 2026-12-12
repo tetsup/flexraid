@@ -33,11 +33,10 @@ func newPublicAPIContractManagement(t *testing.T) (*Management, shared.ObjectID)
 		t.Fatal(err)
 	}
 	layer, err := New(NewRequest{
-		Orchestration:  root.Layer,
-		Distribution:   distributed.Layer,
-		IOs:            ios,
-		Config:         Config{Disks: disks},
-		Initialization: InitializationTaskFunc(func(context.Context) (bool, error) { return true, nil }),
+		Orchestration: root.Layer,
+		Distribution:  distributed.Layer,
+		IOs:           ios,
+		Config:        Config{Disks: disks},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -148,7 +147,7 @@ func TestManagementPublicFilesystemAPIsDelegateWithConsistentState(t *testing.T)
 	}
 }
 
-func TestManagementBackgroundWorkerPublicLifecycleAPIs(t *testing.T) {
+func TestManagementOrchestrationCleanupWorkerLifecycle(t *testing.T) {
 	ctx := context.Background()
 	layer, _ := newPublicAPIContractManagement(t)
 	if err := layer.Start(); err != nil {
@@ -159,11 +158,11 @@ func TestManagementBackgroundWorkerPublicLifecycleAPIs(t *testing.T) {
 	if err := layer.WaitReady(readyCtx); err != nil {
 		t.Fatal(err)
 	}
-	if err := layer.StartDistributionCleanupWorker(ctx); err != nil {
-		t.Fatalf("StartDistributionCleanupWorker: %v", err)
+	if err := layer.StartBackgroundProcesses(ctx); err != nil {
+		t.Fatalf("StartBackgroundProcesses: %v", err)
 	}
-	if err := layer.StopDistributionCleanupWorker(ctx); err != nil {
-		t.Fatalf("StopDistributionCleanupWorker: %v", err)
+	if err := layer.StopBackgroundProcesses(ctx); err != nil {
+		t.Fatalf("StopBackgroundProcesses: %v", err)
 	}
 	if err := layer.StopBackgroundProcesses(ctx); err != nil {
 		t.Fatalf("StopBackgroundProcesses after worker stop: %v", err)

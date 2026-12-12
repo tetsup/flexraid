@@ -24,7 +24,15 @@
       ],
       "stripe0WriteStarted": true,
       "stripe0Version": 6,
-      "stripe0Recoverable": true
-    }
+      "stripe0Recoverable": true,
+      "committed": true
+    },
+    "dirtyBefore": true,
+    "dirtyAfter": false,
+    "watermarkAfter": 6,
+    "dirtyStripeIDs": [
+      0,
+      1
+    ]
   }
 }

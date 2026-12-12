@@ -121,6 +121,9 @@ type GetTraceRequest struct{ Context context.Context }
 type GetTraceResponse struct{ Trace TraceSnapshot }
 
 func (layer *Management) StartTrace(request StartTraceRequest) (StartTraceResponse, error) {
+	if err := layer.admit(operationNatureObservation); err != nil {
+		return StartTraceResponse{}, err
+	}
 	if request.Context == nil {
 		return StartTraceResponse{}, errors.New("trace context is required")
 	}
@@ -131,6 +134,9 @@ func (layer *Management) StartTrace(request StartTraceRequest) (StartTraceRespon
 	return StartTraceResponse{}, nil
 }
 func (layer *Management) StopTrace(request StopTraceRequest) (StopTraceResponse, error) {
+	if err := layer.admit(operationNatureObservation); err != nil {
+		return StopTraceResponse{}, err
+	}
 	if request.Context == nil {
 		return StopTraceResponse{}, errors.New("trace context is required")
 	}
@@ -141,6 +147,9 @@ func (layer *Management) StopTrace(request StopTraceRequest) (StopTraceResponse,
 	return StopTraceResponse{}, nil
 }
 func (layer *Management) GetTrace(request GetTraceRequest) (GetTraceResponse, error) {
+	if err := layer.admit(operationNatureObservation); err != nil {
+		return GetTraceResponse{}, err
+	}
 	if request.Context == nil {
 		return GetTraceResponse{}, errors.New("trace context is required")
 	}

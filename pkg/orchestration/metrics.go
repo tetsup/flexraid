@@ -65,11 +65,21 @@ type RuntimeMemoryMetrics struct {
 	ZeroStripeRangeCount   uint64
 	SymlinkTargetBytes     uint64
 	DeletionQueueEntries   uint64
+	CleanupCandidateCount  uint64
 	ProtectedObjectEntries uint64
 	InitializationWarnings uint64
 }
 
+type CleanupCandidateMetrics struct {
+	Method           distribution.CleanupMethod
+	DriveIndex       int
+	FileCount        uint64
+	FileBytes        uint64
+	ReclaimableBytes uint64
+}
+
 type GetMetricsResponse struct {
+	CleanupCandidates             []CleanupCandidateMetrics
 	RuntimeMemory                 RuntimeMemoryMetrics
 	Operations                    map[string]OperationMetrics
 	ReadErrors                    ReadErrorMetrics
@@ -289,12 +299,20 @@ func (layer *Orchestration) GetMetrics(request GetMetricsRequest) (response GetM
 		return response, err
 	}
 	if request.SummaryOnly {
-		response.RuntimeMemory.NamespaceObjectCount = uint64(len(layer.objects))
-		response.RuntimeMemory.HeaderIndexEntries = uint64(len(layer.headers))
-		response.RuntimeMemory.DeletionQueueEntries = uint64(len(layer.deletionQueue))
-		response.RuntimeMemory.ProtectedObjectEntries = uint64(len(layer.protectedObjects))
-		response.RuntimeMemory.InitializationWarnings = uint64(len(layer.warnings))
-		for _, object := range layer.objects {
+		group, lockErr := layer.lockAllObjects(objectLockShared)
+		if lockErr != nil {
+			return response, lockErr
+		}
+		defer group.Unlock()
+		response.RuntimeMemory.NamespaceObjectCount = uint64(layer.objectCount())
+		response.RuntimeMemory.HeaderIndexEntries = uint64(layer.headerCount())
+		response.RuntimeMemory.DeletionQueueEntries = uint64(layer.deletionCount())
+		layer.cleanupCandidateMu.Lock()
+		response.RuntimeMemory.CleanupCandidateCount = uint64(len(layer.cleanupCandidates))
+		layer.cleanupCandidateMu.Unlock()
+		response.RuntimeMemory.ProtectedObjectEntries = uint64(layer.protectedCount())
+		response.RuntimeMemory.InitializationWarnings = uint64(layer.initializationWarningCount())
+		for _, object := range layer.snapshotObjects() {
 			response.RuntimeMemory.DirectoryEntryCount += uint64(len(object.children))
 			response.RuntimeMemory.SymlinkTargetBytes += uint64(len(object.linkTarget))
 			if object.file == nil {
@@ -327,7 +345,24 @@ func (layer *Orchestration) GetMetrics(request GetMetricsRequest) (response GetM
 	for _, object := range distributionMetrics.Objects {
 		objectMetrics[object.ObjectID] = object
 	}
+	stateGroup, lockErr := layer.lockAllObjects(objectLockShared)
+	if lockErr != nil {
+		return GetMetricsResponse{}, lockErr
+	}
 	layer.rebuildMissingLogicalFileStates(objectMetrics)
+	stateGroup.Unlock()
+	if err := layer.rebuildCleanupCandidateQueue(request.Context); err != nil {
+		return GetMetricsResponse{}, fmt.Errorf("rebuild Cleanup candidate snapshot: %w", err)
+	}
+	group, lockErr := layer.lockAllObjects(objectLockShared)
+	if lockErr != nil {
+		return GetMetricsResponse{}, lockErr
+	}
+	defer group.Unlock()
+	response.CleanupCandidates, err = layer.cleanupCandidateMetrics(request.Context)
+	if err != nil {
+		return GetMetricsResponse{}, err
+	}
 	response.Operations, response.ReadErrors = layer.metrics.snapshot()
 	layer.metrics.mu.RLock()
 	response.RecoverableMissingFileCount = uint64(len(layer.metrics.recoverableMissingFiles))
@@ -342,7 +377,7 @@ func (layer *Orchestration) rebuildMissingLogicalFileStates(
 	recoverableFiles := make(map[shared.ObjectID]struct{})
 	unrecoverableFiles := make(map[shared.ObjectID]struct{})
 	reachableFiles := make(map[shared.ObjectID]struct{})
-	queue := []*runtimeObject{layer.root}
+	queue := []*runtimeObject{layer.rootObject()}
 	visited := make(map[shared.ObjectID]struct{})
 	for len(queue) > 0 {
 		object := queue[0]
@@ -369,7 +404,7 @@ func (layer *Orchestration) rebuildMissingLogicalFileStates(
 	}
 
 	for objectID := range reachableFiles {
-		object := layer.objects[objectID]
+		object := layer.getObject(objectID)
 		if object == nil || object.file == nil {
 			continue
 		}
@@ -436,4 +471,83 @@ func logicalFileMissingState(fileHeader header, metrics distribution.ObjectMetri
 		}
 	}
 	return missing, recoverable
+}
+
+func (layer *Orchestration) cleanupCandidateMetrics(ctx context.Context) ([]CleanupCandidateMetrics, error) {
+	layer.cleanupCandidateMu.Lock()
+	queued := make([]cleanupCandidateKey, 0, len(layer.cleanupCandidates))
+	for candidate := range layer.cleanupCandidates {
+		queued = append(queued, candidate)
+	}
+	layer.cleanupCandidateMu.Unlock()
+
+	type metricKey struct {
+		method distribution.CleanupMethod
+		drive  int
+	}
+	byDrive := make(map[metricKey]*CleanupCandidateMetrics)
+	byObject := make(map[shared.ObjectID][]cleanupCandidateKey)
+	for _, candidate := range queued {
+		byObject[candidate.objectID] = append(byObject[candidate.objectID], candidate)
+	}
+	objectIDs := make([]shared.ObjectID, 0, len(byObject))
+	for objectID := range byObject {
+		objectIDs = append(objectIDs, objectID)
+	}
+	sort.Slice(objectIDs, func(i, j int) bool { return objectIDs[i].String() < objectIDs[j].String() })
+	for _, objectID := range objectIDs {
+		object := layer.getObject(objectID)
+		if object == nil || object.file == nil {
+			continue
+		}
+		file := object.file
+		file.mu.RLock()
+		eligible, err := layer.cleanupCandidatesForObjectLocked(ctx, objectID, file)
+		if err != nil {
+			file.mu.RUnlock()
+			return nil, err
+		}
+		inventory, err := layer.distribution.ListObjectPhysicalVersions(distribution.ListObjectPhysicalVersionsRequest{Context: ctx, ObjectID: objectID})
+		file.mu.RUnlock()
+		if err != nil {
+			return nil, err
+		}
+		for _, candidate := range byObject[objectID] {
+			if _, stillEligible := eligible[candidate]; !stillEligible {
+				continue
+			}
+			for _, version := range inventory.Versions {
+				if version.StripeID != candidate.stripeID || version.Version != candidate.version {
+					continue
+				}
+				for _, location := range version.Locations {
+					if location.IOIndex != candidate.ioIndex {
+						continue
+					}
+					key := metricKey{method: candidate.method, drive: candidate.ioIndex}
+					metric := byDrive[key]
+					if metric == nil {
+						metric = &CleanupCandidateMetrics{Method: candidate.method, DriveIndex: candidate.ioIndex}
+						byDrive[key] = metric
+					}
+					metric.FileCount++
+					metric.FileBytes += location.SizeBytes
+					if candidate.method == distribution.CleanupMethodDeleteOldVersion {
+						metric.ReclaimableBytes += location.SizeBytes
+					}
+				}
+			}
+		}
+	}
+	result := make([]CleanupCandidateMetrics, 0, len(byDrive))
+	for _, metric := range byDrive {
+		result = append(result, *metric)
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].DriveIndex != result[j].DriveIndex {
+			return result[i].DriveIndex < result[j].DriveIndex
+		}
+		return result[i].Method < result[j].Method
+	})
+	return result, nil
 }

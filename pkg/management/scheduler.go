@@ -418,10 +418,10 @@ func (scheduler *Scheduler) run() {
 		scheduler.phaseMu.Unlock()
 	}
 	completeInitialization := func() {
-		scheduler.initializationOnce.Do(func() { close(scheduler.initializationDone) })
 		if state.Phase == LifecycleReady {
 			scheduler.readyOnce.Do(func() { close(scheduler.ready) })
 		}
+		scheduler.initializationOnce.Do(func() { close(scheduler.initializationDone) })
 	}
 	transitionExecutor := LifecycleTransitionExecutor{Hooks: scheduler.stateHooks}
 	transition := func(input LifecycleInput) ([]LifecycleOutput, error) {

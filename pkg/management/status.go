@@ -25,14 +25,14 @@ type GetStatusRequest struct{ Context context.Context }
 
 // GetStatusResponse contains only lifecycle and aggregate health indicators.
 type GetStatusResponse struct {
-	Level                 StatusLevel
-	Lifecycle             LifecyclePhase
-	IntegrityErrorCount   uint64
-	RecoveryFailureCount  uint64
-	CleanupWorkersStarted bool
-	Operations            map[string]OperationMetrics
-	DistributionAvailable bool
-	DistributionError     string
+	Level                 StatusLevel                 `json:",omitempty"`
+	Lifecycle             LifecyclePhase              `json:"Lifecycle"`
+	IntegrityErrorCount   uint64                      `json:",omitempty"`
+	RecoveryFailureCount  uint64                      `json:",omitempty"`
+	CleanupWorkersStarted bool                        `json:",omitempty"`
+	Operations            map[string]OperationMetrics `json:",omitempty"`
+	DistributionAvailable bool                        `json:",omitempty"`
+	DistributionError     string                      `json:",omitempty"`
 }
 
 // DriveMonitoringStatus identifies the configured physical drive and reports
@@ -64,8 +64,8 @@ type DriveMonitoringStatus struct {
 // GetDetailedStatusRequest requests operational monitoring for every configured drive.
 type GetDetailedStatusRequest struct{ Context context.Context }
 
-// GetDetailedStatusResponse combines Distribution metrics and per-drive I/O,
-// device identity, and filesystem capacity observations.
+// GetDetailedStatusResponse combines layer metrics and per-drive I/O, device identity,
+// filesystem capacity, and Orchestration Cleanup candidate count.
 type GetDetailedStatusResponse struct {
 	IOMetricsAggregate       physicalio.GetMetricsResponse
 	CapacityAggregate        shared.Capacity
@@ -74,6 +74,7 @@ type GetDetailedStatusResponse struct {
 	LogicalCapacityAvailable bool
 	LogicalCapacityError     string
 	CleanupWorkersStarted    bool
+	CleanupCandidateCount    uint64
 	Operations               map[string]OperationMetrics
 	Status                   GetStatusResponse
 	Distribution             distribution.GetMetricsResponse
@@ -86,8 +87,8 @@ type GetDetailedStatusResponse struct {
 // InspectRequest requests the detailed physical layout audit.
 type InspectRequest struct{ Context context.Context }
 
-// InspectResponse contains detailed monitoring plus Distribution's per-object,
-// per-stripe, per-version and orphan-chunk inventory.
+// InspectResponse contains detailed monitoring, physical inventory, logical Namespace,
+// and Orchestration-owned Cleanup candidate metrics.
 type InspectResponse struct {
 	IOMetricsAggregate       physicalio.GetMetricsResponse
 	CapacityAggregate        shared.Capacity
@@ -96,6 +97,7 @@ type InspectResponse struct {
 	LogicalCapacityAvailable bool
 	LogicalCapacityError     string
 	CleanupWorkersStarted    bool
+	CleanupCandidates        []orchestration.CleanupCandidateMetrics
 	Operations               map[string]OperationMetrics
 	Namespace                orchestration.InspectNamespaceResponse
 	NamespaceAvailable       bool
@@ -130,21 +132,29 @@ func statusFromMetrics(phase LifecyclePhase, metrics distribution.GetMetricsResp
 	return result
 }
 
-// GetStatus provides a compact health summary. It deliberately avoids per-drive
-// device and capacity probes; those belong to GetDetailedStatus.
+// GetStatus provides Lifecycle status in every phase. During Initializing it
+// returns only the Lifecycle phase; operational observations belong to the
+// post-initialization Observation APIs.
 func (layer *Management) GetStatus(request GetStatusRequest) (response GetStatusResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("GetStatus", started, err) }()
+	if err := layer.admit(operationNatureStatus); err != nil {
+		return GetStatusResponse{}, err
+	}
 	if err := validateMonitoringContext(request.Context); err != nil {
 		return GetStatusResponse{}, err
 	}
 	phase := layer.Phase()
+	if phase == LifecycleInitializing {
+		return GetStatusResponse{Lifecycle: phase}, nil
+	}
+	_, distributionLayer, _, backgroundProcessesStarted := layer.stateSnapshot()
 	result := statusFromMetrics(phase, distribution.GetMetricsResponse{})
 	result.Operations = layer.metrics.snapshot()
-	if layer.distribution == nil {
+	if distributionLayer == nil {
 		result.DistributionError = "Distribution layer is not initialized"
 	} else {
-		metrics, metricsErr := layer.distribution.GetMetrics(distribution.GetMetricsRequest{Context: request.Context, SummaryOnly: true})
+		metrics, metricsErr := distributionLayer.GetMetrics(distribution.GetMetricsRequest{Context: request.Context, SummaryOnly: true})
 		if metricsErr != nil {
 			result.DistributionError = metricsErr.Error()
 		} else {
@@ -156,10 +166,8 @@ func (layer *Management) GetStatus(request GetStatusRequest) (response GetStatus
 			result.DistributionAvailable = true
 		}
 	}
-	layer.mu.Lock()
-	result.CleanupWorkersStarted = layer.backgroundProcessesStarted
-	layer.mu.Unlock()
-	if layer.Phase() == LifecycleReady && (!result.CleanupWorkersStarted || !result.DistributionAvailable) {
+	result.CleanupWorkersStarted = backgroundProcessesStarted
+	if phase == LifecycleReady && (!result.CleanupWorkersStarted || !result.DistributionAvailable) {
 		result.Level = StatusDegraded
 	}
 	return result, nil
@@ -170,15 +178,19 @@ func (layer *Management) GetStatus(request GetStatusRequest) (response GetStatus
 func (layer *Management) GetDetailedStatus(request GetDetailedStatusRequest) (response GetDetailedStatusResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("GetDetailedStatus", started, err) }()
+	if err := layer.admit(operationNatureObservation); err != nil {
+		return GetDetailedStatusResponse{}, err
+	}
 	if err := validateMonitoringContext(request.Context); err != nil {
 		return GetDetailedStatusResponse{}, err
 	}
+	orchestrationLayer, distributionLayer, ios, backgroundProcessesStarted := layer.stateSnapshot()
 	result := GetDetailedStatusResponse{CollectedAt: time.Now(), Drives: make([]DriveMonitoringStatus, 0, len(layer.driveOrder)), Operations: layer.metrics.snapshot()}
 	result.Status = statusFromMetrics(layer.Phase(), distribution.GetMetricsResponse{})
-	if layer.distribution == nil {
+	if distributionLayer == nil {
 		result.DistributionError = "Distribution layer is not initialized"
 	} else {
-		metrics, metricsErr := layer.distribution.GetMetrics(distribution.GetMetricsRequest{Context: request.Context})
+		metrics, metricsErr := distributionLayer.GetMetrics(distribution.GetMetricsRequest{Context: request.Context})
 		if metricsErr != nil {
 			result.DistributionError = metricsErr.Error()
 		} else {
@@ -187,16 +199,19 @@ func (layer *Management) GetDetailedStatus(request GetDetailedStatusRequest) (re
 			result.Status = statusFromMetrics(layer.Phase(), metrics)
 		}
 	}
-	layer.mu.Lock()
-	result.CleanupWorkersStarted = layer.backgroundProcessesStarted
+	result.CleanupWorkersStarted = backgroundProcessesStarted
 	result.Status.CleanupWorkersStarted = result.CleanupWorkersStarted
 	result.Status.DistributionAvailable = result.DistributionAvailable
 	result.Status.DistributionError = result.DistributionError
 	if layer.Phase() == LifecycleReady && (!result.CleanupWorkersStarted || !result.DistributionAvailable) {
 		result.Status.Level = StatusDegraded
 	}
-	orchestrationLayer := layer.orchestration
 	if orchestrationLayer != nil {
+		cache, cacheErr := orchestrationLayer.GetMetrics(orchestration.GetMetricsRequest{Context: request.Context, SummaryOnly: true})
+		if cacheErr != nil {
+			return GetDetailedStatusResponse{}, cacheErr
+		}
+		result.CleanupCandidateCount = cache.RuntimeMemory.CleanupCandidateCount
 		statfs, statErr := orchestrationLayer.StatFsLocked(orchestration.StatFsRequest{Context: request.Context})
 		if statErr != nil {
 			result.LogicalCapacityError = statErr.Error()
@@ -208,7 +223,6 @@ func (layer *Management) GetDetailedStatus(request GetDetailedStatusRequest) (re
 		result.LogicalCapacityError = "Orchestration layer is not initialized"
 	}
 	permissionSnapshot := layer.cleanupPermissionStore.Snapshot()
-	layer.mu.Unlock()
 	for index, wwn := range layer.driveOrder {
 		if err := request.Context.Err(); err != nil {
 			return GetDetailedStatusResponse{}, err
@@ -225,8 +239,8 @@ func (layer *Management) GetDetailedStatus(request GetDetailedStatusRequest) (re
 			drive.CleanupPermissions = permissionSnapshot.Drives[index]
 			drive.CleanupPermissionsAvailable = true
 		}
-		if index < len(layer.ios) && layer.ios[index] != nil {
-			device, deviceErr := layer.ios[index].GetDeviceStatus(physicalio.GetDeviceStatusRequest{Context: request.Context})
+		if index < len(ios) && ios[index] != nil {
+			device, deviceErr := ios[index].GetDeviceStatus(physicalio.GetDeviceStatusRequest{Context: request.Context})
 			if ctxErr := request.Context.Err(); ctxErr != nil {
 				return GetDetailedStatusResponse{}, ctxErr
 			}
@@ -247,7 +261,7 @@ func (layer *Management) GetDetailedStatus(request GetDetailedStatusRequest) (re
 				drive.CapacitySource = device.Status.CapacitySource
 				drive.CapacityRetrievedAt = device.Status.CapacityRetrievedAt
 			}
-			drive.IOMetrics, deviceErr = layer.ios[index].GetMetrics(physicalio.GetMetricsRequest{Context: request.Context})
+			drive.IOMetrics, deviceErr = ios[index].GetMetrics(physicalio.GetMetricsRequest{Context: request.Context})
 			if ctxErr := request.Context.Err(); ctxErr != nil {
 				return GetDetailedStatusResponse{}, ctxErr
 			}
@@ -281,15 +295,19 @@ func (layer *Management) GetDetailedStatus(request GetDetailedStatusRequest) (re
 func (layer *Management) Inspect(request InspectRequest) (response InspectResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Inspect", started, err) }()
+	if err := layer.admit(operationNatureAudit); err != nil {
+		return InspectResponse{}, err
+	}
 	if err := validateMonitoringContext(request.Context); err != nil {
 		return InspectResponse{}, err
 	}
+	orchestrationLayer, distributionLayer, ios, backgroundProcessesStarted := layer.stateSnapshot()
 	result := InspectResponse{CollectedAt: time.Now(), Drives: make([]DriveMonitoringStatus, 0, len(layer.driveOrder)), Operations: layer.metrics.snapshot()}
 	result.Status = statusFromMetrics(layer.Phase(), distribution.GetMetricsResponse{})
-	if layer.distribution == nil {
+	if distributionLayer == nil {
 		result.DistributionError = "Distribution layer is not initialized"
 	} else {
-		metrics, metricsErr := layer.distribution.GetMetrics(distribution.GetMetricsRequest{Context: request.Context, IncludeDetails: true})
+		metrics, metricsErr := distributionLayer.GetMetrics(distribution.GetMetricsRequest{Context: request.Context, IncludeDetails: true})
 		if metricsErr != nil {
 			result.DistributionError = metricsErr.Error()
 		} else {
@@ -298,8 +316,7 @@ func (layer *Management) Inspect(request InspectRequest) (response InspectRespon
 			result.Status = statusFromMetrics(layer.Phase(), metrics)
 		}
 	}
-	layer.mu.Lock()
-	result.CleanupWorkersStarted = layer.backgroundProcessesStarted
+	result.CleanupWorkersStarted = backgroundProcessesStarted
 	result.Status.CleanupWorkersStarted = result.CleanupWorkersStarted
 	result.Status.DistributionAvailable = result.DistributionAvailable
 	result.Status.DistributionError = result.DistributionError
@@ -307,8 +324,12 @@ func (layer *Management) Inspect(request InspectRequest) (response InspectRespon
 		result.Status.Level = StatusDegraded
 	}
 	permissionSnapshot := layer.cleanupPermissionStore.Snapshot()
-	orchestrationLayer := layer.orchestration
 	if orchestrationLayer != nil {
+		cleanupMetrics, cleanupMetricsErr := orchestrationLayer.GetMetrics(orchestration.GetMetricsRequest{Context: request.Context})
+		if cleanupMetricsErr != nil {
+			return InspectResponse{}, cleanupMetricsErr
+		}
+		result.CleanupCandidates = cleanupMetrics.CleanupCandidates
 		namespace, namespaceErr := orchestrationLayer.InspectNamespace(orchestration.InspectNamespaceRequest{Context: request.Context})
 		if namespaceErr != nil {
 			result.NamespaceError = namespaceErr.Error()
@@ -327,7 +348,6 @@ func (layer *Management) Inspect(request InspectRequest) (response InspectRespon
 		result.NamespaceError = "Orchestration layer is not initialized"
 		result.LogicalCapacityError = result.NamespaceError
 	}
-	layer.mu.Unlock()
 	for _, orphan := range result.Distribution.OrphanChunks {
 		if orphan.DriveIndex >= 0 && orphan.DriveIndex < len(layer.driveOrder) {
 			_ = orphan
@@ -354,8 +374,8 @@ func (layer *Management) Inspect(request InspectRequest) (response InspectRespon
 				drive.OrphanChunkCount++
 			}
 		}
-		if index < len(layer.ios) && layer.ios[index] != nil {
-			device, deviceErr := layer.ios[index].GetDeviceStatus(physicalio.GetDeviceStatusRequest{Context: request.Context})
+		if index < len(ios) && ios[index] != nil {
+			device, deviceErr := ios[index].GetDeviceStatus(physicalio.GetDeviceStatusRequest{Context: request.Context})
 			if ctxErr := request.Context.Err(); ctxErr != nil {
 				return InspectResponse{}, ctxErr
 			}
@@ -376,7 +396,7 @@ func (layer *Management) Inspect(request InspectRequest) (response InspectRespon
 				drive.CapacitySource = device.Status.CapacitySource
 				drive.CapacityRetrievedAt = device.Status.CapacityRetrievedAt
 			}
-			drive.IOMetrics, deviceErr = layer.ios[index].GetMetrics(physicalio.GetMetricsRequest{Context: request.Context})
+			drive.IOMetrics, deviceErr = ios[index].GetMetrics(physicalio.GetMetricsRequest{Context: request.Context})
 			if ctxErr := request.Context.Err(); ctxErr != nil {
 				return InspectResponse{}, ctxErr
 			}

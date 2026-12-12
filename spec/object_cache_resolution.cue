@@ -1,5 +1,7 @@
 package spec
 
+import "list"
+
 // [ObjectStripeRead]
 // Resolve a Stripe from cache when present, otherwise from persistent storage,
 // and retain the resolved Stripe in cache.
@@ -93,17 +95,23 @@ package spec
 })
 
 // [ObjectWriteStripeCache]
-// Normal Write keeps the latest Stripe 0 Version cached and resolves the
-// minimum data-Stripe set required by the Write operation. It edits cached
-// Stripe data; persistence as a new Version belongs to Sync. A Sync is not
-// required for every Write: dirty cache may accumulate across multiple Writes
-// until a persistence request is made.
+// Normal Write keeps the last committed Stripe 0 watermark cached and resolves
+// the minimum data-Stripe set required by the Write operation. It edits cached
+// Stripe data, updates the Header in Stripe 0 Cache, and marks all changed
+// Stripes (including Stripe 0) Dirty without advancing the watermark.
+// Multiple Writes may accumulate in the same pending Version before Sync.
 #ObjectWriteStripeCache: close({
 	logicalObject: #LogicalObjectIntegrity
 	targetStripeIDs: [...(int & >=1)]
 	stripeCaches: [...#ObjectStripeRead]
 	editedAfterCache:      true
+	headerCacheUpdated:    true
+	stripe0DirtyAfter:     true
 	persistedAsNewVersion: false
+	watermarkBefore:       logicalObject.distribution.selection.watermark
+	watermarkAfter:        watermarkBefore
+	pendingVersion:        watermarkBefore + 1
+	dirtyAfter:            true
 
 	let stripeCount = logicalObject.layout.stripeCount
 	let selectedStripes = logicalObject.distribution.selection.selection.stripes
@@ -126,13 +134,18 @@ package spec
 })
 
 // [ObjectCacheSync]
-// Sync persists the accumulated edited cached data Stripes as one new
-// Version when persistence is requested. It need not correspond one-to-one
-// with Write calls. The existing WriteCommitOrder contract makes Stripe 0 the
-// final commit record.
+// Sync persists every Dirty Stripe cache for the Object as one new Version
+// at watermark+1. Stripe 0 is always part of the Dirty set because its Header
+// carries the commit watermark. The watermark remains the last committed
+// Version while caches are Dirty; it advances exactly once after Stripe 0
+// makes the new Version recoverable. A failed Sync leaves watermark and all
+// DirtyState values unchanged. Object and Stripe locks serialize Sync with
+// conflicting Writes; Version locks protect the persistent target Versions.
 #ObjectCacheSync: close({
 	watermark:     int & >=0 & <=18446744073709551614
 	targetVersion: watermark + 1
+	dirtyBefore:   true
+	dirtyStripeIDs: [0, ...(int & >=1)]
 	dataStripes: [...close({
 		stripeID:       int & >=1
 		cachedEdited:   true
@@ -140,14 +153,61 @@ package spec
 		writeSucceeded: bool
 		recoverable:    bool
 	})]
+	let dirtyDataStripeIDs = [for _, id in dirtyStripeIDs if id > 0 {id}]
+	let dirtyStripeIDSet = {for _, id in dirtyStripeIDs {"\(id)": true}}
+	let dirtyDataStripeIDSet = {for _, id in dirtyDataStripeIDs {"\(id)": true}}
+	let persistedDataStripeIDs = [for _, stripe in dataStripes {stripe.stripeID}]
+	let persistedDataStripeIDSet = {for _, id in persistedDataStripeIDs {"\(id)": true}}
+	if len(dataStripes) > 0 || len(dirtyStripeIDs) > 0 {
+		_hasStripe0Dirty: true & list.Contains(dirtyStripeIDs, 0)
+		_uniqueDirtyStripeIDs: true & (len(dirtyStripeIDSet) == len(dirtyStripeIDs))
+		_allDirtyDataStripesPersisted: true & (len(dirtyDataStripeIDSet) == len(persistedDataStripeIDSet) && len(persistedDataStripeIDSet) == len(dataStripes))
+		for _, id in dirtyDataStripeIDs {
+			_dirtyStripeIncluded: true & list.Contains(persistedDataStripeIDs, id)
+		}
+	}
 	commit: #WriteCommitOrder
 	commit: {
 		watermark:     watermark
 		targetVersion: targetVersion
+		committed:     true
 		dataStripes: [for _, stripe in dataStripes {
 			stripeID:       stripe.stripeID
 			version:        stripe.version
 			writeSucceeded: stripe.writeSucceeded
 			recoverable:    stripe.recoverable
 		}]
-	}})
+	}
+	dirtyAfter: false
+	watermarkAfter: targetVersion
+})
+
+// [ObjectCacheWatermarkDirtyState]
+// The Object watermark is the last committed Version shared by its Stripes.
+// A Dirty Stripe cache contains data for watermark+1. Writes set DirtyState but
+// do not advance the watermark; repeated Writes may update that same pending
+// Version. Successful Sync commits watermark+1 through Stripe 0, then clears
+// DirtyState for every persisted Stripe and advances the in-memory watermark
+// exactly once. Failed Sync preserves the old watermark and DirtyState.
+#ObjectCacheWatermarkDirtyState: close({
+	watermark: int & >=0 & <=18446744073709551614
+	dirtyBefore: bool
+	action: "Write" | "SyncSuccess" | "SyncFailure"
+	dirtyAfter: bool
+	watermarkAfter: int & >=0 & <=18446744073709551615
+	pendingVersion: watermarkAfter + 1
+	if action == "Write" {
+		dirtyAfter: true
+		watermarkAfter: watermark
+	}
+	if action == "SyncSuccess" {
+		dirtyBefore: true
+		dirtyAfter: false
+		watermarkAfter: watermark + 1
+	}
+	if action == "SyncFailure" {
+		dirtyBefore: true
+		dirtyAfter: true
+		watermarkAfter: watermark
+	}
+})

@@ -2,12 +2,12 @@ package orchestration
 
 import (
 	"context"
-	"fmt"
 	"sort"
 	"time"
 
 	"github.com/tetsup/flexraid/pkg/distribution"
 	"github.com/tetsup/flexraid/pkg/shared"
+	"github.com/tetsup/flexraid/pkg/storage"
 )
 
 type CleanupRequest struct {
@@ -34,63 +34,362 @@ func (layer *Orchestration) cleanupLocked(request CleanupRequest) (response Clea
 	}
 	defer func() { logCleanup(layer.logger, started, err, response) }()
 
-	permissions := shared.CleanupPermissionSnapshot{}
-	if layer.cleanupPermissionStore != nil {
-		permissions = layer.cleanupPermissionStore.Snapshot()
+	if err = layer.cleanupPhysicalVersions(ctx, &response); err != nil {
+		return response, err
 	}
-	ids := make([]shared.ObjectID, 0, len(layer.deletionQueue))
-	for objectID := range layer.deletionQueue {
+
+	ids := make([]shared.ObjectID, 0, layer.deletionCount())
+	for _, objectID := range layer.snapshotDeletionQueue() {
 		ids = append(ids, objectID)
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i].String() < ids[j].String() })
 
-	// Resolve the complete set of Objects whose physical files are all on
-	// currently permitted drives. Distribution revalidates permission at each
-	// Object boundary before beginning its ObjectID work unit.
-	deletable := make([]shared.ObjectID, 0, len(ids))
 	for _, objectID := range ids {
 		if err = ctx.Err(); err != nil {
 			return response, err
 		}
-		object := layer.objects[objectID]
-		if object != nil && object.file != nil && openHandleCount(object.file) > 0 {
+		result, skipped, deleteErr := layer.deleteObjectForCleanup(ctx, objectID)
+		if skipped {
 			response.SkippedObjects++
 			continue
 		}
-		drives, driveErr := layer.distribution.ObjectDriveIndexes(distribution.ObjectDriveIndexesRequest{
-			Context: ctx, ObjectID: objectID,
-		})
-		if driveErr != nil {
-			return response, fmt.Errorf("inspect drives for deleted Object %s: %w", objectID.String(), driveErr)
+		response.DeletedFiles += result.DeletedFiles
+		if deleteErr != nil {
+			return response, deleteErr
 		}
-		allowed := true
-		if layer.cleanupPermissionStore != nil {
-			for _, index := range drives.IOIndexes {
-				if index < 0 || index >= len(permissions.Drives) || !permissions.Drives[index].DeleteLogicalObjectsAllowed {
-					allowed = false
+		response.DeletedObjects++
+	}
+	return response, nil
+}
+
+func (layer *Orchestration) deleteObjectForCleanup(ctx context.Context, objectID shared.ObjectID) (distribution.DeleteObjectResponse, bool, error) {
+	group, lockErr := layer.lockObjects(objectLockMemberRequest{id: objectID, mode: objectLockExclusive})
+	if lockErr != nil {
+		return distribution.DeleteObjectResponse{}, false, lockErr
+	}
+	defer group.Unlock()
+	object := layer.getObject(objectID)
+	if object == nil {
+		return distribution.DeleteObjectResponse{}, true, nil
+	}
+	if object.file != nil {
+		file := object.file
+		file.mu.Lock()
+		defer file.mu.Unlock()
+		stripeIDs := make([]uint64, 0, len(file.stripeCache))
+		for stripeID := range file.stripeCache {
+			stripeIDs = append(stripeIDs, stripeID)
+		}
+		stripeUnlocks := lockStripeCacheIDs(file, stripeIDs, true)
+		defer unlockStripeCacheIDs(stripeUnlocks)
+		if file.openCount > 0 {
+			return distribution.DeleteObjectResponse{}, true, nil
+		}
+	}
+
+	locations, err := layer.distribution.ObjectDriveIndexes(distribution.ObjectDriveIndexesRequest{Context: ctx, ObjectID: objectID})
+	if err != nil {
+		return distribution.DeleteObjectResponse{}, false, err
+	}
+	var permissions []shared.DriveCleanupPermission
+	if layer.cleanupPermissionStore != nil {
+		permissions = layer.cleanupPermissionStore.Snapshot().Drives
+	}
+	if len(locations.IOIndexes) == 0 {
+		return distribution.DeleteObjectResponse{}, true, nil
+	}
+	for _, drive := range locations.IOIndexes {
+		if drive < 0 || drive >= len(permissions) || !permissions[drive].DeleteLogicalObjectsAllowed {
+			return distribution.DeleteObjectResponse{}, true, nil
+		}
+	}
+
+	result, err := layer.distribution.DeleteObject(distribution.DeleteObjectRequest{Context: ctx, ObjectID: objectID})
+	if err != nil {
+		return result, false, err
+	}
+	layer.removeDeletion(objectID)
+	layer.deleteHeader(objectID)
+	layer.deleteObject(objectID)
+	return result, false, nil
+}
+
+func (layer *Orchestration) cleanupPhysicalVersions(ctx context.Context, response *CleanupResponse) error {
+	if err := layer.rebuildCleanupCandidateQueue(ctx); err != nil {
+		return err
+	}
+
+	layer.cleanupCandidateMu.Lock()
+	queued := make([]cleanupCandidateKey, 0, len(layer.cleanupCandidates))
+	for candidate := range layer.cleanupCandidates {
+		queued = append(queued, candidate)
+	}
+	layer.cleanupCandidateMu.Unlock()
+	sort.Slice(queued, func(i, j int) bool {
+		left, right := queued[i], queued[j]
+		if left.objectID != right.objectID {
+			return left.objectID.String() < right.objectID.String()
+		}
+		if left.stripeID != right.stripeID {
+			return left.stripeID < right.stripeID
+		}
+		if left.version != right.version {
+			return left.version < right.version
+		}
+		if left.ioIndex != right.ioIndex {
+			return left.ioIndex < right.ioIndex
+		}
+		return left.method < right.method
+	})
+
+	for start := 0; start < len(queued); {
+		end := start + 1
+		for end < len(queued) && queued[end].objectID == queued[start].objectID {
+			end++
+		}
+		objectID := queued[start].objectID
+		object := layer.getObject(objectID)
+		if object == nil || object.file == nil {
+			layer.removeCleanupCandidates(queued[start:end])
+			start = end
+			continue
+		}
+		group, lockErr := layer.lockObjects(objectLockMemberRequest{id: objectID, mode: objectLockExclusive})
+		if lockErr != nil {
+			return lockErr
+		}
+		object = layer.getObject(objectID)
+		if object == nil || object.file == nil {
+			group.Unlock()
+			start = end
+			continue
+		}
+		file := object.file
+		file.mu.Lock()
+		eligible, err := layer.cleanupCandidatesForObjectLocked(ctx, objectID, file)
+		if err != nil {
+			file.mu.Unlock()
+			group.Unlock()
+			return err
+		}
+		completed := make([]cleanupCandidateKey, 0, end-start)
+		for _, candidate := range queued[start:end] {
+			if err := ctx.Err(); err != nil {
+				file.mu.Unlock()
+				group.Unlock()
+				return err
+			}
+			if _, stillEligible := eligible[candidate]; !stillEligible {
+				completed = append(completed, candidate)
+				continue
+			}
+			result, cleanupErr := layer.cleanupPhysicalVersion(distribution.CleanupPhysicalVersionRequest{
+				Context: ctx, IOIndex: candidate.ioIndex, ObjectID: candidate.objectID,
+				StripeID: candidate.stripeID, Version: candidate.version, Method: candidate.method,
+			})
+			if cleanupErr != nil {
+				file.mu.Unlock()
+				group.Unlock()
+				return cleanupErr
+			}
+			if candidate.method == distribution.CleanupMethodDeleteOldVersion {
+				response.DeletedFiles += result.FilesProcessed
+			}
+			completed = append(completed, candidate)
+		}
+		file.mu.Unlock()
+		group.Unlock()
+		layer.removeCleanupCandidates(completed)
+		start = end
+	}
+	return nil
+}
+
+// rebuildCleanupCandidateQueue derives a fresh candidate index from current
+// physical inventory. It never holds the queue mutex while waiting for Object locks.
+func (layer *Orchestration) rebuildCleanupCandidateQueue(ctx context.Context) error {
+	objects := layer.snapshotObjects()
+	objectIDs := make([]shared.ObjectID, 0, len(objects))
+	for objectID := range objects {
+		objectIDs = append(objectIDs, objectID)
+	}
+	sort.Slice(objectIDs, func(i, j int) bool { return objectIDs[i].String() < objectIDs[j].String() })
+	rebuilt := make(map[cleanupCandidateKey]struct{})
+	for _, objectID := range objectIDs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		group, lockErr := layer.lockObjects(objectLockMemberRequest{id: objectID, mode: objectLockShared})
+		if lockErr != nil {
+			return lockErr
+		}
+		object := layer.getObject(objectID)
+		if object == nil || object.header.Kind != objectKindFile || object.file == nil || object.header.Deleted {
+			group.Unlock()
+			continue
+		}
+		file := object.file
+		file.mu.RLock()
+		candidates, err := layer.cleanupCandidatesForObjectLocked(ctx, objectID, file)
+		file.mu.RUnlock()
+		group.Unlock()
+		if err != nil {
+			return err
+		}
+		for candidate := range candidates {
+			rebuilt[candidate] = struct{}{}
+		}
+	}
+	layer.cleanupCandidateMu.Lock()
+	layer.cleanupCandidates = rebuilt
+	layer.cleanupCandidateMu.Unlock()
+	return nil
+}
+
+// cleanupCandidateKey is the Orchestration-owned identity for one Drive's
+// physical Version action. It intentionally excludes physical FileKey details.
+type cleanupCandidateKey struct {
+	ioIndex  int
+	objectID shared.ObjectID
+	stripeID storage.StripeID
+	version  storage.StripeVersion
+	method   distribution.CleanupMethod
+}
+
+func (layer *Orchestration) removeCleanupCandidates(candidates []cleanupCandidateKey) {
+	layer.cleanupCandidateMu.Lock()
+	for _, candidate := range candidates {
+		delete(layer.cleanupCandidates, candidate)
+	}
+	layer.cleanupCandidateMu.Unlock()
+}
+
+// cleanupCandidatesForObjectLocked derives logical eligibility from the cached
+// Stripe 0 Watermark and Header. The caller must hold file.mu for reading or writing.
+func (layer *Orchestration) cleanupCandidatesForObjectLocked(ctx context.Context, objectID shared.ObjectID, file *runtimeFile) (map[cleanupCandidateKey]struct{}, error) {
+	result := make(map[cleanupCandidateKey]struct{})
+	file.stripeCacheMu.Lock()
+	stripe0 := file.stripeCache[0]
+	file.stripeCacheMu.Unlock()
+	if stripe0 == nil || len(stripe0.data) == 0 {
+		return result, nil
+	}
+	var latestHeader header
+	if err := latestHeader.UnmarshalBinary(stripe0.data); err != nil || latestHeader.ObjectID != objectID || latestHeader.Deleted {
+		return result, nil
+	}
+	watermark := stripe0.version
+	logicalStripeCount, err := logicalStripeCount(latestHeader)
+	if err != nil {
+		return result, nil
+	}
+	inventory, err := layer.distribution.ListObjectPhysicalVersions(distribution.ListObjectPhysicalVersionsRequest{Context: ctx, ObjectID: objectID})
+	if err != nil {
+		return nil, err
+	}
+	var permissions []shared.DriveCleanupPermission
+	if layer.cleanupPermissionStore != nil {
+		permissions = layer.cleanupPermissionStore.Snapshot().Drives
+	}
+	byStripe := make(map[storage.StripeID][]distribution.PhysicalVersionInfo)
+	for _, version := range inventory.Versions {
+		byStripe[version.StripeID] = append(byStripe[version.StripeID], version)
+	}
+	stripeIDs := make([]storage.StripeID, 0, len(byStripe))
+	for stripeID := range byStripe {
+		stripeIDs = append(stripeIDs, stripeID)
+	}
+	sort.Slice(stripeIDs, func(i, j int) bool { return stripeIDs[i] < stripeIDs[j] })
+	for _, stripeID := range stripeIDs {
+		versions := byStripe[stripeID]
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		outsideLogicalRange := uint64(stripeID) >= logicalStripeCount
+		var selected storage.StripeVersion
+		selectedFound := false
+		if !outsideLogicalRange {
+			if stripeID == 0 {
+				for _, candidate := range versions {
+					if candidate.Version == watermark && candidate.Recoverable && !candidate.Invalid {
+						selected, selectedFound = watermark, true
+						break
+					}
+				}
+			} else {
+				for _, candidate := range versions {
+					if candidate.Recoverable && !candidate.Invalid && candidate.Version <= watermark && (!selectedFound || candidate.Version > selected) {
+						selected, selectedFound = candidate.Version, true
+					}
+				}
+			}
+			if !selectedFound {
+				continue
+			}
+		}
+		for _, candidate := range versions {
+			classification := ""
+			if outsideLogicalRange {
+				if candidate.Version < watermark {
+					classification = "OldVersion"
+				} else {
+					classification = "AbnormalVersion"
+				}
+			} else if candidate.Version < selected {
+				classification = "OldVersion"
+			} else if candidate.Version > selected {
+				classification = "AbnormalVersion"
+			}
+			if classification == "" {
+				continue
+			}
+			newerRecoverable := false
+			for _, other := range versions {
+				if other.Version > candidate.Version && other.Recoverable && !other.Invalid {
+					newerRecoverable = true
 					break
 				}
 			}
+			stripeInvalid := !candidate.Recoverable || candidate.Invalid || newerRecoverable || (classification == "OldVersion" && outsideLogicalRange)
+			if !stripeInvalid {
+				continue
+			}
+			method := distribution.CleanupMethodDeleteOldVersion
+			if classification == "AbnormalVersion" {
+				method = distribution.CleanupMethodPreserveAbnormal
+			}
+			for _, location := range candidate.Locations {
+				if location.IOIndex < 0 || location.IOIndex >= len(permissions) {
+					continue
+				}
+				permission := permissions[location.IOIndex]
+				if method == distribution.CleanupMethodDeleteOldVersion && !permission.DeleteDeprecatedVersionsAllowed {
+					continue
+				}
+				if method == distribution.CleanupMethodPreserveAbnormal && !permission.PreserveAbnormalDataAllowed {
+					continue
+				}
+				result[cleanupCandidateKey{ioIndex: location.IOIndex, objectID: objectID, stripeID: stripeID, version: candidate.Version, method: method}] = struct{}{}
+			}
 		}
-		if !allowed {
-			response.SkippedObjects++
-			continue
-		}
-		deletable = append(deletable, objectID)
 	}
+	return result, nil
+}
 
-	result, deleteErr := layer.distribution.DeleteObjects(distribution.DeleteObjectsRequest{
-		Context: ctx, ObjectIDs: deletable,
-	})
-	response.DeletedFiles += result.DeletedFiles
-	response.SkippedObjects += result.SkippedObjects
-	for _, objectID := range result.DeletedObjectIDs {
-		delete(layer.deletionQueue, objectID)
-		delete(layer.headers, objectID)
-		delete(layer.objects, objectID)
-		response.DeletedObjects++
+func logicalStripeCount(value header) (uint64, error) {
+	first, err := geometryFor(value, 0)
+	if err != nil {
+		return 0, err
 	}
-	return response, deleteErr
+	if value.Size <= first.Capacity {
+		return 1, nil
+	}
+	if first.Layout.Type == distribution.LayoutMirror || value.Layout.ChunkSize == 0 || first.Layout.NumChunks == 0 {
+		return 0, errInvalidHeader
+	}
+	regularCapacity := uint64(value.Layout.ChunkSize) * uint64(first.Layout.NumChunks)
+	remaining := value.Size - first.Capacity
+	return 1 + (remaining-1)/regularCapacity + 1, nil
 }
 
 func logCleanup(logger interface{ Debug(string, ...any) }, started time.Time, err error, response CleanupResponse) {

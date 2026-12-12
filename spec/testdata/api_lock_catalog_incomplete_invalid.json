@@ -1,0 +1,11 @@
+{
+  "lockCatalog": {
+    "contracts": [
+      {
+        "package": "pkg/benchmark",
+        "name": "Run",
+        "locks": []
+      }
+    ]
+  }
+}

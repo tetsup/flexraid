@@ -1,0 +1,12 @@
+{
+  "requirement": {
+    "scope": "Stripe",
+    "objectSelector": "request.ObjectID",
+    "stripeSelector": "request.StripeID",
+    "versionSelector": null,
+    "mode": "exclusive",
+    "acquiredBy": "Orchestration",
+    "lifetime": "CacheAccess",
+    "protectedData": "PersistedVersionData"
+  }
+}

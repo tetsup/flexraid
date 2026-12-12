@@ -76,6 +76,7 @@ func (layer *Orchestration) initialize(initialObjects []initialObject) error {
 	if err := state.inspect(); err != nil {
 		return err
 	}
+	state.rebuildHardLinkCounts()
 
 	if layer.metrics == nil {
 		layer.metrics = newMetricsCollector()

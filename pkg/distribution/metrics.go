@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/tetsup/flexraid/pkg/shared"
-	"github.com/tetsup/flexraid/pkg/shared/config"
 	"github.com/tetsup/flexraid/pkg/storage"
 )
 
@@ -89,34 +88,26 @@ type DriveOrphanMetrics struct {
 	OrphanChunkCount uint64
 }
 type CacheMemoryMetrics struct {
-	ObjectIndexEntries     uint64
-	StripeIndexEntries     uint64
-	VersionIndexEntries    uint64
-	OrphanChunkEntries     uint64
-	StripeLockEntries      uint64
-	CleanupPendingEntries  uint64
-	CleanupInFlightEntries uint64
-	CachedChunkCount       uint64
-	CachedChunkBytes       uint64
+	ObjectIndexEntries  uint64
+	StripeIndexEntries  uint64
+	VersionIndexEntries uint64
+	OrphanChunkEntries  uint64
+	StripeLockEntries   uint64
+	CachedChunkCount    uint64
+	CachedChunkBytes    uint64
 }
 
 type GetMetricsResponse struct {
-	CacheMemory                        CacheMemoryMetrics
-	Objects                            []ObjectMetrics
-	OrphanChunks                       []OrphanChunkMetrics
-	OrphanChunksByDrive                []DriveOrphanMetrics
-	CleanupCandidates                  []CleanupCandidateMetrics
-	CleanupAfterPhysicalAvailableBytes []DriveCleanupCapacityMetrics
-	CleanupAfterMirrorAvailableBlocks  uint64
-	CleanupAfterParityAvailableBlocks  uint64
-	CleanupAfterCapacityAvailable      bool
-	CleanupAfterCapacityError          string
-	Operations                         map[string]OperationMetrics
-	Chunks                             ChunkMetrics
-	Stripes                            StripeMetrics
-	IntegrityErrorCount                uint64
-	RecoveryCount                      uint64
-	RecoveryFailureCount               uint64
+	CacheMemory          CacheMemoryMetrics
+	Objects              []ObjectMetrics
+	OrphanChunks         []OrphanChunkMetrics
+	OrphanChunksByDrive  []DriveOrphanMetrics
+	Operations           map[string]OperationMetrics
+	Chunks               ChunkMetrics
+	Stripes              StripeMetrics
+	IntegrityErrorCount  uint64
+	RecoveryCount        uint64
+	RecoveryFailureCount uint64
 }
 type operationSample struct {
 	success  bool
@@ -159,7 +150,7 @@ func (d *Distribution) metricsCollector() *metricsCollector {
 
 func newMetricsCollector() *metricsCollector {
 	collector := &metricsCollector{operations: make(map[string]*operationMetricState), chunks: make(map[string]*chunkMetricState)}
-	for _, name := range []string{"ReadStripe", "WriteStripe", "Cleanup", "CleanupStripeDrive", "DeleteObject", "DeleteObjects", "ListObjects", "GetStripeInfo", "ListStripeInfos", "SyncObject", "GetCapacity", "StartCleanupWorker", "StopCleanupWorker", "SetCleanupPermissionStore", "ObjectDriveIndexes", "NotifyCleanupPermissionsChanged"} {
+	for _, name := range []string{"ReadStripe", "WriteStripe", "DeleteObject", "ListObjects", "GetStripeInfo", "ListStripeInfos", "SyncObject", "GetCapacity", "ListObjectPhysicalVersions", "CleanupPhysicalVersion", "ObjectDriveIndexes"} {
 		collector.operations[name] = &operationMetricState{}
 	}
 	return collector
@@ -295,7 +286,7 @@ func (d *Distribution) GetMetrics(request GetMetricsRequest) (response GetMetric
 		return response, err
 	}
 	response.Operations, response.Chunks, response.IntegrityErrorCount, response.RecoveryCount, response.RecoveryFailureCount = d.metricsCollector().snapshot()
-	d.mapMu.Lock()
+	d.mapMu.RLock()
 	for _, stripes := range d.objects {
 		response.CacheMemory.ObjectIndexEntries++
 		response.CacheMemory.StripeIndexEntries += uint64(len(stripes))
@@ -323,14 +314,8 @@ func (d *Distribution) GetMetrics(request GetMetricsRequest) (response GetMetric
 		response.CacheMemory.OrphanChunkEntries += uint64(len(locations))
 	}
 	response.CacheMemory.StripeLockEntries = uint64(len(d.stripeLocks))
-	if d.cleanupQueue != nil {
-		d.cleanupQueue.mu.Lock()
-		response.CacheMemory.CleanupPendingEntries = uint64(len(d.cleanupQueue.pending))
-		response.CacheMemory.CleanupInFlightEntries = uint64(len(d.cleanupQueue.inFlight))
-		d.cleanupQueue.mu.Unlock()
-	}
 	if request.SummaryOnly {
-		d.mapMu.Unlock()
+		d.mapMu.RUnlock()
 		return response, nil
 	}
 	objects := make(map[shared.ObjectID]struct{})
@@ -454,32 +439,7 @@ func (d *Distribution) GetMetrics(request GetMetricsRequest) (response GetMetric
 			response.Stripes.CorruptedStripeCount++
 		}
 	}
-	response.CleanupCandidates = d.cleanupCandidateMetricsLocked()
-	d.mapMu.Unlock()
+	d.mapMu.RUnlock()
 
-	capacity, capacityErr := d.getCapacity(CapacityRequest{Context: request.Context})
-	if capacityErr != nil {
-		response.CleanupAfterCapacityError = capacityErr.Error()
-	} else {
-		availableBlocks := make([]uint64, len(capacity.Capacities))
-		response.CleanupAfterPhysicalAvailableBytes = make([]DriveCleanupCapacityMetrics, len(capacity.Capacities))
-		for index, drive := range capacity.Capacities {
-			var reclaimable uint64
-			for _, candidate := range response.CleanupCandidates {
-				if candidate.DriveIndex == index {
-					reclaimable = saturatingAdd(reclaimable, candidate.ReclaimableBytes)
-				}
-			}
-			available := saturatingAdd(drive.AvailableBytes, reclaimable)
-			availableBlocks[index] = available / config.BlockSize
-			response.CleanupAfterPhysicalAvailableBytes[index] = DriveCleanupCapacityMetrics{
-				DriveIndex: index, CurrentAvailableBytes: drive.AvailableBytes,
-				ReclaimableBytes: reclaimable, EstimatedAvailableBytes: available,
-			}
-		}
-		response.CleanupAfterMirrorAvailableBlocks, response.CleanupAfterParityAvailableBlocks =
-			estimateLogicalCapacityBlocks(availableBlocks, config.BlockSize, 2, config.DefaultDataChunks, config.DefaultParityChunks)
-		response.CleanupAfterCapacityAvailable = true
-	}
 	return response, nil
 }

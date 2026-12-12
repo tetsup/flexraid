@@ -80,7 +80,7 @@ func (task *filesystemInitialization) Next(ctx context.Context) (bool, error) {
 		if err := task.managed.SetIOs(task.ioLayers); err != nil {
 			return false, fmt.Errorf("publish initialized I/O layers: %w", err)
 		}
-		result, err := distribution.New(distribution.NewRequest{Context: ctx, IOs: task.ioLayers, CleanupPermissions: task.cleanupPermissionStore})
+		result, err := distribution.New(distribution.NewRequest{Context: ctx, IOs: task.ioLayers})
 		if err != nil {
 			return false, fmt.Errorf("initialize Distribution: %w", err)
 		}

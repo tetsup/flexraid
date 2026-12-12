@@ -14,11 +14,14 @@ type ListObjectsResponse struct{ ObjectIDs []shared.ObjectID }
 func (d *Distribution) ListObjects(request ListObjectsRequest) (response ListObjectsResponse, err error) {
 	started := time.Now()
 	defer func() { logOperation(d, "ListObjects", started, err, "objects", len(response.ObjectIDs)) }()
-	if err = request.Context.Err(); err != nil {
+	ctx := request.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err = ctx.Err(); err != nil {
 		return response, err
 	}
-	d.mapMu.Lock()
-	defer d.mapMu.Unlock()
+	d.mapMu.RLock()
 	seen := make(map[shared.ObjectID]struct{})
 	for id := range d.objects {
 		seen[id] = struct{}{}
@@ -32,6 +35,7 @@ func (d *Distribution) ListObjects(request ListObjectsRequest) (response ListObj
 	for id := range seen {
 		response.ObjectIDs = append(response.ObjectIDs, id)
 	}
+	d.mapMu.RUnlock()
 	sort.Slice(response.ObjectIDs, func(i, j int) bool { return response.ObjectIDs[i].String() < response.ObjectIDs[j].String() })
 	return response, nil
 }

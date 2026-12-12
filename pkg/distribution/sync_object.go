@@ -32,12 +32,12 @@ func (d *Distribution) SyncObject(request SyncObjectRequest) (response SyncObjec
 		return response, err
 	}
 
-	d.mapMu.Lock()
+	d.mapMu.RLock()
 	ids := make([]int, 0, len(d.objects[request.ObjectID]))
 	for id := range d.objects[request.ObjectID] {
 		ids = append(ids, int(id))
 	}
-	d.mapMu.Unlock()
+	d.mapMu.RUnlock()
 	sort.Slice(ids, func(i, j int) bool {
 		if ids[i] == 0 {
 			return false
@@ -63,10 +63,10 @@ func (d *Distribution) SyncObject(request SyncObjectRequest) (response SyncObjec
 		versionNo := info.version
 		unlockMap()
 		unlockVersion := d.lockVersion(key, versionNo, false)
-		d.mapMu.Lock()
+		d.mapMu.RLock()
 		current := d.objects[request.ObjectID][key.stripeID]
 		if current == nil || current.version != versionNo {
-			d.mapMu.Unlock()
+			d.mapMu.RUnlock()
 			unlockVersion()
 			unlockStripe()
 			continue
@@ -75,7 +75,7 @@ func (d *Distribution) SyncObject(request SyncObjectRequest) (response SyncObjec
 		for _, location := range current.chunks {
 			locations = append(locations, location)
 		}
-		d.mapMu.Unlock()
+		d.mapMu.RUnlock()
 
 		for _, location := range locations {
 			if err = ctx.Err(); err != nil {

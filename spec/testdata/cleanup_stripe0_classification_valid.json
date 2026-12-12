@@ -213,6 +213,9 @@
     "classification": {
       "5": "ActiveVersion"
     },
-    "logicalStripeCount": 3
+    "logicalStripeCount": 3,
+    "objectLockAcquired": true,
+    "watermarkStable": true,
+    "watermark": 5
   }
 }

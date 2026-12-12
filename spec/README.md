@@ -13,12 +13,13 @@ produce, recover, and maintain those states.
 - `distribution.cue`: Distribution Stripe / Chunk structure, Version validity, recoverability, watermark selection, and identity ownership.
 - `write.cue`: Write-start eligibility derived from the Object lock observation, watermark, and all recognized physical Versions; commit ordering and the incremental in-memory selected-Version transition for only the updated Stripes.
 - `durability.cue`: Fsync durability required to reconstruct the same logical file state through ordinary Read after cache loss.
-- `object_cache_resolution.cue`: distinct cache contracts for Initialize, Read, Write, and Sync; shared read-through behavior for requested Stripes.
+- `object_cache_resolution.cue`: distinct cache contracts for Initialize, Read, Write, and Sync; the paired Object watermark / per-Stripe DirtyState transition; shared read-through behavior for requested Stripes.
 - `cache_lifecycle.cue`: Runtime Object Cache eviction eligibility and the implementation-independent memory bound.
-- `concurrency.cue`: lock-dependency forests, acquisition / release order, mutation overlap, concurrent mutation safety, and the complete lock scope for a multi-Stripe commit.
+- `concurrency.cue`: lock-dependency forests, Object lock groups, Orchestration map synchronization, acquisition / release order, mutation overlap, concurrent mutation safety, and the complete lock scope for a multi-Stripe commit.
+- `api_lock_contracts.cue` / `api_lock_contracts.json`: the lock scope of every exported API in the mechanically checked inventory, including explicit empty lock sets and Management-to-Orchestration delegation.
 - `cleanup_recovery.cue`: Stripe recovery states, Version cleanup classification (including retained physical Stripes outside the latest logical Stripe count), and runtime cleanup eligibility decisions.
 - `logical_object.cue`: composition of selected Distribution Versions with the recovered logical-file layout.
-- `lifecycle.cue`: Lifecycle phases and transitions; OperationNature catalog; parallel execution condition / Background-or-Foreground mode / Foreground response profile; AdmissionMatrix derived from the same execution conditions; phase-specific Snapshot integrity; per-Map-entry consecutive integrity-anomaly counters; and system-wide Failed conditions.
+- `lifecycle.cue`: Lifecycle phases and transitions; OperationNature catalog (including lifecycle-only Status); parallel execution condition / Background-or-Foreground mode / Foreground response profile; AdmissionMatrix derived from the same execution conditions; phase-specific Snapshot integrity; per-Map-entry consecutive integrity-anomaly counters; and system-wide Failed conditions.
 - `drive_state.cue`: per-drive physical observations, observation certainty, and derived I/O / Cleanup control permissions.
 - `placement.cue`: Object placement policy, per-Stripe physical placement capacity checks, per-Version capacity reservations, atomic multi-Drive reservation admission, and write outcome separation.
 - `test.sh`: valid/invalid fixture runner used locally and by CI.
@@ -144,8 +145,8 @@ dependency is explicit and is not inferred from data ownership alone.
 `#LockAcquisitionOrder` checks new acquisitions against locks still held:
 within one domain, acquire parent / higher-priority locks first, then lower
 layers, with ascending keys within a layer. A child lock may be acquired alone
-when its parent is not held; autonomous Version Cleanup uses this rule to lock
-only its target Version. After a partial release, supply the remaining held
+when its parent is not held; Orchestration Cleanup acquires the Object lock first and then Distribution
+acquires only the target Version lock for physical access. After a partial release, supply the remaining held
 locks before validating reacquisition. `#LockReleaseOrder` checks the inverse
 order and prevents releasing a parent while a held child remains; sibling
 locks may be released separately.
@@ -161,11 +162,89 @@ must include at least one common lock identity where one side is exclusive. An
 ancestor lock does not automatically exclude a separately acquired descendant
 lock.
 
+`#ObjectLockGroup` defines the runtime Object-lock group contract: the CUE
+model checks that duplicate claims are merged by ObjectID with Exclusive
+taking precedence, locks are acquired in ascending 16-byte UUID order, and
+released in the exact reverse order. A
+namespace-entry group includes its parent Directory and the selected entry;
+HardLink operations also include the backing File Object. The runtime helper
+snapshots Object pointers under `objectMapMu`, releases that map lock before
+waiting, acquires the group, and revalidates namespace-entry identity.
+
+`#HardLinkCountSnapshot` and `#HardLinkCountTransition` specify the cached
+backing-File link count. Initialization derives it from reachable namespace
+names; Link and Unlink update it under the backing File's exclusive Object lock, and Rename uses the same Link/Unlink transitions.
+GetAttr reads the count under the same File lock and does not traverse the whole
+Namespace for each metadata request.
+
+`#OrchestrationMapLockCatalog` describes the independent synchronization for
+Orchestration-owned maps. ObjectMap, HeaderMap, DeletionQueueMap,
+ProtectedObjectsMap, and CleanupCandidateQueue have dedicated map mutexes;
+DirectoryChildrenMap is protected by its parent Object lock, and StripeCacheMap
+by the backing runtimeFile / Stripe Cache synchronization. A map mutex is never
+held while waiting for an Object lock or performing physical I/O. ObjectMap and
+queue snapshots copy map structure before Object locks are acquired.
+
+`#OrchestrationAuxiliaryStateLockCatalog` covers mutable non-map state that
+needs independent synchronization. InitializationWarnings is protected by
+`warningsMu` and is read only through a locked count or detached snapshot.
+
+The public API lock catalog also constrains conditional scopes: non-syncing
+Flush takes an Object lock only when dirty cache exists; Release takes one only
+for the last handle of a deleted File; empty Write takes none; and Rename locks
+strict destination ancestors only when moving a Directory. Cleanup candidate
+discovery uses shared Object and runtimeFile locks plus `stripeCacheMu` for
+cache-map lookup, while physical cleanup uses exclusive locks.
+
 `#WriteCommitLockScope` specializes this model for a multi-Stripe foreground
 write. It requires one exclusive Stripe lock and one exclusive target-Version
 lock for every updated Stripe, including Stripe 0, and records that the complete
 set remains held through the Stripe 0 commit. The locks are acquired in the
 common parent-to-child and ascending-key order, then released in reverse order.
+
+## Per-API lock scope
+
+`api_lock_contracts.json` gives every symbol in `public_api_inventory.json` one
+lock record. The catalog is complete by construction: it rejects missing,
+unknown, or duplicate API entries. An empty `locks` list means that the API does
+not require an Object, Stripe, or Version lock; it does not mean that the API
+has no internal mutex, map lock, handle lock, or scheduler synchronization.
+Management filesystem entry points identify their Orchestration delegate and
+do not acquire a second copy of the resource locks.
+
+Each lock record identifies the resource selector, mode, acquiring layer, and
+lifetime. Selectors describe the exact runtime set (for example, only data
+Stripes intersecting a Read range, all Dirty Stripes for Sync, or each Version
+being cleaned); they are not instructions to lock every descendant.
+
+- Orchestration Object locks protect the selected Object's Header and Namespace
+  state. Header-only reads need only the corresponding shared Object lock.
+- Orchestration Stripe locks protect individual Runtime Stripe Cache entries.
+  Read takes a shared lock on a Cache hit and an exclusive lock only when a
+  Cache miss publishes the requested data Stripe. The Object lock protects
+  Header reads, so Stripe 0 is not added just to read Header fields. Link also
+  updates the backing File Header timestamp and therefore locks its Stripe 0
+  Cache exclusively. Release needs an Object lock only when publishing the
+  last-handle deletion-queue transition.
+  Write takes exclusive locks for Stripe 0 (Header update) and data Stripes
+  changed by the in-place write range or resize/rebuild plan. New Objects retain
+  only Stripe 0 in the shared Cache after their initial private persistence.
+- Flush / Fsync take the exclusive Object lock and exclusive Stripe Cache locks
+  for the complete Dirty set, including Stripe 0, through the commit boundary.
+  Orchestration does not take Version locks for dirty Cache contents.
+- Distribution Stripe locks protect selected Stripe state and serialize
+  physical access. Distribution Version locks protect persisted data at one
+  `(ObjectID, StripeID, Version)` granularity. `WriteStripeSet` takes both
+  exclusively for each requested Stripe / target Version through Stripe 0
+  commit; `ReadStripe` takes both shared for ordinary reads and exclusive when
+  repair is requested. Autonomous cleanup takes only the exact Version lock.
+- `PrepareWriteStart` and Distribution operations that participate in a
+  foreground Object transaction declare the caller's Object lock as a
+  precondition. Distribution never acquires Orchestration's Object lock itself.
+
+The selectors in this catalog are the normative per-API range. Keep them
+minimal: do not add an Object, Stripe, or Version merely because it is an
+ancestor, adjacent, or otherwise related to a requested resource.
 
 `write.cue` keeps write-start eligibility separate from commit ordering.
 `#WriteCommitOrder` requires every updated data Stripe to be successfully
@@ -194,6 +273,12 @@ regenerates the inventory and compares it byte-for-byte, so adding, removing,
 or renaming an exported operation requires an intentional inventory update.
 Exported data types and their fields are not operations and are outside this
 operation inventory.
+
+`api_lock_contracts.json` independently assigns an Object / Stripe / Version
+lock profile to every inventoried API. This is a complete lock-scope declaration,
+not a claim that every API already has a complete behavioral or concurrency test.
+The detailed `public_api_contracts.json` audit remains incremental and records
+the evidence that has actually been added.
 
 `#PublicAPIOperation` is the detailed contract record for an operation whose
 lock, dependency, concurrency, failure, and test obligations have been audited.
@@ -254,11 +339,20 @@ Cache, including the Header used by subsequent operations.
 the data Stripes required by the Read request. `#ObjectWriteStripeCache`
 resolves the target data Stripes and requires edits to be made in their cached
 contents without persisting a new Version. A Sync is not required for every
-Write; dirty cache may accumulate across multiple Writes until a persistence
-request is made. `#ObjectCacheSync` persists the accumulated edited data
-Stripes as a new Version and composes `#WriteCommitOrder`, which makes the
-final Stripe 0 watermark update the commit point. Synchronous write modes such
-as O_SYNC / O_DSYNC follow their own completion requirements.
+Write; multiple Writes may update the same Dirty Stripe Cache before a
+persistence request. `#ObjectCacheWatermarkDirtyState` defines the paired state:
+the Object watermark remains the last committed Version while any Stripe is
+Dirty, and each Dirty Stripe Cache targets `watermark + 1`. One Sync persists
+all Dirty Stripes of the Object, including Stripe 0, at that same target; it
+cannot advance the Object-wide watermark while leaving another Stripe Dirty.
+Write changes
+DirtyState but does not advance the watermark. `#ObjectCacheSync` persists the
+accumulated Dirty data Stripes at that target Version and composes
+`#WriteCommitOrder`; only successful Stripe 0 commit advances the watermark
+exactly once and clears the persisted DirtyState. A failed Sync preserves both
+the prior watermark and DirtyState. The Stripe lock serializes Sync with Writes
+to the same Stripe. Synchronous write modes such as O_SYNC / O_DSYNC follow
+their own completion requirements.
 
 `#ObjectStripeRead` is the shared read-through rule: use a Stripe's cache
 entry when present, otherwise read it from persistent storage, and retain the
@@ -345,22 +439,27 @@ among feasible candidates and cannot replace the capacity feasibility check.
 the execution decision point. It does not model worker loops, queue scheduling,
 lock acquisition procedures, or physical I/O operations.
 
-- `#StripeCleanupClassification` consumes a validated Distribution Object and
-  classifies each Version in one Stripe relative to its selected recoverable
-  Version: the selected Version is `ActiveVersion`, lower Versions are
-  `OldVersion`, and higher Versions are `AbnormalVersion`. A recoverable but
-  uncommitted Version above the watermark is therefore abnormal as well.
-- `#VersionCleanupEligibility` combines that classification with the observed
-  result of acquiring the target Version's exclusive lock, whether the target
-  is recoverable, whether a newer recoverable Version exists, and the relevant
-  Drive permission snapshot. An Old Version requires `deleteAllowed`; an Abnormal
-  Version requires `preserveAllowed`. Deleted Objects use the separate
-  `deleteLogicalObjectsAllowed` permission. An Abnormal Version that is still recoverable and
-  has no newer recoverable successor is classified but is not yet eligible.
+- `#StripeCleanupClassification` consumes the physical Version inventory and
+  the cached Stripe 0 Watermark / latest Header observed by Orchestration while
+  holding the Object lock. For a logical Stripe, Orchestration selects the
+  greatest recoverable Version at or below the Watermark: that Version is
+  `ActiveVersion`, lower Versions are `OldVersion`, and higher Versions are
+  `AbnormalVersion`. Stripe 0 selects the Watermark itself. For physical
+  Stripes outside the latest Header range, Versions below the Watermark are
+  `OldVersion` and Versions at or above it are `AbnormalVersion`.
+- `#VersionCleanupEligibility` combines that classification with Object-lock
+  ownership, Watermark stability, whether the target is recoverable, whether a
+  newer recoverable Version exists, and the relevant Drive permission snapshot.
+  An Old Version requires `deleteAllowed`; an Abnormal Version requires
+  `preserveAllowed`. Deleted Objects use the separate
+  `deleteLogicalObjectsAllowed` permission. Version-lock acquisition is a
+  separate physical-execution prerequisite (`executable`), not part of logical
+  eligibility. An Abnormal Version that is still recoverable and has no newer
+  recoverable successor is classified but is not yet eligible.
 - `#DriveCleanupPermission` records the effective per-Drive permissions separately for old-Version deletion, abnormal-data preservation, and logical-Object deletion. `#DriveControlState` derives these permissions from the current operational state and the corresponding Management policy flags.
-- `#CleanupCandidateIdentity` records the queue identity
-  `IOIndex + ObjectID + StripeID + Method`; it intentionally does not snapshot
-  the physical file list.
+- `#CleanupCandidateIdentity` records the Orchestration-owned queue identity
+  `IOIndex + ObjectID + StripeID + Version + Method`; it intentionally does not
+  snapshot the physical file list.
 - `#DeletedObjectCleanupEligibility` requires a readable Deleted Header, no
   open handles, and `DeleteLogicalObjectsAllowed` on every Drive containing the Object's
   physical data. A Deleted Header takes precedence over per-Object Namespace
@@ -376,16 +475,18 @@ lock acquisition procedures, or physical I/O operations.
   and preserving abnormal data by moving it into the preservation area.
 
 The Version cleanup decision is deliberately narrower than classification.
-The runtime must have acquired the target Version's exclusive lock, and the
-Stripe must be invalid for that Version: the Version itself is unrecoverable,
-or a newer recoverable Version exists in the same Stripe. These are the only
-Stripe-safety conditions; the method-specific Drive permission is also
-required. The CUE input `versionLockAcquired` is an observation at the decision
-point, not a model of the lock itself.
+Orchestration must hold the Object exclusive lock and keep the cached Watermark
+and latest Header stable. The Stripe must be invalid for that Version: the
+Version itself is unrecoverable, a newer recoverable Version exists in the same
+Stripe, or an OldVersion belongs to a physical Stripe outside the logical Header
+range. The method-specific Drive permission is also required. Only after
+logical eligibility is established does Distribution acquire the target
+Version exclusive lock for physical access. The CUE input `versionLockAcquired`
+is an observation of that separate execution prerequisite.
 
 ## Write-start state model
 
-Write-start handling is independent of the autonomous Cleanup decision. At the
+Write-start handling is independent of the Orchestration Cleanup decision. At the
 point an Object lock has been acquired, every recognized physical Version in
 all Stripes above the Stripe 0 watermark is an abandoned/corrupt Version for that Write, whether
 or not its Chunk structure is valid or it is recoverable. `#WriteStartEligibility`
@@ -400,12 +501,14 @@ does not consult Cleanup classification, candidate queues, or Cleanup Drive
 permissions. The two responsibilities may inspect the same physical state, but
 neither calls or controls the other. The lock-scope relationship between these operations is checked by `#ConcurrentMutationSafety` in `concurrency.cue`.
 
-The Object lock is acquired before the Write watermark is observed and remains
-held through the Stripe 0 commit decision. A successful commit advances the
-watermark; a failed or interrupted pre-commit write leaves the previous
-watermark authoritative. Once the lock is released, a later Write takes a new
-watermark observation and treats any still-present higher Version as corrupt.
-This is a transaction ownership rule, not a CUE procedure or lock protocol.
+The Object lock is acquired before the persistence transaction observes the
+watermark and remains held through the Stripe 0 commit decision. The target is
+always the last committed watermark plus one. A successful Stripe 0 commit
+advances the watermark exactly once; a failed or interrupted pre-commit
+transaction leaves the previous watermark authoritative. Once the lock is
+released, a later persistence transaction takes a new watermark observation
+and treats any still-present higher Version as corrupt. This is a transaction
+ownership rule, not a CUE procedure or lock protocol.
 
 Physical enumeration, malformed physical files, and read error detection
 remain runtime responsibilities. Initialization groups recognized Chunk files
@@ -551,11 +654,14 @@ execution condition and admission rule cannot drift apart. `#AdmissionRule`
 fixtures are checked against this generated matrix by `spec/test.sh`.
 
 The catalog currently classifies ordinary FUSE operations as Foreground /
-Synchronous in Ready; Bookkeeping and Observation as Foreground / Synchronous in
-all phases; Audit as Foreground / Synchronous in Ready, Maintenance, and Failed;
-Lifecycle controls according to their transition-specific conditions; and
-Cleanup policy mutation and TaskControl as Foreground / Synchronous in all phases.
-Recovery and Scrub are Foreground / Task and currently Maintenance-only; their status queries
+Synchronous in Ready; Bookkeeping and Observation as Foreground / Synchronous
+after initialization; lifecycle-only Status and Stop as Foreground / Synchronous
+in every phase; Audit as Foreground / Synchronous in Ready, Maintenance, and
+Failed; and other Lifecycle controls according to their transition-specific
+conditions. Cleanup policy mutation and TaskControl are Foreground / Synchronous
+after initialization. During Initializing, Status and Stop are the only admitted
+operation natures; FUSE is mounted only after Ready.
+Recovery and Scrub are Foreground / Task and currently Maintenance-only; their progress queries
 use Observation and their cancellation requests use TaskControl. Recovery here
 means an explicit full workflow, not Distribution's on-demand Stripe reconstruction
 or same-Version repair during an ordinary Read. Scrub remains conservatively
@@ -564,14 +670,18 @@ Their callers must explicitly request Maintenance first; these operations do not
 implicitly perform the Draining → Maintenance transition and do not automatically
 Reinitialize when they complete.
 
-Distribution physical Cleanup, Orchestration logical-deleted-Object Cleanup, and
-Management-owned background work are Background operations that run while the
-Worker is Ready. Cleanup candidate selection, queues, and actual execution remain
-owned by their respective layers. `CleanupExecution` represents the synchronous request to the owning Cleanup worker
-while Ready. It is not admitted in Maintenance because Ready-dependent workers
-have stopped, and it does not create a second Management Task or bypass the
-autonomous worker's ownership. Cleanup progress is observed from the worker's
-status.
+Orchestration Cleanup and Management-owned background work are Background
+operations that run while the Worker is Ready. Orchestration owns the Cleanup worker, candidate queue, Watermark-based
+classification, drive-permission checks, and logical eligibility decisions for
+both physical Version cleanup and logical Object deletion. It holds the target Object lock from the cached Stripe 0
+Watermark read through completion of the delegated physical operation. Distribution
+does not run an autonomous Cleanup worker or classify candidates; it executes the
+explicit Object / Stripe / Version / Method selected by Orchestration under its
+internal Version lock. `CleanupExecution` represents the synchronous request to
+the Orchestration Cleanup worker while Ready. It is not admitted in Maintenance
+because Ready-dependent workers have stopped, and it does not create a second
+Management Task or bypass worker ownership. Cleanup progress is observed from the
+Orchestration worker's status.
 
 The current CLI command tree names `system`, `drive`, `cleanup`, and `config`.
 MaintenanceRequest, Reinitialize, and Recovery / Scrub task operations are
@@ -584,3 +694,7 @@ The Map counter identities cover the authoritative runtime maps used for
 cross-reference and lookup in Orchestration and Distribution. Temporary
 algorithm maps and metrics aggregation maps are excluded. The counter state is
 runtime observation, not persistent filesystem data.
+
+`#OrchestrationAuxiliaryStateLockCatalog` defines synchronization for mutable
+non-map state. Initialization warnings use a dedicated RWMutex and are exposed
+through detached snapshots or a locked count.

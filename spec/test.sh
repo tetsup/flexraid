@@ -353,6 +353,48 @@ run_case \
   "reject"
 
 run_case \
+  "lifecycle-admission-initializing-status-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_initializing_status_valid.json" \
+  "$admission_harness" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-initializing-stop-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_initializing_stop_valid.json" \
+  "$admission_harness" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-initializing-bookkeeping-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_initializing_bookkeeping_invalid.json" \
+  "$admission_harness" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-initializing-observation-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_initializing_observation_invalid.json" \
+  "$admission_harness" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-initializing-task-control-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_initializing_task_control_invalid.json" \
+  "$admission_harness" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-initializing-policy-mutation-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_initializing_policy_mutation_invalid.json" \
+  "$admission_harness" \
+  "pass"
+
+run_case \
   "lifecycle-admission-failed-observation-valid" \
   "spec/lifecycle.cue" \
   "spec/testdata/lifecycle_admission_failed_observation_valid.json" \
@@ -1290,11 +1332,102 @@ run_case \
   "spec/write.cue"
 
 run_case \
+  "object-cache-watermark-write-valid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_watermark_write_valid.json" \
+  "state: #ObjectCacheWatermarkDirtyState" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-watermark-write-while-dirty-valid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_watermark_write_while_dirty_valid.json" \
+  "state: #ObjectCacheWatermarkDirtyState" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-watermark-sync-success-valid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_watermark_sync_success_valid.json" \
+  "state: #ObjectCacheWatermarkDirtyState" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-watermark-sync-failure-valid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_watermark_sync_failure_valid.json" \
+  "state: #ObjectCacheWatermarkDirtyState" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-watermark-next-write-valid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_watermark_next_write_valid.json" \
+  "state: #ObjectCacheWatermarkDirtyState" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-watermark-sync-double-increment-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_watermark_sync_double_increment_invalid.json" \
+  "state: #ObjectCacheWatermarkDirtyState" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
   "object-cache-sync-valid" \
   "spec/object_cache_resolution.cue" \
   "spec/testdata/object_cache_sync_valid.json" \
   "sync: #ObjectCacheSync" \
   "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-sync-missing-dirty-stripe-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_sync_missing_dirty_stripe_invalid.json" \
+  "sync: #ObjectCacheSync" \
+  "reject" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
   "spec/layout.cue" \
@@ -1819,6 +1952,28 @@ run_case \
   "spec/drive_state.cue"
 
 run_case \
+  "cleanup-version-without-object-lock-blocked" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_version_without_object_lock_blocked_valid.json" \
+  "decision: #VersionCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "cleanup-version-unstable-watermark-blocked" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_version_unstable_watermark_blocked_valid.json" \
+  "decision: #VersionCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
+
+run_case \
   "cleanup-version-permission-denied-blocked" \
   "spec/cleanup_recovery.cue" \
   "spec/testdata/cleanup_version_permission_denied_blocked_valid.json" \
@@ -1833,6 +1988,17 @@ run_case \
   "cleanup-deleted-object-eligible" \
   "spec/cleanup_recovery.cue" \
   "spec/testdata/cleanup_deleted_object_eligible_valid.json" \
+  "objectCleanup: #DeletedObjectCleanupEligibility" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/distribution.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "cleanup-deleted-object-without-object-lock-blocked" \
+  "spec/cleanup_recovery.cue" \
+  "spec/testdata/cleanup_deleted_object_without_object_lock_blocked_valid.json" \
   "objectCleanup: #DeletedObjectCleanupEligibility" \
   "pass" \
   "spec/object_namespace.cue" \
@@ -2512,6 +2678,76 @@ run_case \
   "spec/public_api_contracts.cue"
 
 run_case \
+  "api-lock-contract-invalid-stripe-scope" \
+  "spec/api_lock_contracts.cue" \
+  "spec/testdata/api_lock_contract_invalid_stripe_scope.json" \
+  "contract: #APILockContract" \
+  "reject"
+
+run_case \
+  "api-lock-contract-protected-data-mismatch" \
+  "spec/api_lock_contracts.cue" \
+  "spec/testdata/api_lock_contract_protected_data_mismatch_invalid.json" \
+  "requirement: #APILockRequirement" \
+  "reject"
+
+run_case \
+  "api-lock-contract-shared-or-exclusive-without-condition" \
+  "spec/api_lock_contracts.cue" \
+  "spec/testdata/api_lock_contract_shared_or_exclusive_without_condition_invalid.json" \
+  "requirement: #APILockRequirement" \
+  "reject"
+
+run_case \
+  "api-lock-contract-duplicate-target" \
+  "spec/api_lock_contracts.cue" \
+  "spec/testdata/api_lock_contract_duplicate_target_invalid.json" \
+  "contract: #APILockContract" \
+  "reject"
+
+run_case \
+  "api-lock-contract-delegate-with-own-lock" \
+  "spec/api_lock_contracts.cue" \
+  "spec/testdata/api_lock_contract_delegate_with_own_lock_invalid.json" \
+  "contract: #APILockContract" \
+  "reject"
+
+run_case \
+  "api-lock-catalog-incomplete" \
+  "spec/api_lock_contracts.cue" \
+  "spec/testdata/api_lock_catalog_incomplete_invalid.json" \
+  "lockCatalog: #APILockCatalog & {inventory: catalog.inventory}" \
+  "reject" \
+  "spec/public_api_inventory.cue" \
+  "spec/public_api_inventory.json"
+
+run_case \
+  "public-api-test-coverage-catalog" \
+  "spec/public_api_contracts.cue" \
+  "spec/public_api_contracts.json" \
+  "catalog: #PublicAPICatalog" \
+  "pass" \
+  "spec/concurrency.cue" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "distribution-read-only-map-snapshot" \
+  "spec/api_lock_contracts.cue" \
+  "spec/testdata/distribution_read_only_map_snapshot_valid.json" \
+  "requirement: #DistributionReadOnlyMapSnapshot" \
+  "pass" \
+  "spec/public_api_inventory.cue"
+
+run_case \
+  "public-api-lock-contracts-complete" \
+  "spec/api_lock_contracts.cue" \
+  "spec/api_lock_contracts.json" \
+  "lockCatalog: #APILockCatalog & {inventory: catalog.inventory}" \
+  "pass" \
+  "spec/public_api_inventory.cue" \
+  "spec/public_api_inventory.json"
+
+run_case \
   "public-api-symbol-inventory-duplicate-invalid" \
   "spec/public_api_inventory.cue" \
   "spec/testdata/public_api_inventory_duplicate_invalid.json" \
@@ -2535,6 +2771,78 @@ else
   diff -u "$repo_root/spec/public_api_inventory.json" "$tmp_dir/public_api_inventory.json" || true
   ((failed += 1))
 fi
+
+run_case \
+  "concurrency-object-lock-group-valid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_object_lock_group_valid.json" \
+  "group: #ObjectLockGroup" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-object-lock-group-invalid-order" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_object_lock_group_invalid_order.json" \
+  "group: #ObjectLockGroup" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-object-lock-group-invalid-merge" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_object_lock_group_invalid_merge.json" \
+  "group: #ObjectLockGroup" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "orchestration-map-lock-catalog" \
+  "spec/concurrency.cue" \
+  "spec/testdata/orchestration_map_lock_catalog_valid.json" \
+  "catalog: #OrchestrationMapLockCatalog" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "cleanup-candidate-snapshot-lock-scope" \
+  "spec/concurrency.cue" \
+  "spec/testdata/cleanup_candidate_snapshot_lock_scope_valid.json" \
+  "scope: #CleanupCandidateSnapshotLockScope" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "orchestration-auxiliary-state-lock-catalog" \
+  "spec/concurrency.cue" \
+  "spec/testdata/orchestration_auxiliary_state_lock_catalog_valid.json" \
+  "catalog: #OrchestrationAuxiliaryStateLockCatalog" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "hard-link-count-snapshot-valid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/hard_link_count_snapshot_valid.json" \
+  "snapshot: #HardLinkCountSnapshot" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "hard-link-count-link-transition-valid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/hard_link_count_link_transition_valid.json" \
+  "transition: #HardLinkCountTransition" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "hard-link-count-unlink-transition-valid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/hard_link_count_unlink_transition_valid.json" \
+  "transition: #HardLinkCountTransition" \
+  "pass" \
+  "spec/object_namespace.cue"
 
 echo "CUE validation: $passed passed, $failed failed."
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then

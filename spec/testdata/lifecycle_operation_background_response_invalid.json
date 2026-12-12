@@ -1,8 +1,10 @@
 {
   "definition": {
-    "nature": "DistributionCleanup",
+    "nature": "OrchestrationCleanup",
     "execution": {
-      "condition": ["Ready"],
+      "condition": [
+        "Ready"
+      ],
       "mode": "Background",
       "response": "Task"
     }

@@ -1,0 +1,1899 @@
+{
+  "lockCatalog": {
+    "contracts": [
+      {
+        "package": "pkg/benchmark",
+        "name": "Run",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.CleanupPhysicalVersion",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Caller",
+            "lifetime": "CallerScope",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Version",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": "request.StripeID",
+            "versionSelector": "request.Version",
+            "mode": "exclusive",
+            "acquiredBy": "Distribution",
+            "lifetime": "PhysicalAccess",
+            "protectedData": "PersistedVersionData"
+          }
+        ],
+        "delegatesTo": null,
+        "note": "Orchestration selects the exact IOIndex / ObjectID / StripeID / Version / Method while holding the Object lock. Distribution only acquires the selected Version lock and performs the explicit physical operation."
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.DeleteObject",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Caller",
+            "lifetime": "CallerScope",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Version",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": "each physical StripeID for the Object",
+            "versionSelector": "each physical Version for the Object",
+            "mode": "exclusive",
+            "acquiredBy": "Distribution",
+            "lifetime": "PhysicalAccess",
+            "protectedData": "PersistedVersionData"
+          }
+        ],
+        "note": "The caller holds the Object lock. Distribution acquires all physical Version locks inside deleteObjectPhysicalData and retains them through physical deletion, per-file index updates, and final Object metadata removal.",
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.GetCapacity",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.GetMetrics",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.GetStripeInfo",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Caller",
+            "lifetime": "CallerScope",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Stripe",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": "request.StripeID",
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Distribution",
+            "lifetime": "Call",
+            "protectedData": "SelectedStripeState"
+          }
+        ],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.ListObjectPhysicalVersions",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Caller",
+            "lifetime": "CallerScope",
+            "protectedData": "HeaderAndNamespace"
+          }
+        ],
+        "delegatesTo": null,
+        "note": "Called by Orchestration while holding the Object exclusive lock. Returns a physical metadata snapshot only; it does not classify or select cleanup targets."
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.ListObjects",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.ListStripeInfos",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Caller",
+            "lifetime": "CallerScope",
+            "protectedData": "HeaderAndNamespace"
+          }
+        ],
+        "delegatesTo": null,
+        "note": "Caller holds the Object shared lock so the all-Stripe metadata snapshot cannot overlap an Object-wide commit or layout change."
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.ObjectDriveIndexes",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Caller",
+            "lifetime": "CallerScope",
+            "protectedData": "HeaderAndNamespace"
+          }
+        ],
+        "delegatesTo": null,
+        "note": "Caller holds the Object shared lock so the all-Stripe metadata snapshot cannot overlap an Object-wide commit or layout change."
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.ObjectWatermark",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Caller",
+            "lifetime": "CallerScope",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Stripe",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": "0",
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Distribution",
+            "lifetime": "Call",
+            "protectedData": "SelectedStripeState"
+          }
+        ],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.PrepareWriteStart",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Caller",
+            "lifetime": "CallerScope",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Version",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": "each candidate StripeID above the committed watermark",
+            "versionSelector": "candidate Version above the committed watermark",
+            "mode": "exclusive",
+            "acquiredBy": "Distribution",
+            "lifetime": "PhysicalAccess",
+            "protectedData": "PersistedVersionData"
+          }
+        ],
+        "note": "The caller retains the Object lock for the whole write-start preparation. Distribution acquires one candidate Version lock inside removeWriteStartVersion and retains it through physical deletion and Distribution index updates.",
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.ReadStripe",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Caller",
+            "lifetime": "CallerScope",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Stripe",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": "request.StripeID",
+            "versionSelector": null,
+            "mode": "shared-or-exclusive",
+            "acquiredBy": "Distribution",
+            "lifetime": "PhysicalAccess",
+            "protectedData": "SelectedStripeStateAndPhysicalAccess",
+            "condition": "exclusive when RepairIOIndexes is non-empty; otherwise shared"
+          },
+          {
+            "scope": "Version",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": "request.StripeID",
+            "versionSelector": "selected Version",
+            "mode": "shared-or-exclusive",
+            "acquiredBy": "Distribution",
+            "lifetime": "PhysicalAccess",
+            "protectedData": "PersistedVersionData",
+            "condition": "exclusive when RepairIOIndexes is non-empty; otherwise shared"
+          }
+        ],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.SetTraceRecorder",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.StripeIOIndexes",
+        "locks": [
+          {
+            "scope": "Stripe",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": "request.StripeID",
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Distribution",
+            "lifetime": "Call",
+            "protectedData": "SelectedStripeState"
+          }
+        ],
+        "delegatesTo": null,
+        "note": "Reads selected placement metadata under the target Stripe shared lock; it does not acquire a Version lock."
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.SyncObject",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Caller",
+            "lifetime": "CallerScope",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Stripe",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": "each currently selected StripeID",
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Distribution",
+            "lifetime": "PhysicalAccess",
+            "protectedData": "SelectedStripeStateAndPhysicalAccess"
+          },
+          {
+            "scope": "Version",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": "each currently selected StripeID",
+            "versionSelector": "selected Version",
+            "mode": "shared",
+            "acquiredBy": "Distribution",
+            "lifetime": "PhysicalAccess",
+            "protectedData": "PersistedVersionData"
+          }
+        ],
+        "note": "The Object lock remains held by the caller across the preceding cache commit and this physical Sync.",
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.WriteStripeSet",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Caller",
+            "lifetime": "CallerScope",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Stripe",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": "each request.StripeIDs, including Stripe 0",
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Distribution",
+            "lifetime": "CommitBoundary",
+            "protectedData": "SelectedStripeStateAndPhysicalAccess"
+          },
+          {
+            "scope": "Version",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": "each request.StripeIDs",
+            "versionSelector": "request.Version",
+            "mode": "exclusive",
+            "acquiredBy": "Distribution",
+            "lifetime": "CommitBoundary",
+            "protectedData": "PersistedVersionData"
+          }
+        ],
+        "note": "All requested Stripe and Version locks are acquired in ascending key order and retained through the Stripe 0 commit.",
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "New",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/fuse",
+        "name": "FileSystem.Mount",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/fuse",
+        "name": "FileSystem.Root",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/fuse",
+        "name": "MountOptions",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/fuse",
+        "name": "New",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/fuse",
+        "name": "ParseObjectID",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.Delete",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.GetDeviceStatus",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.GetMetrics",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.InitializeDevice",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.ListChunks",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.Preserve",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.Read",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.RootPath",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.ScanHeaders",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.SetTraceRecorder",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.StartMonitoring",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.StopMonitoring",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.Sync",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.Write",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/io",
+        "name": "New",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "BackgroundTask.Next",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "BackgroundTaskFunc.Next",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "ExclusiveHandle.Wait",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "ExclusiveTask.Next",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "ExclusiveTaskFunc.Next",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "ForegroundHandle.Wait",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "InitializationTask.Next",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "InitializationTaskFunc.Next",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "LifecycleMachine.Transition",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "LifecycleTransitionExecutor.Transition",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "LoadConfig",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "MaintenanceExecutor.ExecuteNext",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "MaintenanceExecutor.Next",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "MaintenanceWorkProvider.ExecuteUnit",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Cleanup",
+        "locks": [],
+        "delegatesTo": {
+          "package": "pkg/orchestration",
+          "name": "Orchestration.CleanupLocked"
+        },
+        "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.CompletePlacementReservation",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Create",
+        "locks": [],
+        "delegatesTo": {
+          "package": "pkg/orchestration",
+          "name": "Orchestration.CreateLocked"
+        },
+        "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Flush",
+        "locks": [],
+        "delegatesTo": {
+          "package": "pkg/orchestration",
+          "name": "Orchestration.FlushLocked"
+        },
+        "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Fsync",
+        "locks": [],
+        "delegatesTo": {
+          "package": "pkg/orchestration",
+          "name": "Orchestration.FsyncLocked"
+        },
+        "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.GetAttr",
+        "locks": [],
+        "delegatesTo": {
+          "package": "pkg/orchestration",
+          "name": "Orchestration.GetAttrLocked"
+        },
+        "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.GetDetailedStatus",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.GetDriveCleanupPermissions",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.GetMetrics",
+        "locks": [],
+        "note": "Reads Management-owned metrics only; no Object/Stripe/Version lock.",
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.GetStatus",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.GetTrace",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Inspect",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "all ObjectIDs included in the inspection snapshot",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Orchestration",
+            "lifetime": "Call",
+            "protectedData": "HeaderAndNamespace"
+          }
+        ],
+        "note": "Composite inspection requires a consistent shared snapshot of the namespace Objects; Management does not acquire a second lock layer.",
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.LifecycleErrno",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Link",
+        "locks": [],
+        "delegatesTo": {
+          "package": "pkg/orchestration",
+          "name": "Orchestration.LinkLocked"
+        },
+        "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Lookup",
+        "locks": [],
+        "delegatesTo": {
+          "package": "pkg/orchestration",
+          "name": "Orchestration.LookupLocked"
+        },
+        "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Mkdir",
+        "locks": [],
+        "delegatesTo": {
+          "package": "pkg/orchestration",
+          "name": "Orchestration.MkdirLocked"
+        },
+        "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Open",
+        "locks": [],
+        "delegatesTo": {
+          "package": "pkg/orchestration",
+          "name": "Orchestration.OpenLocked"
+        },
+        "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Phase",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.PlacementCapacitySnapshot",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Read",
+        "locks": [],
+        "delegatesTo": {
+          "package": "pkg/orchestration",
+          "name": "Orchestration.ReadLocked"
+        },
+        "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.ReadDir",
+        "locks": [],
+        "delegatesTo": {
+          "package": "pkg/orchestration",
+          "name": "Orchestration.ReadDirLocked"
+        },
+        "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.ReadLink",
+        "locks": [],
+        "delegatesTo": {
+          "package": "pkg/orchestration",
+          "name": "Orchestration.ReadLinkLocked"
+        },
+        "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Release",
+        "locks": [],
+        "delegatesTo": {
+          "package": "pkg/orchestration",
+          "name": "Orchestration.ReleaseLocked"
+        },
+        "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.ReleasePlacementCapacity",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Rename",
+        "locks": [],
+        "delegatesTo": {
+          "package": "pkg/orchestration",
+          "name": "Orchestration.RenameLocked"
+        },
+        "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.ReservePlacementCapacity",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Rmdir",
+        "locks": [],
+        "delegatesTo": {
+          "package": "pkg/orchestration",
+          "name": "Orchestration.RmdirLocked"
+        },
+        "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.SetAttr",
+        "locks": [],
+        "delegatesTo": {
+          "package": "pkg/orchestration",
+          "name": "Orchestration.SetAttrLocked"
+        },
+        "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.SetDistribution",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.SetDriveAbnormalDataPreservationPermission",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.SetDriveDeprecatedVersionDeletionPermission",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.SetDriveLogicalObjectDeletionPermission",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.SetIOs",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.SetOrchestration",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.SpinDown",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.SpinUp",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Start",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.StartBackgroundProcesses",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.StartTrace",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.StatFs",
+        "locks": [],
+        "delegatesTo": {
+          "package": "pkg/orchestration",
+          "name": "Orchestration.StatFsLocked"
+        },
+        "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Stop",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.StopBackgroundProcesses",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.StopTrace",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Symlink",
+        "locks": [],
+        "delegatesTo": {
+          "package": "pkg/orchestration",
+          "name": "Orchestration.SymlinkLocked"
+        },
+        "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Truncate",
+        "locks": [],
+        "delegatesTo": {
+          "package": "pkg/orchestration",
+          "name": "Orchestration.TruncateLocked"
+        },
+        "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Unlink",
+        "locks": [],
+        "delegatesTo": {
+          "package": "pkg/orchestration",
+          "name": "Orchestration.UnlinkLocked"
+        },
+        "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.WaitReady",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.Write",
+        "locks": [],
+        "delegatesTo": {
+          "package": "pkg/orchestration",
+          "name": "Orchestration.WriteLocked"
+        },
+        "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
+      },
+      {
+        "package": "pkg/management",
+        "name": "New",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "NewMaintenanceExecutor",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "NewScheduler",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "NewSchedulerWithInitialization",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "NewSchedulerWithLifecycleHooks",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Scheduler.BackgroundError",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Scheduler.InitializationError",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Scheduler.Phase",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Scheduler.Start",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Scheduler.Stop",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Scheduler.SubmitExclusive",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Scheduler.SubmitForeground",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "Scheduler.WaitReady",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "StateMachine.Transition",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "ValidateDriveMappings",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "CreateRoot",
+        "locks": [],
+        "note": "Initialization-only operation; no concurrent mounted Object operations exist while the root Object is created.",
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "New",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.CleanupLocked",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "each Object whose physical Versions or logical Object data may be cleaned",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Stripe",
+            "objectSelector": "backing runtimeFile for each deleted ObjectID, when present",
+            "stripeSelector": "all cached StripeIDs on the backing runtimeFile",
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "RuntimeStripeCache",
+            "condition": "only for logical Object deletion when a backing runtimeFile exists; physical Version cleanup does not acquire Stripe Cache locks"
+          }
+        ],
+        "note": "Orchestration processes one Object at a time. It holds the Object exclusive lock while reading the cached Stripe 0 watermark, classifying and selecting Cleanup targets, and waiting for Distribution physical operations to complete. For logical Object deletion with a backing runtimeFile, it additionally holds all cached Stripe Cache locks. Distribution owns the target Version locks.",
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.CreateLocked",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "request.ParentID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "HeaderAndNamespace"
+          }
+        ],
+        "delegatesTo": null,
+        "note": "New Object data is initially persisted before publication. Only its Stripe 0 Cache entry is retained after publication; initial data Stripe buffers are private to creation."
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.FlushLocked",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "Handle backing File ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "HeaderAndNamespace",
+            "condition": "only when Sync is requested or the backing File has at least one Dirty Stripe"
+          },
+          {
+            "scope": "Stripe",
+            "objectSelector": "Handle backing File ObjectID",
+            "stripeSelector": "all Dirty StripeIDs, including Stripe 0",
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "RuntimeStripeCache",
+            "condition": "only the actual Dirty StripeIDs; empty when no Stripe Cache is Dirty"
+          }
+        ],
+        "note": "The Distribution WriteStripeSet call separately acquires its Stripe and target-Version locks through Stripe 0 commit.",
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.FsyncLocked",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "Handle backing File ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Stripe",
+            "objectSelector": "Handle backing File ObjectID",
+            "stripeSelector": "all Dirty StripeIDs, including Stripe 0",
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "RuntimeStripeCache",
+            "condition": "only the actual Dirty StripeIDs; empty when no Stripe Cache is Dirty"
+          }
+        ],
+        "note": "The Distribution WriteStripeSet call separately acquires its Stripe and target-Version locks through Stripe 0 commit.",
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.GetAttrLocked",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Orchestration",
+            "lifetime": "Call",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Object",
+            "objectSelector": "backing File ObjectID when request Object is HardLink",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Orchestration",
+            "lifetime": "Call",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Object",
+            "objectSelector": "immediate child ObjectIDs when request Object is a Directory",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Orchestration",
+            "lifetime": "Call",
+            "protectedData": "HeaderAndNamespace",
+            "condition": "only the direct children for a Directory; the namespace traversal set for a File"
+          }
+        ],
+        "note": "HardLink attributes additionally read the backing File Header. NLink derivation locks only the ObjectIDs it actually traverses.",
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.GetMetrics",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "all ObjectIDs in the consistent Orchestration snapshot",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Orchestration",
+            "lifetime": "Call",
+            "protectedData": "HeaderAndNamespace"
+          }
+        ],
+        "note": "The Stripe-cache requirement is conditional on SummaryOnly; detailed logical-missing-state derivation requires the shared Object snapshot.",
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.InspectNamespace",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "all ObjectIDs included in the consistent namespace snapshot",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Orchestration",
+            "lifetime": "Call",
+            "protectedData": "HeaderAndNamespace"
+          }
+        ],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.LinkLocked",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "request.ParentID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Object",
+            "objectSelector": "request.SourceID when it is a HardLink alias",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Orchestration",
+            "lifetime": "Call",
+            "protectedData": "HeaderAndNamespace",
+            "condition": "only when SourceID is a distinct HardLink Object"
+          },
+          {
+            "scope": "Object",
+            "objectSelector": "backing File ObjectID resolved from request.SourceID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "HeaderAndNamespace"
+          }
+        ],
+        "note": "Link updates the backing File Header timestamp through its Stripe 0 Cache, creates a separate HardLink Header / Stripe 0 Cache, and updates the parent Directory Header. If SourceID is itself a HardLink, its alias Object is shared-locked while the backing File Object is exclusive-locked.",
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.LookupLocked",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "request.ParentID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Orchestration",
+            "lifetime": "Call",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Object",
+            "objectSelector": "resolved child ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Orchestration",
+            "lifetime": "Call",
+            "protectedData": "HeaderAndNamespace"
+          }
+        ],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.MkdirLocked",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "request.ParentID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "HeaderAndNamespace"
+          }
+        ],
+        "delegatesTo": null,
+        "note": "New Object data is initially persisted before publication. Only its Stripe 0 Cache entry is retained after publication; initial data Stripe buffers are private to creation."
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.OpenLocked",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Orchestration",
+            "lifetime": "Call",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Object",
+            "objectSelector": "backing File ObjectID when request Object is HardLink",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Orchestration",
+            "lifetime": "Call",
+            "protectedData": "HeaderAndNamespace"
+          }
+        ],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.ReadDirLocked",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Orchestration",
+            "lifetime": "Call",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Object",
+            "objectSelector": "immediate child ObjectIDs",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Orchestration",
+            "lifetime": "Call",
+            "protectedData": "HeaderAndNamespace"
+          }
+        ],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.ReadLinkLocked",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Orchestration",
+            "lifetime": "Call",
+            "protectedData": "HeaderAndNamespace"
+          }
+        ],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.ReadLocked",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Orchestration",
+            "lifetime": "Call",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Object",
+            "objectSelector": "backing File ObjectID when request Object is HardLink",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Orchestration",
+            "lifetime": "Call",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Stripe",
+            "objectSelector": "backing File ObjectID",
+            "stripeSelector": "data StripeIDs intersecting the requested byte range",
+            "versionSelector": null,
+            "mode": "shared-or-exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CacheAccess",
+            "protectedData": "RuntimeStripeCache",
+            "condition": "shared on Cache hit; exclusive when a Cache miss loads and publishes the requested Stripe"
+          }
+        ],
+        "delegatesTo": null,
+        "note": "The Header is read under the Object shared lock. Stripe Cache locks cover only data Stripes intersecting the requested byte range; Read does not lock Stripe 0 merely to read Header fields. A Cache miss requires exclusive access only while publishing the loaded entry."
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.ReleaseLocked",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "backing File ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "Call",
+            "protectedData": "HeaderAndNamespace",
+            "condition": "only when Release drops the last open handle of a logically deleted File and enqueues it for physical deletion"
+          }
+        ],
+        "note": "Handle closed state and openCount use their dedicated handle / runtime-file mutexes. The Object lock is needed only for the conditional deletion-queue publication.",
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.RenameLocked",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "source ParentID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Object",
+            "objectSelector": "destination ParentID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Object",
+            "objectSelector": "source ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Object",
+            "objectSelector": "destination ObjectID when replacing",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Object",
+            "objectSelector": "strict ancestors of destination ParentID for Directory descendant validation",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Orchestration",
+            "lifetime": "Call",
+            "protectedData": "HeaderAndNamespace",
+            "condition": "only when source is a Directory; strict destination ancestors are traversed for descendant validation"
+          },
+          {
+            "scope": "Object",
+            "objectSelector": "backing File ObjectID when its Header changes",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "HeaderAndNamespace"
+          }
+        ],
+        "note": "The Object set is the two parent directories, moved/replaced entries, any backing File whose Header changes, and only the namespace Objects actually traversed for cycle / HardLink checks.",
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.RmdirLocked",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "request.ParentID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Object",
+            "objectSelector": "resolved child Directory ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "HeaderAndNamespace"
+          }
+        ],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.SetAttrLocked",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "backing File ObjectID or request.ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CacheAccess",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Object",
+            "objectSelector": "request.ObjectID when it is a distinct HardLink alias",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Orchestration",
+            "lifetime": "Call",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Stripe",
+            "objectSelector": "backing File ObjectID or request.ObjectID",
+            "stripeSelector": "Stripe 0; plus data StripeIDs in the resize plan when Size changes",
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CacheAccess",
+            "protectedData": "RuntimeStripeCache",
+            "condition": "Stripe 0 belongs to the Object whose Header changes; data Stripes are included only for a size-changing resize"
+          }
+        ],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.SetCleanupPermissionStore",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.SetPlacementReservationCoordinator",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.SetTraceRecorder",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.StartCleanupWorker",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.StatFsLocked",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "all ObjectIDs in the consistent namespace snapshot",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Orchestration",
+            "lifetime": "Call",
+            "protectedData": "HeaderAndNamespace"
+          }
+        ],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.StopCleanupWorker",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.SymlinkLocked",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "request.ParentID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "HeaderAndNamespace"
+          }
+        ],
+        "delegatesTo": null,
+        "note": "New Object data is initially persisted before publication. Only its Stripe 0 Cache entry is retained after publication; initial data Stripe buffers are private to creation."
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.TruncateLocked",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "backing File ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CacheAccess",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Object",
+            "objectSelector": "request.ObjectID when it is a distinct HardLink alias",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Orchestration",
+            "lifetime": "Call",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Stripe",
+            "objectSelector": "backing File ObjectID",
+            "stripeSelector": "Stripe 0 plus data StripeIDs rebuilt by the resize plan",
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CacheAccess",
+            "protectedData": "RuntimeStripeCache",
+            "condition": "only when Size changes; Stripe 0 plus data StripeIDs in the resize plan"
+          }
+        ],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.UnlinkLocked",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "request.ParentID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Object",
+            "objectSelector": "resolved entry ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Object",
+            "objectSelector": "backing File ObjectID referenced by a HardLink entry",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "HeaderAndNamespace"
+          }
+        ],
+        "note": "The backing File Object is exclusive only when its Header changes; the namespace traversal is limited to the Objects consulted for the remaining-link count.",
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.WriteLocked",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "backing File ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CacheAccess",
+            "protectedData": "HeaderAndNamespace",
+            "condition": "only for non-empty writes that can change file state"
+          },
+          {
+            "scope": "Object",
+            "objectSelector": "request ObjectID when it is a distinct HardLink",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Orchestration",
+            "lifetime": "Call",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Stripe",
+            "objectSelector": "backing File ObjectID",
+            "stripeSelector": "Stripe 0 plus data StripeIDs changed by the in-place write range or resize/rebuild plan",
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CacheAccess",
+            "protectedData": "RuntimeStripeCache",
+            "condition": "only for non-empty writes; Stripe 0 is included for the Header update"
+          }
+        ],
+        "delegatesTo": null,
+        "note": "Write itself owns Object and Cache locks only. prepareFileWriteLocked delegates stale persisted-Version cleanup to Distribution.PrepareWriteStart, which acquires candidate Version locks one at a time. O_SYNC / O_DSYNC additionally invokes the Distribution persistence and Sync APIs with their own lock contracts."
+      },
+      {
+        "package": "pkg/platform",
+        "name": "GetCapacity",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/platform",
+        "name": "ResolveDrive",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/platform",
+        "name": "SpinDown",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/platform",
+        "name": "SpinUp",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/shared",
+        "name": "CleanupPermissionStore.Replace",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/shared",
+        "name": "CleanupPermissionStore.Snapshot",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/shared",
+        "name": "NewCleanupPermissionStore",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/shared",
+        "name": "NewObjectID",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/shared",
+        "name": "ObjectID.MarshalBinary",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/shared",
+        "name": "ObjectID.String",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/shared",
+        "name": "ObjectID.UnmarshalBinary",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/shared",
+        "name": "ParseObjectID",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/shared",
+        "name": "PlacementReservationCoordinator.CompletePlacementReservation",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/shared",
+        "name": "PlacementReservationCoordinator.PlacementCapacitySnapshot",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/shared",
+        "name": "PlacementReservationCoordinator.ReleasePlacementCapacity",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/shared",
+        "name": "PlacementReservationCoordinator.ReservePlacementCapacity",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/shared",
+        "name": "TraceRecorder.Record",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/shared/config",
+        "name": "DefaultPlacement",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/storage",
+        "name": "FileKey.Path",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/storage",
+        "name": "LayoutID.String",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/storage",
+        "name": "ParseFileKey",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/storage",
+        "name": "ParseLayoutID",
+        "locks": [],
+        "delegatesTo": null
+      }
+    ]
+  }
+}

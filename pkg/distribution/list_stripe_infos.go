@@ -38,9 +38,9 @@ func (d *Distribution) ListStripeInfos(request ListStripeInfosRequest) (response
 	if err = ctx.Err(); err != nil {
 		return response, err
 	}
-	d.mapMu.Lock()
+	d.mapMu.RLock()
 	if _, failed := d.failedObjects[request.ObjectID]; failed {
-		d.mapMu.Unlock()
+		d.mapMu.RUnlock()
 		return response, ErrObjectFailed
 	}
 	for id, info := range d.objects[request.ObjectID] {
@@ -48,7 +48,7 @@ func (d *Distribution) ListStripeInfos(request ListStripeInfosRequest) (response
 			response.Stripes = append(response.Stripes, StripeInfo{StripeID: id, Version: info.version, Layout: info.method.layout(), ChunkSize: info.chunkSize})
 		}
 	}
-	d.mapMu.Unlock()
+	d.mapMu.RUnlock()
 	sort.Slice(response.Stripes, func(i, j int) bool { return response.Stripes[i].StripeID < response.Stripes[j].StripeID })
 	return response, nil
 }

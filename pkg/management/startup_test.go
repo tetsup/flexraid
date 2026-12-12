@@ -3,6 +3,7 @@ package management
 import (
 	"context"
 	"errors"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -258,6 +259,56 @@ func TestBackgroundProcessesStartOnlyAfterReady(t *testing.T) {
 	}
 }
 
+func TestBackgroundProcessStartStopTransitionsAreSerialized(t *testing.T) {
+	layer, _ := newPublicAPIContractManagement(t)
+	if err := layer.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := layer.WaitReady(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	const operations = 16
+	start := make(chan struct{})
+	results := make(chan error, operations)
+	var workers sync.WaitGroup
+	for index := 0; index < operations; index++ {
+		workers.Add(1)
+		go func(index int) {
+			defer workers.Done()
+			<-start
+			if index%2 == 0 {
+				results <- layer.StartBackgroundProcesses(ctx)
+				return
+			}
+			results <- layer.StopBackgroundProcesses(ctx)
+		}(index)
+	}
+	close(start)
+	workers.Wait()
+	close(results)
+	for err := range results {
+		if err != nil {
+			t.Errorf("concurrent worker lifecycle operation: %v", err)
+		}
+	}
+
+	if err := layer.StopBackgroundProcesses(ctx); err != nil {
+		t.Fatalf("final StopBackgroundProcesses: %v", err)
+	}
+	layer.stateMu.Lock()
+	started := layer.backgroundProcessesStarted
+	layer.stateMu.Unlock()
+	if started {
+		t.Fatal("background process state remained started after final stop")
+	}
+	if err := layer.Stop(ctx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+}
+
 func TestMonitoringAPIsSeparateSummaryDetailsAndAudit(t *testing.T) {
 	ctx := context.Background()
 	ioLayers := []*physicalio.IO{
@@ -281,9 +332,26 @@ func TestMonitoringAPIsSeparateSummaryDetailsAndAudit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status.Lifecycle != LifecycleInitializing || status.Level != StatusDegraded {
-		t.Fatalf("summary status: %+v", status)
+	if status.Lifecycle != LifecycleInitializing || status.Level != "" || status.Operations != nil || status.DistributionAvailable {
+		t.Fatalf("initializing Status must contain only the Lifecycle phase: %+v", status)
 	}
+	if _, err := layer.GetDetailedStatus(GetDetailedStatusRequest{Context: ctx}); !errors.Is(err, syscall.EBUSY) {
+		t.Fatalf("GetDetailedStatus during initialization error = %v, want EBUSY", err)
+	}
+	if _, err := layer.Inspect(InspectRequest{Context: ctx}); !errors.Is(err, syscall.EBUSY) {
+		t.Fatalf("Inspect during initialization error = %v, want EBUSY", err)
+	}
+	if err := layer.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := layer.WaitReady(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := layer.Stop(ctx); err != nil {
+			t.Errorf("stop Management: %v", err)
+		}
+	}()
 
 	detailed, err := layer.GetDetailedStatus(GetDetailedStatusRequest{Context: ctx})
 	if err != nil {

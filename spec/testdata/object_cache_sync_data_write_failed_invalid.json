@@ -25,6 +25,10 @@
       "stripe0WriteStarted": true,
       "stripe0Version": 6,
       "stripe0Recoverable": true
-    }
+    },
+    "dirtyStripeIDs": [
+      0,
+      1
+    ]
   }
 }

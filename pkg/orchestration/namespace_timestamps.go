@@ -25,6 +25,6 @@ func (layer *Orchestration) touchDirectoryLocked(ctx context.Context, directory 
 		return err
 	}
 	directory.header = next
-	layer.headers[next.ObjectID] = next
+	layer.putHeader(next.ObjectID, next)
 	return nil
 }

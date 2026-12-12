@@ -27,6 +27,11 @@ type ReadDirResponse struct{ Entries []DirectoryEntry }
 // ReadDir returns the immediate children of a directory in name order.
 func (layer *Orchestration) ReadDirLocked(request ReadDirRequest) (response ReadDirResponse, err error) {
 	started := time.Now()
+	group, lockErr := layer.lockDirectoryContents(request.ObjectID, objectLockShared)
+	if lockErr != nil {
+		return response, lockErr
+	}
+	defer group.Unlock()
 	defer func() { layer.recordOperation("ReadDir", started, err) }()
 	return layer.readDirLocked(request)
 }
@@ -39,7 +44,8 @@ func (layer *Orchestration) readDirLocked(request ReadDirRequest) (ReadDirRespon
 	if err := ctx.Err(); err != nil {
 		return ReadDirResponse{}, err
 	}
-	object, exists := layer.objects[request.ObjectID]
+	object := layer.getObject(request.ObjectID)
+	exists := object != nil
 	if !exists || object.header.Deleted {
 		return ReadDirResponse{}, os.ErrNotExist
 	}

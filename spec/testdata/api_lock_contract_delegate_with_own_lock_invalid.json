@@ -1,0 +1,22 @@
+{
+  "contract": {
+    "package": "pkg/management",
+    "name": "Management.Read",
+    "delegatesTo": {
+      "package": "pkg/orchestration",
+      "name": "Orchestration.ReadLocked"
+    },
+    "locks": [
+      {
+        "scope": "Object",
+        "objectSelector": "request.ObjectID",
+        "stripeSelector": null,
+        "versionSelector": null,
+        "mode": "shared",
+        "acquiredBy": "Orchestration",
+        "lifetime": "Call",
+        "protectedData": "Header and Namespace state"
+      }
+    ]
+  }
+}

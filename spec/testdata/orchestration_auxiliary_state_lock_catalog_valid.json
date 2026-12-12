@@ -1,0 +1,12 @@
+{
+  "states": [
+    {
+      "stateName": "InitializationWarnings",
+      "lockField": "warningsMu",
+      "mutex": "RWMutex",
+      "read": "SnapshotCopy",
+      "write": "LockedAppend"
+    }
+  ],
+  "stateCount": 1
+}

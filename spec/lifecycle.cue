@@ -7,7 +7,7 @@ import "list"
 
 // [OperationNature]
 // The nature of work is the canonical key for execution requirements and admission.
-#OperationNature: "POSIX" | "Bookkeeping" | "Observation" | "Audit" | "MaintenanceRequest" | "Reinitialize" | "Stop" | "CleanupExecution" | "CleanupPolicyMutation" | "TaskControl" | "DistributionCleanup" | "LogicalObjectCleanup" | "ManagementBackgroundWork" | "Recovery" | "Scrub"
+#OperationNature: "POSIX" | "Bookkeeping" | "Status" | "Observation" | "Audit" | "MaintenanceRequest" | "Reinitialize" | "Stop" | "CleanupExecution" | "CleanupPolicyMutation" | "TaskControl" | "OrchestrationCleanup" | "ManagementBackgroundWork" | "Recovery" | "Scrub"
 
 // [ExecutionMode]
 #ExecutionMode: "Background" | "Foreground"
@@ -36,12 +36,17 @@ import "list"
 		response: "Synchronous"
 	}
 	Bookkeeping: #ExecutionProfile & {
+		condition: ["Ready", "Draining", "Maintenance", "Failed"]
+		mode:     "Foreground"
+		response: "Synchronous"
+	}
+	Status: #ExecutionProfile & {
 		condition: ["Initializing", "Ready", "Draining", "Maintenance", "Failed"]
 		mode:     "Foreground"
 		response: "Synchronous"
 	}
 	Observation: #ExecutionProfile & {
-		condition: ["Initializing", "Ready", "Draining", "Maintenance", "Failed"]
+		condition: ["Ready", "Draining", "Maintenance", "Failed"]
 		mode:     "Foreground"
 		response: "Synchronous"
 	}
@@ -66,7 +71,7 @@ import "list"
 		response: "Synchronous"
 	}
 	TaskControl: #ExecutionProfile & {
-		condition: ["Initializing", "Ready", "Draining", "Maintenance", "Failed"]
+		condition: ["Ready", "Draining", "Maintenance", "Failed"]
 		mode:     "Foreground"
 		response: "Synchronous"
 	}
@@ -76,15 +81,11 @@ import "list"
 		response: "Synchronous"
 	}
 	CleanupPolicyMutation: #ExecutionProfile & {
-		condition: ["Initializing", "Ready", "Draining", "Maintenance", "Failed"]
+		condition: ["Ready", "Draining", "Maintenance", "Failed"]
 		mode:     "Foreground"
 		response: "Synchronous"
 	}
-	DistributionCleanup: #ExecutionProfile & {
-		condition: ["Ready"]
-		mode: "Background"
-	}
-	LogicalObjectCleanup: #ExecutionProfile & {
+	OrchestrationCleanup: #ExecutionProfile & {
 		condition: ["Ready"]
 		mode: "Background"
 	}
@@ -115,7 +116,8 @@ import "list"
 #OperationCatalog: close({
 	Filesystem: #OperationDefinition & {nature: "POSIX"}
 	KernelBookkeeping: #OperationDefinition & {nature: "Bookkeeping"}
-	Status: #OperationDefinition & {nature: "Observation"}
+	Status: #OperationDefinition & {nature: "Status"}
+	DetailedStatus: #OperationDefinition & {nature: "Observation"}
 	Inspect: #OperationDefinition & {nature: "Audit"}
 	MaintenanceRequest: #OperationDefinition & {nature: "MaintenanceRequest"}
 	Reinitialize: #OperationDefinition & {nature: "Reinitialize"}
@@ -123,8 +125,7 @@ import "list"
 	CleanupCycleRequest: #OperationDefinition & {nature: "CleanupExecution"}
 	CleanupPolicyRead: #OperationDefinition & {nature: "Observation"}
 	CleanupPolicyMutation: #OperationDefinition & {nature: "CleanupPolicyMutation"}
-	DistributionCleanupWorker: #OperationDefinition & {nature: "DistributionCleanup"}
-	LogicalObjectCleanupWorker: #OperationDefinition & {nature: "LogicalObjectCleanup"}
+	OrchestrationCleanupWorker: #OperationDefinition & {nature: "OrchestrationCleanup"}
 	ManagementBackgroundWork: #OperationDefinition & {nature: "ManagementBackgroundWork"}
 	Recovery: #OperationDefinition & {nature: "Recovery"}
 	RecoveryStatus: #OperationDefinition & {nature: "Observation"}
@@ -169,7 +170,7 @@ admissionMatrix: #AdmissionMatrix & {
 
 // [MapIntegrityCounter]
 #MapIntegrityCounter: close({
-	mapKind:          "Orchestration.HeaderMap" | "Orchestration.ObjectMap" | "Orchestration.DirectoryChildrenMap" | "Orchestration.StripeCacheMap" | "Orchestration.DeletionQueueMap" | "Orchestration.ProtectedObjectsMap" | "Distribution.ObjectMap" | "Distribution.StripeMap" | "Distribution.StripeChunksMap" | "Distribution.VersionChunksMap" | "Distribution.VersionMissingMap" | "Distribution.OrphanMap" | "Distribution.CleanupQueuePendingMap" | "Distribution.CleanupQueueInFlightMap"
+	mapKind:          "Orchestration.HeaderMap" | "Orchestration.ObjectMap" | "Orchestration.DirectoryChildrenMap" | "Orchestration.StripeCacheMap" | "Orchestration.DeletionQueueMap" | "Orchestration.ProtectedObjectsMap" | "Distribution.ObjectMap" | "Distribution.StripeMap" | "Distribution.StripeChunksMap" | "Distribution.VersionChunksMap" | "Distribution.VersionMissingMap" | "Distribution.OrphanMap" | "Orchestration.CleanupCandidateQueue"
 	entryKey:         string & !=""
 	lastResult:       "Normal" | "Anomaly"
 	anomalyCount:     int & >=0
@@ -287,19 +288,22 @@ transitions: #TransitionSet & [
 //       reducer は settleLifecycle / 次要求起動を含む複合処理のため、単一の Phase 間遷移だけでは表現しきれない。
 // Operation scopes:
 // POSIX: ordinary FUSE filesystem operations, including Flush; Foreground / Synchronous.
-// Bookkeeping: Release / Releasedir / Forget / Interrupt; Foreground / Synchronous in every phase.
-// Observation: low-cost status, list, metrics, and cleanup-progress queries; Foreground / Synchronous.
+// Bookkeeping: Release / Releasedir / Forget / Interrupt; Foreground / Synchronous after initialization.
+// Status: lifecycle-only status query; Foreground / Synchronous in every phase.
+// Observation: low-cost metrics, list, and cleanup-progress queries; Foreground / Synchronous after initialization.
 // Audit: potentially expensive read-only inspection/scan; Foreground / Synchronous.
 // MaintenanceRequest: explicit request for the common Draining -> Maintenance path; it does not
 // implicitly wrap a Recovery / Scrub operation. A request may join Draining or be idempotent in Maintenance.
 // Reinitialize: Maintenance -> Initializing only; Ready follows only on successful initialization.
-// Stop: request Worker shutdown at a safe boundary; Foreground / Synchronous.
-// TaskControl: cancel a foreground Task at a safe boundary; status queries are Observation.
+// Stop: request Worker shutdown at a safe boundary; Foreground / Synchronous in every phase.
+// During Initializing, only Status and Stop are admitted; the FUSE mount is deferred until Ready.
+// TaskControl: cancel a foreground Task at a safe boundary; task progress queries are Observation.
 // CleanupExecution: synchronous request to the owning Cleanup loop; it does not select candidates,
 // bypass loop ownership, or become a Management Task.
 // CleanupPolicyMutation: update permission flags only; it does not invoke Cleanup. Policy reads are Observation.
-// DistributionCleanup / LogicalObjectCleanup / ManagementBackgroundWork: Background mode in Ready;
-// Distribution and Orchestration retain their respective Cleanup ownership.
+// OrchestrationCleanup / ManagementBackgroundWork: Background mode in Ready.
+// Orchestration owns the single Cleanup worker and all candidate classification / eligibility
+// decisions. Distribution only executes explicitly selected physical Version operations.
 // Recovery: explicit full workflow, not on-demand Stripe reconstruction / same-Version repair in Read.
 // Recovery is Foreground / Task and Maintenance-only.
 // Scrub is currently Foreground / Task and conservatively Maintenance-only until its scan / repair

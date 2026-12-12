@@ -1,0 +1,6 @@
+{
+  "objectMode": "shared",
+  "runtimeFileMode": "shared",
+  "stripeCacheMapMutex": "stripeCacheMu",
+  "queueMutexHeldWhileWaitingForObject": false
+}

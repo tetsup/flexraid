@@ -119,6 +119,9 @@ func (collector *metricsCollector) snapshot() map[string]OperationMetrics {
 
 // GetMetrics returns an independent snapshot of Management-owned operations.
 func (layer *Management) GetMetrics(request GetMetricsRequest) (GetMetricsResponse, error) {
+	if err := layer.admit(operationNatureObservation); err != nil {
+		return GetMetricsResponse{}, err
+	}
 	if request.Context == nil {
 		return GetMetricsResponse{}, errors.New("metrics context is required")
 	}

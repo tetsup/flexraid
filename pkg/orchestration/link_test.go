@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"sync"
 	"syscall"
 	"testing"
 
@@ -191,6 +192,113 @@ func TestGetAttrHidesHardLinkAndReturnsBackingIdentity(t *testing.T) {
 		}
 		if got.Attributes.Nlink != 2 || got.Attributes.Mode != 0640 {
 			t.Fatalf("GetAttr(%s) attrs = %+v, want nlink 2 and mode 0640", id, got.Attributes)
+		}
+	}
+}
+
+// [HardLinkCount]
+func TestHardLinkCountTracksLinkAndUnlink(t *testing.T) {
+	fixture := newNamespaceFixture(t)
+	created, err := fixture.layer.CreateLocked(CreateRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "counted", Mode: 0644})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := fixture.layer.getObject(created.ObjectID)
+	if file.file.linkCount != 1 {
+		t.Fatalf("initial link count = %d, want 1", file.file.linkCount)
+	}
+
+	_, err = fixture.layer.LinkLocked(LinkRequest{Context: context.Background(), SourceID: created.ObjectID, ParentID: fixture.rootID, Name: "alias"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file.file.linkCount != 2 {
+		t.Fatalf("after Link count = %d, want 2", file.file.linkCount)
+	}
+	if _, err := fixture.layer.RenameLocked(RenameRequest{Context: context.Background(), SourceParentID: fixture.rootID, SourceName: "alias", DestinationParentID: fixture.rootID, DestinationName: "renamed-alias"}); err != nil {
+		t.Fatal(err)
+	}
+	if file.file.linkCount != 2 {
+		t.Fatalf("after Rename count = %d, want 2", file.file.linkCount)
+	}
+	renamed, err := fixture.layer.LookupLocked(LookupRequest{ParentID: fixture.rootID, Name: "renamed-alias"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attr, err := fixture.layer.GetAttrLocked(GetAttrRequest{ObjectID: renamed.ObjectID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attr.Attributes.Nlink != 2 {
+		t.Fatalf("HardLink Nlink = %d, want 2", attr.Attributes.Nlink)
+	}
+
+	if _, err := fixture.layer.UnlinkLocked(UnlinkRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "counted"}); err != nil {
+		t.Fatal(err)
+	}
+	if file.file.linkCount != 1 {
+		t.Fatalf("after Unlink direct name count = %d, want 1", file.file.linkCount)
+	}
+	attr, err = fixture.layer.GetAttrLocked(GetAttrRequest{ObjectID: renamed.ObjectID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if attr.Attributes.Nlink != 1 {
+		t.Fatalf("remaining HardLink Nlink = %d, want 1", attr.Attributes.Nlink)
+	}
+	if _, err := fixture.layer.UnlinkLocked(UnlinkRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "renamed-alias"}); err != nil {
+		t.Fatal(err)
+	}
+	if file.file.linkCount != 0 {
+		t.Fatalf("after final Unlink count = %d, want 0", file.file.linkCount)
+	}
+}
+
+// [ObjectLockGroup] [HardLinkCount]
+func TestConcurrentLinkAndUnlinkPreserveBackingFileLifecycle(t *testing.T) {
+	fixture := newNamespaceFixture(t)
+	created, err := fixture.layer.CreateLocked(CreateRequest{ParentID: fixture.rootID, Name: "source", Mode: 0644})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	var wait sync.WaitGroup
+	var linkResult LinkResponse
+	var linkErr, unlinkErr error
+	wait.Add(2)
+	go func() {
+		defer wait.Done()
+		<-start
+		linkResult, linkErr = fixture.layer.LinkLocked(LinkRequest{SourceID: created.ObjectID, ParentID: fixture.rootID, Name: "alias"})
+	}()
+	go func() {
+		defer wait.Done()
+		<-start
+		_, unlinkErr = fixture.layer.UnlinkLocked(UnlinkRequest{ParentID: fixture.rootID, Name: "source"})
+	}()
+	close(start)
+	wait.Wait()
+	if unlinkErr != nil {
+		t.Fatalf("Unlink(source): %v", unlinkErr)
+	}
+	if linkErr != nil && !errors.Is(linkErr, os.ErrNotExist) {
+		t.Fatalf("Link(alias): %v", linkErr)
+	}
+	if linkErr == nil {
+		alias, lookupErr := fixture.layer.LookupLocked(LookupRequest{ParentID: fixture.rootID, Name: "alias"})
+		if lookupErr != nil || alias.ObjectID != linkResult.ObjectID {
+			t.Fatalf("Lookup(alias) = %+v, %v", alias, lookupErr)
+		}
+		attributes, attrErr := fixture.layer.GetAttrLocked(GetAttrRequest{ObjectID: alias.ObjectID})
+		if attrErr != nil || attributes.Attributes.Nlink != 1 {
+			t.Fatalf("GetAttr(alias) = %+v, %v; want NLink 1", attributes, attrErr)
+		}
+		if fixture.layer.getObject(created.ObjectID).file.linkCount != 1 {
+			t.Fatal("backing File link count does not match the surviving alias")
+		}
+	} else {
+		if _, lookupErr := fixture.layer.LookupLocked(LookupRequest{ParentID: fixture.rootID, Name: "alias"}); !errors.Is(lookupErr, os.ErrNotExist) {
+			t.Fatalf("alias exists after Link rejected: %v", lookupErr)
 		}
 	}
 }

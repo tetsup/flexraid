@@ -13,11 +13,11 @@ var errNotDirectory = syscall.ENOTDIR
 
 // resolvePath resolves an absolute logical path from the restored root.
 func (layer *Orchestration) resolvePath(value string) (*runtimeObject, error) {
-	if layer.root == nil || value == "" || !strings.HasPrefix(value, "/") {
+	if layer.rootObject() == nil || value == "" || !strings.HasPrefix(value, "/") {
 		return nil, fmt.Errorf("path must be absolute: %q", value)
 	}
 	clean := path.Clean(value)
-	current := layer.root
+	current := layer.rootObject()
 	if clean == "/" {
 		return current, nil
 	}

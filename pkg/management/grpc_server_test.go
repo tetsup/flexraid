@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/structpb"
 )
@@ -56,27 +58,14 @@ func TestWorkerGRPCServerRemainsAvailableAcrossLifecyclePhases(t *testing.T) {
 	if err := connection.Invoke(ctx, "/flexraid.worker.v1.WorkerService/GetStatus", &emptypb.Empty{}, response); err != nil {
 		t.Fatalf("GetStatus RPC: %v", err)
 	}
-	if got := response.Fields["Lifecycle"].GetNumberValue(); got != float64(LifecycleInitializing) {
-		t.Fatalf("initial lifecycle phase = %v, want %d", got, LifecycleInitializing)
+	if len(response.Fields) != 1 || response.Fields["Lifecycle"].GetNumberValue() != float64(LifecycleInitializing) {
+		t.Fatalf("initial GetStatus must expose only Lifecycle: %v", response)
 	}
 
-	detailedResponse := new(structpb.Struct)
-	if err := connection.Invoke(ctx, "/flexraid.worker.v1.WorkerService/GetDetailedStatus", &emptypb.Empty{}, detailedResponse); err != nil {
-		t.Fatalf("GetDetailedStatus RPC during initialization: %v", err)
-	}
-	if got := detailedResponse.Fields["Status"].GetStructValue().Fields["Lifecycle"].GetNumberValue(); got != float64(LifecycleInitializing) {
-		t.Fatalf("detailed status lifecycle phase = %v, want %d", got, LifecycleInitializing)
-	}
-	if detailedResponse.Fields["DistributionAvailable"].GetBoolValue() {
-		t.Fatal("Distribution should be unavailable during initialization")
-	}
-
-	inspectResponse := new(structpb.Struct)
-	if err := connection.Invoke(ctx, "/flexraid.worker.v1.WorkerService/Inspect", &emptypb.Empty{}, inspectResponse); err != nil {
-		t.Fatalf("Inspect RPC during initialization: %v", err)
-	}
-	if got := inspectResponse.Fields["Status"].GetStructValue().Fields["Lifecycle"].GetNumberValue(); got != float64(LifecycleInitializing) {
-		t.Fatalf("inspect lifecycle phase = %v, want %d", got, LifecycleInitializing)
+	for _, method := range []string{"GetDetailedStatus", "Inspect", "GetRuntimeMetrics", "StartTrace", "GetTrace"} {
+		if err := connection.Invoke(ctx, "/flexraid.worker.v1.WorkerService/"+method, &emptypb.Empty{}, new(structpb.Struct)); status.Code(err) != codes.FailedPrecondition {
+			t.Errorf("%s during initialization error = %v, want FailedPrecondition", method, err)
+		}
 	}
 
 	close(initializationGate)

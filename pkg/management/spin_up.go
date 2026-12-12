@@ -20,8 +20,9 @@ type SpinUpResponse struct {
 
 // SpinUp requests spin-up only for a drive registered during initialization.
 func (layer *Management) SpinUp(request SpinUpRequest) (SpinUpResponse, error) {
-	layer.mu.Lock()
-	defer layer.mu.Unlock()
+	if err := layer.admit(operationNatureMaintenanceRequest); err != nil {
+		return SpinUpResponse{}, err
+	}
 	if _, exists := layer.drives[request.WWN]; !exists {
 		return SpinUpResponse{}, fmt.Errorf("WWN %q is not configured", request.WWN)
 	}

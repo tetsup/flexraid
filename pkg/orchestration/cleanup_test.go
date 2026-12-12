@@ -2,11 +2,17 @@ package orchestration
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/tetsup/flexraid/pkg/distribution"
 	physicalio "github.com/tetsup/flexraid/pkg/io"
 	"github.com/tetsup/flexraid/pkg/shared"
+	cfg "github.com/tetsup/flexraid/pkg/shared/config"
+	"github.com/tetsup/flexraid/pkg/storage"
 )
 
 func TestStartupRebuildsDeletionQueueAndCleanupDeletesObject(t *testing.T) {
@@ -66,9 +72,45 @@ func TestStartupRebuildsDeletionQueueAndCleanupDeletesObject(t *testing.T) {
 	if err := permissionStore.Replace([]shared.DriveCleanupPermission{{DeleteLogicalObjectsAllowed: true}, {DeleteLogicalObjectsAllowed: true}}); err != nil {
 		t.Fatal(err)
 	}
-	cleaned, err := started.Layer.CleanupLocked(CleanupRequest{Context: ctx})
-	if err != nil {
-		t.Fatal(err)
+	file := &runtimeFile{
+		objectID: deletedID,
+		stripeCache: map[uint64]*stripeCacheEntry{
+			0: {state: stripeCacheClean},
+		},
+	}
+	started.Layer.objects[deletedID].file = file
+	cacheLock := stripeCacheLock(file, 0)
+	file.mu.Lock()
+	cacheLock.Lock()
+	cleanupStarted := make(chan struct{})
+	cleanupDone := make(chan struct{})
+	var cleaned CleanupResponse
+	var cleanupErr error
+	go func() {
+		close(cleanupStarted)
+		cleaned, cleanupErr = started.Layer.CleanupLocked(CleanupRequest{Context: ctx})
+		close(cleanupDone)
+	}()
+	<-cleanupStarted
+	select {
+	case <-cleanupDone:
+		t.Fatal("cleanup completed while the Object lock was held")
+	case <-time.After(20 * time.Millisecond):
+	}
+	file.mu.Unlock()
+	select {
+	case <-cleanupDone:
+		t.Fatal("cleanup completed while the Stripe Cache lock was held")
+	case <-time.After(20 * time.Millisecond):
+	}
+	cacheLock.Unlock()
+	select {
+	case <-cleanupDone:
+	case <-time.After(time.Second):
+		t.Fatal("cleanup did not resume after the Stripe Cache lock was released")
+	}
+	if cleanupErr != nil {
+		t.Fatal(cleanupErr)
 	}
 	if cleaned.DeletedObjects != 1 {
 		t.Fatalf("deleted objects=%d", cleaned.DeletedObjects)
@@ -79,5 +121,341 @@ func TestStartupRebuildsDeletionQueueAndCleanupDeletesObject(t *testing.T) {
 	}
 	if len(objects.ObjectIDs) != 1 || objects.ObjectIDs[0] != rootID {
 		t.Fatalf("unexpected remaining objects: %v", objects.ObjectIDs)
+	}
+}
+
+func newPhysicalCleanupFixture(t *testing.T) (*Orchestration, []*physicalio.IO, shared.ObjectID) {
+	t.Helper()
+	ctx := context.Background()
+	ios := []*physicalio.IO{
+		physicalio.New(physicalio.NewRequest{Root: t.TempDir()}).Layer,
+		physicalio.New(physicalio.NewRequest{Root: t.TempDir()}).Layer,
+		physicalio.New(physicalio.NewRequest{Root: t.TempDir()}).Layer,
+	}
+	distributed, err := distribution.New(distribution.NewRequest{IOs: ios})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootID := testID("12345678-9abc-4def-8abc-1234567890ab")
+	fileID := testID("32345678-9abc-4def-8abc-1234567890ab")
+	rootHeader := testHeader(objectKindDirectory, rootID, nil, nil, "")
+	rootData, err := rootHeader.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	physicalLayout := distribution.Layout{Type: distribution.LayoutParity, NumChunks: 2}
+	indexes := []int{0, 1, 2}
+	writeCommittedStripesForTest(t, distributed.Layer, rootID, 1, distribution.WriteStripeRequest{
+		Context: ctx, ObjectID: rootID, StripeID: 0, ChunkSize: 4096,
+		Layout: physicalLayout, IOIndexes: indexes, Data: rootData,
+	})
+	fileHeader := testHeader(objectKindFile, fileID, &rootID, nil, "cleanup-target")
+	fileHeader.Layout = layout{Mode: layoutModeStripe, ChunkSize: 4096, DataChunks: 2, ParityChunks: 1}
+	fileHeader.Size = 8000 // Stripe 1 is inside the latest logical Header range.
+	headerData, err := fileHeader.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []struct {
+		version storage.StripeVersion
+		payload []byte
+	}{{1, []byte("old-version")}, {2, []byte("current-version")}} {
+		writeCommittedStripesForTest(t, distributed.Layer, fileID, item.version,
+			distribution.WriteStripeRequest{Context: ctx, ObjectID: fileID, StripeID: 0, ChunkSize: 4096, Layout: physicalLayout, IOIndexes: indexes, Data: headerData},
+			distribution.WriteStripeRequest{Context: ctx, ObjectID: fileID, StripeID: 1, ChunkSize: 4096, Layout: physicalLayout, IOIndexes: indexes, Data: item.payload},
+		)
+	}
+	restarted, err := distribution.New(distribution.NewRequest{IOs: ios})
+	if err != nil {
+		t.Fatal(err)
+	}
+	permissions := shared.NewCleanupPermissionStore([]shared.DriveCleanupPermission{
+		{DeleteDeprecatedVersionsAllowed: true, PreserveAbnormalDataAllowed: true},
+		{DeleteDeprecatedVersionsAllowed: true, PreserveAbnormalDataAllowed: true},
+		{DeleteDeprecatedVersionsAllowed: true, PreserveAbnormalDataAllowed: true},
+	})
+	started, err := New(NewRequest{Context: ctx, Distribution: restarted.Layer, CleanupPermissions: permissions})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return started.Layer, ios, fileID
+}
+
+func TestCleanupClassifiesPhysicalVersionsFromCachedWatermarkAndHeader(t *testing.T) {
+	layer, ios, objectID := newPhysicalCleanupFixture(t)
+	response, err := layer.CleanupLocked(CleanupRequest{Context: context.Background()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.DeletedFiles != 6 {
+		t.Fatalf("deleted physical files = %d, want old Version chunks on two Stripes and three drives", response.DeletedFiles)
+	}
+	inventory, err := layer.distribution.ListObjectPhysicalVersions(distribution.ListObjectPhysicalVersionsRequest{
+		Context: context.Background(), ObjectID: objectID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range inventory.Versions {
+		if version.Version == 1 {
+			t.Errorf("old Version remains after Cleanup: %+v", version)
+		}
+		if version.Version == 2 && len(version.Locations) != 3 {
+			t.Errorf("current Version locations = %d, want 3", len(version.Locations))
+		}
+	}
+	if len(ios) != 3 {
+		t.Fatalf("fixture drives = %d", len(ios))
+	}
+}
+
+func TestPhysicalCleanupWaitsForObjectLock(t *testing.T) {
+	layer, _, objectID := newPhysicalCleanupFixture(t)
+	file := layer.objects[objectID].file
+	file.mu.Lock()
+	cleanupDone := make(chan error, 1)
+	go func() {
+		_, err := layer.CleanupLocked(CleanupRequest{Context: context.Background()})
+		cleanupDone <- err
+	}()
+	select {
+	case err := <-cleanupDone:
+		t.Fatalf("physical Cleanup completed while Object lock was held: %v", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+	queueMutexAvailable := make(chan struct{})
+	go func() {
+		layer.cleanupCandidateMu.Lock()
+		layer.cleanupCandidateMu.Unlock()
+		close(queueMutexAvailable)
+	}()
+	select {
+	case <-queueMutexAvailable:
+	case <-time.After(time.Second):
+		t.Fatal("Cleanup candidate queue mutex was retained while waiting for Object lock")
+	}
+	file.mu.Unlock()
+	select {
+	case err := <-cleanupDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("physical Cleanup did not resume after Object lock release")
+	}
+}
+
+func TestCleanupAppliesDrivePermissionsInOrchestration(t *testing.T) {
+	layer, _, objectID := newPhysicalCleanupFixture(t)
+	if err := layer.cleanupPermissionStore.Replace([]shared.DriveCleanupPermission{
+		{DeleteDeprecatedVersionsAllowed: true},
+		{},
+		{DeleteDeprecatedVersionsAllowed: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	response, err := layer.CleanupLocked(CleanupRequest{Context: context.Background()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.DeletedFiles != 4 {
+		t.Fatalf("deleted files = %d, want two old Stripes on the two permitted drives", response.DeletedFiles)
+	}
+	inventory, err := layer.distribution.ListObjectPhysicalVersions(distribution.ListObjectPhysicalVersionsRequest{
+		Context: context.Background(), ObjectID: objectID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range inventory.Versions {
+		if version.Version != 1 {
+			continue
+		}
+		if len(version.Locations) != 1 || version.Locations[0].IOIndex != 1 {
+			t.Errorf("denied drive's old Version locations = %+v; want only drive 1", version.Locations)
+		}
+	}
+}
+
+func TestCleanupPreservesAbnormalPhysicalVersion(t *testing.T) {
+	layer, ios, objectID := newPhysicalCleanupFixture(t)
+	inventory, err := layer.distribution.ListObjectPhysicalVersions(distribution.ListObjectPhysicalVersionsRequest{
+		Context: context.Background(), ObjectID: objectID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var abnormalKey storage.FileKey
+	for _, version := range inventory.Versions {
+		if version.StripeID == 1 && version.Version == 2 && len(version.Locations) > 0 {
+			abnormalKey = version.Locations[0].Key
+			abnormalKey.StripeVersion = 3
+			break
+		}
+	}
+	if abnormalKey.ObjectID == (shared.ObjectID{}) {
+		t.Fatal("could not derive an abnormal physical FileKey")
+	}
+	if _, err := ios[0].Write(physicalio.WriteRequest{Context: context.Background(), Key: abnormalKey, Data: []byte("invalid chunk header")}); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := distribution.New(distribution.NewRequest{IOs: ios})
+	if err != nil {
+		t.Fatal(err)
+	}
+	permissions := shared.NewCleanupPermissionStore([]shared.DriveCleanupPermission{
+		{DeleteDeprecatedVersionsAllowed: true, PreserveAbnormalDataAllowed: true},
+		{DeleteDeprecatedVersionsAllowed: true, PreserveAbnormalDataAllowed: true},
+		{DeleteDeprecatedVersionsAllowed: true, PreserveAbnormalDataAllowed: true},
+	})
+	restartedOrchestration, err := New(NewRequest{Context: context.Background(), Distribution: restarted.Layer, CleanupPermissions: permissions})
+	if err != nil {
+		t.Fatal(err)
+	}
+	layer = restartedOrchestration.Layer
+	response, err := layer.CleanupLocked(CleanupRequest{Context: context.Background()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.DeletedFiles != 6 {
+		t.Fatalf("deleted files = %d, want only old Versions to be deleted", response.DeletedFiles)
+	}
+	relative, err := abnormalKey.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	preserved := filepath.Join(ios[0].RootPath(), cfg.PreservationDirectory, filepath.Base(relative))
+	if data, err := os.ReadFile(preserved); err != nil || string(data) != "invalid chunk header" {
+		t.Fatalf("preserved abnormal data = %q, %v", data, err)
+	}
+}
+
+func TestCleanupRetainsObjectLockThroughPhysicalOperation(t *testing.T) {
+	layer, _, objectID := newPhysicalCleanupFixture(t)
+	file := layer.objects[objectID].file
+	physicalOperation := layer.cleanupPhysicalVersion
+	operationEntered := make(chan struct{})
+	allowOperation := make(chan struct{})
+	var once sync.Once
+	layer.cleanupPhysicalVersion = func(request distribution.CleanupPhysicalVersionRequest) (distribution.CleanupPhysicalVersionResponse, error) {
+		once.Do(func() { close(operationEntered) })
+		<-allowOperation
+		return physicalOperation(request)
+	}
+	cleanupDone := make(chan error, 1)
+	go func() {
+		_, err := layer.CleanupLocked(CleanupRequest{Context: context.Background()})
+		cleanupDone <- err
+	}()
+	select {
+	case <-operationEntered:
+	case <-time.After(time.Second):
+		t.Fatal("Cleanup did not reach the delegated physical operation")
+	}
+	objectLockAcquired := make(chan struct{})
+	go func() {
+		file.mu.Lock()
+		file.mu.Unlock()
+		close(objectLockAcquired)
+	}()
+	select {
+	case <-objectLockAcquired:
+		t.Fatal("Object lock was released before the physical operation completed")
+	case <-time.After(30 * time.Millisecond):
+	}
+	close(allowOperation)
+	select {
+	case err := <-cleanupDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Cleanup did not complete after the physical operation returned")
+	}
+	select {
+	case <-objectLockAcquired:
+	case <-time.After(time.Second):
+		t.Fatal("Object lock was not released after Cleanup completed")
+	}
+}
+
+func TestOrchestrationMetricsOwnCleanupCandidateInventory(t *testing.T) {
+	layer, _, _ := newPhysicalCleanupFixture(t)
+	metrics, err := layer.GetMetrics(GetMetricsRequest{Context: context.Background()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(metrics.CleanupCandidates) != 3 {
+		t.Fatalf("cleanup candidate metric groups = %d, want one DeleteOldVersion group per drive: %+v", len(metrics.CleanupCandidates), metrics.CleanupCandidates)
+	}
+	for _, candidate := range metrics.CleanupCandidates {
+		if candidate.Method != distribution.CleanupMethodDeleteOldVersion || candidate.FileCount != 2 || candidate.FileBytes == 0 || candidate.ReclaimableBytes != candidate.FileBytes {
+			t.Errorf("cleanup candidate metrics = %+v", candidate)
+		}
+	}
+}
+
+func TestCleanupDeletesOldVersionsOutsideLatestHeaderRange(t *testing.T) {
+	ctx := context.Background()
+	ios := []*physicalio.IO{
+		physicalio.New(physicalio.NewRequest{Root: t.TempDir()}).Layer,
+		physicalio.New(physicalio.NewRequest{Root: t.TempDir()}).Layer,
+		physicalio.New(physicalio.NewRequest{Root: t.TempDir()}).Layer,
+	}
+	distributed, err := distribution.New(distribution.NewRequest{IOs: ios})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootID := testID("42345678-9abc-4def-8abc-1234567890ab")
+	fileID := testID("52345678-9abc-4def-8abc-1234567890ab")
+	rootData, err := testHeader(objectKindDirectory, rootID, nil, nil, "").MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	physicalLayout := distribution.Layout{Type: distribution.LayoutParity, NumChunks: 2}
+	indexes := []int{0, 1, 2}
+	writeCommittedStripesForTest(t, distributed.Layer, rootID, 1, distribution.WriteStripeRequest{
+		Context: ctx, ObjectID: rootID, StripeID: 0, ChunkSize: 4096, Layout: physicalLayout, IOIndexes: indexes, Data: rootData,
+	})
+	fileHeader := testHeader(objectKindFile, fileID, &rootID, nil, "shrunk-file")
+	fileHeader.Layout = layout{Mode: layoutModeStripe, ChunkSize: 4096, DataChunks: 2, ParityChunks: 1}
+	fileHeader.Size = 0 // Only Stripe 0 remains in the latest logical Header.
+	headerData, err := fileHeader.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeCommittedStripesForTest(t, distributed.Layer, fileID, 1,
+		distribution.WriteStripeRequest{Context: ctx, ObjectID: fileID, StripeID: 0, ChunkSize: 4096, Layout: physicalLayout, IOIndexes: indexes, Data: headerData},
+		distribution.WriteStripeRequest{Context: ctx, ObjectID: fileID, StripeID: 2, ChunkSize: 4096, Layout: physicalLayout, IOIndexes: indexes, Data: []byte("outside-old")},
+	)
+	writeCommittedStripesForTest(t, distributed.Layer, fileID, 2,
+		distribution.WriteStripeRequest{Context: ctx, ObjectID: fileID, StripeID: 0, ChunkSize: 4096, Layout: physicalLayout, IOIndexes: indexes, Data: headerData},
+	)
+	restarted, err := distribution.New(distribution.NewRequest{IOs: ios})
+	if err != nil {
+		t.Fatal(err)
+	}
+	permissions := shared.NewCleanupPermissionStore([]shared.DriveCleanupPermission{
+		{DeleteDeprecatedVersionsAllowed: true},
+		{DeleteDeprecatedVersionsAllowed: true},
+		{DeleteDeprecatedVersionsAllowed: true},
+	})
+	started, err := New(NewRequest{Context: ctx, Distribution: restarted.Layer, CleanupPermissions: permissions})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := started.Layer.CleanupLocked(CleanupRequest{Context: ctx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.DeletedFiles != 6 {
+		t.Fatalf("deleted files = %d, want old Stripe 0 and out-of-range Stripe 2 on all drives", response.DeletedFiles)
+	}
+	inventory, err := started.Layer.distribution.ListObjectPhysicalVersions(distribution.ListObjectPhysicalVersionsRequest{Context: ctx, ObjectID: fileID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inventory.Versions) != 1 || inventory.Versions[0].StripeID != 0 || inventory.Versions[0].Version != 2 {
+		t.Fatalf("physical inventory after shrink Cleanup = %+v", inventory.Versions)
 	}
 }

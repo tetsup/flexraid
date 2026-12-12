@@ -124,6 +124,103 @@
           "realConcurrency": true,
           "failureInjection": false
         }
+      },
+      {
+        "id": "DistributionStripeIOIndexes",
+        "layer": "Distribution",
+        "name": "Distribution.StripeIOIndexes",
+        "locks": [
+          {
+            "resource": {
+              "objectID": "12345678-9abc-4def-8abc-1234567890ab",
+              "scope": "Stripe",
+              "stripeID": 4,
+              "version": null
+            },
+            "mode": "shared",
+            "owner": "Operation",
+            "lifetime": "Call"
+          }
+        ],
+        "dependencies": [],
+        "canRunConcurrently": true,
+        "failureModes": [],
+        "tests": {
+          "contract": true,
+          "mockedDependencies": false,
+          "lockProtocol": true,
+          "callerLockPrecondition": false,
+          "realConcurrency": true,
+          "failureInjection": false
+        }
+      },
+      {
+        "id": "DistributionListObjects",
+        "layer": "Distribution",
+        "name": "Distribution.ListObjects",
+        "locks": [],
+        "dependencies": [],
+        "canRunConcurrently": true,
+        "failureModes": [],
+        "tests": {
+          "contract": true,
+          "mockedDependencies": false,
+          "lockProtocol": false,
+          "callerLockPrecondition": false,
+          "realConcurrency": true,
+          "failureInjection": false
+        }
+      },
+      {
+        "id": "DistributionListStripeInfos",
+        "layer": "Distribution",
+        "name": "Distribution.ListStripeInfos",
+        "locks": [],
+        "dependencies": [],
+        "canRunConcurrently": true,
+        "failureModes": [],
+        "tests": {
+          "contract": true,
+          "mockedDependencies": false,
+          "lockProtocol": false,
+          "callerLockPrecondition": false,
+          "realConcurrency": true,
+          "failureInjection": false
+        }
+      },
+      {
+        "id": "DistributionObjectDriveIndexes",
+        "layer": "Distribution",
+        "name": "Distribution.ObjectDriveIndexes",
+        "locks": [],
+        "dependencies": [],
+        "canRunConcurrently": true,
+        "failureModes": [],
+        "tests": {
+          "contract": true,
+          "mockedDependencies": false,
+          "lockProtocol": false,
+          "callerLockPrecondition": false,
+          "realConcurrency": true,
+          "failureInjection": false
+        }
+      },
+      {
+        "id": "DistributionGetMetrics",
+        "layer": "Distribution",
+        "name": "Distribution.GetMetrics",
+        "locks": [],
+        "dependencies": [],
+        "canRunConcurrently": true,
+        "failureModes": [],
+        "tests": {
+          "contract": true,
+          "mockedDependencies": false,
+          "lockProtocol": false,
+          "callerLockPrecondition": false,
+          "realConcurrency": true,
+          "failureInjection": false
+        }
       }
     ]
   }

@@ -12,6 +12,9 @@
     "method": "PreserveAbnormal",
     "eligible": false,
     "stripeID": 1,
-    "logicalStripeCount": 3
+    "logicalStripeCount": 3,
+    "objectLockAcquired": true,
+    "watermarkStable": true,
+    "executable": false
   }
 }

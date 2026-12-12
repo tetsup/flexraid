@@ -133,7 +133,7 @@ func TestCleanupPermissionUpdateDoesNotWaitForFilesystemLock(t *testing.T) {
 		driveOrder:             []string{"wwn-1"},
 		drives:                 map[string]DriveConfig{"wwn-1": {WWN: "wwn-1"}},
 	}
-	layer.mu.Lock()
+	layer.stateMu.Lock()
 	done := make(chan error, 1)
 	go func() {
 		_, err := layer.SetDriveDeprecatedVersionDeletionPermission(SetDriveDeprecatedVersionDeletionPermissionRequest{
@@ -143,13 +143,13 @@ func TestCleanupPermissionUpdateDoesNotWaitForFilesystemLock(t *testing.T) {
 	}()
 	select {
 	case err := <-done:
-		layer.mu.Unlock()
+		layer.stateMu.Unlock()
 		if err != nil {
 			t.Fatal(err)
 		}
 	case <-time.After(time.Second):
-		layer.mu.Unlock()
-		t.Fatal("permission update waited for the filesystem-operation lock")
+		layer.stateMu.Unlock()
+		t.Fatal("permission update waited for the unrelated Management state lock")
 	}
 }
 

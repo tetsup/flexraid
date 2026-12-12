@@ -8,6 +8,7 @@ import (
 )
 
 type runtimeObject struct {
+	mu               sync.RWMutex
 	header           header
 	children         map[string]*runtimeObject
 	file             *runtimeFile
@@ -33,9 +34,12 @@ type runtimeFile struct {
 	// stripeCacheMu protects read-through cache insertion while concurrent readers hold RLock.
 	mu               sync.RWMutex
 	stripeCacheMu    sync.Mutex
+	stripeLockSetMu  sync.Mutex
+	stripeLockSet    *stripeCacheLockSet
 	objectID         shared.ObjectID
 	header           header
 	openCount        uint64
+	linkCount        uint32 // protected by runtimeFile.mu; counts reachable direct File and HardLink names
 	stripeCache      map[uint64]*stripeCacheEntry
 	zeroStripeRanges []stripeRange
 }

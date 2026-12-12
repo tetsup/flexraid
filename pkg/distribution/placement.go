@@ -15,6 +15,7 @@ type StripeIOIndexesRequest struct {
 }
 type StripeIOIndexesResponse struct{ IOIndexes []int }
 
+// [DistributionStripePlacementRead]
 // StripeIOIndexes returns persisted physical I/O indexes in logical chunk order,
 // with parity last. The returned slice contains only the devices used by the stripe.
 func (d *Distribution) StripeIOIndexes(request StripeIOIndexesRequest) (StripeIOIndexesResponse, error) {
