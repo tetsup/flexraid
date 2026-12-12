@@ -212,3 +212,148 @@ func TestCleanupStripeDriveDoesNotWaitForForegroundStripeLock(t *testing.T) {
 		t.Fatal("cleanup waited for the foreground Stripe lock")
 	}
 }
+
+func TestCleanupWaitsForTargetVersionWithoutHoldingMapLock(t *testing.T) {
+	ctx := context.Background()
+	ios := makeIOs(t, 2)
+	created, err := New(NewRequest{IOs: ios})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := WriteStripeRequest{
+		Context: ctx, ObjectID: testObjectID(), StripeID: 12, ChunkSize: 32,
+		Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte("old"),
+	}
+	old, err := created.Layer.writeStripe(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitTestWatermark(t, created.Layer, request.ObjectID)
+	request.Data = []byte("new")
+	if _, err := created.Layer.writeStripe(request); err != nil {
+		t.Fatal(err)
+	}
+	commitTestWatermark(t, created.Layer, request.ObjectID)
+
+	key := stripeIDKey{objectID: request.ObjectID, stripeID: request.StripeID}
+	unlockStripe, unlockMap := created.Layer.lockStripe(key, true)
+	unlockMap()
+	stripeLocked := true
+	defer func() {
+		if stripeLocked {
+			unlockStripe()
+		}
+	}()
+	unlockVersion := created.Layer.lockVersion(key, old.Version, true)
+	locked := true
+	defer func() {
+		if locked {
+			unlockVersion()
+		}
+	}()
+
+	done := make(chan error, 1)
+	go func() {
+		_, cleanupErr := created.Layer.Cleanup(CleanupRequest{Context: ctx, OldVersions: true})
+		done <- cleanupErr
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("Cleanup completed while Version lock was held: %v", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+	if !created.Layer.mapMu.TryLock() {
+		t.Fatal("Cleanup retained mapMu while waiting for a Version lock")
+	}
+	created.Layer.mapMu.Unlock()
+
+	unlockVersion()
+	locked = false
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Cleanup did not resume after the Version lock was released")
+	}
+	unlockStripe()
+	stripeLocked = false
+	oldKey := storage.FileKey{
+		ObjectID: request.ObjectID, StripeVersion: old.Version, StripeID: request.StripeID,
+		LayoutID: storage.LayoutID{Type: storage.LayoutType(LayoutMirror), DriveCount: 2, Role: storage.ChunkRoleData, Index: 1},
+	}
+	if _, err := ios[0].Read(physicalio.ReadRequest{Context: ctx, Key: oldKey}); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("old Version remains after Cleanup: %v", err)
+	}
+}
+
+func TestCleanupStripeDriveWaitsForVersionLockWithoutStripeLock(t *testing.T) {
+	ctx := context.Background()
+	created, err := New(NewRequest{IOs: makeIOs(t, 2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := WriteStripeRequest{
+		Context: ctx, ObjectID: testObjectID(), StripeID: 14, ChunkSize: 32,
+		Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte("old"),
+	}
+	old, err := created.Layer.writeStripe(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitTestWatermark(t, created.Layer, request.ObjectID)
+	request.Data = []byte("new")
+	if _, err := created.Layer.writeStripe(request); err != nil {
+		t.Fatal(err)
+	}
+	commitTestWatermark(t, created.Layer, request.ObjectID)
+
+	key := stripeIDKey{objectID: request.ObjectID, stripeID: request.StripeID}
+	unlockStripe, unlockMap := created.Layer.lockStripe(key, true)
+	unlockMap()
+	stripeLocked := true
+	defer func() {
+		if stripeLocked {
+			unlockStripe()
+		}
+	}()
+	unlockVersion := created.Layer.lockVersion(key, old.Version, true)
+	versionLocked := true
+	defer func() {
+		if versionLocked {
+			unlockVersion()
+		}
+	}()
+
+	done := make(chan error, 1)
+	go func() {
+		_, cleanupErr := created.Layer.CleanupStripeDrive(CleanupStripeDriveRequest{
+			Context: ctx, IOIndex: 0, ObjectID: request.ObjectID, StripeID: request.StripeID,
+			Method: CleanupMethodDeleteOldVersion,
+		})
+		done <- cleanupErr
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("CleanupStripeDrive completed while Version lock was held: %v", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+	if !created.Layer.mapMu.TryLock() {
+		t.Fatal("CleanupStripeDrive retained mapMu while waiting for a Version lock")
+	}
+	created.Layer.mapMu.Unlock()
+
+	unlockVersion()
+	versionLocked = false
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("CleanupStripeDrive waited for a foreground Stripe lock")
+	}
+	unlockStripe()
+	stripeLocked = false
+}

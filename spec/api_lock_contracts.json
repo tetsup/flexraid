@@ -306,8 +306,20 @@
       {
         "package": "pkg/distribution",
         "name": "Distribution.StripeIOIndexes",
-        "locks": [],
-        "delegatesTo": null
+        "locks": [
+          {
+            "scope": "Stripe",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": "request.StripeID",
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Distribution",
+            "lifetime": "Call",
+            "protectedData": "SelectedStripeState"
+          }
+        ],
+        "delegatesTo": null,
+        "note": "Reads selected placement metadata under the target Stripe shared lock; it does not acquire a Version lock."
       },
       {
         "package": "pkg/distribution",

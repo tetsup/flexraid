@@ -746,3 +746,269 @@ func TestWriteStripeSetSelectsOnlyUpdatedStripesAtStripeZeroCommit(t *testing.T)
 		}
 	}
 }
+
+func TestReadStripeWaitsForSelectedVersionLockWithoutHoldingMapLock(t *testing.T) {
+	ctx := context.Background()
+	created, err := New(NewRequest{IOs: makeIOs(t, 2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	objectID := testObjectID()
+	written, err := created.Layer.writeStripe(WriteStripeRequest{
+		Context: ctx, ObjectID: objectID, StripeID: 6, ChunkSize: 16,
+		Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte("read me"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := stripeIDKey{objectID: objectID, stripeID: 6}
+	unlockVersion := created.Layer.lockVersion(key, written.Version, true)
+	locked := true
+	defer func() {
+		if locked {
+			unlockVersion()
+		}
+	}()
+
+	done := make(chan error, 1)
+	go func() {
+		_, readErr := created.Layer.ReadStripe(ReadStripeRequest{Context: ctx, ObjectID: objectID, StripeID: 6, ChunkSize: 16})
+		done <- readErr
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("ReadStripe completed while selected Version lock was held: %v", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+	if !created.Layer.mapMu.TryLock() {
+		t.Fatal("ReadStripe retained mapMu while waiting for a Version lock")
+	}
+	created.Layer.mapMu.Unlock()
+
+	unlockVersion()
+	locked = false
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("ReadStripe did not resume after the Version lock was released")
+	}
+}
+
+func TestSyncObjectWaitsForSelectedVersionLockWithoutHoldingMapLock(t *testing.T) {
+	ctx := context.Background()
+	created, err := New(NewRequest{IOs: makeIOs(t, 2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	objectID := testObjectID()
+	for _, stripeID := range []storage.StripeID{0, 6} {
+		if _, err := created.Layer.writeStripe(WriteStripeRequest{
+			Context: ctx, ObjectID: objectID, StripeID: stripeID, ChunkSize: 16,
+			Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte("sync me"),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key := stripeIDKey{objectID: objectID, stripeID: 6}
+	unlockVersion := created.Layer.lockVersion(key, 1, true)
+	locked := true
+	defer func() {
+		if locked {
+			unlockVersion()
+		}
+	}()
+
+	done := make(chan error, 1)
+	go func() {
+		_, syncErr := created.Layer.SyncObject(SyncObjectRequest{Context: ctx, ObjectID: objectID})
+		done <- syncErr
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("SyncObject completed while selected Version lock was held: %v", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+	if !created.Layer.mapMu.TryLock() {
+		t.Fatal("SyncObject retained mapMu while waiting for a Version lock")
+	}
+	created.Layer.mapMu.Unlock()
+
+	unlockVersion()
+	locked = false
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("SyncObject did not resume after the Version lock was released")
+	}
+}
+
+func TestPrepareWriteStartWaitsForCandidateVersionWithoutStripeLock(t *testing.T) {
+	ctx := context.Background()
+	created, err := New(NewRequest{IOs: makeIOs(t, 2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	objectID := testObjectID()
+	if _, err := created.Layer.writeStripe(WriteStripeRequest{
+		Context: ctx, ObjectID: objectID, StripeID: 0, ChunkSize: 16,
+		Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte("header"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = created.Layer.WriteStripeSet(WriteStripeSetRequest{
+		Context: ctx, ObjectID: objectID, Version: 2, StripeIDs: []storage.StripeID{0, 6},
+		LoadStripe: func(_ context.Context, stripeID storage.StripeID) (WriteStripeRequest, error) {
+			if stripeID == 0 {
+				return WriteStripeRequest{}, fmt.Errorf("injected Stripe 0 load failure")
+			}
+			return WriteStripeRequest{
+				StripeID: stripeID, ChunkSize: 16, Layout: Layout{Type: LayoutMirror, NumChunks: 2},
+				IOIndexes: []int{0, 1}, Data: []byte("uncommitted"),
+			}, nil
+		},
+	})
+	if err == nil {
+		t.Fatal("WriteStripeSet succeeded despite injected Stripe 0 load failure")
+	}
+	key := stripeIDKey{objectID: objectID, stripeID: 6}
+	unlockStripe, unlockMap := created.Layer.lockStripe(key, true)
+	unlockMap()
+	stripeLocked := true
+	defer func() {
+		if stripeLocked {
+			unlockStripe()
+		}
+	}()
+	unlockVersion := created.Layer.lockVersion(key, 2, true)
+	versionLocked := true
+	defer func() {
+		if versionLocked {
+			unlockVersion()
+		}
+	}()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- created.Layer.PrepareWriteStart(PrepareWriteStartRequest{Context: ctx, ObjectID: objectID})
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("PrepareWriteStart completed while candidate Version lock was held: %v", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+	if !created.Layer.mapMu.TryLock() {
+		t.Fatal("PrepareWriteStart retained mapMu while waiting for a Version lock")
+	}
+	created.Layer.mapMu.Unlock()
+
+	unlockVersion()
+	versionLocked = false
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("PrepareWriteStart waited for a foreground Stripe lock")
+	}
+	unlockStripe()
+	stripeLocked = false
+}
+
+func TestReadAndSyncUseDeclaredStripeLockModes(t *testing.T) {
+	ctx := context.Background()
+	created, err := New(NewRequest{IOs: makeIOs(t, 2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	objectID := testObjectID()
+	for _, stripeID := range []storage.StripeID{0, 6} {
+		if _, err := created.Layer.writeStripe(WriteStripeRequest{
+			Context: ctx, ObjectID: objectID, StripeID: stripeID, ChunkSize: 16,
+			Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte("stripe data"),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	operations := []struct {
+		name          string
+		heldExclusive bool
+		call          func() error
+	}{
+		{
+			name:          "ReadStripe",
+			heldExclusive: true,
+			call: func() error {
+				_, callErr := created.Layer.ReadStripe(ReadStripeRequest{Context: ctx, ObjectID: objectID, StripeID: 6, ChunkSize: 16})
+				return callErr
+			},
+		},
+		{
+			name:          "ReadStripeRepair",
+			heldExclusive: false,
+			call: func() error {
+				_, callErr := created.Layer.ReadStripe(ReadStripeRequest{
+					Context: ctx, ObjectID: objectID, StripeID: 6, ChunkSize: 16, RepairIOIndexes: []int{0, 1},
+				})
+				return callErr
+			},
+		},
+		{
+			name:          "SyncObject",
+			heldExclusive: true,
+			call: func() error {
+				_, callErr := created.Layer.SyncObject(SyncObjectRequest{Context: ctx, ObjectID: objectID})
+				return callErr
+			},
+		},
+	}
+
+	for _, operation := range operations {
+		t.Run(operation.name, func(t *testing.T) {
+			key := stripeIDKey{objectID: objectID, stripeID: 6}
+			unlockStripe, unlockMap := created.Layer.lockStripe(key, operation.heldExclusive)
+			unlockMap()
+			locked := true
+			defer func() {
+				if locked {
+					unlockStripe()
+				}
+			}()
+			done := make(chan error, 1)
+			go func() { done <- operation.call() }()
+			select {
+			case callErr := <-done:
+				t.Fatalf("%s completed while its conflicting Stripe lock was held: %v", operation.name, callErr)
+			case <-time.After(30 * time.Millisecond):
+			}
+			mapAcquired := make(chan struct{})
+			go func() {
+				created.Layer.mapMu.Lock()
+				created.Layer.mapMu.Unlock()
+				close(mapAcquired)
+			}()
+			select {
+			case <-mapAcquired:
+			case <-time.After(time.Second):
+				t.Fatalf("%s retained mapMu while waiting for a Stripe lock", operation.name)
+			}
+			unlockStripe()
+			locked = false
+			select {
+			case callErr := <-done:
+				if callErr != nil {
+					t.Fatal(callErr)
+				}
+			case <-time.After(time.Second):
+				t.Fatalf("%s did not resume after the Stripe lock was released", operation.name)
+			}
+		})
+	}
+}

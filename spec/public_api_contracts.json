@@ -124,6 +124,35 @@
           "realConcurrency": true,
           "failureInjection": false
         }
+      },
+      {
+        "id": "DistributionStripeIOIndexes",
+        "layer": "Distribution",
+        "name": "Distribution.StripeIOIndexes",
+        "locks": [
+          {
+            "resource": {
+              "objectID": "12345678-9abc-4def-8abc-1234567890ab",
+              "scope": "Stripe",
+              "stripeID": 4,
+              "version": null
+            },
+            "mode": "shared",
+            "owner": "Operation",
+            "lifetime": "Call"
+          }
+        ],
+        "dependencies": [],
+        "canRunConcurrently": true,
+        "failureModes": [],
+        "tests": {
+          "contract": true,
+          "mockedDependencies": false,
+          "lockProtocol": true,
+          "callerLockPrecondition": false,
+          "realConcurrency": true,
+          "failureInjection": false
+        }
       }
     ]
   }

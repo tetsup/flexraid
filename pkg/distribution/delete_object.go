@@ -90,6 +90,7 @@ func (d *Distribution) DeleteObject(request DeleteObjectRequest) (response Delet
 	d.mapMu.Unlock()
 
 	work := make([]objectDeleteLocation, 0, len(locations))
+	versionSet := make(map[versionIDKey]struct{}, len(locations))
 	for _, item := range locations {
 		if item.location.ioIndex < 0 || item.location.ioIndex >= len(permissions.Drives) ||
 			item.location.ioIndex >= len(d.ios) {
@@ -99,6 +100,34 @@ func (d *Distribution) DeleteObject(request DeleteObjectRequest) (response Delet
 			return response, fmt.Errorf("%w: I/O index %d", ErrLogicalObjectDeletionNotAllowed, item.location.ioIndex)
 		}
 		work = append(work, item)
+		key := stripeIDKey{objectID: request.ObjectID, stripeID: item.location.key.StripeID}
+		versionSet[versionIDKey{stripeIDKey: key, version: item.location.key.StripeVersion}] = struct{}{}
+	}
+
+	// Version locks exclude foreground physical access and autonomous cleanup
+	// while every chunk belonging to this Object is removed.
+	versionKeys := make([]versionIDKey, 0, len(versionSet))
+	for key := range versionSet {
+		versionKeys = append(versionKeys, key)
+	}
+	sort.Slice(versionKeys, func(i, j int) bool {
+		left, right := versionKeys[i], versionKeys[j]
+		if left.objectID != right.objectID {
+			return left.objectID.String() < right.objectID.String()
+		}
+		if left.stripeID != right.stripeID {
+			return left.stripeID < right.stripeID
+		}
+		return left.version < right.version
+	})
+	versionUnlocks := make([]func(), 0, len(versionKeys))
+	defer func() {
+		for index := len(versionUnlocks) - 1; index >= 0; index-- {
+			versionUnlocks[index]()
+		}
+	}()
+	for _, key := range versionKeys {
+		versionUnlocks = append(versionUnlocks, d.lockVersion(key.stripeIDKey, key.version, true))
 	}
 
 	// Snapshot permissions are intentionally held for this ObjectID work unit.
@@ -161,6 +190,8 @@ func (d *Distribution) DeleteObject(request DeleteObjectRequest) (response Delet
 
 	d.mapMu.Lock()
 	delete(d.objects, request.ObjectID)
+	delete(d.watermarks, request.ObjectID)
+	delete(d.failedObjects, request.ObjectID)
 	for key := range d.versions {
 		if key.objectID == request.ObjectID {
 			delete(d.versions, key)

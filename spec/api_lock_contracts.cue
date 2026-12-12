@@ -66,6 +66,29 @@ package spec
 	_delegateHasNoOwnLocks: true & (delegatesTo == null || len(locks) == 0)
 })
 
+// [DistributionStripePlacementRead]
+// StripeIOIndexes reads the selected placement under only the target Stripe
+// shared lock; it does not acquire a Version lock.
+#DistributionStripePlacementRead: close({
+	contracts: [...#APILockContract]
+	let stripeLocks = [
+		for _, contract in contracts
+		if contract.package == "pkg/distribution" && contract.name == "Distribution.StripeIOIndexes"
+		for _, lock in contract.locks
+		if lock.scope == "Stripe" && lock.objectSelector == "request.ObjectID" &&
+			lock.stripeSelector == "request.StripeID" && lock.mode == "shared" &&
+			lock.acquiredBy == "Distribution" && lock.lifetime == "Call" &&
+			lock.protectedData == "SelectedStripeState" {true},
+	]
+	let versionLocks = [
+		for _, contract in contracts
+		if contract.package == "pkg/distribution" && contract.name == "Distribution.StripeIOIndexes"
+		for _, lock in contract.locks if lock.scope == "Version" {true},
+	]
+	_oneTargetStripeSharedLock: len(stripeLocks) == 1
+	_noVersionLock:            len(versionLocks) == 0
+})
+
 // Every exported API in public_api_inventory.json has exactly one entry here.
 // An empty lock list means no Object / Stripe / Version lock is required; it
 // does not imply the API has no other internal synchronization.
@@ -111,6 +134,7 @@ package spec
 	_syncUsesOnlyDirtyCacheSet:                len(syncObjectExclusive) == 2 && len(syncStripeExclusive) == 2 && len(syncVersionLocks) == 0
 	_distribution_write_locks_commit_set:      len(distWriteStripeLocks) == 1 && len(distWriteVersionLocks) == 1
 	_distribution_read_locks_selected_version: len(distReadStripeLocks) == 1 && len(distReadVersionLocks) == 1
+	placementRead: #DistributionStripePlacementRead & {contracts: contracts}
 	_cleanup_locks_only_target_version: len(cleanupVersionLocks) == 1 && len(cleanupStripeLocks) == 0 && len([for _, size in cleanupLockCounts if size != 1 {true}]) == 0
 	_write_start_requires_object_and_candidate_versions: len(writeStartObjectLocks) == 1 && len(writeStartVersionLocks) == 1 && len(writeStartStripeLocks) == 0
 	duplicateAPICount:                                   len(duplicateAPIs) & 0

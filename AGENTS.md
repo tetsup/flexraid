@@ -402,6 +402,7 @@ I/O -> Platform
 - Read は対象 Object の共有ロックで Header を保護し、要求範囲に交差する data Stripe Cache を取得する。Cache Hit は共有、Cache Miss からの Cache 登録は排他とする。Header を読むだけの理由で Stripe 0 Cache ロックを追加しない。Write は対象 Object の排他ロックと、Header 更新用 Stripe 0 および in-place write 範囲または resize/rebuild plan で変更する data Stripe Cache の排他ロックを取得する。通常 Write 自体は Version ロックを取得しない。Write 前の PrepareWriteStart が必要とする候補 Version ロックは Distribution が個別に取得・解放する。
 - Flush / Fsync は対象 Object の排他ロックと、その Object の全 Dirty Stripe Cache（Stripe 0 を含む）の排他ロックを Commit 境界まで保持する。Distribution は永続化対象の各 Stripe と `watermark + 1` の Version を排他ロックし、Stripe 0 Commit まで保持する。Dirty ではない Stripe、変更範囲外の Stripe、別 Version は取得しない。
 - Distribution の通常 Read は対象 Stripe と選択 Version の共有ロックを取得する。修復を伴う Read は同じ対象の Stripe / Version を排他取得する。自律 Cleanup は対象 Version の排他ロックだけを取得し、Object / Foreground Stripe ロックを取得しない。
+- [DistributionStripePlacementRead] `Distribution.StripeIOIndexes` は対象 ObjectID + StripeID の選択済み配置情報を読むため、対象 Stripe の共有ロックだけを取得する。Version ロックは取得しない。
 
 ### Object ロックグループ
 
