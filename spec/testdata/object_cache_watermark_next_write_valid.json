@@ -1,0 +1,10 @@
+{
+  "state": {
+    "watermark": 6,
+    "dirtyBefore": false,
+    "action": "Write",
+    "dirtyAfter": true,
+    "watermarkAfter": 6,
+    "pendingVersion": 7
+  }
+}

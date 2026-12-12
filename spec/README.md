@@ -13,7 +13,7 @@ produce, recover, and maintain those states.
 - `distribution.cue`: Distribution Stripe / Chunk structure, Version validity, recoverability, watermark selection, and identity ownership.
 - `write.cue`: Write-start eligibility derived from the Object lock observation, watermark, and all recognized physical Versions; commit ordering and the incremental in-memory selected-Version transition for only the updated Stripes.
 - `durability.cue`: Fsync durability required to reconstruct the same logical file state through ordinary Read after cache loss.
-- `object_cache_resolution.cue`: distinct cache contracts for Initialize, Read, Write, and Sync; shared read-through behavior for requested Stripes.
+- `object_cache_resolution.cue`: distinct cache contracts for Initialize, Read, Write, and Sync; the paired Object watermark / per-Stripe DirtyState transition; shared read-through behavior for requested Stripes.
 - `cache_lifecycle.cue`: Runtime Object Cache eviction eligibility and the implementation-independent memory bound.
 - `concurrency.cue`: lock-dependency forests, acquisition / release order, mutation overlap, concurrent mutation safety, and the complete lock scope for a multi-Stripe commit.
 - `cleanup_recovery.cue`: Stripe recovery states, Version cleanup classification (including retained physical Stripes outside the latest logical Stripe count), and runtime cleanup eligibility decisions.
@@ -254,11 +254,20 @@ Cache, including the Header used by subsequent operations.
 the data Stripes required by the Read request. `#ObjectWriteStripeCache`
 resolves the target data Stripes and requires edits to be made in their cached
 contents without persisting a new Version. A Sync is not required for every
-Write; dirty cache may accumulate across multiple Writes until a persistence
-request is made. `#ObjectCacheSync` persists the accumulated edited data
-Stripes as a new Version and composes `#WriteCommitOrder`, which makes the
-final Stripe 0 watermark update the commit point. Synchronous write modes such
-as O_SYNC / O_DSYNC follow their own completion requirements.
+Write; multiple Writes may update the same Dirty Stripe Cache before a
+persistence request. `#ObjectCacheWatermarkDirtyState` defines the paired state:
+the Object watermark remains the last committed Version while any Stripe is
+Dirty, and each Dirty Stripe Cache targets `watermark + 1`. One Sync persists
+all Dirty Stripes of the Object, including Stripe 0, at that same target; it
+cannot advance the Object-wide watermark while leaving another Stripe Dirty.
+Write changes
+DirtyState but does not advance the watermark. `#ObjectCacheSync` persists the
+accumulated Dirty data Stripes at that target Version and composes
+`#WriteCommitOrder`; only successful Stripe 0 commit advances the watermark
+exactly once and clears the persisted DirtyState. A failed Sync preserves both
+the prior watermark and DirtyState. The Stripe lock serializes Sync with Writes
+to the same Stripe. Synchronous write modes such as O_SYNC / O_DSYNC follow
+their own completion requirements.
 
 `#ObjectStripeRead` is the shared read-through rule: use a Stripe's cache
 entry when present, otherwise read it from persistent storage, and retain the
@@ -400,12 +409,14 @@ does not consult Cleanup classification, candidate queues, or Cleanup Drive
 permissions. The two responsibilities may inspect the same physical state, but
 neither calls or controls the other. The lock-scope relationship between these operations is checked by `#ConcurrentMutationSafety` in `concurrency.cue`.
 
-The Object lock is acquired before the Write watermark is observed and remains
-held through the Stripe 0 commit decision. A successful commit advances the
-watermark; a failed or interrupted pre-commit write leaves the previous
-watermark authoritative. Once the lock is released, a later Write takes a new
-watermark observation and treats any still-present higher Version as corrupt.
-This is a transaction ownership rule, not a CUE procedure or lock protocol.
+The Object lock is acquired before the persistence transaction observes the
+watermark and remains held through the Stripe 0 commit decision. The target is
+always the last committed watermark plus one. A successful Stripe 0 commit
+advances the watermark exactly once; a failed or interrupted pre-commit
+transaction leaves the previous watermark authoritative. Once the lock is
+released, a later persistence transaction takes a new watermark observation
+and treats any still-present higher Version as corrupt. This is a transaction
+ownership rule, not a CUE procedure or lock protocol.
 
 Physical enumeration, malformed physical files, and read error detection
 remain runtime responsibilities. Initialization groups recognized Chunk files

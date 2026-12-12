@@ -1290,11 +1290,102 @@ run_case \
   "spec/write.cue"
 
 run_case \
+  "object-cache-watermark-write-valid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_watermark_write_valid.json" \
+  "state: #ObjectCacheWatermarkDirtyState" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-watermark-write-while-dirty-valid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_watermark_write_while_dirty_valid.json" \
+  "state: #ObjectCacheWatermarkDirtyState" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-watermark-sync-success-valid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_watermark_sync_success_valid.json" \
+  "state: #ObjectCacheWatermarkDirtyState" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-watermark-sync-failure-valid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_watermark_sync_failure_valid.json" \
+  "state: #ObjectCacheWatermarkDirtyState" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-watermark-next-write-valid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_watermark_next_write_valid.json" \
+  "state: #ObjectCacheWatermarkDirtyState" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-watermark-sync-double-increment-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_watermark_sync_double_increment_invalid.json" \
+  "state: #ObjectCacheWatermarkDirtyState" \
+  "reject" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
   "object-cache-sync-valid" \
   "spec/object_cache_resolution.cue" \
   "spec/testdata/object_cache_sync_valid.json" \
   "sync: #ObjectCacheSync" \
   "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue" \
+  "spec/layout.cue" \
+  "spec/distribution.cue" \
+  "spec/logical_object.cue" \
+  "spec/write.cue"
+
+run_case \
+  "object-cache-sync-missing-dirty-stripe-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_sync_missing_dirty_stripe_invalid.json" \
+  "sync: #ObjectCacheSync" \
+  "reject" \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue" \
   "spec/layout.cue" \

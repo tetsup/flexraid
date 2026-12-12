@@ -40,9 +40,11 @@ import "list"
 })
 
 // #WriteCommitOrder validates the data prerequisite for advancing the Object
-// watermark. Stripe 0 may start only after every updated data Stripe is
-// successfully written and recoverable at the same target Version. A
-// recoverable Stripe 0 at that Version is the commit point.
+// watermark during persistence. The watermark is the last committed Version;
+// the target is watermark+1. Stripe 0 may start only after every updated data
+// Stripe is successfully written and recoverable at that target Version. A
+// recoverable Stripe 0 at that Version is the commit point and advances the
+// watermark exactly once. Before that commit, the old watermark remains valid.
 // [WriteCommitOrder]
 #WriteCommitOrder: {
 	watermark:     int & >=0 & <=18446744073709551614
