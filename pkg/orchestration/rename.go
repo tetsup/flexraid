@@ -232,6 +232,11 @@ func (layer *Orchestration) validateRenameReplacement(source, destination *runti
 // removeRenameDestination unpublishes and logically removes the destination
 // entry using the same kind-specific lifecycle rules as Unlink.
 func (layer *Orchestration) removeRenameDestination(ctx context.Context, parent, object *runtimeObject) error {
+	if object.file != nil {
+		object.file.mu.Lock()
+		defer object.file.mu.Unlock()
+	}
+
 	switch object.header.Kind {
 	case objectKindFile:
 		return layer.unlinkFile(ctx, parent, object)
