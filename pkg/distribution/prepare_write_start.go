@@ -2,12 +2,9 @@ package distribution
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"os"
 	"sort"
 
-	physicalio "github.com/tetsup/flexraid/pkg/io"
 	"github.com/tetsup/flexraid/pkg/shared"
 	"github.com/tetsup/flexraid/pkg/storage"
 )
@@ -85,17 +82,17 @@ func (d *Distribution) PrepareWriteStart(request PrepareWriteStartRequest) error
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		unlockVersion := d.lockVersion(candidate.key, candidate.version, true)
 		if err := d.removeWriteStartVersion(ctx, request.ObjectID, candidate); err != nil {
-			unlockVersion()
 			return err
 		}
-		unlockVersion()
 	}
 	return nil
 }
 
 func (d *Distribution) removeWriteStartVersion(ctx context.Context, objectID shared.ObjectID, candidate writeStartVersion) error {
+	unlockVersion := d.lockVersion(candidate.key, candidate.version, true)
+	defer unlockVersion()
+
 	d.mapMu.Lock()
 	locations := make([]chunkLocation, 0)
 	if versions := d.versions[candidate.key]; versions != nil {
@@ -112,51 +109,20 @@ func (d *Distribution) removeWriteStartVersion(ctx context.Context, objectID sha
 	}
 	d.mapMu.Unlock()
 
-	deleted := make(map[storage.FileKey]struct{}, len(locations))
 	for _, location := range locations {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		_, deleteErr := d.ios[location.ioIndex].Delete(physicalio.DeleteRequest{Context: ctx, Key: location.key})
-		d.recordChunkOperation("Delete", deleteErr)
-		if deleteErr != nil && !errors.Is(deleteErr, os.ErrNotExist) {
-			return fmt.Errorf("remove uncommitted Stripe %d Version %d: %w", candidate.key.stripeID, candidate.version, deleteErr)
+		if _, err := d.deletePhysicalLocation(ctx, objectID, location); err != nil {
+			return fmt.Errorf("remove uncommitted Stripe %d Version %d: %w", candidate.key.stripeID, candidate.version, err)
 		}
-		deleted[location.key] = struct{}{}
 	}
 
 	d.mapMu.Lock()
 	if versions := d.versions[candidate.key]; versions != nil {
 		if version := versions[candidate.version]; version != nil {
-			for no, location := range version.chunks {
-				if _, ok := deleted[location.key]; ok {
-					delete(version.chunks, no)
-					delete(version.missing, no)
-				}
-			}
-			if len(version.chunks) == 0 {
-				delete(versions, candidate.version)
-			} else {
-				version.recoverable = false
-			}
+			version.recoverable = false
 		}
-		if len(versions) == 0 {
-			delete(d.versions, candidate.key)
-		}
-	}
-	remaining := d.orphans[objectID][:0]
-	for _, location := range d.orphans[objectID] {
-		if location.key.StripeID == candidate.key.stripeID && location.key.StripeVersion == candidate.version {
-			if _, ok := deleted[location.key]; ok {
-				continue
-			}
-		}
-		remaining = append(remaining, location)
-	}
-	if len(remaining) == 0 {
-		delete(d.orphans, objectID)
-	} else {
-		d.orphans[objectID] = remaining
 	}
 	d.refreshStripeCleanupQueueLocked(candidate.key)
 	d.mapMu.Unlock()

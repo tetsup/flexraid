@@ -59,7 +59,7 @@
           {
             "scope": "Version",
             "objectSelector": "request.ObjectID",
-            "stripeSelector": "each physical StripeID",
+            "stripeSelector": "each physical StripeID for the Object",
             "versionSelector": "each physical Version for the Object",
             "mode": "exclusive",
             "acquiredBy": "Distribution",
@@ -67,7 +67,7 @@
             "protectedData": "PersistedVersionData"
           }
         ],
-        "note": "The Object lock excludes foreground operations; Version locks exclude autonomous cleanup while each persisted Version is removed.",
+        "note": "The caller holds the Object lock. Distribution acquires all physical Version locks inside deleteObjectPhysicalData and retains them through physical deletion, per-file index updates, and final Object metadata removal.",
         "delegatesTo": null
       },
       {
@@ -87,15 +87,15 @@
           {
             "scope": "Version",
             "objectSelector": "current ObjectID",
-            "stripeSelector": "each physical StripeID",
-            "versionSelector": "each physical Version for the current Object",
+            "stripeSelector": "each physical StripeID for the Object",
+            "versionSelector": "each physical Version for the Object",
             "mode": "exclusive",
             "acquiredBy": "Distribution",
             "lifetime": "PhysicalAccess",
             "protectedData": "PersistedVersionData"
           }
         ],
-        "note": "Objects are processed one at a time; the batch does not hold multiple Object locks simultaneously.",
+        "note": "Objects are processed one at a time through DeleteObject; each Object work unit holds all of its physical Version locks through physical deletion and Distribution metadata removal.",
         "delegatesTo": null
       },
       {
@@ -229,15 +229,15 @@
           {
             "scope": "Version",
             "objectSelector": "request.ObjectID",
-            "stripeSelector": "each candidate Version above the committed watermark",
-            "versionSelector": "candidate Version",
+            "stripeSelector": "each candidate StripeID above the committed watermark",
+            "versionSelector": "candidate Version above the committed watermark",
             "mode": "exclusive",
             "acquiredBy": "Distribution",
             "lifetime": "PhysicalAccess",
             "protectedData": "PersistedVersionData"
           }
         ],
-        "note": "Version locks are acquired one candidate at a time; the caller retains the Object lock for the whole write-start preparation.",
+        "note": "The caller retains the Object lock for the whole write-start preparation. Distribution acquires one candidate Version lock inside removeWriteStartVersion and retains it through physical deletion and Distribution index updates.",
         "delegatesTo": null
       },
       {
@@ -1113,26 +1113,28 @@
         "locks": [
           {
             "scope": "Object",
-            "objectSelector": "each deleted ObjectID, one Object work unit at a time",
+            "objectSelector": "backing runtimeFile for each deleted ObjectID, when present",
             "stripeSelector": null,
             "versionSelector": null,
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "HeaderAndNamespace"
+            "protectedData": "HeaderAndNamespace",
+            "condition": "only when the deleted Object has a backing runtimeFile; namespace-only Objects are serialized by the Management operation lock"
           },
           {
             "scope": "Stripe",
-            "objectSelector": "each deleted ObjectID",
-            "stripeSelector": "all cached StripeIDs",
+            "objectSelector": "backing runtimeFile for each deleted ObjectID, when present",
+            "stripeSelector": "all cached StripeIDs on the backing runtimeFile",
             "versionSelector": null,
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "RuntimeStripeCache"
+            "protectedData": "RuntimeStripeCache",
+            "condition": "only when the deleted Object has a backing runtimeFile; namespace-only Objects have no runtime Stripe Cache"
           }
         ],
-        "note": "Distribution.DeleteObjects separately excludes autonomous Cleanup with per-Version exclusive locks.",
+        "note": "Orchestration processes one Object at a time, holding its backing runtimeFile Object lock before all cached Stripe Cache locks. Distribution.DeleteObject owns Version locks across physical deletion and Distribution metadata updates.",
         "delegatesTo": null
       },
       {

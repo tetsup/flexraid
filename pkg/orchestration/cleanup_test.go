@@ -3,6 +3,7 @@ package orchestration
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/tetsup/flexraid/pkg/distribution"
 	physicalio "github.com/tetsup/flexraid/pkg/io"
@@ -66,9 +67,45 @@ func TestStartupRebuildsDeletionQueueAndCleanupDeletesObject(t *testing.T) {
 	if err := permissionStore.Replace([]shared.DriveCleanupPermission{{DeleteLogicalObjectsAllowed: true}, {DeleteLogicalObjectsAllowed: true}}); err != nil {
 		t.Fatal(err)
 	}
-	cleaned, err := started.Layer.CleanupLocked(CleanupRequest{Context: ctx})
-	if err != nil {
-		t.Fatal(err)
+	file := &runtimeFile{
+		objectID: deletedID,
+		stripeCache: map[uint64]*stripeCacheEntry{
+			0: {state: stripeCacheClean},
+		},
+	}
+	started.Layer.objects[deletedID].file = file
+	cacheLock := stripeCacheLock(file, 0)
+	file.mu.Lock()
+	cacheLock.Lock()
+	cleanupStarted := make(chan struct{})
+	cleanupDone := make(chan struct{})
+	var cleaned CleanupResponse
+	var cleanupErr error
+	go func() {
+		close(cleanupStarted)
+		cleaned, cleanupErr = started.Layer.CleanupLocked(CleanupRequest{Context: ctx})
+		close(cleanupDone)
+	}()
+	<-cleanupStarted
+	select {
+	case <-cleanupDone:
+		t.Fatal("cleanup completed while the Object lock was held")
+	case <-time.After(20 * time.Millisecond):
+	}
+	file.mu.Unlock()
+	select {
+	case <-cleanupDone:
+		t.Fatal("cleanup completed while the Stripe Cache lock was held")
+	case <-time.After(20 * time.Millisecond):
+	}
+	cacheLock.Unlock()
+	select {
+	case <-cleanupDone:
+	case <-time.After(time.Second):
+		t.Fatal("cleanup did not resume after the Stripe Cache lock was released")
+	}
+	if cleanupErr != nil {
+		t.Fatal(cleanupErr)
 	}
 	if cleaned.DeletedObjects != 1 {
 		t.Fatalf("deleted objects=%d", cleaned.DeletedObjects)

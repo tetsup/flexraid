@@ -247,10 +247,10 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 ### Orchestration
 
 - Header の定義・生成・解析・シリアライズ・更新、論理 Object と Namespace、ファイル offset と StripeID / stripe 内 offset の変換、配置方針を担当する。
-- 通常のファイルシステム操作における論理状態の所有者である。Namespace、Header、Object の論理削除状態、open handle、および Deleted Header から再構築する一時的な削除待ちキューを管理する。削除待ちキューは Orchestration が所有し、Management はドライブ単位の許可情報を渡す。Orchestration は Header / Namespace と許可ドライブを照合して削除可能な ObjectID を一括選択し、Distribution に一括削除を依頼する。
+- 通常のファイルシステム操作における論理状態の所有者である。Namespace、Header、Object の論理削除状態、open handle、および Deleted Header から再構築する一時的な削除待ちキューを管理する。削除待ちキューは Orchestration が所有し、Management はドライブ単位の許可情報を渡す。Orchestration は削除待ち Object を一つずつ処理し、Distribution は各 Object の削除開始時に許可ドライブを再検証する。
 - Management の Lifecycle admission を通じて呼び出される。論理 Object / Namespace の競合制御は Orchestration が Object ロックグループとして所有・実行する。Namespace の内部 map や Runtime 状態を外部へ直接公開しない。
-- 初期化では Header の読み込み・解析・検証、Namespace 構築、HardLink 解決、整合性検査を行う。Deleted Header を持つ ObjectID は Namespace 整合性検証に優先して一時的な削除待ちキューへ登録し、Name 等の Namespace 不整合を理由に保護しない。未削除 Object の不整合保護対象は削除待ちキューから除外する。削除待ちキューは Orchestration 内部に保持し、削除実行時に許可ドライブと Header / Namespace の状態から削除可能な ObjectID を一括選択する。
-- 論理削除操作では Header の Deleted 状態、Namespace の変更、および削除待ちキューへの登録を担当する。論理削除 Object の物理削除では、Orchestration が Management から受け取った許可ドライブ情報と自身の Header / Namespace 状態を照合し、削除可能な ObjectID をすべて選択して Distribution へ一括要求する。Distribution の ObjectID 単位の削除が完了した後、Orchestration は対象 Object の Runtime 状態と削除待ちキューを確定する。
+- 初期化では Header の読み込み・解析・検証、Namespace 構築、HardLink 解決、整合性検査を行う。Deleted Header を持つ ObjectID は Namespace 整合性検証に優先して一時的な削除待ちキューへ登録し、Name 等の Namespace 不整合を理由に保護しない。未削除 Object の不整合保護対象は削除待ちキューから除外する。削除待ちキューは Orchestration 内部に保持し、削除実行時に対象 Object の Header / Namespace 状態を確認して一つずつ処理する。
+- 論理削除操作では Header の Deleted 状態、Namespace の変更、および削除待ちキューへの登録を担当する。論理削除 Object の物理削除では、Orchestration が削除待ち Object を一つずつ処理し、backing runtimeFile がある場合は Object ロック、全 Cache 済み Stripe ロックの順に取得して Distribution の削除 API と Orchestration の Runtime / Header / 削除待ちキュー更新が完了するまで保持する。Distribution は Object ごとに許可ドライブ情報を再検証し、削除対象 Version のロックを内部で取得して物理データ削除と Distribution 内部メタデータ更新を一体として行う。
 - Distribution の API は論理ストライプ単位で利用する。チャンク番号、StripeVersion、物理配置の内部表現を持ち込まない。
 - [ObjectHeaderCache] すべての Object は自身の最新 Header を Stripe 0 Cache に保持する。File は共有 RuntimeFile の Stripe 0 Cache、Directory / Symlink / HardLink は各 Namespace Object 自身の Stripe 0 Cache を使う。HardLink の Header Cache と参照先 File のデータ Cache は別物として保持する。Header を変更する操作は、永続 Storage を直接読み書きせず、まず Stripe 0 Cache の Header を更新し Runtime Header と一致させる。その後に永続化する。遅延永続化として公開された変更は Dirty で保持し、commit 成功後に Clean とする。即時永続化する操作は Cache 上で先に変更を組み立て、成功時に Runtime へ公開する。操作が失敗した場合は未公開の staged Cache を破棄し、従来の Runtime / Cache を維持する。新規 Object は公開時点でコミット済み Stripe 0 Cache を持つ。
 - 通常の書き込みは変更対象ストライプだけを読み取り・変更・書き戻す。通常書き込みのためにファイル全体を RAM に読み込んで再構築しない。
@@ -448,7 +448,7 @@ I/O -> Platform
 - Cleanup 判定における「対象 Stripe が有効ではない」とは、対象 ObjectID + StripeID + Version の Stripe が自身では復元不可能である、または同一 ObjectID + StripeID に対象 Version より新しい復元可能な Version が存在することをいう。いずれか一方を満たせば無効と判定する。
 - Cleanup の実行可否は、対象 Version の排他ロックを取得できたこと、および対象 Stripe が有効な Stripe ではないことだけで判断する。これら以外の追加保護条件を設けない。
 - Cleanup は対象 Version の排他ロックを取得した後、map RWMutex による短時間の状態参照で対象 Stripe が有効でないことを確認する。map RWMutex は物理 I/O の前に解放する。
-- 論理削除 Object の削除では Orchestration が Object ロックグループの保護下で削除可能な ObjectID を選び、Distribution が ObjectID 単位で物理削除する。Distribution は ObjectID の処理中に Orchestration の Object ロックグループを取得しない。ObjectID の削除完了後に Orchestration が論理 Object のメモリ状態を確定する。
+- 論理削除 Object の削除では Orchestration が Object ごとに処理し、backing runtimeFile がある場合は Object ロック、全 Cache 済み Stripe ロックの順に取得する。Distribution はそのロックグループを取得せず、対象 Object の物理 Version ロックを内部で取得する。Version ロックは物理ファイル削除、該当する Distribution 内部 index の更新、および Object 全体の最終メタデータ整理まで保持する。Orchestration は Distribution の削除が成功した後、同じ Object ロック範囲内で論理 Object のメモリ状態を確定する。
 - Distribution は Version 単位の RWMutex を所有し、ロックキーは ObjectID + StripeID + Version とする。この Version ロックは Distribution の内部だけで管理し、Management / Orchestration へ公開しない。同じ ObjectID + StripeID の Stripe ロックに従属する。
 - Object ロック、Stripe ロック、Version ロックはそれぞれ異なる範囲を保護するが、依存関係は Object → Stripe → Version の順とする。Foreground 操作が複数階層を保持する場合はこの順序に従う。自律 Cleanup は Orchestration の Object ロックや Foreground の Stripe ロックを取得せず、Version ロックだけで対象物理データを保護してよい。Version ロックは論理 Object 全体の同時実行制御を担わない。
 - [VersionOwnership] Distribution の Version は ObjectID → StripeID → Version の階層で識別し、各 Version はその一つの Object / Stripe の配下にのみ属する。各階層の識別子は Map key で表し、値に重複して保持しない。この所属関係とロック依存関係は別の概念であり、ロック依存関係は Object → Stripe → Version として別途定義する。

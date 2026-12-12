@@ -2,7 +2,7 @@ package orchestration
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"sort"
 	"time"
 
@@ -34,63 +34,70 @@ func (layer *Orchestration) cleanupLocked(request CleanupRequest) (response Clea
 	}
 	defer func() { logCleanup(layer.logger, started, err, response) }()
 
-	permissions := shared.CleanupPermissionSnapshot{}
-	if layer.cleanupPermissionStore != nil {
-		permissions = layer.cleanupPermissionStore.Snapshot()
-	}
 	ids := make([]shared.ObjectID, 0, len(layer.deletionQueue))
 	for objectID := range layer.deletionQueue {
 		ids = append(ids, objectID)
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i].String() < ids[j].String() })
 
-	// Resolve the complete set of Objects whose physical files are all on
-	// currently permitted drives. Distribution revalidates permission at each
-	// Object boundary before beginning its ObjectID work unit.
-	deletable := make([]shared.ObjectID, 0, len(ids))
 	for _, objectID := range ids {
 		if err = ctx.Err(); err != nil {
 			return response, err
 		}
-		object := layer.objects[objectID]
-		if object != nil && object.file != nil && openHandleCount(object.file) > 0 {
+		result, skipped, deleteErr := layer.deleteObjectForCleanup(ctx, objectID)
+		if skipped {
 			response.SkippedObjects++
 			continue
 		}
-		drives, driveErr := layer.distribution.ObjectDriveIndexes(distribution.ObjectDriveIndexesRequest{
-			Context: ctx, ObjectID: objectID,
-		})
-		if driveErr != nil {
-			return response, fmt.Errorf("inspect drives for deleted Object %s: %w", objectID.String(), driveErr)
+		response.DeletedFiles += result.DeletedFiles
+		if deleteErr != nil {
+			return response, deleteErr
 		}
-		allowed := true
-		if layer.cleanupPermissionStore != nil {
-			for _, index := range drives.IOIndexes {
-				if index < 0 || index >= len(permissions.Drives) || !permissions.Drives[index].DeleteLogicalObjectsAllowed {
-					allowed = false
-					break
-				}
-			}
-		}
-		if !allowed {
-			response.SkippedObjects++
-			continue
-		}
-		deletable = append(deletable, objectID)
+		response.DeletedObjects++
 	}
+	return response, nil
+}
 
-	result, deleteErr := layer.distribution.DeleteObjects(distribution.DeleteObjectsRequest{
-		Context: ctx, ObjectIDs: deletable,
-	})
-	response.DeletedFiles += result.DeletedFiles
-	response.SkippedObjects += result.SkippedObjects
-	for _, objectID := range result.DeletedObjectIDs {
+func (layer *Orchestration) deleteObjectForCleanup(ctx context.Context, objectID shared.ObjectID) (distribution.DeleteObjectResponse, bool, error) {
+	object := layer.objects[objectID]
+	if object == nil || object.file == nil {
+		result, err := layer.distribution.DeleteObject(distribution.DeleteObjectRequest{Context: ctx, ObjectID: objectID})
+		if errors.Is(err, distribution.ErrLogicalObjectDeletionNotAllowed) {
+			return result, true, nil
+		}
+		if err != nil {
+			return result, false, err
+		}
 		delete(layer.deletionQueue, objectID)
 		delete(layer.headers, objectID)
 		delete(layer.objects, objectID)
-		response.DeletedObjects++
+		return result, false, nil
 	}
-	return response, deleteErr
+
+	file := object.file
+	file.mu.Lock()
+	defer file.mu.Unlock()
+	stripeIDs := make([]uint64, 0, len(file.stripeCache))
+	for stripeID := range file.stripeCache {
+		stripeIDs = append(stripeIDs, stripeID)
+	}
+	stripeUnlocks := lockStripeCacheIDs(file, stripeIDs, true)
+	defer unlockStripeCacheIDs(stripeUnlocks)
+	if file.openCount > 0 {
+		return distribution.DeleteObjectResponse{}, true, nil
+	}
+
+	result, err := layer.distribution.DeleteObject(distribution.DeleteObjectRequest{Context: ctx, ObjectID: objectID})
+	if errors.Is(err, distribution.ErrLogicalObjectDeletionNotAllowed) {
+		return result, true, nil
+	}
+	if err != nil {
+		return result, false, err
+	}
+	delete(layer.deletionQueue, objectID)
+	delete(layer.headers, objectID)
+	delete(layer.objects, objectID)
+	return result, false, nil
 }
 
 func logCleanup(logger interface{ Debug(string, ...any) }, started time.Time, err error, response CleanupResponse) {
