@@ -81,7 +81,8 @@ func (layer *Orchestration) writeLocked(request WriteRequest) (response WriteRes
 	// stripes and must not clone the old cache first.
 	staged := &runtimeFile{
 		objectID: file.objectID, header: file.header, openCount: file.openCount,
-		stripeCache: make(map[uint64]*stripeCacheEntry),
+		stripeCache:   make(map[uint64]*stripeCacheEntry),
+		stripeLockSet: stripeCacheLockSetFor(file),
 	}
 	oldHeader := file.header
 	writeOffset := request.Offset
@@ -96,15 +97,23 @@ func (layer *Orchestration) writeLocked(request WriteRequest) (response WriteRes
 	if writeEnd > newSize {
 		newSize = writeEnd
 	}
+	if newSize != oldHeader.Size {
+		if err = layer.validateResizeCapacity(ctx, oldHeader, newSize); err != nil {
+			return response, err
+		}
+	}
+	targetStripeIDs, lockErr := layer.writeCacheStripeIDs(oldHeader, newSize, writeOffset, uint64(len(request.Data)))
+	if lockErr != nil {
+		return response, lockErr
+	}
+	stripeUnlocks := lockStripeCacheIDs(file, targetStripeIDs, true)
+	defer unlockStripeCacheIDs(stripeUnlocks)
 
 	if newSize == oldHeader.Size {
 		staged.stripeCache = cloneStripeCache(file.stripeCache)
 		staged.zeroStripeRanges = cloneStripeRanges(file.zeroStripeRanges)
 	}
 	if newSize != oldHeader.Size {
-		if err = layer.validateResizeCapacity(ctx, oldHeader, newSize); err != nil {
-			return response, err
-		}
 		nextHeader, headerErr := updateHeader(oldHeader, newSize, time.Now())
 		if headerErr != nil {
 			return response, headerErr
@@ -200,6 +209,66 @@ func (layer *Orchestration) writeLocked(request WriteRequest) (response WriteRes
 	file.zeroStripeRanges = staged.zeroStripeRanges
 	response.Written = uint32(len(request.Data))
 	return response, nil
+}
+
+func stripeCacheLockSetFor(file *runtimeFile) *stripeCacheLockSet {
+	stripeCacheLock(file, 0)
+	file.stripeLockSetMu.Lock()
+	defer file.stripeLockSetMu.Unlock()
+	return file.stripeLockSet
+}
+
+func (layer *Orchestration) writeCacheStripeIDs(h header, newSize, offset, length uint64) ([]uint64, error) {
+	if newSize != h.Size {
+		plan, err := planPlacementForResize(h, newSize)
+		if err != nil {
+			return nil, err
+		}
+		ids := make([]uint64, 0, len(plan))
+		var destinationOffset uint64
+		writeEnd := offset + length
+		for _, placement := range plan {
+			destinationEnd := destinationOffset + placement.DataSize
+			overlapStart := destinationOffset
+			if offset > overlapStart {
+				overlapStart = offset
+			}
+			overlapEnd := destinationEnd
+			if writeEnd < overlapEnd {
+				overlapEnd = writeEnd
+			}
+			hasWrite := overlapStart < overlapEnd
+			unchanged := false
+			if placement.StripeID > 0 && destinationEnd <= h.Size && !hasWrite {
+				oldGeometry, geometryErr := geometryFor(h, storage.StripeID(placement.StripeID))
+				newLayout, layoutErr := distributionLayout(placement.Layout)
+				unchanged = geometryErr == nil && layoutErr == nil && oldGeometry.FileOffset == destinationOffset && oldGeometry.ChunkSize == placement.ChunkSize && oldGeometry.Layout == newLayout
+			}
+			if !unchanged {
+				ids = append(ids, placement.StripeID)
+			}
+			destinationOffset = destinationEnd
+		}
+		return ids, nil
+	}
+	ids := []uint64{0}
+	end := offset + length
+	if end < offset {
+		return nil, os.ErrInvalid
+	}
+	for position := offset; position < end; {
+		geometry, _, err := locateFileOffset(h, position)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, uint64(geometry.StripeID))
+		stripeEnd := geometry.FileOffset + geometry.Capacity
+		if stripeEnd <= position {
+			return nil, fmt.Errorf("invalid Stripe geometry for Stripe %d", geometry.StripeID)
+		}
+		position = stripeEnd
+	}
+	return ids, nil
 }
 
 func mustGeometry(h header, id storage.StripeID) stripeGeometry {

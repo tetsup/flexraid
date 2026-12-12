@@ -33,6 +33,8 @@ type runtimeFile struct {
 	// stripeCacheMu protects read-through cache insertion while concurrent readers hold RLock.
 	mu               sync.RWMutex
 	stripeCacheMu    sync.Mutex
+	stripeLockSetMu  sync.Mutex
+	stripeLockSet    *stripeCacheLockSet
 	objectID         shared.ObjectID
 	header           header
 	openCount        uint64

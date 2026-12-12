@@ -72,6 +72,9 @@ func (o *Orchestration) flushLocked(r FlushRequest) (FlushResponse, error) {
 			return out, err
 		}
 	}
+	dirtyStripeIDs := dirtyStripeCacheIDs(f)
+	stripeUnlocks := lockStripeCacheIDs(f, dirtyStripeIDs, true)
+	defer unlockStripeCacheIDs(stripeUnlocks)
 	persisted, err := o.persistDirtyStripesLocked(ctx, f, r.Sync)
 	if err != nil {
 		return out, err
