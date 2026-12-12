@@ -18,6 +18,11 @@ type FlushResponse struct{ PersistedStripes uint32 }
 
 func (o *Orchestration) FlushLocked(r FlushRequest) (response FlushResponse, err error) {
 	started := time.Now()
+	group, lockErr := o.lockHandleObject(r.Handle, objectLockExclusive)
+	if lockErr != nil {
+		return response, lockErr
+	}
+	defer group.Unlock()
 	defer func() { o.recordOperation("Flush", started, err) }()
 	return o.flushLocked(r)
 }
@@ -96,6 +101,11 @@ type FsyncResponse struct{ PersistedStripes uint32 }
 
 func (o *Orchestration) FsyncLocked(r FsyncRequest) (response FsyncResponse, err error) {
 	started := time.Now()
+	group, lockErr := o.lockHandleObject(r.Handle, objectLockExclusive)
+	if lockErr != nil {
+		return response, lockErr
+	}
+	defer group.Unlock()
 	defer func() {
 		o.recordOperation("Fsync", started, err)
 		if err != nil {

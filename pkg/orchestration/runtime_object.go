@@ -39,6 +39,7 @@ type runtimeFile struct {
 	objectID         shared.ObjectID
 	header           header
 	openCount        uint64
+	linkCount        uint32 // protected by runtimeFile.mu; counts reachable direct File and HardLink names
 	stripeCache      map[uint64]*stripeCacheEntry
 	zeroStripeRanges []stripeRange
 }

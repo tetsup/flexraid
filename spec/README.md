@@ -15,7 +15,7 @@ produce, recover, and maintain those states.
 - `durability.cue`: Fsync durability required to reconstruct the same logical file state through ordinary Read after cache loss.
 - `object_cache_resolution.cue`: distinct cache contracts for Initialize, Read, Write, and Sync; the paired Object watermark / per-Stripe DirtyState transition; shared read-through behavior for requested Stripes.
 - `cache_lifecycle.cue`: Runtime Object Cache eviction eligibility and the implementation-independent memory bound.
-- `concurrency.cue`: lock-dependency forests, acquisition / release order, mutation overlap, concurrent mutation safety, and the complete lock scope for a multi-Stripe commit.
+- `concurrency.cue`: lock-dependency forests, Object lock groups, Orchestration map synchronization, acquisition / release order, mutation overlap, concurrent mutation safety, and the complete lock scope for a multi-Stripe commit.
 - `api_lock_contracts.cue` / `api_lock_contracts.json`: the lock scope of every exported API in the mechanically checked inventory, including explicit empty lock sets and Management-to-Orchestration delegation.
 - `cleanup_recovery.cue`: Stripe recovery states, Version cleanup classification (including retained physical Stripes outside the latest logical Stripe count), and runtime cleanup eligibility decisions.
 - `logical_object.cue`: composition of selected Distribution Versions with the recovered logical-file layout.
@@ -161,6 +161,33 @@ they may run concurrently and their mutation scopes overlap, their lock claims
 must include at least one common lock identity where one side is exclusive. An
 ancestor lock does not automatically exclude a separately acquired descendant
 lock.
+
+`#ObjectLockGroup` defines the runtime Object-lock group contract: the CUE
+model checks that duplicate claims are merged by ObjectID with Exclusive
+taking precedence, locks are acquired in ascending 16-byte UUID order, and
+released in the exact reverse order. A
+namespace-entry group includes its parent Directory and the selected entry;
+HardLink operations also include the backing File Object. The runtime helper
+snapshots Object pointers under `objectMapMu`, releases that map lock before
+waiting, acquires the group, and revalidates namespace-entry identity.
+
+`#HardLinkCountSnapshot` and `#HardLinkCountTransition` specify the cached
+backing-File link count. Initialization derives it from reachable namespace
+names; Link and Unlink update it under the backing File's exclusive Object lock, and Rename uses the same Link/Unlink transitions.
+GetAttr reads the count under the same File lock and does not traverse the whole
+Namespace for each metadata request.
+
+`#OrchestrationMapLockCatalog` describes the independent synchronization for
+Orchestration-owned maps. ObjectMap, HeaderMap, DeletionQueueMap,
+ProtectedObjectsMap, and CleanupCandidateQueue have dedicated map mutexes;
+DirectoryChildrenMap is protected by its parent Object lock, and StripeCacheMap
+by the backing runtimeFile / Stripe Cache synchronization. A map mutex is never
+held while waiting for an Object lock or performing physical I/O. ObjectMap and
+queue snapshots copy map structure before Object locks are acquired.
+
+`#OrchestrationAuxiliaryStateLockCatalog` covers mutable non-map state that
+needs independent synchronization. InitializationWarnings is protected by
+`warningsMu` and is read only through a locked count or detached snapshot.
 
 `#WriteCommitLockScope` specializes this model for a multi-Stripe foreground
 write. It requires one exclusive Stripe lock and one exclusive target-Version
@@ -660,3 +687,7 @@ The Map counter identities cover the authoritative runtime maps used for
 cross-reference and lookup in Orchestration and Distribution. Temporary
 algorithm maps and metrics aggregation maps are excluded. The counter state is
 runtime observation, not persistent filesystem data.
+
+`#OrchestrationAuxiliaryStateLockCatalog` defines synchronization for mutable
+non-map state. Initialization warnings use a dedicated RWMutex and are exposed
+through detached snapshots or a locked count.

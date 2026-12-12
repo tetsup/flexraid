@@ -38,8 +38,8 @@ func (layer *Orchestration) cleanupLocked(request CleanupRequest) (response Clea
 		return response, err
 	}
 
-	ids := make([]shared.ObjectID, 0, len(layer.deletionQueue))
-	for objectID := range layer.deletionQueue {
+	ids := make([]shared.ObjectID, 0, layer.deletionCount())
+	for _, objectID := range layer.snapshotDeletionQueue() {
 		ids = append(ids, objectID)
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i].String() < ids[j].String() })
@@ -63,7 +63,12 @@ func (layer *Orchestration) cleanupLocked(request CleanupRequest) (response Clea
 }
 
 func (layer *Orchestration) deleteObjectForCleanup(ctx context.Context, objectID shared.ObjectID) (distribution.DeleteObjectResponse, bool, error) {
-	object := layer.objects[objectID]
+	group, lockErr := layer.lockObjects(objectLockMemberRequest{id: objectID, mode: objectLockExclusive})
+	if lockErr != nil {
+		return distribution.DeleteObjectResponse{}, false, lockErr
+	}
+	defer group.Unlock()
+	object := layer.getObject(objectID)
 	if object == nil {
 		return distribution.DeleteObjectResponse{}, true, nil
 	}
@@ -80,9 +85,6 @@ func (layer *Orchestration) deleteObjectForCleanup(ctx context.Context, objectID
 		if file.openCount > 0 {
 			return distribution.DeleteObjectResponse{}, true, nil
 		}
-	} else {
-		object.mu.Lock()
-		defer object.mu.Unlock()
 	}
 
 	locations, err := layer.distribution.ObjectDriveIndexes(distribution.ObjectDriveIndexesRequest{Context: ctx, ObjectID: objectID})
@@ -106,9 +108,9 @@ func (layer *Orchestration) deleteObjectForCleanup(ctx context.Context, objectID
 	if err != nil {
 		return result, false, err
 	}
-	delete(layer.deletionQueue, objectID)
-	delete(layer.headers, objectID)
-	delete(layer.objects, objectID)
+	layer.removeDeletion(objectID)
+	layer.deleteHeader(objectID)
+	layer.deleteObject(objectID)
 	return result, false, nil
 }
 
@@ -146,9 +148,19 @@ func (layer *Orchestration) cleanupPhysicalVersions(ctx context.Context, respons
 			end++
 		}
 		objectID := queued[start].objectID
-		object := layer.objects[objectID]
+		object := layer.getObject(objectID)
 		if object == nil || object.file == nil {
 			layer.removeCleanupCandidates(queued[start:end])
+			start = end
+			continue
+		}
+		group, lockErr := layer.lockObjects(objectLockMemberRequest{id: objectID, mode: objectLockExclusive})
+		if lockErr != nil {
+			return lockErr
+		}
+		object = layer.getObject(objectID)
+		if object == nil || object.file == nil {
+			group.Unlock()
 			start = end
 			continue
 		}
@@ -157,12 +169,14 @@ func (layer *Orchestration) cleanupPhysicalVersions(ctx context.Context, respons
 		eligible, err := layer.cleanupCandidatesForObjectLocked(ctx, objectID, file)
 		if err != nil {
 			file.mu.Unlock()
+			group.Unlock()
 			return err
 		}
 		completed := make([]cleanupCandidateKey, 0, end-start)
 		for _, candidate := range queued[start:end] {
 			if err := ctx.Err(); err != nil {
 				file.mu.Unlock()
+				group.Unlock()
 				return err
 			}
 			if _, stillEligible := eligible[candidate]; !stillEligible {
@@ -175,6 +189,7 @@ func (layer *Orchestration) cleanupPhysicalVersions(ctx context.Context, respons
 			})
 			if cleanupErr != nil {
 				file.mu.Unlock()
+				group.Unlock()
 				return cleanupErr
 			}
 			if candidate.method == distribution.CleanupMethodDeleteOldVersion {
@@ -183,6 +198,7 @@ func (layer *Orchestration) cleanupPhysicalVersions(ctx context.Context, respons
 			completed = append(completed, candidate)
 		}
 		file.mu.Unlock()
+		group.Unlock()
 		layer.removeCleanupCandidates(completed)
 		start = end
 	}
@@ -192,11 +208,10 @@ func (layer *Orchestration) cleanupPhysicalVersions(ctx context.Context, respons
 // rebuildCleanupCandidateQueue derives a fresh candidate index from current
 // physical inventory. It never holds the queue mutex while waiting for Object locks.
 func (layer *Orchestration) rebuildCleanupCandidateQueue(ctx context.Context) error {
-	objectIDs := make([]shared.ObjectID, 0, len(layer.objects))
-	for objectID, object := range layer.objects {
-		if object != nil && object.header.Kind == objectKindFile && object.file != nil && !object.header.Deleted {
-			objectIDs = append(objectIDs, objectID)
-		}
+	objects := layer.snapshotObjects()
+	objectIDs := make([]shared.ObjectID, 0, len(objects))
+	for objectID := range objects {
+		objectIDs = append(objectIDs, objectID)
 	}
 	sort.Slice(objectIDs, func(i, j int) bool { return objectIDs[i].String() < objectIDs[j].String() })
 	rebuilt := make(map[cleanupCandidateKey]struct{})
@@ -204,14 +219,20 @@ func (layer *Orchestration) rebuildCleanupCandidateQueue(ctx context.Context) er
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		object := layer.objects[objectID]
-		if object == nil || object.file == nil {
+		group, lockErr := layer.lockObjects(objectLockMemberRequest{id: objectID, mode: objectLockExclusive})
+		if lockErr != nil {
+			return lockErr
+		}
+		object := layer.getObject(objectID)
+		if object == nil || object.header.Kind != objectKindFile || object.file == nil || object.header.Deleted {
+			group.Unlock()
 			continue
 		}
 		file := object.file
 		file.mu.Lock()
 		candidates, err := layer.cleanupCandidatesForObjectLocked(ctx, objectID, file)
 		file.mu.Unlock()
+		group.Unlock()
 		if err != nil {
 			return err
 		}

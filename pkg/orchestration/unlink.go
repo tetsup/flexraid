@@ -22,6 +22,11 @@ type UnlinkResponse struct{}
 // are kept in separate internal functions.
 func (layer *Orchestration) UnlinkLocked(request UnlinkRequest) (response UnlinkResponse, err error) {
 	started := time.Now()
+	group, lockErr := layer.lockNamespaceEntries(objectLockExclusive, true, namespaceLockEntry{parentID: request.ParentID, name: request.Name})
+	if lockErr != nil {
+		return response, lockErr
+	}
+	defer group.Unlock()
 	defer func() {
 		layer.recordOperation("Unlink", started, err)
 		if err != nil {
@@ -34,7 +39,7 @@ func (layer *Orchestration) UnlinkLocked(request UnlinkRequest) (response Unlink
 	if err != nil {
 		return response, err
 	}
-	parent := layer.objects[request.ParentID]
+	parent := layer.getObject(request.ParentID)
 	if err = layer.touchDirectoryLocked(request.Context, parent, time.Now()); err != nil {
 		return UnlinkResponse{}, fmt.Errorf("update parent directory timestamps: %w", err)
 	}
@@ -52,14 +57,15 @@ func (layer *Orchestration) unlinkLocked(request UnlinkRequest) (response Unlink
 	if err = validateName(request.Name, false); err != nil {
 		return response, err
 	}
-	parent, exists := layer.objects[request.ParentID]
+	parent := layer.getObject(request.ParentID)
+	exists := parent != nil
 	if !exists || parent.header.Deleted {
 		return response, os.ErrNotExist
 	}
 	if parent.header.Kind != objectKindDirectory {
 		return response, fmt.Errorf("parent %s: %w", request.ParentID.String(), errNotDirectory)
 	}
-	if _, protected := layer.protectedObjects[request.ParentID]; protected {
+	if layer.isProtected(request.ParentID) {
 		return response, os.ErrNotExist
 	}
 	object, exists := parent.children[request.Name]
@@ -102,9 +108,12 @@ func (layer *Orchestration) unlinkFile(ctx context.Context, parent, object *runt
 		return err
 	}
 	object.header = next
-	layer.headers[next.ObjectID] = next
+	layer.putHeader(next.ObjectID, next)
 	if object.file != nil {
 		object.file.header = next
+		if object.file.linkCount > 0 {
+			object.file.linkCount--
+		}
 	}
 	delete(parent.children, next.Name)
 	return nil
@@ -129,7 +138,10 @@ func (layer *Orchestration) unlinkNamedObject(ctx context.Context, parent, objec
 		return err
 	}
 	object.header = next
-	layer.headers[next.ObjectID] = next
+	layer.putHeader(next.ObjectID, next)
+	if object.file != nil {
+		object.file.linkCount = 0
+	}
 	delete(parent.children, next.Name)
 	if object.file == nil || openHandleCount(object.file) == 0 {
 		layer.enqueueDeletion(next.ObjectID)
@@ -143,7 +155,8 @@ func (layer *Orchestration) unlinkHardLink(ctx context.Context, parent, object *
 	if object.header.TargetID == nil {
 		return fmt.Errorf("HardLink %s has no target: %w", object.header.ObjectID.String(), errInvalidHeader)
 	}
-	target, exists := layer.objects[*object.header.TargetID]
+	target := layer.getObject(*object.header.TargetID)
+	exists := target != nil
 	if !exists || target.header.Deleted || target.header.Kind != objectKindFile || target.file == nil {
 		return fmt.Errorf("HardLink target is unavailable: %w", os.ErrNotExist)
 	}
@@ -155,16 +168,13 @@ func (layer *Orchestration) unlinkHardLink(ctx context.Context, parent, object *
 		return err
 	}
 	object.header = nextLink
-	layer.headers[nextLink.ObjectID] = nextLink
+	layer.putHeader(nextLink.ObjectID, nextLink)
 	delete(parent.children, nextLink.Name)
 	layer.enqueueDeletion(nextLink.ObjectID)
-
-	// Derive remaining namespace links after the alias has been unpublished.
-	remaining := layer.deriveHardLinkCount(target.header.ObjectID)
-	if target.header.ParentID != nil {
-		remaining-- // deriveHardLinkCount includes the backing's direct name.
+	if target.file.linkCount > 0 {
+		target.file.linkCount--
 	}
-	if remaining > 0 {
+	if target.file.linkCount > 0 || target.header.ParentID != nil {
 		return nil
 	}
 
@@ -185,7 +195,7 @@ func (layer *Orchestration) unlinkHardLink(ctx context.Context, parent, object *
 	if target.file != nil {
 		target.file.header = nextTarget
 	}
-	layer.headers[nextTarget.ObjectID] = nextTarget
+	layer.putHeader(nextTarget.ObjectID, nextTarget)
 	if nextTarget.Deleted && (target.file == nil || openHandleCount(target.file) == 0) {
 		layer.enqueueDeletion(nextTarget.ObjectID)
 	}
@@ -194,15 +204,8 @@ func (layer *Orchestration) unlinkHardLink(ctx context.Context, parent, object *
 
 // persistObjectHeader persists a Header for its own ObjectID, not necessarily
 // the shared data-bearing runtimeFile used by HardLink names.
-func (layer *Orchestration) enqueueDeletion(objectID shared.ObjectID) {
-	if layer.deletionQueue == nil {
-		layer.deletionQueue = make(map[shared.ObjectID]struct{})
-	}
-	layer.deletionQueue[objectID] = struct{}{}
-}
-
 func (layer *Orchestration) persistObjectHeader(ctx context.Context, next header) error {
-	object := layer.objects[next.ObjectID]
+	object := layer.getObject(next.ObjectID)
 	if next.Kind == objectKindFile && object != nil && object.file != nil {
 		current := object.file
 		staged := &runtimeFile{
@@ -217,7 +220,7 @@ func (layer *Orchestration) persistObjectHeader(ctx context.Context, next header
 		current.stripeCache = staged.stripeCache
 		current.zeroStripeRanges = staged.zeroStripeRanges
 		object.header = next
-		layer.headers[next.ObjectID] = next
+		layer.putHeader(next.ObjectID, next)
 		return nil
 	}
 
@@ -238,7 +241,7 @@ func (layer *Orchestration) persistObjectHeader(ctx context.Context, next header
 	if object != nil {
 		object.stripe0Cache = staged.stripeCache[0]
 		object.header = next
-		layer.headers[next.ObjectID] = next
+		layer.putHeader(next.ObjectID, next)
 	}
 	return nil
 }

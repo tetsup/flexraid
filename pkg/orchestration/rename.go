@@ -30,6 +30,11 @@ type RenameResponse struct {
 // and are not crash-atomic across multiple objects.
 func (layer *Orchestration) RenameLocked(request RenameRequest) (response RenameResponse, err error) {
 	started := time.Now()
+	group, lockErr := layer.lockRenameEntries(request.SourceParentID, request.SourceName, request.DestinationParentID, request.DestinationName)
+	if lockErr != nil {
+		return response, lockErr
+	}
+	defer group.Unlock()
 	defer func() {
 		layer.recordOperation("Rename", started, err)
 		if err != nil {
@@ -43,8 +48,8 @@ func (layer *Orchestration) RenameLocked(request RenameRequest) (response Rename
 		return response, err
 	}
 	now := time.Now()
-	sourceParent := layer.objects[request.SourceParentID]
-	destinationParent := layer.objects[request.DestinationParentID]
+	sourceParent := layer.getObject(request.SourceParentID)
+	destinationParent := layer.getObject(request.DestinationParentID)
 	if err = layer.touchDirectoryLocked(request.Context, sourceParent, now); err != nil {
 		return RenameResponse{}, fmt.Errorf("update source parent directory timestamps: %w", err)
 	}
@@ -87,10 +92,10 @@ func (layer *Orchestration) renameLocked(request RenameRequest) (response Rename
 		request.SourceName == request.DestinationName {
 		return response, nil
 	}
-	if _, protected := layer.protectedObjects[source.header.ObjectID]; protected {
+	if layer.isProtected(source.header.ObjectID) {
 		return response, os.ErrNotExist
 	}
-	if source.header.Kind == objectKindDirectory && source == layer.root {
+	if source.header.Kind == objectKindDirectory && source == layer.rootObject() {
 		return response, fmt.Errorf("cannot rename root directory: %w", os.ErrInvalid)
 	}
 
@@ -169,7 +174,7 @@ func (layer *Orchestration) renameLocked(request RenameRequest) (response Rename
 
 	delete(sourceParent.children, request.SourceName)
 	source.header = next
-	layer.headers[next.ObjectID] = next
+	layer.putHeader(next.ObjectID, next)
 	if source.file != nil && next.Kind == objectKindFile {
 		source.file.header = next
 	}
@@ -182,14 +187,15 @@ func (layer *Orchestration) renameLocked(request RenameRequest) (response Rename
 }
 
 func (layer *Orchestration) renameDirectory(objectID shared.ObjectID) (*runtimeObject, error) {
-	object, exists := layer.objects[objectID]
+	object := layer.getObject(objectID)
+	exists := object != nil
 	if !exists || object.header.Deleted {
 		return nil, os.ErrNotExist
 	}
 	if object.header.Kind != objectKindDirectory {
 		return nil, fmt.Errorf("parent %s: %w", objectID.String(), errNotDirectory)
 	}
-	if _, protected := layer.protectedObjects[objectID]; protected {
+	if layer.isProtected(objectID) {
 		return nil, os.ErrNotExist
 	}
 	return object, nil
@@ -203,7 +209,7 @@ func (layer *Orchestration) renameDirectoryContains(root, candidate *runtimeObje
 		if current.header.ParentID == nil {
 			return false
 		}
-		current = layer.objects[*current.header.ParentID]
+		current = layer.getObject(*current.header.ParentID)
 	}
 	return false
 }
@@ -241,7 +247,7 @@ func (layer *Orchestration) removeRenameDestination(ctx context.Context, parent,
 			return err
 		}
 		object.header = next
-		layer.headers[next.ObjectID] = next
+		layer.putHeader(next.ObjectID, next)
 		delete(parent.children, next.Name)
 		layer.enqueueDeletion(next.ObjectID)
 		return nil

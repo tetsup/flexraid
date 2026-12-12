@@ -27,6 +27,11 @@ type ReadResponse struct {
 // A valid handle from Open is mandatory.
 func (layer *Orchestration) ReadLocked(request ReadRequest) (response ReadResponse, err error) {
 	started := time.Now()
+	group, lockErr := layer.lockFileObjects(request.ObjectID, objectLockShared)
+	if lockErr != nil {
+		return response, lockErr
+	}
+	defer group.Unlock()
 	defer func() { layer.recordOperation("Read", started, err) }()
 	return layer.readLocked(request)
 }
@@ -65,7 +70,8 @@ func (layer *Orchestration) readLocked(request ReadRequest) (response ReadRespon
 		return response, os.ErrPermission
 	}
 
-	object, exists := layer.objects[request.ObjectID]
+	object := layer.getObject(request.ObjectID)
+	exists := object != nil
 	if !exists {
 		return response, os.ErrNotExist
 	}

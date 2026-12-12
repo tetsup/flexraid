@@ -26,6 +26,11 @@ type CreateResponse struct {
 // directory only after its initial data and Header have been persisted.
 func (layer *Orchestration) CreateLocked(request CreateRequest) (response CreateResponse, err error) {
 	started := time.Now()
+	group, lockErr := layer.lockObjects(objectLockMemberRequest{id: request.ParentID, mode: objectLockExclusive})
+	if lockErr != nil {
+		return response, lockErr
+	}
+	defer group.Unlock()
 	defer func() { layer.recordOperation("Create", started, err) }()
 	return layer.createLocked(request)
 }
@@ -57,14 +62,15 @@ func (layer *Orchestration) createLocked(request CreateRequest) (response Create
 	if err = validateName(request.Name, false); err != nil {
 		return response, err
 	}
-	parent, exists := layer.objects[request.ParentID]
+	parent := layer.getObject(request.ParentID)
+	exists := parent != nil
 	if !exists || parent.header.Deleted {
 		return response, os.ErrNotExist
 	}
 	if parent.header.Kind != objectKindDirectory {
 		return response, fmt.Errorf("parent %s: %w", request.ParentID.String(), errNotDirectory)
 	}
-	if _, protected := layer.protectedObjects[request.ParentID]; protected {
+	if layer.isProtected(request.ParentID) {
 		return response, os.ErrNotExist
 	}
 	if _, exists := parent.children[request.Name]; exists {
@@ -99,20 +105,15 @@ func (layer *Orchestration) createLocked(request CreateRequest) (response Create
 	file := &runtimeFile{
 		objectID:    objectID,
 		header:      objectHeader,
+		linkCount:   1,
 		stripeCache: map[uint64]*stripeCacheEntry{0: stripe0Cache},
 	}
 	object := &runtimeObject{header: objectHeader, file: file}
-	if layer.objects == nil {
-		layer.objects = make(map[shared.ObjectID]*runtimeObject)
-	}
-	if layer.headers == nil {
-		layer.headers = make(map[shared.ObjectID]header)
-	}
 	if err = layer.touchDirectoryLocked(ctx, parent, now); err != nil {
 		return response, fmt.Errorf("update parent directory timestamps: %w", err)
 	}
 	parent.children[request.Name] = object
-	layer.objects[objectID] = object
-	layer.headers[objectID] = objectHeader
+	layer.putObject(objectID, object)
+	layer.putHeader(objectID, objectHeader)
 	return CreateResponse{ObjectID: objectID}, nil
 }

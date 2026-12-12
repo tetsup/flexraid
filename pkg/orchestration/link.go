@@ -24,6 +24,19 @@ type LinkResponse struct {
 // Link creates a namespace entry that directly references the source File data object.
 func (layer *Orchestration) LinkLocked(request LinkRequest) (response LinkResponse, err error) {
 	started := time.Now()
+	requests := []objectLockMemberRequest{{id: request.ParentID, mode: objectLockExclusive}, {id: request.SourceID, mode: objectLockShared}}
+	if source := layer.getObject(request.SourceID); source != nil {
+		source.mu.RLock()
+		if source.file != nil {
+			requests = append(requests, objectLockMemberRequest{id: source.file.objectID, mode: objectLockExclusive})
+		}
+		source.mu.RUnlock()
+	}
+	group, lockErr := layer.lockObjects(requests...)
+	if lockErr != nil {
+		return response, lockErr
+	}
+	defer group.Unlock()
 	defer func() {
 		layer.recordOperation("Link", started, err)
 		if err != nil {
@@ -36,7 +49,7 @@ func (layer *Orchestration) LinkLocked(request LinkRequest) (response LinkRespon
 	if err != nil {
 		return response, err
 	}
-	parent := layer.objects[request.ParentID]
+	parent := layer.getObject(request.ParentID)
 	if err = layer.touchDirectoryLocked(request.Context, parent, time.Now()); err != nil {
 		return LinkResponse{}, fmt.Errorf("update parent directory timestamps: %w", err)
 	}
@@ -67,25 +80,27 @@ func (layer *Orchestration) linkLocked(request LinkRequest) (response LinkRespon
 	if err = validateName(request.Name, false); err != nil {
 		return response, err
 	}
-	parent, exists := layer.objects[request.ParentID]
+	parent := layer.getObject(request.ParentID)
+	exists := parent != nil
 	if !exists || parent.header.Deleted {
 		return response, os.ErrNotExist
 	}
 	if parent.header.Kind != objectKindDirectory {
 		return response, fmt.Errorf("parent %s: %w", request.ParentID.String(), errNotDirectory)
 	}
-	if _, protected := layer.protectedObjects[request.ParentID]; protected {
+	if layer.isProtected(request.ParentID) {
 		return response, os.ErrNotExist
 	}
 	if _, exists := parent.children[request.Name]; exists {
 		return response, os.ErrExist
 	}
 
-	source, exists := layer.objects[request.SourceID]
-	if !exists || source.header.Deleted {
+	source := layer.getObject(request.SourceID)
+	sourceExists := source != nil
+	if !sourceExists || source.header.Deleted {
 		return response, os.ErrNotExist
 	}
-	if _, protected := layer.protectedObjects[request.SourceID]; protected {
+	if layer.isProtected(request.SourceID) {
 		return response, os.ErrNotExist
 	}
 	if source.header.Kind != objectKindFile && source.header.Kind != objectKindHardLink {
@@ -136,8 +151,9 @@ func (layer *Orchestration) linkLocked(request LinkRequest) (response LinkRespon
 
 	newLink := &runtimeObject{header: linkHeader, stripe0Cache: stripe0Cache, file: file}
 	parent.children[request.Name] = newLink
-	layer.objects[linkID] = newLink
-	layer.headers[linkID] = linkHeader
+	layer.putObject(linkID, newLink)
+	layer.putHeader(linkID, linkHeader)
+	file.linkCount++
 	return LinkResponse{ObjectID: linkID}, nil
 }
 

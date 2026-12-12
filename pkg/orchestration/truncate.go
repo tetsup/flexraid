@@ -20,6 +20,11 @@ type TruncateResponse struct{}
 
 func (layer *Orchestration) TruncateLocked(request TruncateRequest) (response TruncateResponse, err error) {
 	started := time.Now()
+	group, lockErr := layer.lockFileObjectsWithModes(request.ObjectID, objectLockShared, objectLockExclusive)
+	if lockErr != nil {
+		return response, lockErr
+	}
+	defer group.Unlock()
 	defer func() { layer.recordOperation("Truncate", started, err) }()
 	return layer.truncateLocked(request)
 }
@@ -44,7 +49,8 @@ func (layer *Orchestration) truncateLocked(request TruncateRequest) (TruncateRes
 	if handle.accessMode == AccessModeReadOnly {
 		return TruncateResponse{}, os.ErrPermission
 	}
-	object, exists := layer.objects[request.ObjectID]
+	object := layer.getObject(request.ObjectID)
+	exists := object != nil
 	if !exists || (object.header.Deleted && (object.file == nil || object.file != handle.runtimeFile)) {
 		return TruncateResponse{}, os.ErrNotExist
 	}

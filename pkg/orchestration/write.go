@@ -27,6 +27,11 @@ type WriteResponse struct {
 // Write updates logical file content in the shared stripe cache.
 func (layer *Orchestration) WriteLocked(request WriteRequest) (response WriteResponse, err error) {
 	started := time.Now()
+	group, lockErr := layer.lockFileObjectsWithModes(request.ObjectID, objectLockShared, objectLockExclusive)
+	if lockErr != nil {
+		return response, lockErr
+	}
+	defer group.Unlock()
 	defer func() { layer.recordOperation("Write", started, err) }()
 	return layer.writeLocked(request)
 }
@@ -55,7 +60,8 @@ func (layer *Orchestration) writeLocked(request WriteRequest) (response WriteRes
 		return response, os.ErrPermission
 	}
 
-	object, exists := layer.objects[request.ObjectID]
+	object := layer.getObject(request.ObjectID)
+	exists := object != nil
 	if !exists {
 		return response, os.ErrNotExist
 	}

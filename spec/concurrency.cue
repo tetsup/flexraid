@@ -342,3 +342,153 @@ import "list"
 	_uniqueIDs:         true & (len(duplicateIDs) == 0)
 	_uniqueNames:       true & (len(duplicateNames) == 0)
 })
+
+// [ObjectLockGroup]
+// An Object lock group merges claims per ObjectID, orders acquisition by the
+// UUID's 16-byte value, and releases in the exact reverse order.
+#ObjectLockGroupMember: close({
+	objectID: #ObjectID
+	mode:     "shared" | "exclusive"
+})
+
+#ObjectLockGroup: close({
+	claims:       [...#ObjectLockGroupMember]
+	members:      [...#ObjectLockGroupMember]
+	acquireOrder: [...#ObjectID]
+	releaseOrder: [...#ObjectID]
+
+	let duplicateMembers = [
+		for i, left in members
+		for j, right in members
+		if i < j && left.objectID == right.objectID {true},
+	]
+	let claimsWithoutMembers = [
+		for _, claim in claims
+		if len([for _, member in members if member.objectID == claim.objectID {true}]) != 1 {true},
+	]
+	let membersWithoutClaims = [
+		for _, member in members
+		if len([for _, claim in claims if claim.objectID == member.objectID {true}]) == 0 {true},
+	]
+	let incorrectModes = [
+		for _, member in members
+		if (len([for _, claim in claims if claim.objectID == member.objectID && claim.mode == "exclusive" {true}]) > 0 && member.mode != "exclusive") || (len([for _, claim in claims if claim.objectID == member.objectID && claim.mode == "exclusive" {true}]) == 0 && member.mode != "shared") {true},
+	]
+	let missingAcquisitions = [
+		for _, member in members
+		if len([for _, id in acquireOrder if id == member.objectID {true}]) != 1 {true},
+	]
+	let unknownAcquisitions = [
+		for _, id in acquireOrder
+		if len([for _, member in members if member.objectID == id {true}]) != 1 {true},
+	]
+	let orderInversions = [
+		for i, id in acquireOrder
+		for j, next in acquireOrder
+		if j == i+1 && id > next {true},
+	]
+	let releaseMismatches = [
+		for i, id in acquireOrder
+		for j, released in releaseOrder
+		if j == len(acquireOrder)-1-i && id != released {true},
+	]
+	let releaseLengthMismatch = len(releaseOrder) != len(acquireOrder)
+	let duplicateReleases = [
+		for i, id in releaseOrder
+		for j, other in releaseOrder
+		if i < j && id == other {true},
+	]
+
+	memberCount:             len(members)
+	acquisitionCount:        len(acquireOrder)
+	releaseCount:            len(releaseOrder)
+	duplicateMemberCount:    len(duplicateMembers)
+	claimsWithoutMemberCount: len(claimsWithoutMembers)
+	membersWithoutClaimCount: len(membersWithoutClaims)
+	incorrectModeCount:       len(incorrectModes)
+	missingAcquisitionCount: len(missingAcquisitions)
+	unknownAcquisitionCount: len(unknownAcquisitions)
+	orderInversionCount:     len(orderInversions)
+	releaseMismatchCount:    len(releaseMismatches)
+	duplicateReleaseCount:   len(duplicateReleases)
+	_uniqueMembers:          true & (len(duplicateMembers) == 0)
+	_allClaimsMerged:        true & (len(claimsWithoutMembers) == 0 && len(membersWithoutClaims) == 0 && len(incorrectModes) == 0)
+	_allMembersAcquired:     true & (len(missingAcquisitions) == 0 && len(unknownAcquisitions) == 0)
+	_ascendingAcquisition:   true & (len(orderInversions) == 0)
+	_reverseRelease:         true & (!releaseLengthMismatch && len(releaseMismatches) == 0 && len(duplicateReleases) == 0)
+})
+
+// [OrchestrationMapSynchronization]
+// Map locks protect map structure only. They are never held while waiting for
+// Object locks; Object locks may be held during short map Get/Put operations.
+#OrchestrationMapLock: close({
+	mapName: string & !=""
+	lockField: string & !=""
+	mutex: "RWMutex" | "Mutex" | "ObjectLock" | "Composite"
+	mapAccess: "SnapshotCopy" | "LockedGetPut" | "ObjectScoped"
+	waitForObjectLockWhileHeld: false
+})
+
+#OrchestrationMapLockCatalog: close({
+	maps: [...#OrchestrationMapLock] & [
+		{mapName: "ObjectMap", lockField: "objectMapMu", mutex: "RWMutex", mapAccess: "SnapshotCopy", waitForObjectLockWhileHeld: false},
+		{mapName: "HeaderMap", lockField: "headerMapMu", mutex: "RWMutex", mapAccess: "LockedGetPut", waitForObjectLockWhileHeld: false},
+		{mapName: "DirectoryChildrenMap", lockField: "runtimeObject.mu", mutex: "ObjectLock", mapAccess: "ObjectScoped", waitForObjectLockWhileHeld: false},
+		{mapName: "DeletionQueueMap", lockField: "deletionQueueMu", mutex: "RWMutex", mapAccess: "SnapshotCopy", waitForObjectLockWhileHeld: false},
+		{mapName: "ProtectedObjectsMap", lockField: "protectedObjectsMu", mutex: "RWMutex", mapAccess: "SnapshotCopy", waitForObjectLockWhileHeld: false},
+		{mapName: "CleanupCandidateQueue", lockField: "cleanupCandidateMu", mutex: "Mutex", mapAccess: "SnapshotCopy", waitForObjectLockWhileHeld: false},
+		{mapName: "StripeCacheMap", lockField: "runtimeFile.mu + stripeCacheMu", mutex: "Composite", mapAccess: "LockedGetPut", waitForObjectLockWhileHeld: false},
+	]
+	let duplicateMaps = [
+		for i, left in maps
+		for j, right in maps
+		if i < j && left.mapName == right.mapName {true},
+	]
+	let invalidMapWait = [for _, item in maps if item.waitForObjectLockWhileHeld {true}]
+	mapCount: len(maps) & 7
+	duplicateMapCount: len(duplicateMaps)
+	invalidMapWaitCount: len(invalidMapWait)
+	_uniqueMaps: true & (len(duplicateMaps) == 0)
+	_noMapLockHeldWhileWaiting: true & (len(invalidMapWait) == 0)
+})
+
+// [OrchestrationAuxiliaryStateSynchronization]
+// Mutable diagnostic state is independently synchronized and exposed only as
+// detached snapshots; readers never traverse the backing slice concurrently
+// with initialization or runtime warning updates.
+#OrchestrationAuxiliaryStateLock: close({
+	stateName: string & !=""
+	lockField: string & !=""
+	mutex: "RWMutex" | "Mutex"
+	read: "LockedCount" | "SnapshotCopy"
+	write: "LockedAppend" | "LockedReplace"
+})
+
+#OrchestrationAuxiliaryStateLockCatalog: close({
+	states: [...#OrchestrationAuxiliaryStateLock] & [
+		{stateName: "InitializationWarnings", lockField: "warningsMu", mutex: "RWMutex", read: "SnapshotCopy", write: "LockedAppend"},
+	]
+	stateCount: len(states) & 1
+})
+
+// [HardLinkCount]
+// A backing File's reachable direct-name and HardLink-name count is cached in
+// runtimeFile and protected by that backing File's Object / runtimeFile lock.
+#HardLinkCountSnapshot: close({
+	directNames: int & >=0 & <=1
+	aliasNames:  int & >=0
+	count:       int & >=0
+	count:       directNames + aliasNames
+})
+
+#HardLinkCountTransition: close({
+	operation: "Link" | "UnlinkDirect" | "UnlinkAlias"
+	before:    int & >=0
+	after:     int & >=0
+	backingFileObjectLock: "exclusive"
+	if operation == "Link" { after: before + 1 }
+	if operation == "UnlinkDirect" || operation == "UnlinkAlias" {
+		before: >=1
+		after: before - 1
+	}
+})

@@ -2772,6 +2772,70 @@ else
   ((failed += 1))
 fi
 
+run_case \
+  "concurrency-object-lock-group-valid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_object_lock_group_valid.json" \
+  "group: #ObjectLockGroup" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-object-lock-group-invalid-order" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_object_lock_group_invalid_order.json" \
+  "group: #ObjectLockGroup" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "concurrency-object-lock-group-invalid-merge" \
+  "spec/concurrency.cue" \
+  "spec/testdata/concurrency_object_lock_group_invalid_merge.json" \
+  "group: #ObjectLockGroup" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "orchestration-map-lock-catalog" \
+  "spec/concurrency.cue" \
+  "spec/testdata/orchestration_map_lock_catalog_valid.json" \
+  "catalog: #OrchestrationMapLockCatalog" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "orchestration-auxiliary-state-lock-catalog" \
+  "spec/concurrency.cue" \
+  "spec/testdata/orchestration_auxiliary_state_lock_catalog_valid.json" \
+  "catalog: #OrchestrationAuxiliaryStateLockCatalog" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "hard-link-count-snapshot-valid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/hard_link_count_snapshot_valid.json" \
+  "snapshot: #HardLinkCountSnapshot" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "hard-link-count-link-transition-valid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/hard_link_count_link_transition_valid.json" \
+  "transition: #HardLinkCountTransition" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "hard-link-count-unlink-transition-valid" \
+  "spec/concurrency.cue" \
+  "spec/testdata/hard_link_count_unlink_transition_valid.json" \
+  "transition: #HardLinkCountTransition" \
+  "pass" \
+  "spec/object_namespace.cue"
+
 echo "CUE validation: $passed passed, $failed failed."
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   {

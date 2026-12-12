@@ -28,6 +28,11 @@ type SymlinkResponse struct {
 // namespace entry only after all target-data stripes have been persisted.
 func (layer *Orchestration) SymlinkLocked(request SymlinkRequest) (response SymlinkResponse, err error) {
 	started := time.Now()
+	group, lockErr := layer.lockObjects(objectLockMemberRequest{id: request.ParentID, mode: objectLockExclusive})
+	if lockErr != nil {
+		return response, lockErr
+	}
+	defer group.Unlock()
 	defer func() { layer.recordOperation("Symlink", started, err) }()
 	return layer.symlinkLocked(request)
 }
@@ -61,14 +66,15 @@ func (layer *Orchestration) symlinkLocked(request SymlinkRequest) (response Syml
 	if strings.IndexByte(request.Target, 0) >= 0 {
 		return response, syscall.EINVAL
 	}
-	parent, exists := layer.objects[request.ParentID]
+	parent := layer.getObject(request.ParentID)
+	exists := parent != nil
 	if !exists || parent.header.Deleted {
 		return response, os.ErrNotExist
 	}
 	if parent.header.Kind != objectKindDirectory {
 		return response, fmt.Errorf("parent %s: %w", request.ParentID.String(), errNotDirectory)
 	}
-	if _, protected := layer.protectedObjects[request.ParentID]; protected {
+	if layer.isProtected(request.ParentID) {
 		return response, os.ErrNotExist
 	}
 	if _, exists := parent.children[request.Name]; exists {
@@ -101,17 +107,11 @@ func (layer *Orchestration) symlinkLocked(request SymlinkRequest) (response Syml
 	}
 
 	object := &runtimeObject{header: objectHeader, stripe0Cache: stripe0Cache, linkTarget: request.Target, linkTargetLoaded: true}
-	if layer.objects == nil {
-		layer.objects = make(map[shared.ObjectID]*runtimeObject)
-	}
-	if layer.headers == nil {
-		layer.headers = make(map[shared.ObjectID]header)
-	}
 	if err = layer.touchDirectoryLocked(ctx, parent, now); err != nil {
 		return response, fmt.Errorf("update parent directory timestamps: %w", err)
 	}
 	parent.children[request.Name] = object
-	layer.objects[objectID] = object
-	layer.headers[objectID] = objectHeader
+	layer.putObject(objectID, object)
+	layer.putHeader(objectID, objectHeader)
 	return SymlinkResponse{ObjectID: objectID}, nil
 }

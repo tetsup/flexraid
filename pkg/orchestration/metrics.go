@@ -299,15 +299,20 @@ func (layer *Orchestration) GetMetrics(request GetMetricsRequest) (response GetM
 		return response, err
 	}
 	if request.SummaryOnly {
-		response.RuntimeMemory.NamespaceObjectCount = uint64(len(layer.objects))
-		response.RuntimeMemory.HeaderIndexEntries = uint64(len(layer.headers))
-		response.RuntimeMemory.DeletionQueueEntries = uint64(len(layer.deletionQueue))
+		group, lockErr := layer.lockAllObjects(objectLockShared)
+		if lockErr != nil {
+			return response, lockErr
+		}
+		defer group.Unlock()
+		response.RuntimeMemory.NamespaceObjectCount = uint64(layer.objectCount())
+		response.RuntimeMemory.HeaderIndexEntries = uint64(layer.headerCount())
+		response.RuntimeMemory.DeletionQueueEntries = uint64(layer.deletionCount())
 		layer.cleanupCandidateMu.Lock()
 		response.RuntimeMemory.CleanupCandidateCount = uint64(len(layer.cleanupCandidates))
 		layer.cleanupCandidateMu.Unlock()
-		response.RuntimeMemory.ProtectedObjectEntries = uint64(len(layer.protectedObjects))
-		response.RuntimeMemory.InitializationWarnings = uint64(len(layer.warnings))
-		for _, object := range layer.objects {
+		response.RuntimeMemory.ProtectedObjectEntries = uint64(layer.protectedCount())
+		response.RuntimeMemory.InitializationWarnings = uint64(layer.initializationWarningCount())
+		for _, object := range layer.snapshotObjects() {
 			response.RuntimeMemory.DirectoryEntryCount += uint64(len(object.children))
 			response.RuntimeMemory.SymlinkTargetBytes += uint64(len(object.linkTarget))
 			if object.file == nil {
@@ -340,10 +345,20 @@ func (layer *Orchestration) GetMetrics(request GetMetricsRequest) (response GetM
 	for _, object := range distributionMetrics.Objects {
 		objectMetrics[object.ObjectID] = object
 	}
+	stateGroup, lockErr := layer.lockAllObjects(objectLockShared)
+	if lockErr != nil {
+		return GetMetricsResponse{}, lockErr
+	}
 	layer.rebuildMissingLogicalFileStates(objectMetrics)
+	stateGroup.Unlock()
 	if err := layer.rebuildCleanupCandidateQueue(request.Context); err != nil {
 		return GetMetricsResponse{}, fmt.Errorf("rebuild Cleanup candidate snapshot: %w", err)
 	}
+	group, lockErr := layer.lockAllObjects(objectLockShared)
+	if lockErr != nil {
+		return GetMetricsResponse{}, lockErr
+	}
+	defer group.Unlock()
 	response.CleanupCandidates, err = layer.cleanupCandidateMetrics(request.Context)
 	if err != nil {
 		return GetMetricsResponse{}, err
@@ -362,7 +377,7 @@ func (layer *Orchestration) rebuildMissingLogicalFileStates(
 	recoverableFiles := make(map[shared.ObjectID]struct{})
 	unrecoverableFiles := make(map[shared.ObjectID]struct{})
 	reachableFiles := make(map[shared.ObjectID]struct{})
-	queue := []*runtimeObject{layer.root}
+	queue := []*runtimeObject{layer.rootObject()}
 	visited := make(map[shared.ObjectID]struct{})
 	for len(queue) > 0 {
 		object := queue[0]
@@ -389,7 +404,7 @@ func (layer *Orchestration) rebuildMissingLogicalFileStates(
 	}
 
 	for objectID := range reachableFiles {
-		object := layer.objects[objectID]
+		object := layer.getObject(objectID)
 		if object == nil || object.file == nil {
 			continue
 		}
@@ -481,7 +496,7 @@ func (layer *Orchestration) cleanupCandidateMetrics(ctx context.Context) ([]Clea
 	}
 	sort.Slice(objectIDs, func(i, j int) bool { return objectIDs[i].String() < objectIDs[j].String() })
 	for _, objectID := range objectIDs {
-		object := layer.objects[objectID]
+		object := layer.getObject(objectID)
 		if object == nil || object.file == nil {
 			continue
 		}

@@ -36,6 +36,11 @@ type GetAttrResponse struct{ Attributes ObjectAttributes }
 // GetAttr returns the in-memory logical attributes of an object.
 func (layer *Orchestration) GetAttrLocked(request GetAttrRequest) (response GetAttrResponse, err error) {
 	started := time.Now()
+	group, lockErr := layer.lockGetAttrObjects(request.ObjectID)
+	if lockErr != nil {
+		return response, lockErr
+	}
+	defer group.Unlock()
 	defer func() { layer.recordOperation("GetAttr", started, err) }()
 	return layer.getAttrLocked(request)
 }
@@ -48,7 +53,8 @@ func (layer *Orchestration) getAttrLocked(request GetAttrRequest) (GetAttrRespon
 	if err := ctx.Err(); err != nil {
 		return GetAttrResponse{}, err
 	}
-	object, exists := layer.objects[request.ObjectID]
+	object := layer.getObject(request.ObjectID)
+	exists := object != nil
 	if !exists {
 		return GetAttrResponse{}, os.ErrNotExist
 	}
@@ -61,7 +67,7 @@ func (layer *Orchestration) getAttrLocked(request GetAttrRequest) (GetAttrRespon
 			return GetAttrResponse{}, os.ErrNotExist
 		}
 	}
-	if _, protected := layer.protectedObjects[request.ObjectID]; protected {
+	if layer.isProtected(request.ObjectID) {
 		return GetAttrResponse{}, os.ErrNotExist
 	}
 	h := object.header
@@ -118,33 +124,12 @@ func (layer *Orchestration) deriveNlink(object *runtimeObject) uint32 {
 	}
 }
 
-// deriveHardLinkCount counts the direct File name, when present, and all reachable HardLink names.
+// deriveHardLinkCount returns the count maintained under runtimeFile.mu. Callers
+// must hold the backing File's runtimeFile.mu in shared or exclusive mode.
 func (layer *Orchestration) deriveHardLinkCount(targetID shared.ObjectID) uint32 {
-	if layer.root == nil {
+	object := layer.getObject(targetID)
+	if object == nil || object.file == nil {
 		return 0
 	}
-	var nlink uint32
-	queue := []*runtimeObject{layer.root}
-	visited := make(map[*runtimeObject]struct{})
-	for len(queue) > 0 {
-		current := queue[0]
-		queue = queue[1:]
-		if _, exists := visited[current]; exists {
-			continue
-		}
-		visited[current] = struct{}{}
-		if current.header.Kind == objectKindFile && current.header.ObjectID == targetID && current.header.ParentID != nil {
-			nlink++
-		}
-		if current.header.Kind == objectKindHardLink &&
-			current.header.TargetID != nil && *current.header.TargetID == targetID {
-			nlink++
-		}
-		if current.header.Kind == objectKindDirectory {
-			for _, child := range current.children {
-				queue = append(queue, child)
-			}
-		}
-	}
-	return nlink
+	return object.file.linkCount
 }

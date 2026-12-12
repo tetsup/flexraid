@@ -36,6 +36,11 @@ func (layer *Orchestration) SetCleanupPermissionStore(store *shared.CleanupPermi
 }
 
 type Orchestration struct {
+	objectMapMu            sync.RWMutex
+	warningsMu             sync.RWMutex
+	headerMapMu            sync.RWMutex
+	deletionQueueMu        sync.RWMutex
+	protectedObjectsMu     sync.RWMutex
 	distribution           *distribution.Distribution
 	cleanupPhysicalVersion func(distribution.CleanupPhysicalVersionRequest) (distribution.CleanupPhysicalVersionResponse, error)
 	cleanupPermissionStore *shared.CleanupPermissionStore
@@ -96,8 +101,8 @@ func New(request NewRequest) (NewResponse, error) {
 	if err := layer.refreshMissingFileStates(ctx); err != nil {
 		return NewResponse{}, fmt.Errorf("rebuild logical missing-file state: %w", err)
 	}
-	logger.Debug("Orchestration initialized", "root_id", layer.root.header.ObjectID.String(), "objects", len(layer.headers), "deletion_queue", len(layer.deletionQueue), "protected_objects", len(layer.protectedObjects), "warnings", len(layer.warnings))
-	return NewResponse{Layer: layer, RootID: layer.root.header.ObjectID}, nil
+	logger.Debug("Orchestration initialized", "root_id", layer.rootObject().header.ObjectID.String(), "objects", layer.headerCount(), "deletion_queue", layer.deletionCount(), "protected_objects", layer.protectedCount(), "warnings", layer.initializationWarningCount())
+	return NewResponse{Layer: layer, RootID: layer.rootObject().header.ObjectID}, nil
 }
 
 func (layer *Orchestration) SetTraceRecorder(recorder shared.TraceRecorder) {

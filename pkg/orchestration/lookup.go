@@ -27,6 +27,11 @@ type LookupResponse struct {
 // Lookup resolves a child name in a directory.
 func (layer *Orchestration) LookupLocked(request LookupRequest) (response LookupResponse, err error) {
 	started := time.Now()
+	group, lockErr := layer.lockNamespaceEntries(objectLockShared, false, namespaceLockEntry{parentID: request.ParentID, name: request.Name})
+	if lockErr != nil {
+		return response, lockErr
+	}
+	defer group.Unlock()
 	defer func() { layer.recordOperation("Lookup", started, err) }()
 	return layer.lookupLocked(request)
 }
@@ -45,7 +50,8 @@ func (layer *Orchestration) lookupLocked(request LookupRequest) (LookupResponse,
 		}
 		return LookupResponse{}, err
 	}
-	parent, exists := layer.objects[request.ParentID]
+	parent := layer.getObject(request.ParentID)
+	exists := parent != nil
 	if !exists || parent.header.Deleted {
 		return LookupResponse{}, os.ErrNotExist
 	}

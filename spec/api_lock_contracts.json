@@ -1096,37 +1096,6 @@
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
             "protectedData": "HeaderAndNamespace"
-          },
-          {
-            "scope": "Object",
-            "objectSelector": "new ObjectID",
-            "stripeSelector": null,
-            "versionSelector": null,
-            "mode": "exclusive",
-            "acquiredBy": "Orchestration",
-            "lifetime": "CommitBoundary",
-            "protectedData": "HeaderAndNamespace"
-          },
-          {
-            "scope": "Stripe",
-            "objectSelector": "request.ParentID",
-            "stripeSelector": "0",
-            "versionSelector": null,
-            "mode": "exclusive",
-            "acquiredBy": "Orchestration",
-            "lifetime": "CacheAccess",
-            "protectedData": "RuntimeStripeCache"
-          },
-          {
-            "scope": "Stripe",
-            "objectSelector": "new ObjectID",
-            "stripeSelector": "0",
-            "versionSelector": null,
-            "mode": "exclusive",
-            "acquiredBy": "Orchestration",
-            "lifetime": "CacheAccess",
-            "protectedData": "RuntimeStripeCache",
-            "condition": "new Object is published with only its committed Stripe 0 Cache entry; initial data Stripe buffers are private to creation"
           }
         ],
         "delegatesTo": null,
@@ -1217,7 +1186,7 @@
           },
           {
             "scope": "Object",
-            "objectSelector": "ObjectIDs consulted by Directory NLink or File HardLink-count derivation",
+            "objectSelector": "immediate child ObjectIDs when request Object is a Directory",
             "stripeSelector": null,
             "versionSelector": null,
             "mode": "shared",
@@ -1236,23 +1205,13 @@
         "locks": [
           {
             "scope": "Object",
-            "objectSelector": "all ObjectIDs traversed by the metrics snapshot",
+            "objectSelector": "all ObjectIDs in the consistent Orchestration snapshot",
             "stripeSelector": null,
             "versionSelector": null,
             "mode": "shared",
             "acquiredBy": "Orchestration",
             "lifetime": "Call",
             "protectedData": "HeaderAndNamespace"
-          },
-          {
-            "scope": "Stripe",
-            "objectSelector": "all cached StripeIDs when SummaryOnly is true",
-            "stripeSelector": "all cached StripeIDs when SummaryOnly is true",
-            "versionSelector": null,
-            "mode": "shared",
-            "acquiredBy": "Orchestration",
-            "lifetime": "CacheAccess",
-            "protectedData": "RuntimeStripeCache"
           }
         ],
         "note": "The Stripe-cache requirement is conditional on SummaryOnly; detailed logical-missing-state derivation requires the shared Object snapshot.",
@@ -1309,46 +1268,6 @@
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
             "protectedData": "HeaderAndNamespace"
-          },
-          {
-            "scope": "Object",
-            "objectSelector": "new HardLink ObjectID",
-            "stripeSelector": null,
-            "versionSelector": null,
-            "mode": "exclusive",
-            "acquiredBy": "Orchestration",
-            "lifetime": "CommitBoundary",
-            "protectedData": "HeaderAndNamespace"
-          },
-          {
-            "scope": "Stripe",
-            "objectSelector": "request.ParentID",
-            "stripeSelector": "0",
-            "versionSelector": null,
-            "mode": "exclusive",
-            "acquiredBy": "Orchestration",
-            "lifetime": "CommitBoundary",
-            "protectedData": "RuntimeStripeCache"
-          },
-          {
-            "scope": "Stripe",
-            "objectSelector": "backing File ObjectID resolved from request.SourceID",
-            "stripeSelector": "0",
-            "versionSelector": null,
-            "mode": "exclusive",
-            "acquiredBy": "Orchestration",
-            "lifetime": "CommitBoundary",
-            "protectedData": "RuntimeStripeCache"
-          },
-          {
-            "scope": "Stripe",
-            "objectSelector": "new HardLink ObjectID",
-            "stripeSelector": "0",
-            "versionSelector": null,
-            "mode": "exclusive",
-            "acquiredBy": "Orchestration",
-            "lifetime": "CommitBoundary",
-            "protectedData": "RuntimeStripeCache"
           }
         ],
         "note": "Link updates the backing File Header timestamp through its Stripe 0 Cache, creates a separate HardLink Header / Stripe 0 Cache, and updates the parent Directory Header. If SourceID is itself a HardLink, its alias Object is shared-locked while the backing File Object is exclusive-locked.",
@@ -1394,37 +1313,6 @@
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
             "protectedData": "HeaderAndNamespace"
-          },
-          {
-            "scope": "Object",
-            "objectSelector": "new ObjectID",
-            "stripeSelector": null,
-            "versionSelector": null,
-            "mode": "exclusive",
-            "acquiredBy": "Orchestration",
-            "lifetime": "CommitBoundary",
-            "protectedData": "HeaderAndNamespace"
-          },
-          {
-            "scope": "Stripe",
-            "objectSelector": "request.ParentID",
-            "stripeSelector": "0",
-            "versionSelector": null,
-            "mode": "exclusive",
-            "acquiredBy": "Orchestration",
-            "lifetime": "CacheAccess",
-            "protectedData": "RuntimeStripeCache"
-          },
-          {
-            "scope": "Stripe",
-            "objectSelector": "new ObjectID",
-            "stripeSelector": "0",
-            "versionSelector": null,
-            "mode": "exclusive",
-            "acquiredBy": "Orchestration",
-            "lifetime": "CacheAccess",
-            "protectedData": "RuntimeStripeCache",
-            "condition": "new Object is published with only its committed Stripe 0 Cache entry; initial data Stripe buffers are private to creation"
           }
         ],
         "delegatesTo": null,
@@ -1605,7 +1493,7 @@
           },
           {
             "scope": "Object",
-            "objectSelector": "ObjectIDs traversed for Directory descendant checks or HardLink-count derivation",
+            "objectSelector": "strict ancestors of destination ParentID for Directory descendant validation",
             "stripeSelector": null,
             "versionSelector": null,
             "mode": "shared",
@@ -1623,26 +1511,6 @@
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
             "protectedData": "HeaderAndNamespace"
-          },
-          {
-            "scope": "Object",
-            "objectSelector": "new destination HardLink ObjectID when source is a File/HardLink",
-            "stripeSelector": null,
-            "versionSelector": null,
-            "mode": "exclusive",
-            "acquiredBy": "Orchestration",
-            "lifetime": "CommitBoundary",
-            "protectedData": "HeaderAndNamespace"
-          },
-          {
-            "scope": "Stripe",
-            "objectSelector": "each Object whose Header changes or is created",
-            "stripeSelector": "0",
-            "versionSelector": null,
-            "mode": "exclusive",
-            "acquiredBy": "Orchestration",
-            "lifetime": "CommitBoundary",
-            "protectedData": "RuntimeStripeCache"
           }
         ],
         "note": "The Object set is the two parent directories, moved/replaced entries, any backing File whose Header changes, and only the namespace Objects actually traversed for cycle / HardLink checks.",
@@ -1671,16 +1539,6 @@
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
             "protectedData": "HeaderAndNamespace"
-          },
-          {
-            "scope": "Stripe",
-            "objectSelector": "each affected ObjectID",
-            "stripeSelector": "0",
-            "versionSelector": null,
-            "mode": "exclusive",
-            "acquiredBy": "Orchestration",
-            "lifetime": "CommitBoundary",
-            "protectedData": "RuntimeStripeCache"
           }
         ],
         "delegatesTo": null
@@ -1753,7 +1611,7 @@
         "locks": [
           {
             "scope": "Object",
-            "objectSelector": "all reachable ObjectIDs traversed to count logical files",
+            "objectSelector": "all ObjectIDs in the consistent namespace snapshot",
             "stripeSelector": null,
             "versionSelector": null,
             "mode": "shared",
@@ -1783,37 +1641,6 @@
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
             "protectedData": "HeaderAndNamespace"
-          },
-          {
-            "scope": "Object",
-            "objectSelector": "new ObjectID",
-            "stripeSelector": null,
-            "versionSelector": null,
-            "mode": "exclusive",
-            "acquiredBy": "Orchestration",
-            "lifetime": "CommitBoundary",
-            "protectedData": "HeaderAndNamespace"
-          },
-          {
-            "scope": "Stripe",
-            "objectSelector": "request.ParentID",
-            "stripeSelector": "0",
-            "versionSelector": null,
-            "mode": "exclusive",
-            "acquiredBy": "Orchestration",
-            "lifetime": "CacheAccess",
-            "protectedData": "RuntimeStripeCache"
-          },
-          {
-            "scope": "Stripe",
-            "objectSelector": "new ObjectID",
-            "stripeSelector": "0",
-            "versionSelector": null,
-            "mode": "exclusive",
-            "acquiredBy": "Orchestration",
-            "lifetime": "CacheAccess",
-            "protectedData": "RuntimeStripeCache",
-            "condition": "new Object is published with only its committed Stripe 0 Cache entry; initial data Stripe buffers are private to creation"
           }
         ],
         "delegatesTo": null,
@@ -1883,34 +1710,13 @@
           },
           {
             "scope": "Object",
-            "objectSelector": "ObjectIDs traversed to derive remaining HardLink count",
-            "stripeSelector": null,
-            "versionSelector": null,
-            "mode": "shared",
-            "acquiredBy": "Orchestration",
-            "lifetime": "Call",
-            "protectedData": "HeaderAndNamespace",
-            "condition": "only when unlinking a File or HardLink"
-          },
-          {
-            "scope": "Object",
-            "objectSelector": "backing File ObjectID when its Header changes",
+            "objectSelector": "backing File ObjectID referenced by a HardLink entry",
             "stripeSelector": null,
             "versionSelector": null,
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
             "protectedData": "HeaderAndNamespace"
-          },
-          {
-            "scope": "Stripe",
-            "objectSelector": "each Object whose Header changes",
-            "stripeSelector": "0",
-            "versionSelector": null,
-            "mode": "exclusive",
-            "acquiredBy": "Orchestration",
-            "lifetime": "CommitBoundary",
-            "protectedData": "RuntimeStripeCache"
           }
         ],
         "note": "The backing File Object is exclusive only when its Header changes; the namespace traversal is limited to the Objects consulted for the remaining-link count.",

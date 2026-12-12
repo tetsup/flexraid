@@ -25,6 +25,11 @@ type MkdirResponse struct {
 // Mkdir creates and persists a Directory before publishing it in its parent.
 func (layer *Orchestration) MkdirLocked(request MkdirRequest) (response MkdirResponse, err error) {
 	started := time.Now()
+	group, lockErr := layer.lockObjects(objectLockMemberRequest{id: request.ParentID, mode: objectLockExclusive})
+	if lockErr != nil {
+		return response, lockErr
+	}
+	defer group.Unlock()
 	defer func() { layer.recordOperation("Mkdir", started, err) }()
 	return layer.mkdirLocked(request)
 }
@@ -52,14 +57,15 @@ func (layer *Orchestration) mkdirLocked(request MkdirRequest) (response MkdirRes
 	if err = validateName(request.Name, false); err != nil {
 		return response, err
 	}
-	parent, exists := layer.objects[request.ParentID]
+	parent := layer.getObject(request.ParentID)
+	exists := parent != nil
 	if !exists || parent.header.Deleted {
 		return response, os.ErrNotExist
 	}
 	if parent.header.Kind != objectKindDirectory {
 		return response, fmt.Errorf("parent %s: %w", request.ParentID.String(), errNotDirectory)
 	}
-	if _, protected := layer.protectedObjects[request.ParentID]; protected {
+	if layer.isProtected(request.ParentID) {
 		return response, os.ErrNotExist
 	}
 	if _, exists := parent.children[request.Name]; exists {
@@ -91,17 +97,11 @@ func (layer *Orchestration) mkdirLocked(request MkdirRequest) (response MkdirRes
 	}
 
 	object := &runtimeObject{header: objectHeader, stripe0Cache: stripe0Cache, children: make(map[string]*runtimeObject)}
-	if layer.objects == nil {
-		layer.objects = make(map[shared.ObjectID]*runtimeObject)
-	}
-	if layer.headers == nil {
-		layer.headers = make(map[shared.ObjectID]header)
-	}
 	if err = layer.touchDirectoryLocked(ctx, parent, now); err != nil {
 		return response, fmt.Errorf("update parent directory timestamps: %w", err)
 	}
 	parent.children[request.Name] = object
-	layer.objects[objectID] = object
-	layer.headers[objectID] = objectHeader
+	layer.putObject(objectID, object)
+	layer.putHeader(objectID, objectHeader)
 	return MkdirResponse{ObjectID: objectID}, nil
 }

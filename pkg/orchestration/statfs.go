@@ -30,6 +30,11 @@ type StatFsResponse struct {
 // newly placed using the configured Mirror and Parity layouts.
 func (layer *Orchestration) StatFsLocked(request StatFsRequest) (response StatFsResponse, err error) {
 	started := time.Now()
+	group, lockErr := layer.lockAllObjects(objectLockShared)
+	if lockErr != nil {
+		return response, lockErr
+	}
+	defer group.Unlock()
 	defer func() { layer.recordOperation("StatFs", started, err) }()
 	return layer.statFsLocked(request)
 }
@@ -80,11 +85,11 @@ func (layer *Orchestration) statFsLocked(request StatFsRequest) (StatFsResponse,
 // countReachableObjects counts distinct logical objects reachable from root.
 // HardLink names are aliases and do not increase the inode count.
 func (layer *Orchestration) countReachableObjects() uint64 {
-	if layer.root == nil {
+	if layer.rootObject() == nil {
 		return 0
 	}
 	visited := make(map[shared.ObjectID]struct{})
-	queue := []*runtimeObject{layer.root}
+	queue := []*runtimeObject{layer.rootObject()}
 	for len(queue) > 0 {
 		current := queue[0]
 		queue = queue[1:]
@@ -106,7 +111,7 @@ func (layer *Orchestration) countReachableObjects() uint64 {
 			}
 		case objectKindHardLink:
 			if current.header.TargetID != nil {
-				if target, exists := layer.objects[*current.header.TargetID]; exists && !target.header.Deleted {
+				if target := layer.getObject(*current.header.TargetID); target != nil && !target.header.Deleted {
 					queue = append(queue, target)
 				}
 			}

@@ -54,6 +54,11 @@ type OpenResponse struct {
 
 func (layer *Orchestration) OpenLocked(request OpenRequest) (response OpenResponse, err error) {
 	started := time.Now()
+	group, lockErr := layer.lockFileObjects(request.ObjectID, objectLockShared)
+	if lockErr != nil {
+		return response, lockErr
+	}
+	defer group.Unlock()
 	defer func() { layer.recordOperation("Open", started, err) }()
 	return layer.openLocked(request)
 }
@@ -78,7 +83,8 @@ func (layer *Orchestration) openLocked(request OpenRequest) (response OpenRespon
 	if err = ctx.Err(); err != nil {
 		return response, err
 	}
-	object, exists := layer.objects[request.ObjectID]
+	object := layer.getObject(request.ObjectID)
+	exists := object != nil
 	if !exists || object.header.Deleted {
 		return response, os.ErrNotExist
 	}
@@ -140,6 +146,11 @@ type ReleaseResponse struct{}
 
 func (layer *Orchestration) ReleaseLocked(request ReleaseRequest) (response ReleaseResponse, err error) {
 	started := time.Now()
+	group, lockErr := layer.lockHandleObject(request.Handle, objectLockExclusive)
+	if lockErr != nil {
+		return response, lockErr
+	}
+	defer group.Unlock()
 	defer func() { layer.recordOperation("Release", started, err) }()
 	return layer.releaseLocked(request)
 }

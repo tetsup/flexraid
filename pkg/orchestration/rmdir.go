@@ -23,12 +23,17 @@ type RmdirResponse struct{}
 // persisting a separate link-count field.
 func (layer *Orchestration) RmdirLocked(request RmdirRequest) (response RmdirResponse, err error) {
 	started := time.Now()
+	group, lockErr := layer.lockNamespaceEntries(objectLockExclusive, false, namespaceLockEntry{parentID: request.ParentID, name: request.Name})
+	if lockErr != nil {
+		return response, lockErr
+	}
+	defer group.Unlock()
 	defer func() { layer.recordOperation("Rmdir", started, err) }()
 	response, err = layer.rmdirLocked(request)
 	if err != nil {
 		return response, err
 	}
-	parent := layer.objects[request.ParentID]
+	parent := layer.getObject(request.ParentID)
 	if err = layer.touchDirectoryLocked(request.Context, parent, time.Now()); err != nil {
 		return RmdirResponse{}, fmt.Errorf("update parent directory timestamps: %w", err)
 	}
@@ -47,14 +52,15 @@ func (layer *Orchestration) rmdirLocked(request RmdirRequest) (response RmdirRes
 		return response, err
 	}
 
-	parent, exists := layer.objects[request.ParentID]
+	parent := layer.getObject(request.ParentID)
+	exists := parent != nil
 	if !exists || parent.header.Deleted {
 		return response, os.ErrNotExist
 	}
 	if parent.header.Kind != objectKindDirectory {
 		return response, fmt.Errorf("parent %s: %w", request.ParentID.String(), errNotDirectory)
 	}
-	if _, protected := layer.protectedObjects[request.ParentID]; protected {
+	if layer.isProtected(request.ParentID) {
 		return response, os.ErrNotExist
 	}
 
@@ -65,7 +71,7 @@ func (layer *Orchestration) rmdirLocked(request RmdirRequest) (response RmdirRes
 	if object.header.Kind != objectKindDirectory {
 		return response, fmt.Errorf("object %q is not a directory: %w", request.Name, errNotDirectory)
 	}
-	if _, protected := layer.protectedObjects[object.header.ObjectID]; protected {
+	if layer.isProtected(object.header.ObjectID) {
 		return response, os.ErrNotExist
 	}
 	if len(object.children) != 0 {
@@ -83,7 +89,7 @@ func (layer *Orchestration) rmdirLocked(request RmdirRequest) (response RmdirRes
 	}
 
 	object.header = next
-	layer.headers[next.ObjectID] = next
+	layer.putHeader(next.ObjectID, next)
 	delete(parent.children, request.Name)
 	layer.enqueueDeletion(next.ObjectID)
 	return response, nil
