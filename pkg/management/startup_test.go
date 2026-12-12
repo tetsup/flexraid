@@ -3,6 +3,7 @@ package management
 import (
 	"context"
 	"errors"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -255,6 +256,56 @@ func TestBackgroundProcessesStartOnlyAfterReady(t *testing.T) {
 	}
 	if layer.backgroundProcessesStarted {
 		t.Fatal("Ready OnExit did not stop both cleanup workers")
+	}
+}
+
+func TestBackgroundProcessStartStopTransitionsAreSerialized(t *testing.T) {
+	layer, _ := newPublicAPIContractManagement(t)
+	if err := layer.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := layer.WaitReady(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	const operations = 16
+	start := make(chan struct{})
+	results := make(chan error, operations)
+	var workers sync.WaitGroup
+	for index := 0; index < operations; index++ {
+		workers.Add(1)
+		go func(index int) {
+			defer workers.Done()
+			<-start
+			if index%2 == 0 {
+				results <- layer.StartBackgroundProcesses(ctx)
+				return
+			}
+			results <- layer.StopBackgroundProcesses(ctx)
+		}(index)
+	}
+	close(start)
+	workers.Wait()
+	close(results)
+	for err := range results {
+		if err != nil {
+			t.Errorf("concurrent worker lifecycle operation: %v", err)
+		}
+	}
+
+	if err := layer.StopBackgroundProcesses(ctx); err != nil {
+		t.Fatalf("final StopBackgroundProcesses: %v", err)
+	}
+	layer.mu.Lock()
+	started := layer.backgroundProcessesStarted
+	layer.mu.Unlock()
+	if started {
+		t.Fatal("background process state remained started after final stop")
+	}
+	if err := layer.Stop(ctx); err != nil {
+		t.Fatalf("Stop: %v", err)
 	}
 }
 

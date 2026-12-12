@@ -15,6 +15,7 @@ import (
 
 type Management struct {
 	mu                            sync.Mutex
+	workerLifecycleMu             sync.Mutex
 	placementReservationMu        sync.Mutex
 	driveControlStateMu           sync.RWMutex
 	cleanupPermissionUpdateMu     sync.Mutex

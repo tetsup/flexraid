@@ -112,6 +112,8 @@ func (layer *Management) StartBackgroundProcesses(ctx context.Context) error {
 }
 
 func (layer *Management) startBackgroundProcesses(ctx context.Context) error {
+	layer.workerLifecycleMu.Lock()
+	defer layer.workerLifecycleMu.Unlock()
 	if ctx == nil {
 		return fmt.Errorf("background process context is required")
 	}
@@ -154,9 +156,11 @@ func (layer *Management) startBackgroundProcesses(ctx context.Context) error {
 }
 
 // StopBackgroundProcesses stops the Orchestration-owned Cleanup worker.
-// Do not hold Management.mu while waiting: the worker enters Cleanup through
-// Management and needs that lock.
+// The lifecycle mutex serializes complete start/stop transitions. Management.mu
+// is released before waiting because the worker enters Cleanup through Management.
 func (layer *Management) StopBackgroundProcesses(ctx context.Context) error {
+	layer.workerLifecycleMu.Lock()
+	defer layer.workerLifecycleMu.Unlock()
 	if ctx == nil {
 		return fmt.Errorf("background process stop context is required")
 	}
