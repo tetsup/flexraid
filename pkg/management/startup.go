@@ -126,17 +126,11 @@ func (layer *Management) startBackgroundProcesses(ctx context.Context) error {
 	if layer.distribution == nil {
 		return fmt.Errorf("Distribution layer is not initialized")
 	}
-	if err := layer.distribution.StartCleanupWorker(ctx); err != nil {
-		return fmt.Errorf("start Distribution cleanup worker: %w", err)
-	}
 	if layer.orchestration != nil {
 		if err := layer.orchestration.StartCleanupWorker(ctx, func(cleanupCtx context.Context) error {
 			_, cleanupErr := layer.Cleanup(orchestration.CleanupRequest{Context: cleanupCtx})
 			return cleanupErr
 		}); err != nil {
-			stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			_ = layer.distribution.StopCleanupWorker(stopCtx)
 			return fmt.Errorf("start Orchestration cleanup worker: %w", err)
 		}
 	}
@@ -152,7 +146,6 @@ func (layer *Management) startBackgroundProcesses(ctx context.Context) error {
 			if layer.orchestration != nil {
 				_ = layer.orchestration.StopCleanupWorker(stopCtx)
 			}
-			_ = layer.distribution.StopCleanupWorker(stopCtx)
 			return fmt.Errorf("start device monitoring for drive %d: %w", index+1, err)
 		}
 	}
@@ -160,27 +153,21 @@ func (layer *Management) startBackgroundProcesses(ctx context.Context) error {
 	return nil
 }
 
-// StopBackgroundProcesses stops both logical Object cleanup and physical
-// obsolete-version cleanup. Do not hold Management.mu while waiting: the
-// Orchestration worker enters Cleanup through Management and needs that lock.
+// StopBackgroundProcesses stops the Orchestration-owned Cleanup worker.
+// Do not hold Management.mu while waiting: the worker enters Cleanup through
+// Management and needs that lock.
 func (layer *Management) StopBackgroundProcesses(ctx context.Context) error {
 	if ctx == nil {
 		return fmt.Errorf("background process stop context is required")
 	}
 	layer.mu.Lock()
 	orchestrationLayer := layer.orchestration
-	distributed := layer.distribution
 	layer.mu.Unlock()
 
 	var stopErr error
 	if orchestrationLayer != nil {
 		if err := orchestrationLayer.StopCleanupWorker(ctx); err != nil {
 			stopErr = errors.Join(stopErr, fmt.Errorf("stop Orchestration cleanup worker: %w", err))
-		}
-	}
-	if distributed != nil {
-		if err := distributed.StopCleanupWorker(ctx); err != nil {
-			stopErr = errors.Join(stopErr, fmt.Errorf("stop Distribution cleanup worker: %w", err))
 		}
 	}
 	for index, device := range layer.ios {

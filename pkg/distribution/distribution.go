@@ -14,34 +14,27 @@ import (
 )
 
 type NewRequest struct {
-	Context            context.Context
-	IOs                []*physicalio.IO
-	LogLevel           slog.Level
-	Logger             *slog.Logger
-	CleanupPermissions *shared.CleanupPermissionStore
+	Context  context.Context
+	IOs      []*physicalio.IO
+	LogLevel slog.Level
+	Logger   *slog.Logger
 }
 type NewResponse struct{ Layer *Distribution }
 
 type Distribution struct {
-	mapMu                  sync.RWMutex
-	stripeLocks            map[stripeIDKey]*sync.RWMutex
-	versionLocks           map[versionIDKey]*versionLockEntry
-	ios                    []*physicalio.IO
-	logger                 *slog.Logger
-	objects                map[shared.ObjectID]map[storage.StripeID]*stripeInfo
-	versions               map[stripeIDKey]map[storage.StripeVersion]*versionInfo
-	watermarks             map[shared.ObjectID]storage.StripeVersion
-	failedObjects          map[shared.ObjectID]struct{}
-	metrics                *metricsCollector
-	trace                  shared.TraceRecorder
-	metricsOnce            sync.Once
-	orphans                map[shared.ObjectID][]chunkLocation
-	cleanupQueue           *cleanupQueue
-	cleanupPermissionStore *shared.CleanupPermissionStore
-	cleanupWorkerMu        sync.Mutex
-	cleanupWorkerCancel    context.CancelCauseFunc
-	cleanupWorkerDone      chan struct{}
-	cleanupWake            chan struct{}
+	mapMu         sync.RWMutex
+	stripeLocks   map[stripeIDKey]*sync.RWMutex
+	versionLocks  map[versionIDKey]*versionLockEntry
+	ios           []*physicalio.IO
+	logger        *slog.Logger
+	objects       map[shared.ObjectID]map[storage.StripeID]*stripeInfo
+	versions      map[stripeIDKey]map[storage.StripeVersion]*versionInfo
+	watermarks    map[shared.ObjectID]storage.StripeVersion
+	failedObjects map[shared.ObjectID]struct{}
+	metrics       *metricsCollector
+	trace         shared.TraceRecorder
+	metricsOnce   sync.Once
+	orphans       map[shared.ObjectID][]chunkLocation
 }
 type stripeIDKey struct {
 	objectID shared.ObjectID
@@ -98,10 +91,7 @@ func New(request NewRequest) (NewResponse, error) {
 		objects:    make(map[shared.ObjectID]map[storage.StripeID]*stripeInfo),
 		versions:   make(map[stripeIDKey]map[storage.StripeVersion]*versionInfo),
 		watermarks: make(map[shared.ObjectID]storage.StripeVersion), failedObjects: make(map[shared.ObjectID]struct{}),
-		metrics: newMetricsCollector(), orphans: make(map[shared.ObjectID][]chunkLocation), cleanupQueue: newCleanupQueue(), cleanupPermissionStore: request.CleanupPermissions, cleanupWake: make(chan struct{}, 1)}
-	if d.cleanupPermissionStore == nil {
-		d.cleanupPermissionStore = shared.NewCleanupPermissionStore(make([]shared.DriveCleanupPermission, len(request.IOs)))
-	}
+		metrics: newMetricsCollector(), orphans: make(map[shared.ObjectID][]chunkLocation)}
 	usable := 0
 	for index, layer := range d.ios {
 		scanResult, err := layer.ListChunks(physicalio.ListChunksRequest{Context: ctx, MetadataOnly: true, Callback: func(entry physicalio.ScanEntry) error {
@@ -310,7 +300,6 @@ func (d *Distribution) selectStripeVersionLocked(key stripeIDKey, watermark stor
 			chunks: cloneChunks(selectedInfo.chunks),
 		}
 	}
-	d.refreshStripeCleanupQueueLocked(key)
 }
 
 // [WriteCommitSelectionTransition]
@@ -339,9 +328,6 @@ func (d *Distribution) commitStripeSetSelectionLocked(objectID shared.ObjectID, 
 			version: version, method: candidate.method, chunkSize: candidate.chunkSize,
 			chunks: cloneChunks(candidate.chunks),
 		}
-	}
-	for _, stripeID := range stripeIDs {
-		d.refreshStripeCleanupQueueLocked(stripeIDKey{objectID: objectID, stripeID: stripeID})
 	}
 	return nil
 }

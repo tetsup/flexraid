@@ -2,7 +2,6 @@ package distribution
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -10,8 +9,6 @@ import (
 	"github.com/tetsup/flexraid/pkg/shared"
 	"github.com/tetsup/flexraid/pkg/storage"
 )
-
-var ErrLogicalObjectDeletionNotAllowed = errors.New("logical Object deletion is not allowed on every drive containing the object")
 
 type DeleteObjectRequest struct {
 	Context  context.Context
@@ -50,7 +47,6 @@ func (d *Distribution) DeleteObject(request DeleteObjectRequest) (response Delet
 		return response, err
 	}
 
-	permissions := d.cleanupPermissionStore.Snapshot()
 	d.mapMu.Lock()
 	locations := make(map[objectDeleteFileKey]objectDeleteLocation)
 	currentKeys := make(map[objectDeleteFileKey]struct{})
@@ -90,12 +86,8 @@ func (d *Distribution) DeleteObject(request DeleteObjectRequest) (response Delet
 	work := make([]objectDeleteLocation, 0, len(locations))
 	versionSet := make(map[versionIDKey]struct{}, len(locations))
 	for _, item := range locations {
-		if item.location.ioIndex < 0 || item.location.ioIndex >= len(permissions.Drives) ||
-			item.location.ioIndex >= len(d.ios) {
+		if item.location.ioIndex < 0 || item.location.ioIndex >= len(d.ios) {
 			return response, fmt.Errorf("invalid I/O index %d for Object %s", item.location.ioIndex, request.ObjectID.String())
-		}
-		if !permissions.Drives[item.location.ioIndex].DeleteLogicalObjectsAllowed {
-			return response, fmt.Errorf("%w: I/O index %d", ErrLogicalObjectDeletionNotAllowed, item.location.ioIndex)
 		}
 		work = append(work, item)
 		key := stripeIDKey{objectID: request.ObjectID, stripeID: item.location.key.StripeID}

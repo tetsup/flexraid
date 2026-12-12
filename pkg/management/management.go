@@ -88,11 +88,6 @@ func New(request NewRequest) (*Management, error) {
 			return nil, err
 		}
 	}
-	if request.Distribution != nil {
-		if err := request.Distribution.SetCleanupPermissionStore(permissionStore); err != nil {
-			return nil, err
-		}
-	}
 	initialization := request.Initialization
 	if initialization == nil && request.Config.GRPCSocketPath != "" {
 		initialization = InitializationTaskFunc(func(context.Context) (bool, error) { return true, nil })

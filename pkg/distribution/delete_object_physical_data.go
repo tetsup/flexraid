@@ -56,18 +56,6 @@ func (d *Distribution) deleteObjectPhysicalData(ctx context.Context, objectID sh
 		}
 	}
 	delete(d.orphans, objectID)
-	d.cleanupQueue.mu.Lock()
-	for candidate := range d.cleanupQueue.pending {
-		if candidate.objectID == objectID {
-			delete(d.cleanupQueue.pending, candidate)
-		}
-	}
-	for candidate := range d.cleanupQueue.inFlight {
-		if candidate.objectID == objectID {
-			delete(d.cleanupQueue.inFlight, candidate)
-		}
-	}
-	d.cleanupQueue.mu.Unlock()
 	d.mapMu.Unlock()
 	return deletedFiles, nil
 }

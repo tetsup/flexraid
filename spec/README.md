@@ -145,8 +145,8 @@ dependency is explicit and is not inferred from data ownership alone.
 `#LockAcquisitionOrder` checks new acquisitions against locks still held:
 within one domain, acquire parent / higher-priority locks first, then lower
 layers, with ascending keys within a layer. A child lock may be acquired alone
-when its parent is not held; autonomous Version Cleanup uses this rule to lock
-only its target Version. After a partial release, supply the remaining held
+when its parent is not held; Orchestration Cleanup acquires the Object lock first and then Distribution
+acquires only the target Version lock for physical access. After a partial release, supply the remaining held
 locks before validating reacquisition. `#LockReleaseOrder` checks the inverse
 order and prevents releasing a parent while a held child remains; sibling
 locks may be released separately.
@@ -405,22 +405,27 @@ among feasible candidates and cannot replace the capacity feasibility check.
 the execution decision point. It does not model worker loops, queue scheduling,
 lock acquisition procedures, or physical I/O operations.
 
-- `#StripeCleanupClassification` consumes a validated Distribution Object and
-  classifies each Version in one Stripe relative to its selected recoverable
-  Version: the selected Version is `ActiveVersion`, lower Versions are
-  `OldVersion`, and higher Versions are `AbnormalVersion`. A recoverable but
-  uncommitted Version above the watermark is therefore abnormal as well.
-- `#VersionCleanupEligibility` combines that classification with the observed
-  result of acquiring the target Version's exclusive lock, whether the target
-  is recoverable, whether a newer recoverable Version exists, and the relevant
-  Drive permission snapshot. An Old Version requires `deleteAllowed`; an Abnormal
-  Version requires `preserveAllowed`. Deleted Objects use the separate
-  `deleteLogicalObjectsAllowed` permission. An Abnormal Version that is still recoverable and
-  has no newer recoverable successor is classified but is not yet eligible.
+- `#StripeCleanupClassification` consumes the physical Version inventory and
+  the cached Stripe 0 Watermark / latest Header observed by Orchestration while
+  holding the Object lock. For a logical Stripe, Orchestration selects the
+  greatest recoverable Version at or below the Watermark: that Version is
+  `ActiveVersion`, lower Versions are `OldVersion`, and higher Versions are
+  `AbnormalVersion`. Stripe 0 selects the Watermark itself. For physical
+  Stripes outside the latest Header range, Versions below the Watermark are
+  `OldVersion` and Versions at or above it are `AbnormalVersion`.
+- `#VersionCleanupEligibility` combines that classification with Object-lock
+  ownership, Watermark stability, whether the target is recoverable, whether a
+  newer recoverable Version exists, and the relevant Drive permission snapshot.
+  An Old Version requires `deleteAllowed`; an Abnormal Version requires
+  `preserveAllowed`. Deleted Objects use the separate
+  `deleteLogicalObjectsAllowed` permission. Version-lock acquisition is a
+  separate physical-execution prerequisite (`executable`), not part of logical
+  eligibility. An Abnormal Version that is still recoverable and has no newer
+  recoverable successor is classified but is not yet eligible.
 - `#DriveCleanupPermission` records the effective per-Drive permissions separately for old-Version deletion, abnormal-data preservation, and logical-Object deletion. `#DriveControlState` derives these permissions from the current operational state and the corresponding Management policy flags.
-- `#CleanupCandidateIdentity` records the queue identity
-  `IOIndex + ObjectID + StripeID + Method`; it intentionally does not snapshot
-  the physical file list.
+- `#CleanupCandidateIdentity` records the Orchestration-owned queue identity
+  `IOIndex + ObjectID + StripeID + Version + Method`; it intentionally does not
+  snapshot the physical file list.
 - `#DeletedObjectCleanupEligibility` requires a readable Deleted Header, no
   open handles, and `DeleteLogicalObjectsAllowed` on every Drive containing the Object's
   physical data. A Deleted Header takes precedence over per-Object Namespace
@@ -436,16 +441,18 @@ lock acquisition procedures, or physical I/O operations.
   and preserving abnormal data by moving it into the preservation area.
 
 The Version cleanup decision is deliberately narrower than classification.
-The runtime must have acquired the target Version's exclusive lock, and the
-Stripe must be invalid for that Version: the Version itself is unrecoverable,
-or a newer recoverable Version exists in the same Stripe. These are the only
-Stripe-safety conditions; the method-specific Drive permission is also
-required. The CUE input `versionLockAcquired` is an observation at the decision
-point, not a model of the lock itself.
+Orchestration must hold the Object exclusive lock and keep the cached Watermark
+and latest Header stable. The Stripe must be invalid for that Version: the
+Version itself is unrecoverable, a newer recoverable Version exists in the same
+Stripe, or an OldVersion belongs to a physical Stripe outside the logical Header
+range. The method-specific Drive permission is also required. Only after
+logical eligibility is established does Distribution acquire the target
+Version exclusive lock for physical access. The CUE input `versionLockAcquired`
+is an observation of that separate execution prerequisite.
 
 ## Write-start state model
 
-Write-start handling is independent of the autonomous Cleanup decision. At the
+Write-start handling is independent of the Orchestration Cleanup decision. At the
 point an Object lock has been acquired, every recognized physical Version in
 all Stripes above the Stripe 0 watermark is an abandoned/corrupt Version for that Write, whether
 or not its Chunk structure is valid or it is recoverable. `#WriteStartEligibility`
@@ -627,10 +634,9 @@ implicitly perform the Draining → Maintenance transition and do not automatica
 Reinitialize when they complete.
 
 Orchestration Cleanup and Management-owned background work are Background
-operations that run while the Worker is Ready. Orchestration owns the single
-Cleanup worker, candidate queues, Watermark-based classification, drive-permission
-checks, and logical eligibility decisions for both physical Version cleanup and
-logical Object deletion. It holds the target Object lock from the cached Stripe 0
+operations that run while the Worker is Ready. Orchestration owns the Cleanup worker, candidate queue, Watermark-based
+classification, drive-permission checks, and logical eligibility decisions for
+both physical Version cleanup and logical Object deletion. It holds the target Object lock from the cached Stripe 0
 Watermark read through completion of the delegated physical operation. Distribution
 does not run an autonomous Cleanup worker or classify candidates; it executes the
 explicit Object / Stripe / Version / Method selected by Orchestration under its

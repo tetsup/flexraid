@@ -144,7 +144,6 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 		if len(partial) > 0 {
 			d.mapMu.Lock()
 			delete(d.versions[key], version)
-			d.refreshStripeCleanupQueueLocked(key)
 			d.mapMu.Unlock()
 		}
 	}
@@ -174,7 +173,6 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 				d.versions[key] = versions
 			}
 			versions[version] = &versionInfo{method: method, chunkSize: request.ChunkSize, totalLength: uint64(len(request.Data)), hasTotalLength: true, chunks: cloneChunks(written), recoverable: false}
-			d.refreshStripeCleanupQueueLocked(key)
 		}
 	}
 	for _, no := range orderedChunkNos(chunks) {

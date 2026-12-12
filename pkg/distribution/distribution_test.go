@@ -106,16 +106,6 @@ func commitTestWatermark(t *testing.T, layer *Distribution, objectID shared.Obje
 	}
 }
 
-func cleanupCandidatesForStripe(candidates []cleanupCandidateKey, stripeID storage.StripeID) []cleanupCandidateKey {
-	filtered := make([]cleanupCandidateKey, 0)
-	for _, candidate := range candidates {
-		if candidate.stripeID == stripeID {
-			filtered = append(filtered, candidate)
-		}
-	}
-	return filtered
-}
-
 func TestInitializeAndMetadataQueriesDoNotLoadDataStripes(t *testing.T) {
 	ctx := context.Background()
 	ios := makeIOs(t, 4)
@@ -326,10 +316,6 @@ func TestDeleteObjectRemovesHeaderLastAndAllVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := testObjectID()
-	permissionStore := shared.NewCleanupPermissionStore([]shared.DriveCleanupPermission{{DeleteLogicalObjectsAllowed: true}, {}})
-	if err := created.Layer.SetCleanupPermissionStore(permissionStore); err != nil {
-		t.Fatal(err)
-	}
 	for _, stripe := range []storage.StripeID{0, 1} {
 		for i := 0; i < 2; i++ {
 			_, err = created.Layer.writeStripe(WriteStripeRequest{Context: ctx, ObjectID: id, StripeID: stripe, ChunkSize: 4, Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte{byte(stripe), byte(i)}})
@@ -337,16 +323,6 @@ func TestDeleteObjectRemovesHeaderLastAndAllVersions(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-	}
-	if _, err := created.Layer.DeleteObject(DeleteObjectRequest{Context: ctx, ObjectID: id}); !errors.Is(err, ErrLogicalObjectDeletionNotAllowed) {
-		t.Fatalf("DeleteObject error = %v, want drive permission rejection", err)
-	}
-	objectsBefore, err := created.Layer.ListObjects(ListObjectsRequest{Context: ctx})
-	if err != nil || len(objectsBefore.ObjectIDs) != 1 {
-		t.Fatalf("Object changed after denied cleanup: %+v, %v", objectsBefore, err)
-	}
-	if err := permissionStore.Replace([]shared.DriveCleanupPermission{{DeleteLogicalObjectsAllowed: true}, {DeleteLogicalObjectsAllowed: true}}); err != nil {
-		t.Fatal(err)
 	}
 	result, err := created.Layer.DeleteObject(DeleteObjectRequest{Context: ctx, ObjectID: id})
 	if err != nil {
@@ -436,22 +412,6 @@ func TestConcurrentStripeWritesSerializeVersions(t *testing.T) {
 	}
 	for i := 0; i < writes; i++ {
 		commitTestWatermark(t, created.Layer, testObjectID())
-	}
-	candidates := cleanupCandidatesForStripe(created.Layer.cleanupCandidates(), 9)
-	if len(candidates) != 2 {
-		t.Fatalf("write cleanup candidates = %+v, want one old-version candidate per drive", candidates)
-	}
-	for _, candidate := range candidates {
-		if candidate.method != cleanupDeleteOldVersion {
-			t.Fatalf("write candidate method = %v, want old version", candidate.method)
-		}
-	}
-	restarted, err := New(NewRequest{IOs: ios})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := cleanupCandidatesForStripe(restarted.Layer.cleanupCandidates(), 9); len(got) != 2 {
-		t.Fatalf("initial scan cleanup candidates = %+v, want one per drive", got)
 	}
 	read, err := created.Layer.ReadStripe(ReadStripeRequest{Context: ctx, ObjectID: testObjectID(), StripeID: 9, ChunkSize: 32})
 	if err != nil {

@@ -31,15 +31,13 @@ func (layer *Orchestration) SetCleanupPermissionStore(store *shared.CleanupPermi
 	if store == nil {
 		return fmt.Errorf("cleanup permission store is required")
 	}
-	if err := layer.distribution.SetCleanupPermissionStore(store); err != nil {
-		return err
-	}
 	layer.cleanupPermissionStore = store
 	return nil
 }
 
 type Orchestration struct {
 	distribution           *distribution.Distribution
+	cleanupPhysicalVersion func(distribution.CleanupPhysicalVersionRequest) (distribution.CleanupPhysicalVersionResponse, error)
 	cleanupPermissionStore *shared.CleanupPermissionStore
 	placementReservations  shared.PlacementReservationCoordinator
 	logger                 *slog.Logger
@@ -48,6 +46,8 @@ type Orchestration struct {
 	root                   *runtimeObject
 	deletionQueue          map[shared.ObjectID]struct{}
 	protectedObjects       map[shared.ObjectID]struct{}
+	cleanupCandidateMu     sync.Mutex
+	cleanupCandidates      map[cleanupCandidateKey]struct{}
 	cleanupWorkerMu        sync.Mutex
 	cleanupWorkerCancel    context.CancelCauseFunc
 	cleanupWorkerDone      chan struct{}
@@ -79,8 +79,10 @@ func New(request NewRequest) (NewResponse, error) {
 
 	layer := &Orchestration{
 		distribution:           request.Distribution,
+		cleanupPhysicalVersion: request.Distribution.CleanupPhysicalVersion,
 		metrics:                newMetricsCollector(),
 		cleanupPermissionStore: request.CleanupPermissions,
+		cleanupCandidates:      make(map[cleanupCandidateKey]struct{}),
 		logger:                 logger,
 	}
 	if request.CleanupPermissions != nil {

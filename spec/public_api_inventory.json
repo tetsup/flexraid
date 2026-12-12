@@ -7,19 +7,11 @@
       },
       {
         "package": "pkg/distribution",
-        "name": "Distribution.Cleanup"
-      },
-      {
-        "package": "pkg/distribution",
-        "name": "Distribution.CleanupStripeDrive"
+        "name": "Distribution.CleanupPhysicalVersion"
       },
       {
         "package": "pkg/distribution",
         "name": "Distribution.DeleteObject"
-      },
-      {
-        "package": "pkg/distribution",
-        "name": "Distribution.DeleteObjects"
       },
       {
         "package": "pkg/distribution",
@@ -35,15 +27,15 @@
       },
       {
         "package": "pkg/distribution",
+        "name": "Distribution.ListObjectPhysicalVersions"
+      },
+      {
+        "package": "pkg/distribution",
         "name": "Distribution.ListObjects"
       },
       {
         "package": "pkg/distribution",
         "name": "Distribution.ListStripeInfos"
-      },
-      {
-        "package": "pkg/distribution",
-        "name": "Distribution.NotifyCleanupPermissionsChanged"
       },
       {
         "package": "pkg/distribution",
@@ -63,19 +55,7 @@
       },
       {
         "package": "pkg/distribution",
-        "name": "Distribution.SetCleanupPermissionStore"
-      },
-      {
-        "package": "pkg/distribution",
         "name": "Distribution.SetTraceRecorder"
-      },
-      {
-        "package": "pkg/distribution",
-        "name": "Distribution.StartCleanupWorker"
-      },
-      {
-        "package": "pkg/distribution",
-        "name": "Distribution.StopCleanupWorker"
       },
       {
         "package": "pkg/distribution",
@@ -383,10 +363,6 @@
       },
       {
         "package": "pkg/management",
-        "name": "Management.StartDistributionCleanupWorker"
-      },
-      {
-        "package": "pkg/management",
         "name": "Management.StartTrace"
       },
       {
@@ -400,10 +376,6 @@
       {
         "package": "pkg/management",
         "name": "Management.StopBackgroundProcesses"
-      },
-      {
-        "package": "pkg/management",
-        "name": "Management.StopDistributionCleanupWorker"
       },
       {
         "package": "pkg/management",

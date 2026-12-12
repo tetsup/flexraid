@@ -8,6 +8,7 @@ import (
 )
 
 type runtimeObject struct {
+	mu               sync.RWMutex
 	header           header
 	children         map[string]*runtimeObject
 	file             *runtimeFile

@@ -40,8 +40,9 @@ package spec
 			selectedVersion: watermark
 		}
 		if stripeID > 0 {
+			selectedVersion: int & >=0 & <=watermark
 			let selectedItems = [for _, item in distribution.selection.selection.stripes if item.stripeID == stripeID {item}]
-			selectedVersion: selectedItems[0].selected
+			_selectedVersionMatchesPhysicalSelection: selectedItems[0].selected == selectedVersion
 		}
 		_selectedVersionExists: stripe.versions["\(selectedVersion)"]
 	}

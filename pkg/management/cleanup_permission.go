@@ -84,9 +84,6 @@ func (layer *Management) updateDriveCleanupPermission(ctx context.Context, wwn s
 		return err
 	}
 	layer.updateDriveControlStateCleanupPolicy(wwn, snapshot.Drives[index])
-	if layer.distribution != nil {
-		layer.distribution.NotifyCleanupPermissionsChanged()
-	}
 	return nil
 }
 
@@ -123,10 +120,4 @@ func (layer *Management) cleanupDriveIndex(wwn string) int {
 		}
 	}
 	return -1
-}
-func (layer *Management) StopDistributionCleanupWorker(ctx context.Context) error {
-	return layer.StopBackgroundProcesses(ctx)
-}
-func (layer *Management) StartDistributionCleanupWorker(ctx context.Context) error {
-	return layer.StartBackgroundProcesses(ctx)
 }

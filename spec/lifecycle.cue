@@ -164,7 +164,7 @@ admissionMatrix: #AdmissionMatrix & {
 
 // [MapIntegrityCounter]
 #MapIntegrityCounter: close({
-	mapKind:          "Orchestration.HeaderMap" | "Orchestration.ObjectMap" | "Orchestration.DirectoryChildrenMap" | "Orchestration.StripeCacheMap" | "Orchestration.DeletionQueueMap" | "Orchestration.ProtectedObjectsMap" | "Distribution.ObjectMap" | "Distribution.StripeMap" | "Distribution.StripeChunksMap" | "Distribution.VersionChunksMap" | "Distribution.VersionMissingMap" | "Distribution.OrphanMap" | "Distribution.CleanupQueuePendingMap" | "Distribution.CleanupQueueInFlightMap"
+	mapKind:          "Orchestration.HeaderMap" | "Orchestration.ObjectMap" | "Orchestration.DirectoryChildrenMap" | "Orchestration.StripeCacheMap" | "Orchestration.DeletionQueueMap" | "Orchestration.ProtectedObjectsMap" | "Distribution.ObjectMap" | "Distribution.StripeMap" | "Distribution.StripeChunksMap" | "Distribution.VersionChunksMap" | "Distribution.VersionMissingMap" | "Distribution.OrphanMap" | "Orchestration.CleanupCandidateQueue"
 	entryKey:         string & !=""
 	lastResult:       "Normal" | "Anomaly"
 	anomalyCount:     int & >=0

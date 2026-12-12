@@ -20,29 +20,7 @@ func (layer *Management) SetDistribution(distributed *distribution.Distribution)
 	if layer.distribution != nil {
 		return fmt.Errorf("Distribution layer is already set")
 	}
-	if err := distributed.SetCleanupPermissionStore(layer.cleanupPermissionStore); err != nil {
-		return err
-	}
 	distributed.SetTraceRecorder(layer.trace)
 	layer.distribution = distributed
-	if err := layer.publishCleanupPermissionsLocked(); err != nil {
-		layer.distribution = nil
-		return err
-	}
-	return nil
-}
-
-// publishCleanupPermissionsLocked attaches the shared permission store and
-// wakes the Distribution worker. The caller must hold layer.mu.
-func (layer *Management) publishCleanupPermissionsLocked() error {
-	if layer.orchestration != nil {
-		if err := layer.orchestration.SetCleanupPermissionStore(layer.cleanupPermissionStore); err != nil {
-			return err
-		}
-	}
-	if layer.distribution != nil {
-		layer.distribution.NotifyCleanupPermissionsChanged()
-		return nil
-	}
 	return nil
 }

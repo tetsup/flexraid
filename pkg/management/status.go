@@ -64,8 +64,8 @@ type DriveMonitoringStatus struct {
 // GetDetailedStatusRequest requests operational monitoring for every configured drive.
 type GetDetailedStatusRequest struct{ Context context.Context }
 
-// GetDetailedStatusResponse combines Distribution metrics and per-drive I/O,
-// device identity, and filesystem capacity observations.
+// GetDetailedStatusResponse combines layer metrics and per-drive I/O, device identity,
+// filesystem capacity, and Orchestration Cleanup candidate count.
 type GetDetailedStatusResponse struct {
 	IOMetricsAggregate       physicalio.GetMetricsResponse
 	CapacityAggregate        shared.Capacity
@@ -74,6 +74,7 @@ type GetDetailedStatusResponse struct {
 	LogicalCapacityAvailable bool
 	LogicalCapacityError     string
 	CleanupWorkersStarted    bool
+	CleanupCandidateCount    uint64
 	Operations               map[string]OperationMetrics
 	Status                   GetStatusResponse
 	Distribution             distribution.GetMetricsResponse
@@ -86,8 +87,8 @@ type GetDetailedStatusResponse struct {
 // InspectRequest requests the detailed physical layout audit.
 type InspectRequest struct{ Context context.Context }
 
-// InspectResponse contains detailed monitoring plus Distribution's per-object,
-// per-stripe, per-version and orphan-chunk inventory.
+// InspectResponse contains detailed monitoring, physical inventory, logical Namespace,
+// and Orchestration-owned Cleanup candidate metrics.
 type InspectResponse struct {
 	IOMetricsAggregate       physicalio.GetMetricsResponse
 	CapacityAggregate        shared.Capacity
@@ -96,6 +97,7 @@ type InspectResponse struct {
 	LogicalCapacityAvailable bool
 	LogicalCapacityError     string
 	CleanupWorkersStarted    bool
+	CleanupCandidates        []orchestration.CleanupCandidateMetrics
 	Operations               map[string]OperationMetrics
 	Namespace                orchestration.InspectNamespaceResponse
 	NamespaceAvailable       bool
@@ -197,6 +199,12 @@ func (layer *Management) GetDetailedStatus(request GetDetailedStatusRequest) (re
 	}
 	orchestrationLayer := layer.orchestration
 	if orchestrationLayer != nil {
+		cache, cacheErr := orchestrationLayer.GetMetrics(orchestration.GetMetricsRequest{Context: request.Context, SummaryOnly: true})
+		if cacheErr != nil {
+			layer.mu.Unlock()
+			return GetDetailedStatusResponse{}, cacheErr
+		}
+		result.CleanupCandidateCount = cache.RuntimeMemory.CleanupCandidateCount
 		statfs, statErr := orchestrationLayer.StatFsLocked(orchestration.StatFsRequest{Context: request.Context})
 		if statErr != nil {
 			result.LogicalCapacityError = statErr.Error()
@@ -309,6 +317,12 @@ func (layer *Management) Inspect(request InspectRequest) (response InspectRespon
 	permissionSnapshot := layer.cleanupPermissionStore.Snapshot()
 	orchestrationLayer := layer.orchestration
 	if orchestrationLayer != nil {
+		cleanupMetrics, cleanupMetricsErr := orchestrationLayer.GetMetrics(orchestration.GetMetricsRequest{Context: request.Context})
+		if cleanupMetricsErr != nil {
+			layer.mu.Unlock()
+			return InspectResponse{}, cleanupMetricsErr
+		}
+		result.CleanupCandidates = cleanupMetrics.CleanupCandidates
 		namespace, namespaceErr := orchestrationLayer.InspectNamespace(orchestration.InspectNamespaceRequest{Context: request.Context})
 		if namespaceErr != nil {
 			result.NamespaceError = namespaceErr.Error()

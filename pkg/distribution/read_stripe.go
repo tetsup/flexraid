@@ -170,7 +170,6 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 				version.recoverable = true
 			}
 		}
-		d.refreshStripeCleanupQueueLocked(key)
 		d.mapMu.Unlock()
 	}
 	return response, nil

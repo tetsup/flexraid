@@ -170,7 +170,7 @@ mountpoint: /mnt/flexraid
 
 各 `disks` エントリーでは FlexRAID の保存ディレクトリ `root`、物理ディスク上のファイルシステム `mountpoint`、物理ドライブの `wwn` を必ず一組で指定します。WWN は Linux の `/dev/disk/by-id/wwn-` に続く値です。起動時に全 WWN を物理ブロックデバイスとして解決できない場合は、ストレージディレクトリを作成する前に起動を失敗させます。
 
-各ドライブでは旧 Version の物理削除、異常 Version の保全領域への退避、論理削除 Object の物理削除を独立して許可できます。設定キーは `cleanup_delete_deprecated_versions_allowed` / `cleanup_preserve_abnormal_data_allowed` / `cleanup_delete_logical_objects_allowed` で、省略時はすべて `false`（禁止）です。稼働中の変更は Management の `SetDriveDeprecatedVersionDeletionPermission` / `SetDriveAbnormalDataPreservationPermission` / `SetDriveLogicalObjectDeletionPermission` API で行います。これらの設定・API は許可状態だけを変更し、それ自体で Cleanup を開始しません。実際の対象選択と実行は、それぞれの所有レイヤーが行います。
+各ドライブでは旧 Version の物理削除、異常 Version の保全領域への退避、論理削除 Object の物理削除を独立して許可できます。設定キーは `cleanup_delete_deprecated_versions_allowed` / `cleanup_preserve_abnormal_data_allowed` / `cleanup_delete_logical_objects_allowed` で、省略時はすべて `false`（禁止）です。稼働中の変更は Management の `SetDriveDeprecatedVersionDeletionPermission` / `SetDriveAbnormalDataPreservationPermission` / `SetDriveLogicalObjectDeletionPermission` API で行います。これらの設定・API は許可状態だけを変更し、それ自体で Cleanup を開始しません。実際の対象選択・分類・実行判断は Orchestration が行い、Distribution は指定された物理処理を実行します。
 
 起動時に Management が各 WWN を Linux の物理ブロックデバイスへ解決できることを確認します。解決に失敗した場合は、ストレージディレクトリを作成する前に起動を中断します。ストレージ `root` と FlexRAID 全体の mountpoint が存在しない場合は必要なディレクトリを作成します。既存のストレージ `root` に FlexRAID のデータがある場合は、その Namespace を読み込んで再マウントします。空の場合は root Directory を初期化します。新しいストライプの配置では、必要なチャンク数の I/O を `AvailableBytes` の多い順に選択します。既定の XOR Parity は4チャンクを必要とするため、5つ以上のディレクトリを指定しても1ストライプに使うのは4つで、残りは空き容量の変化などに応じた後続の配置候補になります。Mirror は2コピーを保存するため、配置時に空き容量の多い2ディレクトリを選択します。
 
@@ -352,7 +352,7 @@ frcon
 
 - `system start/stop` は frcon の常駐 RPC / gRPC-Web ゲートウェイを対象とし、Worker 群を一括起動・停止する意味ではありません。
 - `drive start/stop` は指定した論理ドライブの Worker だけを対象とします。
-- Cleanup の policy / run は、指定した論理ドライブの Worker に対する管理操作です。`cleanup run` は Ready 中に所有レイヤーの Background worker へ cycle を要求して同期応答し、実際の処理を Task として二重管理しません。
+- Cleanup の policy / run は、指定した論理ドライブの Worker に対する管理操作です。`cleanup run` は Ready 中に Orchestration の Background worker へ cycle を要求して同期応答し、実際の処理を Task として二重管理しません。
 
 実装規約・プロセス分離・RPC 契約の詳細は `AGENTS.md` を参照してください。
 
@@ -411,7 +411,7 @@ Management は用途別に3つの公開 API を提供します。
 - `GetDetailedStatus`: Distribution の集約統計と、I/O が保持する設定順の各物理ドライブの物理操作統計、WWN 解決結果、ファイルシステム容量を返します。個別取得に失敗した項目は、そのドライブの取得エラーとして返し、他ドライブの情報を隠しません。
 - `Inspect`: 詳細監視に加え、Distribution の Object / Stripe / Version / Chunk の物理配置情報と、Orchestration が保持する論理 Namespace / Object / 初期化時警告、Orchestration Cleanup worker の稼働状態、ドライブ別 Cleanup 許可設定、Orchestration が算出する現在の論理空き容量を返す監査 API です。
 
-物理ドライブ情報の取得に失敗した値は補完・推測しません。容量には取得元と取得時刻を付けます。これらの監視 API は standby デバイスを起こすための SpinUp を実行しません。物理操作統計は I/O が保持する Drive 順で返します。 `GetStatus` は Distribution の累積異常カウンターを使うため Stripe map を走査せず、Stripe 数などの inventory は含めません。`GetDetailedStatus` は全体 I/O / 容量集計とドライブ別 Cleanup 許可・現在の論理空き容量を含みます。`Inspect` は Distribution のメモリ上の物理配置 snapshot と Orchestration の Namespace snapshot を返します。Namespace の到達可能性は root からの探索と HardLink 参照を考慮します。Cleanup 候補件数・物理ファイルサイズは Orchestration の分類結果と Distribution の物理配置情報から種別別・ドライブ別に集計し、削除候補のファイルサイズを加算した物理空き容量と、その容量を使った Mirror / Parity の論理空き容量を見積もります。この容量見積もりはファイル長に基づく概算であり、ファイルシステムの実割当ブロック数を保証するものではありません。
+物理ドライブ情報の取得に失敗した値は補完・推測しません。容量には取得元と取得時刻を付けます。これらの監視 API は standby デバイスを起こすための SpinUp を実行しません。物理操作統計は I/O が保持する Drive 順で返します。 `GetStatus` は Distribution の累積異常カウンターを使うため Stripe map を走査せず、Stripe 数などの inventory は含めません。`GetDetailedStatus` は全体 I/O / 容量集計とドライブ別 Cleanup 許可・現在の論理空き容量を含みます。`Inspect` は Distribution のメモリ上の物理配置 snapshot と Orchestration の Namespace snapshot を返します。Namespace の到達可能性は root からの探索と HardLink 参照を考慮します。Cleanup 候補件数・物理ファイルサイズ・削除による物理解放見込みは Orchestration の分類結果と Distribution の物理配置情報から種別別・ドライブ別に集計します。ファイル長に基づく概算であり、ファイルシステムの実割当ブロック数や論理容量の増加量を保証するものではありません。
 
 簡易 Status は Distribution のメモリ上の異常カウンターと Lifecycle / Orchestration Cleanup worker 状態のみを参照し、Stripe map の全走査を行いません。詳細 Status はドライブ別 Cleanup 許可設定、論理空き容量、物理容量と I/O の全体集計を返します。
 

@@ -124,7 +124,6 @@ func (d *Distribution) removeWriteStartVersion(ctx context.Context, objectID sha
 			version.recoverable = false
 		}
 	}
-	d.refreshStripeCleanupQueueLocked(candidate.key)
 	d.mapMu.Unlock()
 	return nil
 }

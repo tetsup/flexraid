@@ -9,7 +9,7 @@
       },
       {
         "package": "pkg/distribution",
-        "name": "Distribution.Cleanup",
+        "name": "Distribution.CleanupPhysicalVersion",
         "locks": [
           {
             "scope": "Object",
@@ -24,36 +24,8 @@
           {
             "scope": "Version",
             "objectSelector": "request.ObjectID",
-            "stripeSelector": "request.StripeID or each explicitly selected StripeID",
-            "versionSelector": "each explicitly selected candidate Version",
-            "mode": "exclusive",
-            "acquiredBy": "Distribution",
-            "lifetime": "PhysicalAccess",
-            "protectedData": "PersistedVersionData"
-          }
-        ],
-        "note": "The caller is Orchestration and retains the Object exclusive lock from cached Stripe 0 watermark classification through physical completion. Distribution does not select or reclassify Cleanup candidates; it locks and executes only the explicitly selected physical Versions.",
-        "delegatesTo": null
-      },
-      {
-        "package": "pkg/distribution",
-        "name": "Distribution.CleanupStripeDrive",
-        "locks": [
-          {
-            "scope": "Object",
-            "objectSelector": "request.ObjectID",
-            "stripeSelector": null,
-            "versionSelector": null,
-            "mode": "exclusive",
-            "acquiredBy": "Caller",
-            "lifetime": "CallerScope",
-            "protectedData": "HeaderAndNamespace"
-          },
-          {
-            "scope": "Version",
-            "objectSelector": "request.ObjectID",
-            "stripeSelector": "request.StripeID or each explicitly selected StripeID",
-            "versionSelector": "each explicitly selected candidate Version",
+            "stripeSelector": "request.StripeID",
+            "versionSelector": "request.Version",
             "mode": "exclusive",
             "acquiredBy": "Distribution",
             "lifetime": "PhysicalAccess",
@@ -61,7 +33,7 @@
           }
         ],
         "delegatesTo": null,
-        "note": "The caller is Orchestration and retains the Object exclusive lock from cached Stripe 0 watermark classification through physical completion. Distribution does not select or reclassify Cleanup candidates; it locks and executes only the explicitly selected physical Versions."
+        "note": "Orchestration selects the exact IOIndex / ObjectID / StripeID / Version / Method while holding the Object lock. Distribution only acquires the selected Version lock and performs the explicit physical operation."
       },
       {
         "package": "pkg/distribution",
@@ -89,34 +61,6 @@
           }
         ],
         "note": "The caller holds the Object lock. Distribution acquires all physical Version locks inside deleteObjectPhysicalData and retains them through physical deletion, per-file index updates, and final Object metadata removal.",
-        "delegatesTo": null
-      },
-      {
-        "package": "pkg/distribution",
-        "name": "Distribution.DeleteObjects",
-        "locks": [
-          {
-            "scope": "Object",
-            "objectSelector": "current ObjectID in request order",
-            "stripeSelector": null,
-            "versionSelector": null,
-            "mode": "exclusive",
-            "acquiredBy": "Caller",
-            "lifetime": "CallerScope",
-            "protectedData": "HeaderAndNamespace"
-          },
-          {
-            "scope": "Version",
-            "objectSelector": "current ObjectID",
-            "stripeSelector": "each physical StripeID for the Object",
-            "versionSelector": "each physical Version for the Object",
-            "mode": "exclusive",
-            "acquiredBy": "Distribution",
-            "lifetime": "PhysicalAccess",
-            "protectedData": "PersistedVersionData"
-          }
-        ],
-        "note": "Objects are processed one at a time through DeleteObject; each Object work unit holds all of its physical Version locks through physical deletion and Distribution metadata removal.",
         "delegatesTo": null
       },
       {
@@ -160,6 +104,24 @@
       },
       {
         "package": "pkg/distribution",
+        "name": "Distribution.ListObjectPhysicalVersions",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Caller",
+            "lifetime": "CallerScope",
+            "protectedData": "HeaderAndNamespace"
+          }
+        ],
+        "delegatesTo": null,
+        "note": "Called by Orchestration while holding the Object exclusive lock. Returns a physical metadata snapshot only; it does not classify or select cleanup targets."
+      },
+      {
+        "package": "pkg/distribution",
         "name": "Distribution.ListObjects",
         "locks": [],
         "delegatesTo": null
@@ -181,13 +143,6 @@
         ],
         "delegatesTo": null,
         "note": "Caller holds the Object shared lock so the all-Stripe metadata snapshot cannot overlap an Object-wide commit or layout change."
-      },
-      {
-        "package": "pkg/distribution",
-        "name": "Distribution.NotifyCleanupPermissionsChanged",
-        "locks": [],
-        "delegatesTo": null,
-        "note": "Legacy exported permission wiring retained in the current Go inventory pending implementation removal; Cleanup permission decisions are owned by Orchestration."
       },
       {
         "package": "pkg/distribution",
@@ -303,30 +258,9 @@
       },
       {
         "package": "pkg/distribution",
-        "name": "Distribution.SetCleanupPermissionStore",
-        "locks": [],
-        "delegatesTo": null,
-        "note": "Legacy exported permission wiring retained in the current Go inventory pending implementation removal; Cleanup permission decisions are owned by Orchestration."
-      },
-      {
-        "package": "pkg/distribution",
         "name": "Distribution.SetTraceRecorder",
         "locks": [],
         "delegatesTo": null
-      },
-      {
-        "package": "pkg/distribution",
-        "name": "Distribution.StartCleanupWorker",
-        "locks": [],
-        "delegatesTo": null,
-        "note": "Legacy exported worker API retained in the current Go inventory pending implementation removal; the target specification defines no Distribution Cleanup worker."
-      },
-      {
-        "package": "pkg/distribution",
-        "name": "Distribution.StopCleanupWorker",
-        "locks": [],
-        "delegatesTo": null,
-        "note": "Legacy exported worker API retained in the current Go inventory pending implementation removal; the target specification defines no Distribution Cleanup worker."
       },
       {
         "package": "pkg/distribution",
@@ -939,13 +873,6 @@
       },
       {
         "package": "pkg/management",
-        "name": "Management.StartDistributionCleanupWorker",
-        "locks": [],
-        "delegatesTo": null,
-        "note": "Legacy exported API retained in the current Go inventory pending implementation removal; the specification defines no Distribution Cleanup worker. Cleanup lifecycle is owned solely by the Orchestration worker."
-      },
-      {
-        "package": "pkg/management",
         "name": "Management.StartTrace",
         "locks": [],
         "delegatesTo": null
@@ -971,13 +898,6 @@
         "name": "Management.StopBackgroundProcesses",
         "locks": [],
         "delegatesTo": null
-      },
-      {
-        "package": "pkg/management",
-        "name": "Management.StopDistributionCleanupWorker",
-        "locks": [],
-        "delegatesTo": null,
-        "note": "Legacy exported API retained in the current Go inventory pending implementation removal; the specification defines no Distribution Cleanup worker. Cleanup lifecycle is owned solely by the Orchestration worker."
       },
       {
         "package": "pkg/management",
