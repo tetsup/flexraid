@@ -16,6 +16,7 @@ produce, recover, and maintain those states.
 - `object_cache_resolution.cue`: distinct cache contracts for Initialize, Read, Write, and Sync; the paired Object watermark / per-Stripe DirtyState transition; shared read-through behavior for requested Stripes.
 - `cache_lifecycle.cue`: Runtime Object Cache eviction eligibility and the implementation-independent memory bound.
 - `concurrency.cue`: lock-dependency forests, acquisition / release order, mutation overlap, concurrent mutation safety, and the complete lock scope for a multi-Stripe commit.
+- `api_lock_contracts.cue` / `api_lock_contracts.json`: the lock scope of every exported API in the mechanically checked inventory, including explicit empty lock sets and Management-to-Orchestration delegation.
 - `cleanup_recovery.cue`: Stripe recovery states, Version cleanup classification (including retained physical Stripes outside the latest logical Stripe count), and runtime cleanup eligibility decisions.
 - `logical_object.cue`: composition of selected Distribution Versions with the recovered logical-file layout.
 - `lifecycle.cue`: Lifecycle phases and transitions; OperationNature catalog; parallel execution condition / Background-or-Foreground mode / Foreground response profile; AdmissionMatrix derived from the same execution conditions; phase-specific Snapshot integrity; per-Map-entry consecutive integrity-anomaly counters; and system-wide Failed conditions.
@@ -167,6 +168,45 @@ lock for every updated Stripe, including Stripe 0, and records that the complete
 set remains held through the Stripe 0 commit. The locks are acquired in the
 common parent-to-child and ascending-key order, then released in reverse order.
 
+## Per-API lock scope
+
+`api_lock_contracts.json` gives every symbol in `public_api_inventory.json` one
+lock record. The catalog is complete by construction: it rejects missing,
+unknown, or duplicate API entries. An empty `locks` list means that the API does
+not require an Object, Stripe, or Version lock; it does not mean that the API
+has no internal mutex, map lock, handle lock, or scheduler synchronization.
+Management filesystem entry points identify their Orchestration delegate and
+do not acquire a second copy of the resource locks.
+
+Each lock record identifies the resource selector, mode, acquiring layer, and
+lifetime. Selectors describe the exact runtime set (for example, only data
+Stripes intersecting a Read range, all Dirty Stripes for Sync, or each Version
+being cleaned); they are not instructions to lock every descendant.
+
+- Orchestration Object locks protect the selected Object's Header and Namespace
+  state. Header-only reads need only the corresponding shared Object lock.
+- Orchestration Stripe locks protect individual Runtime Stripe Cache entries.
+  Read takes shared locks only for requested data Stripes. Write takes exclusive
+  locks for Stripe 0 (Header update) and data Stripes intersecting the write
+  range. Resize operations add only Stripes selected by the resize plan.
+- Flush / Fsync take the exclusive Object lock and exclusive Stripe Cache locks
+  for the complete Dirty set, including Stripe 0, through the commit boundary.
+  Orchestration does not take Version locks for dirty Cache contents.
+- Distribution Stripe locks protect selected Stripe state and serialize
+  physical access. Distribution Version locks protect persisted data at one
+  `(ObjectID, StripeID, Version)` granularity. `WriteStripeSet` takes both
+  exclusively for each requested Stripe / target Version through Stripe 0
+  commit; `ReadStripe` takes both shared for ordinary reads and exclusive when
+  repair is requested. Autonomous cleanup takes only the exact Version lock.
+- `PrepareWriteStart`, `ValidateWriteStart`, and Distribution operations that
+  participate in a foreground Object transaction declare the caller's Object
+  lock as a precondition. Distribution never acquires Orchestration's Object
+  lock itself.
+
+The selectors in this catalog are the normative per-API range. Keep them
+minimal: do not add an Object, Stripe, or Version merely because it is an
+ancestor, adjacent, or otherwise related to a requested resource.
+
 `write.cue` keeps write-start eligibility separate from commit ordering.
 `#WriteCommitOrder` requires every updated data Stripe to be successfully
 written and recoverable at `watermark + 1` before Stripe 0 writing can start;
@@ -194,6 +234,12 @@ regenerates the inventory and compares it byte-for-byte, so adding, removing,
 or renaming an exported operation requires an intentional inventory update.
 Exported data types and their fields are not operations and are outside this
 operation inventory.
+
+`api_lock_contracts.json` independently assigns an Object / Stripe / Version
+lock profile to every inventoried API. This is a complete lock-scope declaration,
+not a claim that every API already has a complete behavioral or concurrency test.
+The detailed `public_api_contracts.json` audit remains incremental and records
+the evidence that has actually been added.
 
 `#PublicAPIOperation` is the detailed contract record for an operation whose
 lock, dependency, concurrency, failure, and test obligations have been audited.

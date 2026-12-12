@@ -1,0 +1,18 @@
+{
+  "contract": {
+    "package": "pkg/orchestration",
+    "name": "Orchestration.ReadLocked",
+    "locks": [
+      {
+        "scope": "Stripe",
+        "objectSelector": "request.ObjectID",
+        "stripeSelector": null,
+        "versionSelector": null,
+        "mode": "shared",
+        "acquiredBy": "Orchestration",
+        "lifetime": "CacheAccess",
+        "protectedData": "Runtime Stripe Cache"
+      }
+    ]
+  }
+}

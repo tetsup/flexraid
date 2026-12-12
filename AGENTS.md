@@ -396,6 +396,12 @@ I/O -> Platform
 - [LockAcquisitionOrder] 同じ依存関係内では親から子へ取得し、同一階層では一意なキーの昇順で取得する。親を保持せず子だけを取得してよい。部分解放後の再取得も、保持中のロックと新規取得分を合わせた順序を守る。
 - [LockReleaseOrder] 同じ依存関係内では子から親へ解放し、同一階層では一意なキーの降順で解放する。親ロックは配下の保持中ロックをすべて解放した後に解放する。子ロックは個別に解放してよい。
 - [DataConsistencyConcurrency] データの整合性を判断・変更する処理は、その整合性に必要な状態を保護するロックをすべて取得してから変更を開始し、整合性が確定するまで必要なロックを同時に保持する。必要な保護範囲は処理ごとに定め、無関係なロックの取得は要求しない。ロックの取得・解放順序は本節の共通規則に従う。
+- Object ロックは対象 Object の Header Cache と Namespace / Runtime Object 状態を保護する。Stripe Cache ロックは対象 Object の一つの Stripe Cache entry を保護する。Version ロックは Distribution に永続化された一つの `(ObjectID, StripeID, Version)` の物理データを保護する。親ロックを取得しても子ロックを取得したことにはならず、各ロックは自身の保護対象だけを排他する。
+- Orchestration の Stripe Cache ロックと Distribution 内部の Stripe ロックは所有者・保護対象が異なる。前者は Runtime Stripe Cache entry、後者は Distribution の選択済み Stripe 状態と物理アクセスを保護する。同じ ObjectID + StripeID について両方が必要な場合は、Object → Orchestration Stripe Cache → Distribution Stripe → Distribution Version の順に取得し、逆順で解放する。
+- Object / Stripe / Version ロックの API 単位の範囲は `spec/api_lock_contracts.json` を正とする。同ファイルは `spec/public_api_inventory.json` の全 exported API を一件ずつ収録し、ロック不要な API も空の `locks` として明示する。Management の Filesystem API は Orchestration API への委譲を記載し、同じロックを二重取得しない。
+- Read は対象 Object の共有ロックと、要求範囲に交差する data Stripe Cache の共有ロックだけを取得する。Write は対象 Object の排他ロックと、Header 更新用 Stripe 0 および Write 範囲に交差する data Stripe Cache の排他ロックを取得する。通常 Write は Version ロックを取得しない。
+- Flush / Fsync は対象 Object の排他ロックと、その Object の全 Dirty Stripe Cache（Stripe 0 を含む）の排他ロックを Commit 境界まで保持する。Distribution は永続化対象の各 Stripe と `watermark + 1` の Version を排他ロックし、Stripe 0 Commit まで保持する。Dirty ではない Stripe、変更範囲外の Stripe、別 Version は取得しない。
+- Distribution の通常 Read は対象 Stripe と選択 Version の共有ロックを取得する。修復を伴う Read は同じ対象の Stripe / Version を排他取得する。自律 Cleanup は対象 Version の排他ロックだけを取得し、Object / Foreground Stripe ロックを取得しない。
 
 ### Object ロックグループ
 

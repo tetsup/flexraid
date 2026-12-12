@@ -2603,6 +2603,45 @@ run_case \
   "spec/public_api_contracts.cue"
 
 run_case \
+  "api-lock-contract-invalid-stripe-scope" \
+  "spec/api_lock_contracts.cue" \
+  "spec/testdata/api_lock_contract_invalid_stripe_scope.json" \
+  "contract: #APILockContract" \
+  "reject"
+
+run_case \
+  "api-lock-contract-duplicate-target" \
+  "spec/api_lock_contracts.cue" \
+  "spec/testdata/api_lock_contract_duplicate_target_invalid.json" \
+  "contract: #APILockContract" \
+  "reject"
+
+run_case \
+  "api-lock-contract-delegate-with-own-lock" \
+  "spec/api_lock_contracts.cue" \
+  "spec/testdata/api_lock_contract_delegate_with_own_lock_invalid.json" \
+  "contract: #APILockContract" \
+  "reject"
+
+run_case \
+  "api-lock-catalog-incomplete" \
+  "spec/api_lock_contracts.cue" \
+  "spec/testdata/api_lock_catalog_incomplete_invalid.json" \
+  "lockCatalog: #APILockCatalog & {inventory: catalog.inventory}" \
+  "reject" \
+  "spec/public_api_inventory.cue" \
+  "spec/public_api_inventory.json"
+
+run_case \
+  "public-api-lock-contracts-complete" \
+  "spec/api_lock_contracts.cue" \
+  "spec/api_lock_contracts.json" \
+  "lockCatalog: #APILockCatalog & {inventory: catalog.inventory}" \
+  "pass" \
+  "spec/public_api_inventory.cue" \
+  "spec/public_api_inventory.json"
+
+run_case \
   "public-api-symbol-inventory-duplicate-invalid" \
   "spec/public_api_inventory.cue" \
   "spec/testdata/public_api_inventory_duplicate_invalid.json" \

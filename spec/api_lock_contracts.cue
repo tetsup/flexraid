@@ -1,0 +1,110 @@
+package spec
+
+#APILockRequirement: close({
+	scope:           "Object" | "Stripe" | "Version"
+	objectSelector:  string & !=""
+	stripeSelector:  string | null
+	versionSelector: string | null
+	mode:            "shared" | "exclusive" | "shared-or-exclusive"
+	acquiredBy:      "Orchestration" | "Distribution" | "Caller"
+	lifetime:        "Call" | "CacheAccess" | "PhysicalAccess" | "CommitBoundary" | "CallerScope"
+	protectedData:   string & !=""
+	condition?:      string & !=""
+
+	if scope == "Object" {
+		stripeSelector:  null
+		versionSelector: null
+		acquiredBy:      "Orchestration" | "Caller"
+	}
+	if scope == "Stripe" {
+		stripeSelector:  string & !=""
+		versionSelector: null
+		acquiredBy:      "Orchestration" | "Distribution"
+	}
+	if scope == "Version" {
+		stripeSelector:  string & !=""
+		versionSelector: string & !=""
+		acquiredBy:      "Distribution"
+	}
+	if acquiredBy == "Caller" {
+		lifetime: "CallerScope"
+	}
+	if acquiredBy == "Orchestration" {
+		lifetime: "Call" | "CacheAccess" | "CommitBoundary"
+	}
+	if acquiredBy == "Distribution" {
+		lifetime: "PhysicalAccess" | "CommitBoundary"
+	}
+})
+
+#APILockContract: close({
+	package: string & =~"^pkg/"
+	name:    string & !=""
+	locks: [...#APILockRequirement]
+	delegatesTo: #PublicAPISymbol | null
+	note?:       string & !=""
+
+	let duplicateLocks = [
+		for i, left in locks
+		for j, right in locks
+		if i < j && left.scope == right.scope && left.objectSelector == right.objectSelector &&
+			left.stripeSelector == right.stripeSelector && left.versionSelector == right.versionSelector &&
+			left.acquiredBy == right.acquiredBy {true},
+	]
+	_uniqueLockTargets:     true & (len(duplicateLocks) == 0)
+	_delegateHasNoOwnLocks: true & (delegatesTo == null || len(locks) == 0)
+})
+
+// Every exported API in public_api_inventory.json has exactly one entry here.
+// An empty lock list means no Object / Stripe / Version lock is required; it
+// does not imply the API has no other internal synchronization.
+#APILockCatalog: close({
+	inventory: [...#PublicAPISymbol]
+	contracts: [...#APILockContract]
+
+	let duplicateAPIs = [
+		for i, left in contracts
+		for j, right in contracts
+		if i < j && left.package == right.package && left.name == right.name {true},
+	]
+	let missingAPIs = [
+		for _, symbol in inventory
+		if len([for _, contract in contracts if contract.package == symbol.package && contract.name == symbol.name {true}]) != 1 {true},
+	]
+	let invalidDelegates = [
+		for _, contract in contracts
+		if contract.delegatesTo != null
+		if len([for _, symbol in inventory if symbol.package == contract.delegatesTo.package && symbol.name == contract.delegatesTo.name {true}]) != 1 {true},
+	]
+	let writeObjectExclusive = [for _, c in contracts if c.package == "pkg/orchestration" && c.name == "Orchestration.WriteLocked" for _, l in c.locks if l.scope == "Object" && l.mode == "exclusive" && l.objectSelector == "backing File ObjectID" {true}]
+	let writeStripeExclusive = [for _, c in contracts if c.package == "pkg/orchestration" && c.name == "Orchestration.WriteLocked" for _, l in c.locks if l.scope == "Stripe" && l.mode == "exclusive" && l.stripeSelector == "Stripe 0 plus data StripeIDs intersecting the write range" {true}]
+	let writeVersionLocks = [for _, c in contracts if c.package == "pkg/orchestration" && c.name == "Orchestration.WriteLocked" for _, l in c.locks if l.scope == "Version" {true}]
+	let readObjectShared = [for _, c in contracts if c.package == "pkg/orchestration" && c.name == "Orchestration.ReadLocked" for _, l in c.locks if l.scope == "Object" && l.mode == "shared" {true}]
+	let readStripeShared = [for _, c in contracts if c.package == "pkg/orchestration" && c.name == "Orchestration.ReadLocked" for _, l in c.locks if l.scope == "Stripe" && l.mode == "shared" && l.stripeSelector == "data StripeIDs intersecting the requested byte range, including Stripe 0 when applicable" {true}]
+	let readVersionLocks = [for _, c in contracts if c.package == "pkg/orchestration" && c.name == "Orchestration.ReadLocked" for _, l in c.locks if l.scope == "Version" {true}]
+	let syncObjectExclusive = [for _, c in contracts if c.package == "pkg/orchestration" && (c.name == "Orchestration.FlushLocked" || c.name == "Orchestration.FsyncLocked") for _, l in c.locks if l.scope == "Object" && l.mode == "exclusive" {true}]
+	let syncStripeExclusive = [for _, c in contracts if c.package == "pkg/orchestration" && (c.name == "Orchestration.FlushLocked" || c.name == "Orchestration.FsyncLocked") for _, l in c.locks if l.scope == "Stripe" && l.mode == "exclusive" && l.stripeSelector == "all Dirty StripeIDs, including Stripe 0" {true}]
+	let syncVersionLocks = [for _, c in contracts if c.package == "pkg/orchestration" && (c.name == "Orchestration.FlushLocked" || c.name == "Orchestration.FsyncLocked") for _, l in c.locks if l.scope == "Version" {true}]
+	let distWriteStripeLocks = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.WriteStripeSet" for _, l in c.locks if l.scope == "Stripe" && l.acquiredBy == "Distribution" && l.mode == "exclusive" {true}]
+	let distWriteVersionLocks = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.WriteStripeSet" for _, l in c.locks if l.scope == "Version" && l.acquiredBy == "Distribution" && l.mode == "exclusive" {true}]
+	let distReadStripeLocks = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.ReadStripe" for _, l in c.locks if l.scope == "Stripe" && l.mode == "shared-or-exclusive" {true}]
+	let distReadVersionLocks = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.ReadStripe" for _, l in c.locks if l.scope == "Version" && l.mode == "shared-or-exclusive" {true}]
+	let cleanupStripeLocks = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.CleanupStripeDrive" for _, l in c.locks if l.scope == "Stripe" {true}]
+	let cleanupVersionLocks = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.CleanupStripeDrive" for _, l in c.locks if l.scope == "Version" && l.mode == "exclusive" {true}]
+	let cleanupLockCounts = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.CleanupStripeDrive" {len(c.locks)}]
+	let writeStartObjectLocks = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.PrepareWriteStart" for _, l in c.locks if l.scope == "Object" && l.acquiredBy == "Caller" && l.mode == "exclusive" {true}]
+	let writeStartVersionLocks = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.PrepareWriteStart" for _, l in c.locks if l.scope == "Version" && l.mode == "exclusive" {true}]
+	let writeStartStripeLocks = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.PrepareWriteStart" for _, l in c.locks if l.scope == "Stripe" {true}]
+	_writeHasExactObjectAndCacheScope:         len(writeObjectExclusive) == 1 && len(writeStripeExclusive) == 1 && len(writeVersionLocks) == 0
+	_readHasExactRequestedRange:               len(readObjectShared) >= 1 && len(readStripeShared) == 1 && len(readVersionLocks) == 0
+	_syncUsesOnlyDirtyCacheSet:                len(syncObjectExclusive) == 2 && len(syncStripeExclusive) == 2 && len(syncVersionLocks) == 0
+	_distribution_write_locks_commit_set:      len(distWriteStripeLocks) == 1 && len(distWriteVersionLocks) == 1
+	_distribution_read_locks_selected_version: len(distReadStripeLocks) == 1 && len(distReadVersionLocks) == 1
+	_cleanup_locks_only_target_version: len(cleanupVersionLocks) == 1 && len(cleanupStripeLocks) == 0 && len([for _, size in cleanupLockCounts if size != 1 {true}]) == 0
+	_write_start_requires_object_and_candidate_versions: len(writeStartObjectLocks) == 1 && len(writeStartVersionLocks) == 1 && len(writeStartStripeLocks) == 0
+	duplicateAPICount:                                   len(duplicateAPIs) & 0
+	missingAPICount:                                     len(missingAPIs) & 0
+	invalidDelegateCount:                                len(invalidDelegates) & 0
+	_uniqueAPIs:                                         true & (len(duplicateAPIs) == 0)
+	contractCount:                                       len(contracts) & len(inventory)
+})

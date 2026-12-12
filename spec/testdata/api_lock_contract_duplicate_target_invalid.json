@@ -1,0 +1,28 @@
+{
+  "contract": {
+    "package": "pkg/orchestration",
+    "name": "Orchestration.ReadLocked",
+    "locks": [
+      {
+        "scope": "Object",
+        "objectSelector": "request.ObjectID",
+        "stripeSelector": null,
+        "versionSelector": null,
+        "mode": "shared",
+        "acquiredBy": "Orchestration",
+        "lifetime": "Call",
+        "protectedData": "Header and Namespace state"
+      },
+      {
+        "scope": "Object",
+        "objectSelector": "request.ObjectID",
+        "stripeSelector": null,
+        "versionSelector": null,
+        "mode": "exclusive",
+        "acquiredBy": "Orchestration",
+        "lifetime": "Call",
+        "protectedData": "Header and Namespace state"
+      }
+    ]
+  }
+}
