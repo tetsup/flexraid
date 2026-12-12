@@ -15,8 +15,11 @@ func (layer *Management) SetDistribution(distributed *distribution.Distribution)
 	if layer.scheduler == nil || layer.scheduler.Phase() != LifecycleInitializing {
 		return fmt.Errorf("Distribution can only be set during initialization")
 	}
-	layer.mu.Lock()
-	defer layer.mu.Unlock()
+	layer.stateMu.Lock()
+	defer layer.stateMu.Unlock()
+	if layer.scheduler.Phase() != LifecycleInitializing {
+		return fmt.Errorf("Distribution can only be set during initialization")
+	}
 	if layer.distribution != nil {
 		return fmt.Errorf("Distribution layer is already set")
 	}

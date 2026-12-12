@@ -15,6 +15,7 @@ func TestGetMetricsTracksPublicOperationResults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	layer.scheduler = nil
 
 	started := time.Now().Add(-time.Millisecond)
 	layer.recordOperation("Read", started, nil)
@@ -50,6 +51,7 @@ func TestGetMetricsRequiresLiveContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	layer.scheduler = nil
 	if _, err := layer.GetMetrics(GetMetricsRequest{}); err == nil {
 		t.Fatal("expected nil context error")
 	}

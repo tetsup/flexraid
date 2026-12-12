@@ -32,6 +32,8 @@ func newPlacementCapacityManagement(t *testing.T, driveCount int) *Management {
 	if err != nil {
 		t.Fatalf("New Management: %v", err)
 	}
+	// Placement ledger tests do not exercise lifecycle initialization.
+	layer.scheduler = nil
 	return layer
 }
 

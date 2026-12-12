@@ -16,9 +16,9 @@ func (layer *Management) SetIOs(ios []*physicalio.IO) error {
 			return fmt.Errorf("I/O layer %d is nil", index)
 		}
 	}
-	layer.mu.Lock()
-	defer layer.mu.Unlock()
-	if layer.Phase() != LifecycleInitializing {
+	layer.stateMu.Lock()
+	defer layer.stateMu.Unlock()
+	if layer.scheduler == nil || layer.scheduler.Phase() != LifecycleInitializing {
 		return fmt.Errorf("I/O layers can only be set during initialization")
 	}
 	if len(layer.ios) != 0 {

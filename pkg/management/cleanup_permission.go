@@ -60,6 +60,9 @@ func (layer *Management) SetDriveLogicalObjectDeletionPermission(request SetDriv
 	return SetDriveLogicalObjectDeletionPermissionResponse{WWN: request.WWN, Allowed: request.Allowed}, nil
 }
 func (layer *Management) updateDriveCleanupPermission(ctx context.Context, wwn string, update func(*shared.DriveCleanupPermission)) error {
+	if err := layer.admit(operationNatureCleanupPolicyMutation); err != nil {
+		return err
+	}
 	if ctx == nil {
 		return fmt.Errorf("context is required")
 	}
@@ -97,6 +100,9 @@ type GetDriveCleanupPermissionsResponse struct {
 }
 
 func (layer *Management) GetDriveCleanupPermissions(request GetDriveCleanupPermissionsRequest) (GetDriveCleanupPermissionsResponse, error) {
+	if err := layer.admit(operationNatureObservation); err != nil {
+		return GetDriveCleanupPermissionsResponse{}, err
+	}
 	if request.Context == nil {
 		return GetDriveCleanupPermissionsResponse{}, fmt.Errorf("context is required")
 	}

@@ -20,8 +20,9 @@ type SpinDownResponse struct {
 
 // SpinDown requests standby only for a drive registered during initialization.
 func (layer *Management) SpinDown(request SpinDownRequest) (SpinDownResponse, error) {
-	layer.mu.Lock()
-	defer layer.mu.Unlock()
+	if err := layer.admit(operationNatureMaintenanceRequest); err != nil {
+		return SpinDownResponse{}, err
+	}
 	if _, exists := layer.drives[request.WWN]; !exists {
 		return SpinDownResponse{}, fmt.Errorf("WWN %q is not configured", request.WWN)
 	}

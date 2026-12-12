@@ -73,6 +73,9 @@ func (service *workerService) GetTrace(ctx context.Context, _ *emptypb.Empty) (*
 }
 
 func (service *workerService) GetRuntimeMetrics(ctx context.Context, _ *emptypb.Empty) (*structpb.Struct, error) {
+	if err := service.management.admit(operationNatureObservation); err != nil {
+		return nil, managementRPCError(err)
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, managementRPCError(err)
 	}
@@ -91,10 +94,9 @@ func (service *workerService) GetRuntimeMetrics(ctx context.Context, _ *emptypb.
 			values[sample.Name] = sample.Value.Float64()
 		}
 	}
-	service.management.mu.Lock()
-	defer service.management.mu.Unlock()
-	if service.management.orchestration != nil {
-		cache, err := service.management.orchestration.GetMetrics(orchestration.GetMetricsRequest{Context: ctx, SummaryOnly: true})
+	orchestrationLayer, distributionLayer, _, _ := service.management.stateSnapshot()
+	if orchestrationLayer != nil {
+		cache, err := orchestrationLayer.GetMetrics(orchestration.GetMetricsRequest{Context: ctx, SummaryOnly: true})
 		if err != nil {
 			return nil, managementRPCError(err)
 		}
@@ -112,8 +114,8 @@ func (service *workerService) GetRuntimeMetrics(ctx context.Context, _ *emptypb.
 			"initialization_warnings":  float64(cache.RuntimeMemory.InitializationWarnings),
 		}
 	}
-	if service.management.distribution != nil {
-		cache, err := service.management.distribution.GetMetrics(distribution.GetMetricsRequest{Context: ctx, SummaryOnly: true})
+	if distributionLayer != nil {
+		cache, err := distributionLayer.GetMetrics(distribution.GetMetricsRequest{Context: ctx, SummaryOnly: true})
 		if err != nil {
 			return nil, managementRPCError(err)
 		}
@@ -274,6 +276,10 @@ func managementRPCError(err error) error {
 		return status.Error(codes.Canceled, err.Error())
 	case errors.Is(err, context.DeadlineExceeded):
 		return status.Error(codes.DeadlineExceeded, err.Error())
+	case errors.Is(err, syscall.EBUSY):
+		return status.Error(codes.FailedPrecondition, err.Error())
+	case errors.Is(err, syscall.EIO):
+		return status.Error(codes.Unavailable, err.Error())
 	default:
 		return status.Error(codes.Internal, err.Error())
 	}

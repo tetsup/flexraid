@@ -48,6 +48,9 @@ func (layer *Management) Phase() LifecyclePhase {
 
 // Stop stops the lifecycle scheduler at a safe execution-unit boundary.
 func (layer *Management) Stop(ctx context.Context) error {
+	if err := layer.admit(operationNatureStop); err != nil {
+		return err
+	}
 	if ctx == nil {
 		return fmt.Errorf("stop context is required")
 	}
@@ -67,34 +70,36 @@ func (layer *Management) SetOrchestration(orchestrationLayer *orchestration.Orch
 	if layer.scheduler == nil || layer.scheduler.Phase() != LifecycleInitializing {
 		return fmt.Errorf("Orchestration can only be set during initialization")
 	}
-	layer.mu.Lock()
-	defer layer.mu.Unlock()
-	if layer.orchestration != nil {
+	layer.stateMu.RLock()
+	alreadySet := layer.orchestration != nil
+	hasIOs := len(layer.ios) == len(layer.driveOrder) && len(layer.ios) > 0
+	layer.stateMu.RUnlock()
+	if alreadySet {
 		return fmt.Errorf("Orchestration layer is already set")
 	}
 	if err := orchestrationLayer.SetCleanupPermissionStore(layer.cleanupPermissionStore); err != nil {
 		return err
 	}
-	if len(layer.ios) == len(layer.driveOrder) && len(layer.ios) > 0 {
+	if hasIOs {
 		orchestrationLayer.SetPlacementReservationCoordinator(layer)
 	}
 	orchestrationLayer.SetTraceRecorder(layer.trace)
+	layer.stateMu.Lock()
+	defer layer.stateMu.Unlock()
+	if layer.scheduler == nil || layer.scheduler.Phase() != LifecycleInitializing {
+		return fmt.Errorf("Orchestration can only be set during initialization")
+	}
+	if layer.orchestration != nil {
+		return fmt.Errorf("Orchestration layer is already set")
+	}
 	layer.orchestration = orchestrationLayer
 	return nil
 }
 
-// LifecycleErrno returns the errno used to reject ordinary filesystem
-// requests in the current lifecycle phase. Kernel bookkeeping such as
-// Release is intentionally handled by the FUSE adapter without this check.
+// LifecycleErrno returns the CUE POSIX admission errno for FUSE callbacks.
+// Bookkeeping operations use their own Management API admission category.
 func (layer *Management) LifecycleErrno() syscall.Errno {
-	switch layer.Phase() {
-	case LifecycleReady:
-		return 0
-	case LifecycleFailed:
-		return syscall.EIO
-	default:
-		return syscall.EBUSY
-	}
+	return admissionErrno(layer.Phase(), operationNaturePOSIX)
 }
 
 // StartBackgroundProcesses starts the autonomous processes owned by the
@@ -102,11 +107,11 @@ func (layer *Management) LifecycleErrno() syscall.Errno {
 // external filesystem requests. Publishing a layer during initialization must
 // not start its worker before the remaining layers have been initialized.
 func (layer *Management) StartBackgroundProcesses(ctx context.Context) error {
+	if err := layer.admit(operationNatureManagementBackground); err != nil {
+		return err
+	}
 	if ctx == nil {
 		return fmt.Errorf("background process context is required")
-	}
-	if layer.Phase() != LifecycleReady {
-		return fmt.Errorf("background processes can only start when Management is Ready")
 	}
 	return layer.startBackgroundProcesses(ctx)
 }
@@ -120,53 +125,49 @@ func (layer *Management) startBackgroundProcesses(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	layer.mu.Lock()
-	defer layer.mu.Unlock()
-	if layer.backgroundProcessesStarted {
+	orchestrationLayer, distributionLayer, ios, started := layer.stateSnapshot()
+	if started {
 		return nil
 	}
-	if layer.distribution == nil {
+	if distributionLayer == nil {
 		return fmt.Errorf("Distribution layer is not initialized")
 	}
-	if layer.orchestration != nil {
-		if err := layer.orchestration.StartCleanupWorker(ctx, func(cleanupCtx context.Context) error {
-			_, cleanupErr := layer.Cleanup(orchestration.CleanupRequest{Context: cleanupCtx})
-			return cleanupErr
-		}); err != nil {
+	if orchestrationLayer != nil {
+		if err := orchestrationLayer.StartCleanupWorker(ctx, layer.runOrchestrationCleanup); err != nil {
 			return fmt.Errorf("start Orchestration cleanup worker: %w", err)
 		}
 	}
-	for index, device := range layer.ios {
+	for index, device := range ios {
 		if err := device.StartMonitoring(); err != nil {
 			for stopped := index - 1; stopped >= 0; stopped-- {
 				stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				_ = layer.ios[stopped].StopMonitoring(stopCtx)
+				_ = ios[stopped].StopMonitoring(stopCtx)
 				cancel()
 			}
 			stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			if layer.orchestration != nil {
-				_ = layer.orchestration.StopCleanupWorker(stopCtx)
+			if orchestrationLayer != nil {
+				_ = orchestrationLayer.StopCleanupWorker(stopCtx)
 			}
 			return fmt.Errorf("start device monitoring for drive %d: %w", index+1, err)
 		}
 	}
+	layer.stateMu.Lock()
 	layer.backgroundProcessesStarted = true
+	layer.stateMu.Unlock()
 	return nil
 }
 
 // StopBackgroundProcesses stops the Orchestration-owned Cleanup worker.
-// The lifecycle mutex serializes complete start/stop transitions. Management.mu
-// is released before waiting because the worker enters Cleanup through Management.
+// The lifecycle mutex serializes complete start/stop transitions. The state
+// mutex is used only to snapshot pointers and flags, never while waiting for workers.
 func (layer *Management) StopBackgroundProcesses(ctx context.Context) error {
 	layer.workerLifecycleMu.Lock()
 	defer layer.workerLifecycleMu.Unlock()
 	if ctx == nil {
 		return fmt.Errorf("background process stop context is required")
 	}
-	layer.mu.Lock()
-	orchestrationLayer := layer.orchestration
-	layer.mu.Unlock()
+	orchestrationLayer, _, ios, _ := layer.stateSnapshot()
 
 	var stopErr error
 	if orchestrationLayer != nil {
@@ -174,14 +175,14 @@ func (layer *Management) StopBackgroundProcesses(ctx context.Context) error {
 			stopErr = errors.Join(stopErr, fmt.Errorf("stop Orchestration cleanup worker: %w", err))
 		}
 	}
-	for index, device := range layer.ios {
+	for index, device := range ios {
 		if err := device.StopMonitoring(ctx); err != nil {
 			stopErr = errors.Join(stopErr, fmt.Errorf("stop device monitoring for drive %d: %w", index+1, err))
 		}
 	}
-	layer.mu.Lock()
+	layer.stateMu.Lock()
 	layer.backgroundProcessesStarted = false
-	layer.mu.Unlock()
+	layer.stateMu.Unlock()
 	return stopErr
 }
 
@@ -189,9 +190,9 @@ func (layer *Management) lifecycleHooks() StateHookRegistry {
 	return StateHookRegistry{
 		LifecycleReady: {
 			OnEnter: func(ctx context.Context) error {
-				layer.mu.Lock()
+				layer.stateMu.RLock()
 				hasDistribution := layer.distribution != nil
-				layer.mu.Unlock()
+				layer.stateMu.RUnlock()
 				if !hasDistribution {
 					return nil
 				}

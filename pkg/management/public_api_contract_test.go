@@ -33,11 +33,10 @@ func newPublicAPIContractManagement(t *testing.T) (*Management, shared.ObjectID)
 		t.Fatal(err)
 	}
 	layer, err := New(NewRequest{
-		Orchestration:  root.Layer,
-		Distribution:   distributed.Layer,
-		IOs:            ios,
-		Config:         Config{Disks: disks},
-		Initialization: InitializationTaskFunc(func(context.Context) (bool, error) { return true, nil }),
+		Orchestration: root.Layer,
+		Distribution:  distributed.Layer,
+		IOs:           ios,
+		Config:        Config{Disks: disks},
 	})
 	if err != nil {
 		t.Fatal(err)

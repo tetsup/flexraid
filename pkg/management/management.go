@@ -1,4 +1,4 @@
-// Package management provides the serialized entry points for Orchestration operations.
+// Package management provides lifecycle admission and public entry points for Orchestration operations.
 package management
 
 import (
@@ -14,7 +14,7 @@ import (
 )
 
 type Management struct {
-	mu                            sync.Mutex
+	stateMu                       sync.RWMutex
 	workerLifecycleMu             sync.Mutex
 	placementReservationMu        sync.Mutex
 	driveControlStateMu           sync.RWMutex
@@ -103,167 +103,223 @@ func New(request NewRequest) (*Management, error) {
 func (layer *Management) Cleanup(request orchestration.CleanupRequest) (response orchestration.CleanupResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Cleanup", started, err) }()
-	layer.mu.Lock()
-	defer layer.mu.Unlock()
-	return layer.orchestration.CleanupLocked(request)
+	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNatureCleanupExecution)
+	if admissionErr != nil {
+		return orchestration.CleanupResponse{}, admissionErr
+	}
+	return orchestrationLayer.CleanupLocked(request)
+}
+
+func (layer *Management) runOrchestrationCleanup(ctx context.Context) (err error) {
+	started := time.Now()
+	defer func() { layer.recordOperation("OrchestrationCleanup", started, err) }()
+	if layer.Phase() != LifecycleReady {
+		return nil
+	}
+	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNatureOrchestrationCleanup)
+	if admissionErr != nil {
+		return admissionErr
+	}
+	_, err = orchestrationLayer.CleanupLocked(orchestration.CleanupRequest{Context: ctx})
+	return err
 }
 
 func (layer *Management) Create(request orchestration.CreateRequest) (response orchestration.CreateResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Create", started, err) }()
-	layer.mu.Lock()
-	defer layer.mu.Unlock()
-	return layer.orchestration.CreateLocked(request)
+	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNaturePOSIX)
+	if admissionErr != nil {
+		return orchestration.CreateResponse{}, admissionErr
+	}
+	return orchestrationLayer.CreateLocked(request)
 }
 
 func (layer *Management) Flush(request orchestration.FlushRequest) (response orchestration.FlushResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Flush", started, err) }()
-	layer.mu.Lock()
-	defer layer.mu.Unlock()
-	return layer.orchestration.FlushLocked(request)
+	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNaturePOSIX)
+	if admissionErr != nil {
+		return orchestration.FlushResponse{}, admissionErr
+	}
+	return orchestrationLayer.FlushLocked(request)
 }
 
 func (layer *Management) Fsync(request orchestration.FsyncRequest) (response orchestration.FsyncResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Fsync", started, err) }()
-	layer.mu.Lock()
-	defer layer.mu.Unlock()
-	return layer.orchestration.FsyncLocked(request)
+	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNaturePOSIX)
+	if admissionErr != nil {
+		return orchestration.FsyncResponse{}, admissionErr
+	}
+	return orchestrationLayer.FsyncLocked(request)
 }
 
 func (layer *Management) GetAttr(request orchestration.GetAttrRequest) (response orchestration.GetAttrResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("GetAttr", started, err) }()
-	layer.mu.Lock()
-	defer layer.mu.Unlock()
-	return layer.orchestration.GetAttrLocked(request)
+	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNaturePOSIX)
+	if admissionErr != nil {
+		return orchestration.GetAttrResponse{}, admissionErr
+	}
+	return orchestrationLayer.GetAttrLocked(request)
 }
 
 func (layer *Management) Link(request orchestration.LinkRequest) (response orchestration.LinkResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Link", started, err) }()
-	layer.mu.Lock()
-	defer layer.mu.Unlock()
-	return layer.orchestration.LinkLocked(request)
+	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNaturePOSIX)
+	if admissionErr != nil {
+		return orchestration.LinkResponse{}, admissionErr
+	}
+	return orchestrationLayer.LinkLocked(request)
 }
 
 func (layer *Management) Lookup(request orchestration.LookupRequest) (response orchestration.LookupResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Lookup", started, err) }()
-	layer.mu.Lock()
-	defer layer.mu.Unlock()
-	return layer.orchestration.LookupLocked(request)
+	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNaturePOSIX)
+	if admissionErr != nil {
+		return orchestration.LookupResponse{}, admissionErr
+	}
+	return orchestrationLayer.LookupLocked(request)
 }
 
 func (layer *Management) Mkdir(request orchestration.MkdirRequest) (response orchestration.MkdirResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Mkdir", started, err) }()
-	layer.mu.Lock()
-	defer layer.mu.Unlock()
-	return layer.orchestration.MkdirLocked(request)
+	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNaturePOSIX)
+	if admissionErr != nil {
+		return orchestration.MkdirResponse{}, admissionErr
+	}
+	return orchestrationLayer.MkdirLocked(request)
 }
 
 func (layer *Management) Open(request orchestration.OpenRequest) (response orchestration.OpenResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Open", started, err) }()
-	layer.mu.Lock()
-	defer layer.mu.Unlock()
-	return layer.orchestration.OpenLocked(request)
+	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNaturePOSIX)
+	if admissionErr != nil {
+		return orchestration.OpenResponse{}, admissionErr
+	}
+	return orchestrationLayer.OpenLocked(request)
 }
 
 func (layer *Management) Release(request orchestration.ReleaseRequest) (response orchestration.ReleaseResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Release", started, err) }()
-	layer.mu.Lock()
-	defer layer.mu.Unlock()
-	return layer.orchestration.ReleaseLocked(request)
+	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNatureBookkeeping)
+	if admissionErr != nil {
+		return orchestration.ReleaseResponse{}, admissionErr
+	}
+	return orchestrationLayer.ReleaseLocked(request)
 }
 
 func (layer *Management) Read(request orchestration.ReadRequest) (response orchestration.ReadResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Read", started, err) }()
-	layer.mu.Lock()
-	defer layer.mu.Unlock()
-	return layer.orchestration.ReadLocked(request)
+	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNaturePOSIX)
+	if admissionErr != nil {
+		return orchestration.ReadResponse{}, admissionErr
+	}
+	return orchestrationLayer.ReadLocked(request)
 }
 
 func (layer *Management) ReadDir(request orchestration.ReadDirRequest) (response orchestration.ReadDirResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("ReadDir", started, err) }()
-	layer.mu.Lock()
-	defer layer.mu.Unlock()
-	return layer.orchestration.ReadDirLocked(request)
+	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNaturePOSIX)
+	if admissionErr != nil {
+		return orchestration.ReadDirResponse{}, admissionErr
+	}
+	return orchestrationLayer.ReadDirLocked(request)
 }
 
 func (layer *Management) ReadLink(request orchestration.ReadLinkRequest) (response orchestration.ReadLinkResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("ReadLink", started, err) }()
-	layer.mu.Lock()
-	defer layer.mu.Unlock()
-	return layer.orchestration.ReadLinkLocked(request)
+	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNaturePOSIX)
+	if admissionErr != nil {
+		return orchestration.ReadLinkResponse{}, admissionErr
+	}
+	return orchestrationLayer.ReadLinkLocked(request)
 }
 
 func (layer *Management) Rename(request orchestration.RenameRequest) (response orchestration.RenameResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Rename", started, err) }()
-	layer.mu.Lock()
-	defer layer.mu.Unlock()
-	return layer.orchestration.RenameLocked(request)
+	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNaturePOSIX)
+	if admissionErr != nil {
+		return orchestration.RenameResponse{}, admissionErr
+	}
+	return orchestrationLayer.RenameLocked(request)
 }
 
 func (layer *Management) Rmdir(request orchestration.RmdirRequest) (response orchestration.RmdirResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Rmdir", started, err) }()
-	layer.mu.Lock()
-	defer layer.mu.Unlock()
-	return layer.orchestration.RmdirLocked(request)
+	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNaturePOSIX)
+	if admissionErr != nil {
+		return orchestration.RmdirResponse{}, admissionErr
+	}
+	return orchestrationLayer.RmdirLocked(request)
 }
 
 func (layer *Management) SetAttr(request orchestration.SetAttrRequest) (response orchestration.SetAttrResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("SetAttr", started, err) }()
-	layer.mu.Lock()
-	defer layer.mu.Unlock()
-	return layer.orchestration.SetAttrLocked(request)
+	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNaturePOSIX)
+	if admissionErr != nil {
+		return orchestration.SetAttrResponse{}, admissionErr
+	}
+	return orchestrationLayer.SetAttrLocked(request)
 }
 
 func (layer *Management) StatFs(request orchestration.StatFsRequest) (response orchestration.StatFsResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("StatFs", started, err) }()
-	layer.mu.Lock()
-	defer layer.mu.Unlock()
-	return layer.orchestration.StatFsLocked(request)
+	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNaturePOSIX)
+	if admissionErr != nil {
+		return orchestration.StatFsResponse{}, admissionErr
+	}
+	return orchestrationLayer.StatFsLocked(request)
 }
 
 func (layer *Management) Symlink(request orchestration.SymlinkRequest) (response orchestration.SymlinkResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Symlink", started, err) }()
-	layer.mu.Lock()
-	defer layer.mu.Unlock()
-	return layer.orchestration.SymlinkLocked(request)
+	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNaturePOSIX)
+	if admissionErr != nil {
+		return orchestration.SymlinkResponse{}, admissionErr
+	}
+	return orchestrationLayer.SymlinkLocked(request)
 }
 
 func (layer *Management) Truncate(request orchestration.TruncateRequest) (response orchestration.TruncateResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Truncate", started, err) }()
-	layer.mu.Lock()
-	defer layer.mu.Unlock()
-	return layer.orchestration.TruncateLocked(request)
+	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNaturePOSIX)
+	if admissionErr != nil {
+		return orchestration.TruncateResponse{}, admissionErr
+	}
+	return orchestrationLayer.TruncateLocked(request)
 }
 
 func (layer *Management) Unlink(request orchestration.UnlinkRequest) (response orchestration.UnlinkResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Unlink", started, err) }()
-	layer.mu.Lock()
-	defer layer.mu.Unlock()
-	return layer.orchestration.UnlinkLocked(request)
+	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNaturePOSIX)
+	if admissionErr != nil {
+		return orchestration.UnlinkResponse{}, admissionErr
+	}
+	return orchestrationLayer.UnlinkLocked(request)
 }
 
 func (layer *Management) Write(request orchestration.WriteRequest) (response orchestration.WriteResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Write", started, err) }()
-	layer.mu.Lock()
-	defer layer.mu.Unlock()
-	return layer.orchestration.WriteLocked(request)
+	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNaturePOSIX)
+	if admissionErr != nil {
+		return orchestration.WriteResponse{}, admissionErr
+	}
+	return orchestrationLayer.WriteLocked(request)
 }

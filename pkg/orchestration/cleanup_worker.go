@@ -10,8 +10,8 @@ import (
 var errOrchestrationCleanupWorkerStopped = errors.New("Orchestration cleanup worker stopped")
 
 // StartCleanupWorker starts Orchestration's logical-deletion cleanup loop.
-// The callback must enter through Management so its lifecycle and operation
-// serialization remain authoritative.
+// The callback must enter through Management so Lifecycle admission remains
+// authoritative; Orchestration owns Object-level concurrency control.
 func (layer *Orchestration) StartCleanupWorker(parent context.Context, cleanup func(context.Context) error) (err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("StartCleanupWorker", started, err) }()
