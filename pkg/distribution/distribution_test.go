@@ -200,14 +200,8 @@ func TestStripeZeroWatermarkControlsDataStripeSelection(t *testing.T) {
 	writeHeader("header-v1")
 	writeData("old-data")
 	writeData("new-data")
-	if err := created.Layer.ValidateWriteStart(ValidateWriteStartRequest{Context: ctx, ObjectID: id}); !errors.Is(err, ErrAbandonedVersion) {
-		t.Fatalf("WriteStart before cleanup = %v, want ErrAbandonedVersion", err)
-	}
 	if err := created.Layer.PrepareWriteStart(PrepareWriteStartRequest{Context: ctx, ObjectID: id}); err != nil {
 		t.Fatalf("PrepareWriteStart = %v", err)
-	}
-	if err := created.Layer.ValidateWriteStart(ValidateWriteStartRequest{Context: ctx, ObjectID: id}); err != nil {
-		t.Fatalf("WriteStart after removing abandoned Version = %v", err)
 	}
 	writeData("new-data")
 	selected, err := created.Layer.GetStripeInfo(GetStripeInfoRequest{Context: ctx, ObjectID: id, StripeID: 1})
@@ -222,9 +216,6 @@ func TestStripeZeroWatermarkControlsDataStripeSelection(t *testing.T) {
 	selected, err = created.Layer.GetStripeInfo(GetStripeInfoRequest{Context: ctx, ObjectID: id, StripeID: 1})
 	if err != nil || selected.Version != 2 {
 		t.Fatalf("selected data Version after commit = %+v, %v; want Version 2", selected, err)
-	}
-	if err := created.Layer.ValidateWriteStart(ValidateWriteStartRequest{Context: ctx, ObjectID: id}); err != nil {
-		t.Fatalf("WriteStart after Stripe 0 commit = %v", err)
 	}
 	read, err = created.Layer.ReadStripe(ReadStripeRequest{Context: ctx, ObjectID: id, StripeID: 1, ChunkSize: 4})
 	if err != nil || string(read.Data) != "new-data" {

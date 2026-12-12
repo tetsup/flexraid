@@ -361,24 +361,6 @@
       },
       {
         "package": "pkg/distribution",
-        "name": "Distribution.ValidateWriteStart",
-        "locks": [
-          {
-            "scope": "Object",
-            "objectSelector": "request.ObjectID",
-            "stripeSelector": null,
-            "versionSelector": null,
-            "mode": "exclusive",
-            "acquiredBy": "Caller",
-            "lifetime": "CallerScope",
-            "protectedData": "HeaderAndNamespace"
-          }
-        ],
-        "note": "Caller retains the Object lock while validating and starting the write transaction.",
-        "delegatesTo": null
-      },
-      {
-        "package": "pkg/distribution",
         "name": "Distribution.WriteStripeSet",
         "locks": [
           {

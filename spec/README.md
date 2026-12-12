@@ -204,10 +204,9 @@ being cleaned); they are not instructions to lock every descendant.
   exclusively for each requested Stripe / target Version through Stripe 0
   commit; `ReadStripe` takes both shared for ordinary reads and exclusive when
   repair is requested. Autonomous cleanup takes only the exact Version lock.
-- `PrepareWriteStart`, `ValidateWriteStart`, and Distribution operations that
-  participate in a foreground Object transaction declare the caller's Object
-  lock as a precondition. Distribution never acquires Orchestration's Object
-  lock itself.
+- `PrepareWriteStart` and Distribution operations that participate in a
+  foreground Object transaction declare the caller's Object lock as a
+  precondition. Distribution never acquires Orchestration's Object lock itself.
 
 The selectors in this catalog are the normative per-API range. Keep them
 minimal: do not add an Object, Stripe, or Version merely because it is an
