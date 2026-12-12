@@ -321,3 +321,66 @@ func TestStripeMetadataAPIsUseOnlyDeclaredStripeLocks(t *testing.T) {
 		})
 	}
 }
+
+// [DistributionReadOnlyMapSnapshot]
+func TestReadOnlyMetadataAPIsShareDistributionMapReadLock(t *testing.T) {
+	ctx := context.Background()
+	created, err := New(NewRequest{IOs: makeIOs(t, 2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	objectID := testObjectID()
+	if _, err := created.Layer.ListObjects(ListObjectsRequest{}); err != nil {
+		t.Fatalf("ListObjects with nil context: %v", err)
+	}
+	operations := []struct {
+		name string
+		call func() error
+	}{
+		{
+			name: "ListObjects",
+			call: func() error {
+				_, callErr := created.Layer.ListObjects(ListObjectsRequest{Context: ctx})
+				return callErr
+			},
+		},
+		{
+			name: "ListStripeInfos",
+			call: func() error {
+				_, callErr := created.Layer.ListStripeInfos(ListStripeInfosRequest{Context: ctx, ObjectID: objectID})
+				return callErr
+			},
+		},
+		{
+			name: "ObjectDriveIndexes",
+			call: func() error {
+				_, callErr := created.Layer.ObjectDriveIndexes(ObjectDriveIndexesRequest{Context: ctx, ObjectID: objectID})
+				return callErr
+			},
+		},
+		{
+			name: "GetMetricsSummary",
+			call: func() error {
+				_, callErr := created.Layer.GetMetrics(GetMetricsRequest{Context: ctx, IncludeDetails: true})
+				return callErr
+			},
+		},
+	}
+
+	for _, operation := range operations {
+		t.Run(operation.name, func(t *testing.T) {
+			created.Layer.mapMu.RLock()
+			defer created.Layer.mapMu.RUnlock()
+			done := make(chan error, 1)
+			go func() { done <- operation.call() }()
+			select {
+			case callErr := <-done:
+				if callErr != nil {
+					t.Fatal(callErr)
+				}
+			case <-time.After(time.Second):
+				t.Fatalf("%s blocked behind another map reader; expected shared read access", operation.name)
+			}
+		})
+	}
+}

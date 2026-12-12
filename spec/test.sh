@@ -2647,6 +2647,23 @@ run_case \
   "spec/public_api_inventory.json"
 
 run_case \
+  "public-api-test-coverage-catalog" \
+  "spec/public_api_contracts.cue" \
+  "spec/public_api_contracts.json" \
+  "catalog: #PublicAPICatalog" \
+  "pass" \
+  "spec/concurrency.cue" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "distribution-read-only-map-snapshot" \
+  "spec/api_lock_contracts.cue" \
+  "spec/testdata/distribution_read_only_map_snapshot_valid.json" \
+  "requirement: #DistributionReadOnlyMapSnapshot" \
+  "pass" \
+  "spec/public_api_inventory.cue"
+
+run_case \
   "public-api-lock-contracts-complete" \
   "spec/api_lock_contracts.cue" \
   "spec/api_lock_contracts.json" \

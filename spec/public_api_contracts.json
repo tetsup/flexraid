@@ -153,6 +153,74 @@
           "realConcurrency": true,
           "failureInjection": false
         }
+      },
+      {
+        "id": "DistributionListObjects",
+        "layer": "Distribution",
+        "name": "Distribution.ListObjects",
+        "locks": [],
+        "dependencies": [],
+        "canRunConcurrently": true,
+        "failureModes": [],
+        "tests": {
+          "contract": true,
+          "mockedDependencies": false,
+          "lockProtocol": false,
+          "callerLockPrecondition": false,
+          "realConcurrency": true,
+          "failureInjection": false
+        }
+      },
+      {
+        "id": "DistributionListStripeInfos",
+        "layer": "Distribution",
+        "name": "Distribution.ListStripeInfos",
+        "locks": [],
+        "dependencies": [],
+        "canRunConcurrently": true,
+        "failureModes": [],
+        "tests": {
+          "contract": true,
+          "mockedDependencies": false,
+          "lockProtocol": false,
+          "callerLockPrecondition": false,
+          "realConcurrency": true,
+          "failureInjection": false
+        }
+      },
+      {
+        "id": "DistributionObjectDriveIndexes",
+        "layer": "Distribution",
+        "name": "Distribution.ObjectDriveIndexes",
+        "locks": [],
+        "dependencies": [],
+        "canRunConcurrently": true,
+        "failureModes": [],
+        "tests": {
+          "contract": true,
+          "mockedDependencies": false,
+          "lockProtocol": false,
+          "callerLockPrecondition": false,
+          "realConcurrency": true,
+          "failureInjection": false
+        }
+      },
+      {
+        "id": "DistributionGetMetrics",
+        "layer": "Distribution",
+        "name": "Distribution.GetMetrics",
+        "locks": [],
+        "dependencies": [],
+        "canRunConcurrently": true,
+        "failureModes": [],
+        "tests": {
+          "contract": true,
+          "mockedDependencies": false,
+          "lockProtocol": false,
+          "callerLockPrecondition": false,
+          "realConcurrency": true,
+          "failureInjection": false
+        }
       }
     ]
   }

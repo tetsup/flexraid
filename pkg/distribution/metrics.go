@@ -295,7 +295,7 @@ func (d *Distribution) GetMetrics(request GetMetricsRequest) (response GetMetric
 		return response, err
 	}
 	response.Operations, response.Chunks, response.IntegrityErrorCount, response.RecoveryCount, response.RecoveryFailureCount = d.metricsCollector().snapshot()
-	d.mapMu.Lock()
+	d.mapMu.RLock()
 	for _, stripes := range d.objects {
 		response.CacheMemory.ObjectIndexEntries++
 		response.CacheMemory.StripeIndexEntries += uint64(len(stripes))
@@ -330,7 +330,7 @@ func (d *Distribution) GetMetrics(request GetMetricsRequest) (response GetMetric
 		d.cleanupQueue.mu.Unlock()
 	}
 	if request.SummaryOnly {
-		d.mapMu.Unlock()
+		d.mapMu.RUnlock()
 		return response, nil
 	}
 	objects := make(map[shared.ObjectID]struct{})
@@ -455,7 +455,7 @@ func (d *Distribution) GetMetrics(request GetMetricsRequest) (response GetMetric
 		}
 	}
 	response.CleanupCandidates = d.cleanupCandidateMetricsLocked()
-	d.mapMu.Unlock()
+	d.mapMu.RUnlock()
 
 	capacity, capacityErr := d.getCapacity(CapacityRequest{Context: request.Context})
 	if capacityErr != nil {

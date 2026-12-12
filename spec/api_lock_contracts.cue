@@ -89,6 +89,18 @@ package spec
 	_noVersionLock:            len(versionLocks) == 0
 })
 
+// [DistributionReadOnlyMapSnapshot]
+// Read-only Distribution metadata snapshots share mapMu with other readers.
+#DistributionReadOnlyMapSnapshot: close({
+	apis: [
+		"Distribution.ListObjects",
+		"Distribution.ListStripeInfos",
+		"Distribution.ObjectDriveIndexes",
+		"Distribution.GetMetrics",
+	]
+	mapLock: "shared"
+})
+
 // Every exported API in public_api_inventory.json has exactly one entry here.
 // An empty lock list means no Object / Stripe / Version lock is required; it
 // does not imply the API has no other internal synchronization.
