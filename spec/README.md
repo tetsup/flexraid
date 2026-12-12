@@ -186,9 +186,15 @@ being cleaned); they are not instructions to lock every descendant.
 - Orchestration Object locks protect the selected Object's Header and Namespace
   state. Header-only reads need only the corresponding shared Object lock.
 - Orchestration Stripe locks protect individual Runtime Stripe Cache entries.
-  Read takes shared locks only for requested data Stripes. Write takes exclusive
-  locks for Stripe 0 (Header update) and data Stripes intersecting the write
-  range. Resize operations add only Stripes selected by the resize plan.
+  Read takes a shared lock on a Cache hit and an exclusive lock only when a
+  Cache miss publishes the requested data Stripe. The Object lock protects
+  Header reads, so Stripe 0 is not added just to read Header fields. Link also
+  updates the backing File Header timestamp and therefore locks its Stripe 0
+  Cache exclusively. Release needs an Object lock only when publishing the
+  last-handle deletion-queue transition.
+  Write takes exclusive locks for Stripe 0 (Header update) and data Stripes
+  changed by the in-place write range or resize/rebuild plan. New Objects retain
+  only Stripe 0 in the shared Cache after their initial private persistence.
 - Flush / Fsync take the exclusive Object lock and exclusive Stripe Cache locks
   for the complete Dirty set, including Stripe 0, through the commit boundary.
   Orchestration does not take Version locks for dirty Cache contents.

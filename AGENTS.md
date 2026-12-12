@@ -399,7 +399,7 @@ I/O -> Platform
 - Object ロックは対象 Object の Header Cache と Namespace / Runtime Object 状態を保護する。Stripe Cache ロックは対象 Object の一つの Stripe Cache entry を保護する。Version ロックは Distribution に永続化された一つの `(ObjectID, StripeID, Version)` の物理データを保護する。親ロックを取得しても子ロックを取得したことにはならず、各ロックは自身の保護対象だけを排他する。
 - Orchestration の Stripe Cache ロックと Distribution 内部の Stripe ロックは所有者・保護対象が異なる。前者は Runtime Stripe Cache entry、後者は Distribution の選択済み Stripe 状態と物理アクセスを保護する。同じ ObjectID + StripeID について両方が必要な場合は、Object → Orchestration Stripe Cache → Distribution Stripe → Distribution Version の順に取得し、逆順で解放する。
 - Object / Stripe / Version ロックの API 単位の範囲は `spec/api_lock_contracts.json` を正とする。同ファイルは `spec/public_api_inventory.json` の全 exported API を一件ずつ収録し、ロック不要な API も空の `locks` として明示する。Management の Filesystem API は Orchestration API への委譲を記載し、同じロックを二重取得しない。
-- Read は対象 Object の共有ロックと、要求範囲に交差する data Stripe Cache の共有ロックだけを取得する。Write は対象 Object の排他ロックと、Header 更新用 Stripe 0 および Write 範囲に交差する data Stripe Cache の排他ロックを取得する。通常 Write は Version ロックを取得しない。
+- Read は対象 Object の共有ロックで Header を保護し、要求範囲に交差する data Stripe Cache を取得する。Cache Hit は共有、Cache Miss からの Cache 登録は排他とする。Header を読むだけの理由で Stripe 0 Cache ロックを追加しない。Write は対象 Object の排他ロックと、Header 更新用 Stripe 0 および in-place write 範囲または resize/rebuild plan で変更する data Stripe Cache の排他ロックを取得する。通常 Write 自体は Version ロックを取得しない。Write 前の PrepareWriteStart が必要とする候補 Version ロックは Distribution が個別に取得・解放する。
 - Flush / Fsync は対象 Object の排他ロックと、その Object の全 Dirty Stripe Cache（Stripe 0 を含む）の排他ロックを Commit 境界まで保持する。Distribution は永続化対象の各 Stripe と `watermark + 1` の Version を排他ロックし、Stripe 0 Commit まで保持する。Dirty ではない Stripe、変更範囲外の Stripe、別 Version は取得しない。
 - Distribution の通常 Read は対象 Stripe と選択 Version の共有ロックを取得する。修復を伴う Read は同じ対象の Stripe / Version を排他取得する。自律 Cleanup は対象 Version の排他ロックだけを取得し、Object / Foreground Stripe ロックを取得しない。
 
@@ -417,7 +417,7 @@ I/O -> Platform
 - Object ロックグループの Add に伴う再取得や Unlock は、その Object ロック配下で保持している Stripe / Version ロックをすべて解放してから行う。再取得後は Object → Stripe → Version の順で下位ロックを取得し直し、解放中に変化し得た前提を再検証する。
 - 全操作・全レイヤーで同じロックグループ API と順序規則を使用する。グループ Context を引き継ぐ入れ子の API 呼び出しは同じグループを再利用する。Object ロックを保持したまま別経路から Object ロックを直接取得したり、逆順で取得したりしない。
 - Management は Lifecycle admission、Foreground / Background の優先順位、Exclusive / Stop の drain を担当するが、通常操作の Object ロックを所有・代替しない。Exclusive / Stop は新規操作の受付を止め、受付済み操作がロックグループを解放して終了するのを待つ。
-- Release / Releasedir / Forget / Interrupt 等の kernel bookkeeping と handle teardown は Lifecycle admission の例外として停止・Failed 状態でも実行可能にする。これらが Namespace / Object の共有状態を変更する場合は、通常操作と同じ Object ロックグループ規則に従う。Flush は通常操作として扱い、Release の代替にしない。
+- Release / Releasedir / Forget / Interrupt 等の kernel bookkeeping と handle teardown は Lifecycle admission の例外として停止・Failed 状態でも実行可能にする。Release は通常、handle / runtime-file mutex で handle と openCount を更新する。最後の open handle を閉じた結果、論理削除済み Object を deletion queue に登録する場合だけ、その Object の排他ロックを取得して queue への反映を保護する。Flush は通常操作として扱い、Release の代替にしない。
 - FUSE callback は Management の公開 API を呼び出すアダプターであり、ロック機構・順序制御・再検証を実装しない。単一の Management API で完結しない callback は、開始時に Management の Object ロックグループ API を呼び出し、返された Context を同一 callback 内のすべての Management API 呼び出しへ伝播する。入れ子の Management API は既存グループを再利用し、callback の最後に外側だけが解放する。Object の追加・再取得・整合性検証は Orchestration が行う。
 
 ### Orchestration の Runtime Object Cache

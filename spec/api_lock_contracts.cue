@@ -15,16 +15,27 @@ package spec
 		stripeSelector:  null
 		versionSelector: null
 		acquiredBy:      "Orchestration" | "Caller"
+		protectedData:   "HeaderAndNamespace"
 	}
 	if scope == "Stripe" {
 		stripeSelector:  string & !=""
 		versionSelector: null
 		acquiredBy:      "Orchestration" | "Distribution"
 	}
+	if scope == "Stripe" && acquiredBy == "Orchestration" {
+		protectedData: "RuntimeStripeCache"
+	}
+	if scope == "Stripe" && acquiredBy == "Distribution" {
+		protectedData: "SelectedStripeState" | "SelectedStripeStateAndPhysicalAccess"
+	}
 	if scope == "Version" {
 		stripeSelector:  string & !=""
 		versionSelector: string & !=""
 		acquiredBy:      "Distribution"
+		protectedData:   "PersistedVersionData"
+	}
+	if mode == "shared-or-exclusive" {
+		condition: string & !=""
 	}
 	if acquiredBy == "Caller" {
 		lifetime: "CallerScope"
@@ -33,7 +44,7 @@ package spec
 		lifetime: "Call" | "CacheAccess" | "CommitBoundary"
 	}
 	if acquiredBy == "Distribution" {
-		lifetime: "PhysicalAccess" | "CommitBoundary"
+		lifetime: "Call" | "PhysicalAccess" | "CommitBoundary"
 	}
 })
 
@@ -80,7 +91,7 @@ package spec
 	let writeStripeExclusive = [for _, c in contracts if c.package == "pkg/orchestration" && c.name == "Orchestration.WriteLocked" for _, l in c.locks if l.scope == "Stripe" && l.mode == "exclusive" && l.stripeSelector == "Stripe 0 plus data StripeIDs intersecting the write range" {true}]
 	let writeVersionLocks = [for _, c in contracts if c.package == "pkg/orchestration" && c.name == "Orchestration.WriteLocked" for _, l in c.locks if l.scope == "Version" {true}]
 	let readObjectShared = [for _, c in contracts if c.package == "pkg/orchestration" && c.name == "Orchestration.ReadLocked" for _, l in c.locks if l.scope == "Object" && l.mode == "shared" {true}]
-	let readStripeShared = [for _, c in contracts if c.package == "pkg/orchestration" && c.name == "Orchestration.ReadLocked" for _, l in c.locks if l.scope == "Stripe" && l.mode == "shared" && l.stripeSelector == "data StripeIDs intersecting the requested byte range, including Stripe 0 when applicable" {true}]
+	let readStripeShared = [for _, c in contracts if c.package == "pkg/orchestration" && c.name == "Orchestration.ReadLocked" for _, l in c.locks if l.scope == "Stripe" && l.mode == "shared-or-exclusive" && l.stripeSelector == "data StripeIDs intersecting the requested byte range" {true}]
 	let readVersionLocks = [for _, c in contracts if c.package == "pkg/orchestration" && c.name == "Orchestration.ReadLocked" for _, l in c.locks if l.scope == "Version" {true}]
 	let syncObjectExclusive = [for _, c in contracts if c.package == "pkg/orchestration" && (c.name == "Orchestration.FlushLocked" || c.name == "Orchestration.FsyncLocked") for _, l in c.locks if l.scope == "Object" && l.mode == "exclusive" {true}]
 	let syncStripeExclusive = [for _, c in contracts if c.package == "pkg/orchestration" && (c.name == "Orchestration.FlushLocked" || c.name == "Orchestration.FsyncLocked") for _, l in c.locks if l.scope == "Stripe" && l.mode == "exclusive" && l.stripeSelector == "all Dirty StripeIDs, including Stripe 0" {true}]

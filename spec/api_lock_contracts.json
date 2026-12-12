@@ -19,7 +19,7 @@
             "mode": "exclusive",
             "acquiredBy": "Distribution",
             "lifetime": "PhysicalAccess",
-            "protectedData": "Persisted Version data"
+            "protectedData": "PersistedVersionData"
           }
         ],
         "note": "Autonomous cleanup does not acquire Object or foreground Stripe locks; it serializes only on the exact persisted Version.",
@@ -37,7 +37,7 @@
             "mode": "exclusive",
             "acquiredBy": "Distribution",
             "lifetime": "PhysicalAccess",
-            "protectedData": "Persisted Version data"
+            "protectedData": "PersistedVersionData"
           }
         ],
         "delegatesTo": null
@@ -54,7 +54,7 @@
             "mode": "exclusive",
             "acquiredBy": "Caller",
             "lifetime": "CallerScope",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Version",
@@ -63,8 +63,8 @@
             "versionSelector": "each physical Version for the Object",
             "mode": "exclusive",
             "acquiredBy": "Distribution",
-            "lifetime": "CommitBoundary",
-            "protectedData": "Persisted Version data"
+            "lifetime": "PhysicalAccess",
+            "protectedData": "PersistedVersionData"
           }
         ],
         "note": "The Object lock excludes foreground operations; Version locks exclude autonomous cleanup while each persisted Version is removed.",
@@ -82,7 +82,7 @@
             "mode": "exclusive",
             "acquiredBy": "Caller",
             "lifetime": "CallerScope",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Version",
@@ -91,8 +91,8 @@
             "versionSelector": "each physical Version for the current Object",
             "mode": "exclusive",
             "acquiredBy": "Distribution",
-            "lifetime": "CommitBoundary",
-            "protectedData": "Persisted Version data"
+            "lifetime": "PhysicalAccess",
+            "protectedData": "PersistedVersionData"
           }
         ],
         "note": "Objects are processed one at a time; the batch does not hold multiple Object locks simultaneously.",
@@ -122,7 +122,7 @@
             "mode": "shared",
             "acquiredBy": "Caller",
             "lifetime": "CallerScope",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Stripe",
@@ -131,8 +131,8 @@
             "versionSelector": null,
             "mode": "shared",
             "acquiredBy": "Distribution",
-            "lifetime": "PhysicalAccess",
-            "protectedData": "Selected Stripe state and physical access"
+            "lifetime": "Call",
+            "protectedData": "SelectedStripeState"
           }
         ],
         "delegatesTo": null
@@ -146,8 +146,20 @@
       {
         "package": "pkg/distribution",
         "name": "Distribution.ListStripeInfos",
-        "locks": [],
-        "delegatesTo": null
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Caller",
+            "lifetime": "CallerScope",
+            "protectedData": "HeaderAndNamespace"
+          }
+        ],
+        "delegatesTo": null,
+        "note": "Caller holds the Object shared lock so the all-Stripe metadata snapshot cannot overlap an Object-wide commit or layout change."
       },
       {
         "package": "pkg/distribution",
@@ -158,8 +170,20 @@
       {
         "package": "pkg/distribution",
         "name": "Distribution.ObjectDriveIndexes",
-        "locks": [],
-        "delegatesTo": null
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Caller",
+            "lifetime": "CallerScope",
+            "protectedData": "HeaderAndNamespace"
+          }
+        ],
+        "delegatesTo": null,
+        "note": "Caller holds the Object shared lock so the all-Stripe metadata snapshot cannot overlap an Object-wide commit or layout change."
       },
       {
         "package": "pkg/distribution",
@@ -173,7 +197,7 @@
             "mode": "shared",
             "acquiredBy": "Caller",
             "lifetime": "CallerScope",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Stripe",
@@ -182,8 +206,8 @@
             "versionSelector": null,
             "mode": "shared",
             "acquiredBy": "Distribution",
-            "lifetime": "PhysicalAccess",
-            "protectedData": "Selected Stripe state and physical access"
+            "lifetime": "Call",
+            "protectedData": "SelectedStripeState"
           }
         ],
         "delegatesTo": null
@@ -200,7 +224,7 @@
             "mode": "exclusive",
             "acquiredBy": "Caller",
             "lifetime": "CallerScope",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Version",
@@ -210,7 +234,7 @@
             "mode": "exclusive",
             "acquiredBy": "Distribution",
             "lifetime": "PhysicalAccess",
-            "protectedData": "Persisted Version data"
+            "protectedData": "PersistedVersionData"
           }
         ],
         "note": "Version locks are acquired one candidate at a time; the caller retains the Object lock for the whole write-start preparation.",
@@ -228,7 +252,7 @@
             "mode": "shared",
             "acquiredBy": "Caller",
             "lifetime": "CallerScope",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Stripe",
@@ -238,7 +262,7 @@
             "mode": "shared-or-exclusive",
             "acquiredBy": "Distribution",
             "lifetime": "PhysicalAccess",
-            "protectedData": "Selected Stripe state and physical access",
+            "protectedData": "SelectedStripeStateAndPhysicalAccess",
             "condition": "exclusive when RepairIOIndexes is non-empty; otherwise shared"
           },
           {
@@ -249,7 +273,7 @@
             "mode": "shared-or-exclusive",
             "acquiredBy": "Distribution",
             "lifetime": "PhysicalAccess",
-            "protectedData": "Persisted Version data",
+            "protectedData": "PersistedVersionData",
             "condition": "exclusive when RepairIOIndexes is non-empty; otherwise shared"
           }
         ],
@@ -297,7 +321,7 @@
             "mode": "exclusive",
             "acquiredBy": "Caller",
             "lifetime": "CallerScope",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Stripe",
@@ -307,7 +331,7 @@
             "mode": "shared",
             "acquiredBy": "Distribution",
             "lifetime": "PhysicalAccess",
-            "protectedData": "Selected Stripe state and physical access"
+            "protectedData": "SelectedStripeStateAndPhysicalAccess"
           },
           {
             "scope": "Version",
@@ -317,7 +341,7 @@
             "mode": "shared",
             "acquiredBy": "Distribution",
             "lifetime": "PhysicalAccess",
-            "protectedData": "Persisted Version data"
+            "protectedData": "PersistedVersionData"
           }
         ],
         "note": "The Object lock remains held by the caller across the preceding cache commit and this physical Sync.",
@@ -335,7 +359,7 @@
             "mode": "exclusive",
             "acquiredBy": "Caller",
             "lifetime": "CallerScope",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           }
         ],
         "note": "Caller retains the Object lock while validating and starting the write transaction.",
@@ -353,7 +377,7 @@
             "mode": "exclusive",
             "acquiredBy": "Caller",
             "lifetime": "CallerScope",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Stripe",
@@ -363,7 +387,7 @@
             "mode": "exclusive",
             "acquiredBy": "Distribution",
             "lifetime": "CommitBoundary",
-            "protectedData": "Selected Stripe state and physical access"
+            "protectedData": "SelectedStripeStateAndPhysicalAccess"
           },
           {
             "scope": "Version",
@@ -373,7 +397,7 @@
             "mode": "exclusive",
             "acquiredBy": "Distribution",
             "lifetime": "CommitBoundary",
-            "protectedData": "Persisted Version data"
+            "protectedData": "PersistedVersionData"
           }
         ],
         "note": "All requested Stripe and Version locks are acquired in ascending key order and retained through the Stripe 0 commit.",
@@ -688,7 +712,7 @@
             "mode": "shared",
             "acquiredBy": "Orchestration",
             "lifetime": "Call",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           }
         ],
         "note": "Composite inspection requires a consistent shared snapshot of the namespace Objects; Management does not acquire a second lock layer.",
@@ -1101,7 +1125,7 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Stripe",
@@ -1111,7 +1135,7 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "Runtime Stripe Cache"
+            "protectedData": "RuntimeStripeCache"
           }
         ],
         "note": "Distribution.DeleteObjects separately excludes autonomous Cleanup with per-Version exclusive locks.",
@@ -1129,7 +1153,7 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Object",
@@ -1139,7 +1163,7 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Stripe",
@@ -1149,7 +1173,7 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CacheAccess",
-            "protectedData": "Runtime Stripe Cache"
+            "protectedData": "RuntimeStripeCache"
           },
           {
             "scope": "Stripe",
@@ -1159,10 +1183,12 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CacheAccess",
-            "protectedData": "Runtime Stripe Cache"
+            "protectedData": "RuntimeStripeCache",
+            "condition": "new Object is published with only its committed Stripe 0 Cache entry; initial data Stripe buffers are private to creation"
           }
         ],
-        "delegatesTo": null
+        "delegatesTo": null,
+        "note": "New Object data is initially persisted before publication. Only its Stripe 0 Cache entry is retained after publication; initial data Stripe buffers are private to creation."
       },
       {
         "package": "pkg/orchestration",
@@ -1176,7 +1202,8 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace",
+            "condition": "only when Sync is requested or the backing File has at least one Dirty Stripe"
           },
           {
             "scope": "Stripe",
@@ -1186,7 +1213,8 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "Runtime Stripe Cache"
+            "protectedData": "RuntimeStripeCache",
+            "condition": "only the actual Dirty StripeIDs; empty when no Stripe Cache is Dirty"
           }
         ],
         "note": "The Distribution WriteStripeSet call separately acquires its Stripe and target-Version locks through Stripe 0 commit.",
@@ -1204,7 +1232,7 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Stripe",
@@ -1214,7 +1242,8 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "Runtime Stripe Cache"
+            "protectedData": "RuntimeStripeCache",
+            "condition": "only the actual Dirty StripeIDs; empty when no Stripe Cache is Dirty"
           }
         ],
         "note": "The Distribution WriteStripeSet call separately acquires its Stripe and target-Version locks through Stripe 0 commit.",
@@ -1232,7 +1261,7 @@
             "mode": "shared",
             "acquiredBy": "Orchestration",
             "lifetime": "Call",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Object",
@@ -1242,7 +1271,7 @@
             "mode": "shared",
             "acquiredBy": "Orchestration",
             "lifetime": "Call",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Object",
@@ -1252,7 +1281,7 @@
             "mode": "shared",
             "acquiredBy": "Orchestration",
             "lifetime": "Call",
-            "protectedData": "Header and Namespace state",
+            "protectedData": "HeaderAndNamespace",
             "condition": "only the direct children for a Directory; the namespace traversal set for a File"
           }
         ],
@@ -1271,7 +1300,7 @@
             "mode": "shared",
             "acquiredBy": "Orchestration",
             "lifetime": "Call",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Stripe",
@@ -1281,7 +1310,7 @@
             "mode": "shared",
             "acquiredBy": "Orchestration",
             "lifetime": "CacheAccess",
-            "protectedData": "Runtime Stripe Cache"
+            "protectedData": "RuntimeStripeCache"
           }
         ],
         "note": "The Stripe-cache requirement is conditional on SummaryOnly; detailed logical-missing-state derivation requires the shared Object snapshot.",
@@ -1299,7 +1328,7 @@
             "mode": "shared",
             "acquiredBy": "Orchestration",
             "lifetime": "Call",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           }
         ],
         "delegatesTo": null
@@ -1316,27 +1345,28 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Object",
-            "objectSelector": "request.SourceID",
+            "objectSelector": "request.SourceID when it is a HardLink alias",
             "stripeSelector": null,
             "versionSelector": null,
             "mode": "shared",
             "acquiredBy": "Orchestration",
             "lifetime": "Call",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace",
+            "condition": "only when SourceID is a distinct HardLink Object"
           },
           {
             "scope": "Object",
-            "objectSelector": "source File ObjectID, resolving HardLink target when needed",
+            "objectSelector": "backing File ObjectID resolved from request.SourceID",
             "stripeSelector": null,
             "versionSelector": null,
-            "mode": "shared",
+            "mode": "exclusive",
             "acquiredBy": "Orchestration",
-            "lifetime": "Call",
-            "protectedData": "Header and Namespace state"
+            "lifetime": "CommitBoundary",
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Object",
@@ -1346,7 +1376,7 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Stripe",
@@ -1355,8 +1385,18 @@
             "versionSelector": null,
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
-            "lifetime": "CacheAccess",
-            "protectedData": "Runtime Stripe Cache"
+            "lifetime": "CommitBoundary",
+            "protectedData": "RuntimeStripeCache"
+          },
+          {
+            "scope": "Stripe",
+            "objectSelector": "backing File ObjectID resolved from request.SourceID",
+            "stripeSelector": "0",
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "RuntimeStripeCache"
           },
           {
             "scope": "Stripe",
@@ -1365,11 +1405,11 @@
             "versionSelector": null,
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
-            "lifetime": "CacheAccess",
-            "protectedData": "Runtime Stripe Cache"
+            "lifetime": "CommitBoundary",
+            "protectedData": "RuntimeStripeCache"
           }
         ],
-        "note": "When SourceID is a HardLink, also lock its backing File Object shared; duplicate ObjectIDs are deduplicated by the Object lock group.",
+        "note": "Link updates the backing File Header timestamp through its Stripe 0 Cache, creates a separate HardLink Header / Stripe 0 Cache, and updates the parent Directory Header. If SourceID is itself a HardLink, its alias Object is shared-locked while the backing File Object is exclusive-locked.",
         "delegatesTo": null
       },
       {
@@ -1384,7 +1424,7 @@
             "mode": "shared",
             "acquiredBy": "Orchestration",
             "lifetime": "Call",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Object",
@@ -1394,7 +1434,7 @@
             "mode": "shared",
             "acquiredBy": "Orchestration",
             "lifetime": "Call",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           }
         ],
         "delegatesTo": null
@@ -1411,7 +1451,7 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Object",
@@ -1421,7 +1461,7 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Stripe",
@@ -1431,7 +1471,7 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CacheAccess",
-            "protectedData": "Runtime Stripe Cache"
+            "protectedData": "RuntimeStripeCache"
           },
           {
             "scope": "Stripe",
@@ -1441,10 +1481,12 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CacheAccess",
-            "protectedData": "Runtime Stripe Cache"
+            "protectedData": "RuntimeStripeCache",
+            "condition": "new Object is published with only its committed Stripe 0 Cache entry; initial data Stripe buffers are private to creation"
           }
         ],
-        "delegatesTo": null
+        "delegatesTo": null,
+        "note": "New Object data is initially persisted before publication. Only its Stripe 0 Cache entry is retained after publication; initial data Stripe buffers are private to creation."
       },
       {
         "package": "pkg/orchestration",
@@ -1458,7 +1500,7 @@
             "mode": "shared",
             "acquiredBy": "Orchestration",
             "lifetime": "Call",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Object",
@@ -1468,7 +1510,7 @@
             "mode": "shared",
             "acquiredBy": "Orchestration",
             "lifetime": "Call",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           }
         ],
         "delegatesTo": null
@@ -1485,7 +1527,7 @@
             "mode": "shared",
             "acquiredBy": "Orchestration",
             "lifetime": "Call",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Object",
@@ -1495,7 +1537,7 @@
             "mode": "shared",
             "acquiredBy": "Orchestration",
             "lifetime": "Call",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           }
         ],
         "delegatesTo": null
@@ -1512,7 +1554,7 @@
             "mode": "shared",
             "acquiredBy": "Orchestration",
             "lifetime": "Call",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           }
         ],
         "delegatesTo": null
@@ -1529,7 +1571,7 @@
             "mode": "shared",
             "acquiredBy": "Orchestration",
             "lifetime": "Call",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Object",
@@ -1539,26 +1581,40 @@
             "mode": "shared",
             "acquiredBy": "Orchestration",
             "lifetime": "Call",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Stripe",
             "objectSelector": "backing File ObjectID",
-            "stripeSelector": "data StripeIDs intersecting the requested byte range, including Stripe 0 when applicable",
+            "stripeSelector": "data StripeIDs intersecting the requested byte range",
             "versionSelector": null,
-            "mode": "shared",
+            "mode": "shared-or-exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CacheAccess",
-            "protectedData": "Runtime Stripe Cache"
+            "protectedData": "RuntimeStripeCache",
+            "condition": "shared on Cache hit; exclusive when a Cache miss loads and publishes the requested Stripe"
           }
         ],
-        "delegatesTo": null
+        "delegatesTo": null,
+        "note": "The Header is read under the Object shared lock. Stripe Cache locks cover only data Stripes intersecting the requested byte range; Read does not lock Stripe 0 merely to read Header fields. A Cache miss requires exclusive access only while publishing the loaded entry."
       },
       {
         "package": "pkg/orchestration",
         "name": "Orchestration.ReleaseLocked",
-        "locks": [],
-        "note": "No Object/Stripe/Version lock: only handle and runtime-file open-count bookkeeping changes.",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "backing File ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "Call",
+            "protectedData": "HeaderAndNamespace",
+            "condition": "only when Release drops the last open handle of a logically deleted File and enqueues it for physical deletion"
+          }
+        ],
+        "note": "Handle closed state and openCount use their dedicated handle / runtime-file mutexes. The Object lock is needed only for the conditional deletion-queue publication.",
         "delegatesTo": null
       },
       {
@@ -1573,7 +1629,7 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Object",
@@ -1583,7 +1639,7 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Object",
@@ -1593,7 +1649,7 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Object",
@@ -1603,7 +1659,7 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Object",
@@ -1613,7 +1669,7 @@
             "mode": "shared",
             "acquiredBy": "Orchestration",
             "lifetime": "Call",
-            "protectedData": "Header and Namespace state",
+            "protectedData": "HeaderAndNamespace",
             "condition": "only the actual traversal set for the source kind and replacement path"
           },
           {
@@ -1624,7 +1680,7 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Object",
@@ -1634,7 +1690,7 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Stripe",
@@ -1644,7 +1700,7 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "Runtime Stripe Cache"
+            "protectedData": "RuntimeStripeCache"
           }
         ],
         "note": "The Object set is the two parent directories, moved/replaced entries, any backing File whose Header changes, and only the namespace Objects actually traversed for cycle / HardLink checks.",
@@ -1662,7 +1718,7 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Object",
@@ -1672,7 +1728,7 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Stripe",
@@ -1682,7 +1738,7 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "Runtime Stripe Cache"
+            "protectedData": "RuntimeStripeCache"
           }
         ],
         "delegatesTo": null
@@ -1699,28 +1755,28 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CacheAccess",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Object",
-            "objectSelector": "request ObjectID when it is a distinct HardLink",
+            "objectSelector": "request.ObjectID when it is a distinct HardLink alias",
             "stripeSelector": null,
             "versionSelector": null,
             "mode": "shared",
             "acquiredBy": "Orchestration",
             "lifetime": "Call",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Stripe",
-            "objectSelector": "backing File ObjectID",
-            "stripeSelector": "Stripe 0; plus only data StripeIDs rebuilt when Size changes",
+            "objectSelector": "backing File ObjectID or request.ObjectID",
+            "stripeSelector": "Stripe 0; plus data StripeIDs in the resize plan when Size changes",
             "versionSelector": null,
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CacheAccess",
-            "protectedData": "Runtime Stripe Cache",
-            "condition": "Stripe 0 only when a Header field changes; data Stripes only when Size changes and only from the resize plan"
+            "protectedData": "RuntimeStripeCache",
+            "condition": "Stripe 0 belongs to the Object whose Header changes; data Stripes are included only for a size-changing resize"
           }
         ],
         "delegatesTo": null
@@ -1761,7 +1817,7 @@
             "mode": "shared",
             "acquiredBy": "Orchestration",
             "lifetime": "Call",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           }
         ],
         "delegatesTo": null
@@ -1784,7 +1840,7 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Object",
@@ -1794,7 +1850,7 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Stripe",
@@ -1804,20 +1860,22 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CacheAccess",
-            "protectedData": "Runtime Stripe Cache"
+            "protectedData": "RuntimeStripeCache"
           },
           {
             "scope": "Stripe",
             "objectSelector": "new ObjectID",
-            "stripeSelector": "Stripe 0 plus data StripeIDs containing the symlink target",
+            "stripeSelector": "0",
             "versionSelector": null,
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CacheAccess",
-            "protectedData": "Runtime Stripe Cache"
+            "protectedData": "RuntimeStripeCache",
+            "condition": "new Object is published with only its committed Stripe 0 Cache entry; initial data Stripe buffers are private to creation"
           }
         ],
-        "delegatesTo": null
+        "delegatesTo": null,
+        "note": "New Object data is initially persisted before publication. Only its Stripe 0 Cache entry is retained after publication; initial data Stripe buffers are private to creation."
       },
       {
         "package": "pkg/orchestration",
@@ -1831,17 +1889,17 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CacheAccess",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Object",
-            "objectSelector": "request ObjectID when it is a distinct HardLink",
+            "objectSelector": "request.ObjectID when it is a distinct HardLink alias",
             "stripeSelector": null,
             "versionSelector": null,
             "mode": "shared",
             "acquiredBy": "Orchestration",
             "lifetime": "Call",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Stripe",
@@ -1851,7 +1909,8 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CacheAccess",
-            "protectedData": "Runtime Stripe Cache"
+            "protectedData": "RuntimeStripeCache",
+            "condition": "only when Size changes; Stripe 0 plus data StripeIDs in the resize plan"
           }
         ],
         "delegatesTo": null
@@ -1868,7 +1927,7 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Object",
@@ -1878,7 +1937,7 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Object",
@@ -1888,7 +1947,7 @@
             "mode": "shared",
             "acquiredBy": "Orchestration",
             "lifetime": "Call",
-            "protectedData": "Header and Namespace state",
+            "protectedData": "HeaderAndNamespace",
             "condition": "only when unlinking a File or HardLink"
           },
           {
@@ -1899,7 +1958,7 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Stripe",
@@ -1909,7 +1968,7 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CommitBoundary",
-            "protectedData": "Runtime Stripe Cache"
+            "protectedData": "RuntimeStripeCache"
           }
         ],
         "note": "The backing File Object is exclusive only when its Header changes; the namespace traversal is limited to the Objects consulted for the remaining-link count.",
@@ -1927,7 +1986,7 @@
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CacheAccess",
-            "protectedData": "Header and Namespace state",
+            "protectedData": "HeaderAndNamespace",
             "condition": "only for non-empty writes that can change file state"
           },
           {
@@ -1938,21 +1997,22 @@
             "mode": "shared",
             "acquiredBy": "Orchestration",
             "lifetime": "Call",
-            "protectedData": "Header and Namespace state"
+            "protectedData": "HeaderAndNamespace"
           },
           {
             "scope": "Stripe",
             "objectSelector": "backing File ObjectID",
-            "stripeSelector": "Stripe 0 plus data StripeIDs intersecting the write range",
+            "stripeSelector": "Stripe 0 plus data StripeIDs changed by the in-place write range or resize/rebuild plan",
             "versionSelector": null,
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
             "lifetime": "CacheAccess",
-            "protectedData": "Runtime Stripe Cache",
+            "protectedData": "RuntimeStripeCache",
             "condition": "only for non-empty writes; Stripe 0 is included for the Header update"
           }
         ],
-        "delegatesTo": null
+        "delegatesTo": null,
+        "note": "Write itself owns Object and Cache locks only. prepareFileWriteLocked delegates stale persisted-Version cleanup to Distribution.PrepareWriteStart, which acquires candidate Version locks one at a time. O_SYNC / O_DSYNC additionally invokes the Distribution persistence and Sync APIs with their own lock contracts."
       },
       {
         "package": "pkg/platform",

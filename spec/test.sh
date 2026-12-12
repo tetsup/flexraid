@@ -2610,6 +2610,20 @@ run_case \
   "reject"
 
 run_case \
+  "api-lock-contract-protected-data-mismatch" \
+  "spec/api_lock_contracts.cue" \
+  "spec/testdata/api_lock_contract_protected_data_mismatch_invalid.json" \
+  "requirement: #APILockRequirement" \
+  "reject"
+
+run_case \
+  "api-lock-contract-shared-or-exclusive-without-condition" \
+  "spec/api_lock_contracts.cue" \
+  "spec/testdata/api_lock_contract_shared_or_exclusive_without_condition_invalid.json" \
+  "requirement: #APILockRequirement" \
+  "reject"
+
+run_case \
   "api-lock-contract-duplicate-target" \
   "spec/api_lock_contracts.cue" \
   "spec/testdata/api_lock_contract_duplicate_target_invalid.json" \
