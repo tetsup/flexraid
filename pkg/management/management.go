@@ -36,6 +36,7 @@ type Management struct {
 	grpcMu                        sync.Mutex
 	grpcServer                    grpcServer
 	grpcSocketPath                string
+	disableCleanupWorker          bool
 }
 
 func New(request NewRequest) (*Management, error) {
@@ -74,6 +75,7 @@ func New(request NewRequest) (*Management, error) {
 		metrics:                       newMetricsCollector(),
 		trace:                         newTraceRecorder(),
 		grpcSocketPath:                request.Config.GRPCSocketPath,
+		disableCleanupWorker:          request.Config.DisableCleanupWorker,
 	}
 	if request.Distribution != nil {
 		request.Distribution.SetTraceRecorder(layer.trace)
