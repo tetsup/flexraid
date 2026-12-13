@@ -1,0 +1,277 @@
+{
+  "plan": {
+    "geometryPlan": {
+      "geometry": {
+        "dataSize": 60,
+        "allowedN": [
+          2,
+          3
+        ],
+        "constants": {
+          "blockSize": 4,
+          "stripe0ChunkSize": 4,
+          "headerSize": 1,
+          "maxChunkSize": 16
+        },
+        "selectedN": 3,
+        "mode": "Stripe",
+        "stripe0DataCapacity": 11,
+        "stripe1ChunkSize": 16,
+        "stripeCount": 3
+      },
+      "plan": {
+        "policy": {
+          "constants": {
+            "blockSize": 4,
+            "stripe0ChunkSize": 4,
+            "headerSize": 1,
+            "maxChunkSize": 16
+          },
+          "layout": {
+            "mode": "Stripe",
+            "chunkSize": 16,
+            "dataChunks": 3,
+            "parityChunks": 1
+          },
+          "minMirrorCopies": 2,
+          "maxChunkSize": 16
+        },
+        "stripes": {
+          "0": {
+            "stripeID": 0,
+            "layout": {
+              "type": "P",
+              "driveCount": 4
+            },
+            "chunkSize": 4
+          },
+          "1": {
+            "stripeID": 1,
+            "layout": {
+              "type": "P",
+              "driveCount": 4
+            },
+            "chunkSize": 16
+          },
+          "2": {
+            "stripeID": 2,
+            "layout": {
+              "type": "P",
+              "driveCount": 4
+            },
+            "chunkSize": 16
+          }
+        }
+      }
+    },
+    "versionPlan": {
+      "version": 1,
+      "objectPlan": {
+        "policy": {
+          "constants": {
+            "blockSize": 4,
+            "stripe0ChunkSize": 4,
+            "headerSize": 1,
+            "maxChunkSize": 16
+          },
+          "layout": {
+            "mode": "Stripe",
+            "chunkSize": 16,
+            "dataChunks": 3,
+            "parityChunks": 1
+          },
+          "minMirrorCopies": 2,
+          "maxChunkSize": 16
+        },
+        "stripes": {
+          "0": {
+            "stripeID": 0,
+            "layout": {
+              "type": "P",
+              "driveCount": 4
+            },
+            "chunkSize": 4
+          },
+          "1": {
+            "stripeID": 1,
+            "layout": {
+              "type": "P",
+              "driveCount": 4
+            },
+            "chunkSize": 16
+          },
+          "2": {
+            "stripeID": 2,
+            "layout": {
+              "type": "P",
+              "driveCount": 4
+            },
+            "chunkSize": 16
+          }
+        }
+      },
+      "stripePlacements": {
+        "0": {
+          "drives": {
+            "drive-0": {
+              "control": {
+                "operationalState": "Available",
+                "placementAvailableBytes": 1000
+              },
+              "reservedBytes": 0
+            },
+            "drive-1": {
+              "control": {
+                "operationalState": "Available",
+                "placementAvailableBytes": 1000
+              },
+              "reservedBytes": 0
+            },
+            "drive-2": {
+              "control": {
+                "operationalState": "Available",
+                "placementAvailableBytes": 1000
+              },
+              "reservedBytes": 0
+            },
+            "drive-3": {
+              "control": {
+                "operationalState": "Available",
+                "placementAvailableBytes": 1000
+              },
+              "reservedBytes": 0
+            }
+          },
+          "requiredBytesByDrive": {
+            "drive-0": 4,
+            "drive-1": 4,
+            "drive-2": 4,
+            "drive-3": 4
+          }
+        },
+        "1": {
+          "drives": {
+            "drive-0": {
+              "control": {
+                "operationalState": "Available",
+                "placementAvailableBytes": 1000
+              },
+              "reservedBytes": 0
+            },
+            "drive-1": {
+              "control": {
+                "operationalState": "Available",
+                "placementAvailableBytes": 1000
+              },
+              "reservedBytes": 0
+            },
+            "drive-2": {
+              "control": {
+                "operationalState": "Available",
+                "placementAvailableBytes": 1000
+              },
+              "reservedBytes": 0
+            },
+            "drive-3": {
+              "control": {
+                "operationalState": "Available",
+                "placementAvailableBytes": 1000
+              },
+              "reservedBytes": 0
+            }
+          },
+          "requiredBytesByDrive": {
+            "drive-0": 16,
+            "drive-1": 16,
+            "drive-2": 16,
+            "drive-3": 16
+          }
+        },
+        "2": {
+          "drives": {
+            "drive-0": {
+              "control": {
+                "operationalState": "Available",
+                "placementAvailableBytes": 1000
+              },
+              "reservedBytes": 0
+            },
+            "drive-1": {
+              "control": {
+                "operationalState": "Available",
+                "placementAvailableBytes": 1000
+              },
+              "reservedBytes": 0
+            },
+            "drive-2": {
+              "control": {
+                "operationalState": "Available",
+                "placementAvailableBytes": 1000
+              },
+              "reservedBytes": 0
+            },
+            "drive-3": {
+              "control": {
+                "operationalState": "Available",
+                "placementAvailableBytes": 1000
+              },
+              "reservedBytes": 0
+            }
+          },
+          "requiredBytesByDrive": {
+            "drive-0": 16,
+            "drive-1": 16,
+            "drive-2": 16,
+            "drive-3": 16
+          }
+        }
+      },
+      "aggregateCapacity": {
+        "drives": {
+          "drive-0": {
+            "control": {
+              "operationalState": "Available",
+              "placementAvailableBytes": 1000
+            },
+            "reservedBytes": 0
+          },
+          "drive-1": {
+            "control": {
+              "operationalState": "Available",
+              "placementAvailableBytes": 1000
+            },
+            "reservedBytes": 0
+          },
+          "drive-2": {
+            "control": {
+              "operationalState": "Available",
+              "placementAvailableBytes": 1000
+            },
+            "reservedBytes": 0
+          },
+          "drive-3": {
+            "control": {
+              "operationalState": "Available",
+              "placementAvailableBytes": 1000
+            },
+            "reservedBytes": 0
+          }
+        },
+        "requiredBytesByDrive": {
+          "drive-0": 36,
+          "drive-1": 36,
+          "drive-2": 36,
+          "drive-3": 36
+        }
+      },
+      "phase": "Planned",
+      "reservationsHeld": false,
+      "committedWritesAccounted": false,
+      "previousVersionExists": false,
+      "previousVersionRetained": false,
+      "previousVersionReleased": false,
+      "partialWritesRemain": false,
+      "partialWritesAccounted": false
+    }
+  }
+}

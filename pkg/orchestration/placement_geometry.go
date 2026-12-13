@@ -19,6 +19,7 @@ type placementGeometry struct {
 // that can hold the file in Stripe 0. N=2 is the two-copy Mirror layout;
 // N>=3 is a single-parity layout. If Stripe 0 is insufficient, it derives the
 // first data-Stripe size and count using block-aligned chunks.
+// [PlacementGeometrySelection]
 func derivePlacementGeometry(size uint64, allowedN []int, stripe0ChunkSize, maxDataChunkSize uint32) (placementGeometry, error) {
 	if len(allowedN) == 0 || stripe0ChunkSize <= uint32(cfg.HeaderReservedSize) ||
 		uint64(stripe0ChunkSize)%cfg.BlockSize != 0 || maxDataChunkSize < uint32(cfg.BlockSize) ||

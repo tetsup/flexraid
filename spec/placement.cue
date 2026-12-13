@@ -55,9 +55,11 @@ import "list"
 	// Stripe assignments may use different Drive sets. StripeID 1 uses the
 	// variable first-data-Stripe size; StripeID 2 onward use maxChunkSize.
 	stripes: [string]: {
-		stripeID:  int & >=0
-		layout:    #PhysicalLayout
-		chunkSize: int & >0
+		stripeID:    int & >=0
+		layout:      #PhysicalLayout
+		chunkSize:   int & >0
+		dataStart?:  int & >=0
+		dataLength?: int & >0
 
 		if policy.layout.mode == "Mirror" {
 			layout: {
@@ -279,5 +281,165 @@ import "list"
 	}
 	if result == "Rejected" {
 		after: before
+	}
+}
+
+// [GeometryBackedObjectPlacementPlan]
+// Binds calculated geometry to the existing logical Object plan. The latter
+// defines contiguous Stripe IDs and their physical Layout / ChunkSize.
+#GeometryBackedObjectPlacementPlan: {
+	geometry: #PlacementGeometrySelection
+	plan:     #ObjectPlacementPlan
+
+	plan: {
+		policy: {
+			layout: {
+				dataChunks: geometry.selectedN
+				if geometry.selectedN == 2 {
+					mode:         "Mirror"
+					parityChunks: 0
+				}
+				if geometry.selectedN >= 3 {
+					mode:         "Stripe"
+					parityChunks: 1
+				}
+				chunkSize: geometry.stripe1ChunkSize
+			}
+		}
+		stripes: "0": {
+			chunkSize: geometry.constants.stripe0ChunkSize
+			dataStart: 0
+			if geometry.stripeCount == 1 {
+				dataLength: geometry.dataSize
+			}
+			if geometry.stripeCount > 1 {
+				dataLength: geometry.stripe0DataCapacity
+			}
+		}
+		if geometry.stripeCount > 1 {
+			stripes: "1": {
+				chunkSize: geometry.stripe1ChunkSize
+				dataStart: geometry.stripe0DataCapacity
+				if geometry.stripeCount == 2 {
+					dataLength: geometry.dataSize - geometry.stripe0DataCapacity
+				}
+				if geometry.stripeCount >= 3 {
+					dataLength: geometry.stripe1ChunkSize * geometry.selectedN
+				}
+			}
+		}
+		if geometry.stripeCount >= 3 {
+			policy: {layout: {chunkSize: geometry.constants.maxChunkSize}}
+		}
+		for id, stripe in plan.stripes {
+			if stripe.stripeID >= 2 {
+				stripes: "\(id)": {
+					dataStart: geometry.stripe0DataCapacity + geometry.constants.maxChunkSize*geometry.selectedN*(stripe.stripeID-1)
+					if geometry.dataSize-dataStart >= geometry.constants.maxChunkSize*geometry.selectedN {
+						dataLength: geometry.constants.maxChunkSize * geometry.selectedN
+					}
+					if geometry.dataSize-dataStart < geometry.constants.maxChunkSize*geometry.selectedN {
+						dataLength: geometry.dataSize - dataStart
+					}
+				}
+			}
+		}
+	}
+	_stripeCountMatches: len(plan.stripes) == geometry.stripeCount
+}
+
+// [GeometryBackedVersionPlacementPlan]
+// Version-specific physical Drive assignments and capacity reservations must
+// cover exactly the logical Stripe set derived by GeometryBackedObjectPlacementPlan.
+#GeometryBackedVersionPlacementPlan: {
+	geometryPlan: #GeometryBackedObjectPlacementPlan
+	versionPlan:  #VersionPlacementPlan
+	versionPlan: {objectPlan: geometryPlan.plan}
+	_stripeCountMatches: len(versionPlan.stripePlacements) == geometryPlan.geometry.stripeCount
+	for stripeID, stripe in geometryPlan.plan.stripes {
+		for _, required in versionPlan.stripePlacements[stripeID].requiredBytesByDrive {
+			_physicalChunkSizeMatches: required == stripe.chunkSize
+		}
+	}
+}
+
+// [PlacementResizeStripeChange]
+#PlacementResizeStripeChange: {
+	oldExists: bool
+	newExists: bool
+	old: {
+		dataStart:  int & >=0
+		dataLength: int & >0
+		chunkSize:  int & >0
+		layout:     #PhysicalLayout
+	}
+	new: {
+		dataStart:  int & >=0
+		dataLength: int & >0
+		chunkSize:  int & >0
+		layout:     #PhysicalLayout
+	}
+	action: "Retain" | "Rewrite" | "Create" | "Remove"
+	if !oldExists && newExists {
+		action: "Create"
+	}
+	if oldExists && !newExists {
+		action: "Remove"
+	}
+	if oldExists && newExists &&
+		old.dataStart == new.dataStart && old.dataLength == new.dataLength &&
+		old.chunkSize == new.chunkSize && old.layout.type == new.layout.type &&
+		old.layout.driveCount == new.layout.driveCount {
+		action: "Retain"
+	}
+	if oldExists && newExists &&
+		(old.dataStart != new.dataStart || old.dataLength != new.dataLength ||
+		old.chunkSize != new.chunkSize || old.layout.type != new.layout.type ||
+		old.layout.driveCount != new.layout.driveCount) {
+		action: "Rewrite"
+	}
+}
+
+// [PlacementResizeTransition]
+// Every size change is evaluated against old and newly derived geometry. The
+// per-Stripe action map accounts for the union of old and new logical Stripe IDs.
+#PlacementResizeTransition: {
+	oldPlan: #GeometryBackedObjectPlacementPlan
+	newPlan: #GeometryBackedObjectPlacementPlan
+	changes: [string]: #PlacementResizeStripeChange
+	replacementCommitted:         bool
+	obsoletePhysicalDataReleased: bool
+	if obsoletePhysicalDataReleased {
+		replacementCommitted: true
+	}
+	unionStripeCount: int & >=oldPlan.geometry.stripeCount & >=newPlan.geometry.stripeCount
+	if oldPlan.geometry.stripeCount >= newPlan.geometry.stripeCount {
+		unionStripeCount: oldPlan.geometry.stripeCount
+	}
+	if newPlan.geometry.stripeCount > oldPlan.geometry.stripeCount {
+		unionStripeCount: newPlan.geometry.stripeCount
+	}
+	_unionStripeChangesComplete: len(changes) == unionStripeCount
+	for i in list.Range(0, unionStripeCount, 1) {
+		changes: "\(i)": {
+			oldExists: i < oldPlan.geometry.stripeCount
+			newExists: i < newPlan.geometry.stripeCount
+		}
+		if i < oldPlan.geometry.stripeCount {
+			oldPlan: {plan: {stripes: "\(i)": {
+				dataStart:  changes["\(i)"].old.dataStart
+				dataLength: changes["\(i)"].old.dataLength
+				chunkSize:  changes["\(i)"].old.chunkSize
+				layout:     changes["\(i)"].old.layout
+			}}}
+		}
+		if i < newPlan.geometry.stripeCount {
+			newPlan: {plan: {stripes: "\(i)": {
+				dataStart:  changes["\(i)"].new.dataStart
+				dataLength: changes["\(i)"].new.dataLength
+				chunkSize:  changes["\(i)"].new.chunkSize
+				layout:     changes["\(i)"].new.layout
+			}}}
+		}
 	}
 }

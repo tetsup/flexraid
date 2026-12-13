@@ -75,10 +75,15 @@ StripeID 1 is also fixed at that maximum whenever StripeID 2 exists.
 
 The selection inputs are parameterized by the permitted N set,
 `stripe0ChunkSize`, and `maxChunkSize`; block and Header sizes come from the
-format constants. The CUE definition validates the selected N, threshold,
-first data-Chunk size, and total Stripe count. Go derives the runtime placement
-with the same inputs and has independent boundary and alternate-configuration
-tests.
+format constants. `#PlacementGeometrySelection` validates the selected N,
+threshold, first data-Chunk size, and total Stripe count. This result is then
+bound by `#GeometryBackedObjectPlacementPlan` to the Object's logical Stripe
+set and physical Layout / ChunkSize; it is not an independent advisory model.
+`#GeometryBackedVersionPlacementPlan` binds that exact Stripe set to the
+per-Version physical Drive assignments and capacity reservations, requiring
+each assigned Drive allocation to equal that Stripe's ChunkSize. Go derives
+the runtime placement with the same inputs and has independent boundary and
+alternate-configuration tests.
 
 `#StripeCapacity` records the capacity boundaries derived for a selected
 layout. Recovered Stripe IDs must form a contiguous sequence starting at zero.
@@ -418,8 +423,12 @@ whether a Drive has nonzero free space or its relative size ranking.
 `#ObjectPlacementPlan` defines its contiguous logical Stripe layout, including
 mandatory Stripe 0, the variable first data-Stripe ChunkSize, and the fixed
 maximum ChunkSize for StripeID 2 onward; it does not select physical Drives.
-`#VersionPlacementPlan` maps each Stripe to its physical Drive set and allows a
-new Version to use a placement distinct from earlier Versions.
+`#GeometryBackedObjectPlacementPlan` requires this logical plan to match the
+calculated geometry's N, mode, Stripe count, and Chunk sizes.
+`#GeometryBackedVersionPlacementPlan` then requires Version-specific physical
+placements to cover exactly that logical Stripe set. `#VersionPlacementPlan`
+maps each Stripe to its physical Drive set and allows a new Version to use a
+placement distinct from earlier Versions.
 The aggregate per-Drive requirement must equal the sum of that Version's
 per-Stripe physical requirements. `#CommittedVersionPlacementImmutable` prevents changing
 the Object layout or Stripe-to-Drive assignments of an already committed
@@ -430,6 +439,16 @@ observed free capacity. The reservation ledger must be updated atomically with
 plan admission; a stale capacity observation alone is not a reservation. The
 capacity values embedded in a placement plan are the evidence snapshot used
 when that plan was evaluated, not a live Drive status feed.
+
+`#PlacementResizeTransition` models the old and newly derived geometry for a
+file-size change. Its `changes` map covers the union of the old and new Stripe
+IDs. Each `#PlacementResizeStripeChange` is `Retain` only when the logical
+range and physical geometry are unchanged; otherwise an existing Stripe is
+`Rewrite`, a new Stripe is `Create`, and a Stripe no longer in the logical plan
+is `Remove`. The replacement Version must be committed before obsolete
+physical data is released. Runtime resize paths
+recompute the plan for size-changing Write / SetAttr / Truncate operations and
+rebuild only the ranges that require it; same-size overwrites do not replan.
 
 `#DriveReservationLedger` records outstanding reservations by plan identity
 and derives its reserved total from those entries. `#PlacementReservationAdmission`

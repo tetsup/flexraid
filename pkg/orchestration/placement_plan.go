@@ -15,6 +15,7 @@ type stripePlacement struct {
 	DataSize  uint64
 }
 
+// [GeometryBackedObjectPlacementPlan]
 // planPlacement returns the logical capacity and physical layout for each stripe.
 func planPlacement(size uint64, overrides ...cfg.Placement) ([]stripePlacement, error) {
 	p := cfg.DefaultPlacement()
@@ -71,6 +72,7 @@ func planPlacement(size uint64, overrides ...cfg.Placement) ([]stripePlacement, 
 	return plan, nil
 }
 
+// [PlacementResizeTransition]
 // planPlacementForResize re-derives the complete placement for every size
 // change. Unchanged stripes are retained by rebuildFileCacheFromStripes when
 // their logical range and physical geometry still match.

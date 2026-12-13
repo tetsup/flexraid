@@ -65,6 +65,7 @@ func newMultiStripeWriteFixture(t *testing.T, chunkSize uint32, regularStripes i
 	return fixture, payload
 }
 
+// [PlacementResizeTransition]
 func TestWriteGrowthRecalculatesVariableFirstDataStripeAndPreservesData(t *testing.T) {
 	fixture, payload := newMultiStripeWriteFixture(t, 16*1024, 3, 777)
 	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
@@ -112,6 +113,7 @@ func TestWriteGrowthRecalculatesVariableFirstDataStripeAndPreservesData(t *testi
 	}
 }
 
+// [PlacementResizeTransition]
 func TestWriteGrowthAtMaximumChunkDoesNotTouchUnchangedStripes(t *testing.T) {
 	fixture, payload := newMultiStripeWriteFixture(t, cfg.DefaultChunkSize, 3, 777)
 	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
@@ -195,6 +197,7 @@ func TestSparseWriteSharesSingleZeroStripeBuffer(t *testing.T) {
 	}
 }
 
+// [PlacementResizeTransition]
 func TestTruncateToOneStripeDropsTailCacheAndPreservesPrefix(t *testing.T) {
 	fixture, payload := newMultiStripeWriteFixture(t, 16*1024, 3, 777)
 	handle := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))

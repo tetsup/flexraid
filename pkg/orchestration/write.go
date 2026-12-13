@@ -303,6 +303,8 @@ func (layer *Orchestration) loadStripeForWriteLocked(ctx context.Context, file *
 	return &stripeCacheEntry{data: append([]byte(nil), data...), version: version, state: stripeCacheClean}, nil
 }
 
+// [PlacementResizeTransition]
+// [PlacementResizeStripeChange]
 // rebuildFileCacheFromStripes maps old logical ranges to the new stripe geometry.
 // It never assembles the whole file into one byte slice; each source and destination
 // operation is bounded by an individual stripe.

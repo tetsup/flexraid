@@ -8,6 +8,7 @@ import (
 	cfg "github.com/tetsup/flexraid/pkg/shared/config"
 )
 
+// [GeometryBackedObjectPlacementPlan]
 func TestPlanPlacementMirrorBoundary(t *testing.T) {
 	plan, err := planPlacement(3072)
 	if err != nil {
@@ -95,6 +96,7 @@ func TestLocateFileOffsetUsesReservedFirstStripe(t *testing.T) {
 	}
 }
 
+// [PlacementGeometrySelection]
 func TestDerivePlacementGeometryDefaultBoundaries(t *testing.T) {
 	const (
 		stripe0         = uint32(4 * 1024)

@@ -2994,6 +2994,78 @@ run_case \
   "pass" \
   "spec/object_namespace.cue"
 
+run_case \
+  "placement-geometry-backed-plan-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_geometry_backed_plan_valid.json" \
+  "plan: #GeometryBackedObjectPlacementPlan" \
+  "pass" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-resize-transition-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_resize_transition_valid.json" \
+  "transition: #PlacementResizeTransition" \
+  "pass" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+
+run_case \
+  "placement-resize-retain-changed-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_resize_retain_changed_invalid.json" \
+  "transition: #PlacementResizeTransition" \
+  "reject" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-geometry-backed-version-plan-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_geometry_backed_version_plan_valid.json" \
+  "plan: #GeometryBackedVersionPlacementPlan" \
+  "pass" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+
+run_case \
+  "placement-geometry-backed-version-plan-wrong-chunk-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_geometry_backed_version_plan_wrong_chunk_invalid.json" \
+  "plan: #GeometryBackedVersionPlacementPlan" \
+  "reject" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-geometry-backed-mirror-plan-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_geometry_backed_mirror_plan_valid.json" \
+  "plan: #GeometryBackedObjectPlacementPlan" \
+  "pass" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-resize-release-before-commit-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_resize_release_before_commit_invalid.json" \
+  "transition: #PlacementResizeTransition" \
+  "reject" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
 echo "CUE validation: $passed passed, $failed failed."
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   {
