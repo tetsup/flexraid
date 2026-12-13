@@ -147,6 +147,36 @@ func TestManagementPublicFilesystemAPIsDelegateWithConsistentState(t *testing.T)
 	}
 }
 
+func TestManagementCanDisableOrchestrationCleanupWorker(t *testing.T) {
+	ctx := context.Background()
+	layer, _ := newPublicAPIContractManagement(t)
+	layer.disableCleanupWorker = true
+	if err := layer.Start(); err != nil {
+		t.Fatal(err)
+	}
+	readyCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if err := layer.WaitReady(readyCtx); err != nil {
+		t.Fatal(err)
+	}
+	if err := layer.StartBackgroundProcesses(ctx); err != nil {
+		t.Fatalf("StartBackgroundProcesses: %v", err)
+	}
+	status, err := layer.GetStatus(GetStatusRequest{Context: ctx})
+	if err != nil {
+		t.Fatalf("GetStatus: %v", err)
+	}
+	if status.CleanupWorkersStarted {
+		t.Fatal("CleanupWorkersStarted = true while Cleanup worker is disabled")
+	}
+	if status.Level != StatusHealthy {
+		t.Fatalf("status level = %q while Cleanup worker is intentionally disabled; want healthy", status.Level)
+	}
+	if err := layer.Stop(ctx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+}
+
 func TestManagementOrchestrationCleanupWorkerLifecycle(t *testing.T) {
 	ctx := context.Background()
 	layer, _ := newPublicAPIContractManagement(t)

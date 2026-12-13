@@ -44,6 +44,26 @@ class DashboardGenerationTest(unittest.TestCase):
                 self.assertIn(f'"started_at_unix_ns":{timestamp}', item["html"])
                 self.assertNotIn("{{DATA}}", item["html"])
 
+    def test_cleanup_modes_are_distinct_datasets_without_raw_baseline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for mode, enabled in (("enabled", "true"), ("disabled", "false")):
+                flexraid = root / f"benchmark-performance-4KiB-{mode}" / "flexraid"
+                flexraid.mkdir(parents=True)
+                (flexraid / "summary.csv").write_text(
+                    "filesystem,direction,label,elapsed_seconds\nflexraid,write,4KiB,1.0\n",
+                    encoding="utf-8",
+                )
+                (flexraid / "run-metadata.json").write_text(
+                    f'{{"cleanup_enabled":{enabled}}}', encoding="utf-8"
+                )
+            datasets = dashboard.discover_datasets(root)
+            self.assertEqual(
+                [item["label"] for item in datasets],
+                ["4KiB / Cleanup off", "4KiB / Cleanup on"],
+            )
+            self.assertEqual(datasets[0]["data"]["summary"][0]["filesystem"], "flexraid")
+
     def test_dashboard_timeline_ranges_and_large_array_safe_extrema(self):
         template = Path(__file__).with_name("dashboard_template.html").read_text(encoding="utf-8")
         self.assertIn('data-timeline-range="all"', template)

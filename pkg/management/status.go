@@ -166,8 +166,8 @@ func (layer *Management) GetStatus(request GetStatusRequest) (response GetStatus
 			result.DistributionAvailable = true
 		}
 	}
-	result.CleanupWorkersStarted = backgroundProcessesStarted
-	if phase == LifecycleReady && (!result.CleanupWorkersStarted || !result.DistributionAvailable) {
+	result.CleanupWorkersStarted = backgroundProcessesStarted && !layer.disableCleanupWorker
+	if phase == LifecycleReady && ((!result.CleanupWorkersStarted && !layer.disableCleanupWorker) || !result.DistributionAvailable) {
 		result.Level = StatusDegraded
 	}
 	return result, nil
@@ -199,11 +199,11 @@ func (layer *Management) GetDetailedStatus(request GetDetailedStatusRequest) (re
 			result.Status = statusFromMetrics(layer.Phase(), metrics)
 		}
 	}
-	result.CleanupWorkersStarted = backgroundProcessesStarted
+	result.CleanupWorkersStarted = backgroundProcessesStarted && !layer.disableCleanupWorker
 	result.Status.CleanupWorkersStarted = result.CleanupWorkersStarted
 	result.Status.DistributionAvailable = result.DistributionAvailable
 	result.Status.DistributionError = result.DistributionError
-	if layer.Phase() == LifecycleReady && (!result.CleanupWorkersStarted || !result.DistributionAvailable) {
+	if layer.Phase() == LifecycleReady && ((!layer.disableCleanupWorker && !result.CleanupWorkersStarted) || !result.DistributionAvailable) {
 		result.Status.Level = StatusDegraded
 	}
 	if orchestrationLayer != nil {
@@ -316,11 +316,11 @@ func (layer *Management) Inspect(request InspectRequest) (response InspectRespon
 			result.Status = statusFromMetrics(layer.Phase(), metrics)
 		}
 	}
-	result.CleanupWorkersStarted = backgroundProcessesStarted
+	result.CleanupWorkersStarted = backgroundProcessesStarted && !layer.disableCleanupWorker
 	result.Status.CleanupWorkersStarted = result.CleanupWorkersStarted
 	result.Status.DistributionAvailable = result.DistributionAvailable
 	result.Status.DistributionError = result.DistributionError
-	if layer.Phase() == LifecycleReady && (!result.CleanupWorkersStarted || !result.DistributionAvailable) {
+	if layer.Phase() == LifecycleReady && ((!layer.disableCleanupWorker && !result.CleanupWorkersStarted) || !result.DistributionAvailable) {
 		result.Status.Level = StatusDegraded
 	}
 	permissionSnapshot := layer.cleanupPermissionStore.Snapshot()
