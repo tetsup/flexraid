@@ -132,7 +132,7 @@ func (layer *Management) startBackgroundProcesses(ctx context.Context) error {
 	if distributionLayer == nil {
 		return fmt.Errorf("Distribution layer is not initialized")
 	}
-	if orchestrationLayer != nil {
+	if orchestrationLayer != nil && !layer.disableCleanupWorker {
 		if err := orchestrationLayer.StartCleanupWorker(ctx, layer.runOrchestrationCleanup); err != nil {
 			return fmt.Errorf("start Orchestration cleanup worker: %w", err)
 		}
