@@ -65,7 +65,8 @@ func newMultiStripeWriteFixture(t *testing.T, chunkSize uint32, regularStripes i
 	return fixture, payload
 }
 
-func TestWriteGrowthPreservesExistingMultiStripeLayoutAndData(t *testing.T) {
+// [PlacementResizeTransition]
+func TestWriteGrowthRecalculatesVariableFirstDataStripeAndPreservesData(t *testing.T) {
 	fixture, payload := newMultiStripeWriteFixture(t, 16*1024, 3, 777)
 	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
 	offset := uint64(len(payload) + 19)
@@ -77,16 +78,18 @@ func TestWriteGrowthPreservesExistingMultiStripeLayoutAndData(t *testing.T) {
 	}
 
 	file := fixture.layer.objects[fixture.fileID].file
-	if file.header.Layout.ChunkSize != 16*1024 ||
+	wantGeometry, err := derivePlacementGeometry(uint64(len(payload))+19+uint64(len("new-data")), []int{2, 3}, cfg.MinimumChunkSize, cfg.DefaultChunkSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file.header.Layout.ChunkSize != wantGeometry.Stripe1ChunkSize ||
 		file.header.Layout.Mode != layoutModeStripe ||
 		file.header.Layout.DataChunks != 3 ||
 		file.header.Layout.ParityChunks != 1 {
-		t.Fatalf("multi-stripe layout changed during growth: %+v", file.header.Layout)
+		t.Fatalf("variable first data Stripe was not recalculated: %+v, want chunk size %d", file.header.Layout, wantGeometry.Stripe1ChunkSize)
 	}
-	for _, unchanged := range []uint64{1, 2} {
-		if _, cached := file.stripeCache[unchanged]; cached {
-			t.Fatalf("unchanged full stripe %d was needlessly rebuilt", unchanged)
-		}
+	if file.stripeCache[1] == nil || len(file.stripeCache) != 2 {
+		t.Fatalf("replanned cache should contain only Stripe 0 and rebuilt Stripe 1: %v", file.stripeCache)
 	}
 	reader := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDONLY))
 	got, err := fixture.layer.ReadLocked(ReadRequest{
@@ -110,11 +113,47 @@ func TestWriteGrowthPreservesExistingMultiStripeLayoutAndData(t *testing.T) {
 	}
 }
 
+// [PlacementResizeTransition]
+func TestWriteGrowthAtMaximumChunkDoesNotTouchUnchangedStripes(t *testing.T) {
+	fixture, payload := newMultiStripeWriteFixture(t, cfg.DefaultChunkSize, 3, 777)
+	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
+	offset := uint64(len(payload) + 19)
+	patch := []byte("new-data")
+	if _, err := fixture.layer.WriteLocked(WriteRequest{
+		Handle: writer, ObjectID: fixture.fileID, Offset: offset, Data: patch,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	file := fixture.layer.objects[fixture.fileID].file
+	if file.header.Layout.ChunkSize != cfg.DefaultChunkSize {
+		t.Fatalf("maximum-size geometry changed: %d", file.header.Layout.ChunkSize)
+	}
+	for _, unchanged := range []uint64{1, 2} {
+		if _, cached := file.stripeCache[unchanged]; cached {
+			t.Fatalf("unchanged full Stripe %d was needlessly read or rebuilt", unchanged)
+		}
+	}
+	if file.stripeCache[3] == nil {
+		t.Fatal("modified final Stripe was not rebuilt")
+	}
+	reader := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDONLY))
+	got, err := fixture.layer.ReadLocked(ReadRequest{
+		Handle: reader, ObjectID: fixture.fileID, Offset: 0, Size: uint32(len(payload)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got.Data, payload) {
+		t.Fatal("growth changed existing file data")
+	}
+}
+
 func TestSparseWriteSharesSingleZeroStripeBuffer(t *testing.T) {
 	fixture, payload := newMultiStripeWriteFixture(t, 16*1024, 3, 777)
 	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
 	firstCapacity := uint64(cfg.MinimumChunkSize)*3 - cfg.HeaderReservedSize
-	regularCapacity := uint64(16*1024) * 3
+	regularCapacity := uint64(cfg.DefaultChunkSize) * 3
 	offset := uint64(len(payload)) + 4*regularCapacity + 11
 	if _, err := fixture.layer.WriteLocked(WriteRequest{
 		Handle: writer, ObjectID: fixture.fileID, Offset: offset, Data: []byte("x"),
@@ -126,15 +165,15 @@ func TestSparseWriteSharesSingleZeroStripeBuffer(t *testing.T) {
 	// range descriptor; no per-stripe byte buffers or cache entries are retained.
 	file := fixture.layer.objects[fixture.fileID].file
 	if len(file.zeroStripeRanges) != 1 ||
-		file.zeroStripeRanges[0] != (stripeRange{start: 4, end: 6}) {
-		t.Fatalf("zero stripe ranges = %+v, want [4,6]", file.zeroStripeRanges)
+		file.zeroStripeRanges[0] != (stripeRange{start: 2, end: 4}) {
+		t.Fatalf("zero stripe ranges = %+v, want [2,4]", file.zeroStripeRanges)
 	}
-	for _, id := range []uint64{4, 5, 6} {
+	for _, id := range []uint64{2, 3, 4} {
 		if _, cached := file.stripeCache[id]; cached {
 			t.Fatalf("zero stripe %d unexpectedly has a materialized cache entry", id)
 		}
 	}
-	if len(file.stripeCache) > 5 {
+	if len(file.stripeCache) > 3 {
 		t.Fatalf("sparse write materialized too many stripes: %d", len(file.stripeCache))
 	}
 	if _, err := fixture.layer.FlushLocked(FlushRequest{Handle: writer}); err != nil {
@@ -158,6 +197,7 @@ func TestSparseWriteSharesSingleZeroStripeBuffer(t *testing.T) {
 	}
 }
 
+// [PlacementResizeTransition]
 func TestTruncateToOneStripeDropsTailCacheAndPreservesPrefix(t *testing.T) {
 	fixture, payload := newMultiStripeWriteFixture(t, 16*1024, 3, 777)
 	handle := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))

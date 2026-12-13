@@ -1,0 +1,8 @@
+{
+  "constants": {
+    "blockSize": 4096,
+    "stripe0ChunkSize": 4096,
+    "headerSize": 1024,
+    "maxChunkSize": 2097152
+  }
+}

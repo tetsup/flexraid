@@ -22,6 +22,7 @@ type placementDriveCandidate struct {
 	remaining uint64
 }
 
+// [GeometryBackedVersionPlacementPlan]
 // [PlacementReservationAdmission]
 // reserveDirtyStripePlacement plans every dirty Stripe before writing any of
 // them, then atomically reserves the aggregate physical bytes by Drive.

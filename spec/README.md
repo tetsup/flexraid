@@ -8,7 +8,7 @@ produce, recover, and maintain those states.
 
 - `object_namespace.cue`: the structure of persisted Object Headers.
 - `namespace_integrity.cue`: cross-Object constraints for a reconstructed Namespace.
-- `layout.cue`: parameterized placement capacity and persisted stripe-layout integrity.
+- `layout.cue`: parameterized placement geometry selection, capacity, and persisted stripe-layout integrity.
 - `physical_layout.cue`: physical layout reconstructed from LayoutID.
 - `distribution.cue`: Distribution Stripe / Chunk structure, Version validity, recoverability, watermark selection, and identity ownership.
 - `write.cue`: Write-start eligibility derived from the Object lock observation, watermark, and all recognized physical Versions; commit ordering and the incremental in-memory selected-Version transition for only the updated Stripes.
@@ -49,12 +49,41 @@ runtime responsibility.
 
 ## Layout and capacity model
 
-`#LayoutConstants` supplies `blockSize`, `stripe0ChunkSize`, and `headerSize` as
-format parameters. `blockSize` is the minimum allocation unit: regular
-`chunkSize` values and the fixed Stripe 0 Chunk size must be aligned to it.
-Stripe 0 always uses the format-defined size; Stripe 1 and later use the
-per-Object `Header.chunkSize`, which may vary between Objects but is identical
-across all regular Stripes of one Object.
+`#LayoutConstants` supplies `blockSize`, `stripe0ChunkSize`, `headerSize`, and
+`maxChunkSize` as format parameters. `#FlexRAIDFormatConstants` fixes the
+production values at 4 KiB blocks, a 4 KiB Stripe 0 Chunk, a 1 KiB Header, and a
+2 MiB maximum data Chunk. The smaller fixture values used by the CUE tests keep
+boundary cases compact; they do not change the production format values.
+
+Stripe 0 always uses the format-defined size. `#PlacementGeometrySelection`
+selects the smallest permitted data-dispersal count N whose Stripe 0 capacity
+holds the logical file. N=2 means two-copy Mirror, whose Stripe 0 data capacity
+is `stripe0ChunkSize - headerSize`; N>=3 means single-parity data dispersion,
+whose Stripe 0 data capacity is `stripe0ChunkSize * N - headerSize`. If no
+permitted N can hold the file in Stripe 0, the largest permitted N is selected.
+
+For the current default N set `[2, 3]`, the Mirror threshold is 3 KiB and the
+3-data/1-parity Stripe 0 capacity is 11 KiB. Files through 3 KiB use one
+Mirror Stripe; files above 3 KiB through 11 KiB use one 3+1 Stripe. Above
+11 KiB, StripeID 1 is added. Its per-data-Chunk size is
+`min(maxChunkSize, ceil((dataSize - stripe0DataCapacity) / (blockSize * N)) * blockSize)`.
+The total Stripe count is `1 + ceil((dataSize - stripe0DataCapacity) / (chunkSize * N))`.
+At exactly `11 KiB + 6 MiB` (that is, `4 KiB * 3 - 1 KiB + 2 MiB * 3`),
+StripeID 1 reaches 2 MiB and there are two Stripes total; above that boundary,
+StripeID 2 is required. StripeID 2 and later use exactly `maxChunkSize`, and
+StripeID 1 is also fixed at that maximum whenever StripeID 2 exists.
+
+The selection inputs are parameterized by the permitted N set,
+`stripe0ChunkSize`, and `maxChunkSize`; block and Header sizes come from the
+format constants. `#PlacementGeometrySelection` validates the selected N,
+threshold, first data-Chunk size, and total Stripe count. This result is then
+bound by `#GeometryBackedObjectPlacementPlan` to the Object's logical Stripe
+set and physical Layout / ChunkSize; it is not an independent advisory model.
+`#GeometryBackedVersionPlacementPlan` binds that exact Stripe set to the
+per-Version physical Drive assignments and capacity reservations, requiring
+each assigned Drive allocation to equal that Stripe's ChunkSize. Go derives
+the runtime placement with the same inputs and has independent boundary and
+alternate-configuration tests.
 
 `#StripeCapacity` records the capacity boundaries derived for a selected
 layout. Recovered Stripe IDs must form a contiguous sequence starting at zero.
@@ -392,9 +421,14 @@ whether a Drive has nonzero free space or its relative size ranking.
 
 `#ObjectPlacementPolicy` defines the Object-wide layout and redundancy policy.
 `#ObjectPlacementPlan` defines its contiguous logical Stripe layout, including
-mandatory Stripe 0 and the common regular-Stripe ChunkSize; it does not select
-physical Drives. `#VersionPlacementPlan` maps each Stripe to its physical Drive
-set and allows a new Version to use a placement distinct from earlier Versions.
+mandatory Stripe 0, the variable first data-Stripe ChunkSize, and the fixed
+maximum ChunkSize for StripeID 2 onward; it does not select physical Drives.
+`#GeometryBackedObjectPlacementPlan` requires this logical plan to match the
+calculated geometry's N, mode, Stripe count, and Chunk sizes.
+`#GeometryBackedVersionPlacementPlan` then requires Version-specific physical
+placements to cover exactly that logical Stripe set. `#VersionPlacementPlan`
+maps each Stripe to its physical Drive set and allows a new Version to use a
+placement distinct from earlier Versions.
 The aggregate per-Drive requirement must equal the sum of that Version's
 per-Stripe physical requirements. `#CommittedVersionPlacementImmutable` prevents changing
 the Object layout or Stripe-to-Drive assignments of an already committed
@@ -405,6 +439,16 @@ observed free capacity. The reservation ledger must be updated atomically with
 plan admission; a stale capacity observation alone is not a reservation. The
 capacity values embedded in a placement plan are the evidence snapshot used
 when that plan was evaluated, not a live Drive status feed.
+
+`#PlacementResizeTransition` models the old and newly derived geometry for a
+file-size change. Its `changes` map covers the union of the old and new Stripe
+IDs. Each `#PlacementResizeStripeChange` is `Retain` only when the logical
+range and physical geometry are unchanged; otherwise an existing Stripe is
+`Rewrite`, a new Stripe is `Create`, and a Stripe no longer in the logical plan
+is `Remove`. The replacement Version must be committed before obsolete
+physical data is released. Runtime resize paths
+recompute the plan for size-changing Write / SetAttr / Truncate operations and
+rebuild only the ranges that require it; same-size overwrites do not replan.
 
 `#DriveReservationLedger` records outstanding reservations by plan identity
 and derives its reserved total from those entries. `#PlacementReservationAdmission`
@@ -566,16 +610,19 @@ presence alone must not be treated as coverage.
 ## Layout specification boundary
 
 `#NewPlacementCandidate` checks whether a proposed new layout is permitted by
-the data length and the current external placement configuration. It does not
-require a unique chunk size or a unique number of stripes.
+the data length and placement configuration. StripeID 1 may use a variable
+ChunkSize when it is the only data Stripe. If StripeID 2 is present, the first
+data Stripe and every subsequent data Stripe must use the format maximum.
 
 `#RecoveredObjectLayout` checks persisted evidence independently of current
 external configuration. The physical redundancy layout is reconstructed from
 the `LayoutID` encoded in chunk filenames. The Header's layout metadata must
 agree with the Stripe 0 filename-derived layout, and every selected recoverable
 stripe in the logical file must use that same physical layout. Stripe 0 uses
-the fixed 4 KiB chunk size; regular stripes use the chunk size stored in the
-Header. Physical stripes beyond the logical EOF are not part of this evidence.
+the format-defined Chunk size; StripeID 1 uses the ChunkSize stored in the
+Header; StripeID 2 onward use the format-defined 2 MiB maximum. When StripeID 2
+exists, Header.chunkSize must also equal that maximum. Physical stripes beyond
+the logical EOF are not part of this evidence.
 
 The caller must supply the complete set of selected stripes in the logical
 file. Selecting recoverable Versions and ensuring that the physical scan is

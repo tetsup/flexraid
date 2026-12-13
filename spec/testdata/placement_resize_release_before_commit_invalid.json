@@ -1,0 +1,197 @@
+{
+  "transition": {
+    "oldPlan": {
+      "geometry": {
+        "dataSize": 59,
+        "allowedN": [
+          2,
+          3
+        ],
+        "constants": {
+          "blockSize": 4,
+          "stripe0ChunkSize": 4,
+          "headerSize": 1,
+          "maxChunkSize": 16
+        },
+        "selectedN": 3,
+        "mode": "Stripe",
+        "stripe0DataCapacity": 11,
+        "stripe1ChunkSize": 16,
+        "stripeCount": 2
+      },
+      "plan": {
+        "policy": {
+          "constants": {
+            "blockSize": 4,
+            "stripe0ChunkSize": 4,
+            "headerSize": 1,
+            "maxChunkSize": 16
+          },
+          "layout": {
+            "mode": "Stripe",
+            "chunkSize": 16,
+            "dataChunks": 3,
+            "parityChunks": 1
+          },
+          "minMirrorCopies": 2,
+          "maxChunkSize": 16
+        },
+        "stripes": {
+          "0": {
+            "stripeID": 0,
+            "layout": {
+              "type": "P",
+              "driveCount": 4
+            },
+            "chunkSize": 4
+          },
+          "1": {
+            "stripeID": 1,
+            "layout": {
+              "type": "P",
+              "driveCount": 4
+            },
+            "chunkSize": 16
+          }
+        }
+      }
+    },
+    "newPlan": {
+      "geometry": {
+        "dataSize": 60,
+        "allowedN": [
+          2,
+          3
+        ],
+        "constants": {
+          "blockSize": 4,
+          "stripe0ChunkSize": 4,
+          "headerSize": 1,
+          "maxChunkSize": 16
+        },
+        "selectedN": 3,
+        "mode": "Stripe",
+        "stripe0DataCapacity": 11,
+        "stripe1ChunkSize": 16,
+        "stripeCount": 3
+      },
+      "plan": {
+        "policy": {
+          "constants": {
+            "blockSize": 4,
+            "stripe0ChunkSize": 4,
+            "headerSize": 1,
+            "maxChunkSize": 16
+          },
+          "layout": {
+            "mode": "Stripe",
+            "chunkSize": 16,
+            "dataChunks": 3,
+            "parityChunks": 1
+          },
+          "minMirrorCopies": 2,
+          "maxChunkSize": 16
+        },
+        "stripes": {
+          "0": {
+            "stripeID": 0,
+            "layout": {
+              "type": "P",
+              "driveCount": 4
+            },
+            "chunkSize": 4
+          },
+          "1": {
+            "stripeID": 1,
+            "layout": {
+              "type": "P",
+              "driveCount": 4
+            },
+            "chunkSize": 16
+          },
+          "2": {
+            "stripeID": 2,
+            "layout": {
+              "type": "P",
+              "driveCount": 4
+            },
+            "chunkSize": 16
+          }
+        }
+      }
+    },
+    "changes": {
+      "0": {
+        "oldExists": true,
+        "newExists": true,
+        "action": "Retain",
+        "old": {
+          "layout": {
+            "type": "P",
+            "driveCount": 4
+          },
+          "chunkSize": 4,
+          "dataStart": 0,
+          "dataLength": 11
+        },
+        "new": {
+          "layout": {
+            "type": "P",
+            "driveCount": 4
+          },
+          "chunkSize": 4,
+          "dataStart": 0,
+          "dataLength": 11
+        }
+      },
+      "1": {
+        "oldExists": true,
+        "newExists": true,
+        "action": "Retain",
+        "old": {
+          "layout": {
+            "type": "P",
+            "driveCount": 4
+          },
+          "chunkSize": 16,
+          "dataStart": 11,
+          "dataLength": 48
+        },
+        "new": {
+          "layout": {
+            "type": "P",
+            "driveCount": 4
+          },
+          "chunkSize": 16,
+          "dataStart": 11,
+          "dataLength": 48
+        }
+      },
+      "2": {
+        "oldExists": false,
+        "newExists": true,
+        "action": "Create",
+        "old": {
+          "layout": {
+            "type": "P",
+            "driveCount": 4
+          },
+          "chunkSize": 16,
+          "dataStart": 59,
+          "dataLength": 1
+        },
+        "new": {
+          "layout": {
+            "type": "P",
+            "driveCount": 4
+          },
+          "chunkSize": 16,
+          "dataStart": 59,
+          "dataLength": 1
+        }
+      }
+    },
+    "replacementCommitted": false,
+    "obsoletePhysicalDataReleased": true
+  }
+}

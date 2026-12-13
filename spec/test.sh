@@ -546,6 +546,14 @@ run_case \
   "spec/physical_layout.cue"
 
 run_case \
+  "layout-new-placement-multiple-stripes-nonmax-invalid" \
+  "spec/layout.cue" \
+  "spec/testdata/layout_new_placement_multiple_stripes_nonmax_invalid.json" \
+  "placement: #NewPlacementCandidate" \
+  "reject" \
+  "spec/physical_layout.cue"
+
+run_case \
   "layout-new-placement-stripe0-chunk-size-mismatch-invalid" \
   "spec/layout.cue" \
   "spec/testdata/layout_new_placement_stripe0_chunk_size_mismatch_invalid.json" \
@@ -590,6 +598,118 @@ run_case \
   "spec/layout.cue" \
   "spec/testdata/layout_new_placement_capacity_invalid.json" \
   "placement: #NewPlacementCandidate" \
+  "reject" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "layout-flexraid-format-constants-valid" \
+  "spec/layout.cue" \
+  "spec/testdata/layout_flexraid_format_constants_valid.json" \
+  "constants: #FlexRAIDFormatConstants" \
+  "pass" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-geometry-mirror-boundary-valid" \
+  "spec/layout.cue" \
+  "spec/testdata/placement_geometry_mirror_boundary_valid.json" \
+  "geometry: #PlacementGeometrySelection" \
+  "pass" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-geometry-parity-boundary-valid" \
+  "spec/layout.cue" \
+  "spec/testdata/placement_geometry_parity_boundary_valid.json" \
+  "geometry: #PlacementGeometrySelection" \
+  "pass" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-geometry-stripe0-capacity-valid" \
+  "spec/layout.cue" \
+  "spec/testdata/placement_geometry_stripe0_capacity_valid.json" \
+  "geometry: #PlacementGeometrySelection" \
+  "pass" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-geometry-variable-first-stripe-valid" \
+  "spec/layout.cue" \
+  "spec/testdata/placement_geometry_variable_first_stripe_valid.json" \
+  "geometry: #PlacementGeometrySelection" \
+  "pass" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-geometry-max-first-stripe-valid" \
+  "spec/layout.cue" \
+  "spec/testdata/placement_geometry_max_first_stripe_valid.json" \
+  "geometry: #PlacementGeometrySelection" \
+  "pass" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-geometry-additional-stripe-valid" \
+  "spec/layout.cue" \
+  "spec/testdata/placement_geometry_additional_stripe_valid.json" \
+  "geometry: #PlacementGeometrySelection" \
+  "pass" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-geometry-intermediate-n-valid" \
+  "spec/layout.cue" \
+  "spec/testdata/placement_geometry_intermediate_n_valid.json" \
+  "geometry: #PlacementGeometrySelection" \
+  "pass" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-geometry-custom-values-valid" \
+  "spec/layout.cue" \
+  "spec/testdata/placement_geometry_custom_values_valid.json" \
+  "geometry: #PlacementGeometrySelection" \
+  "pass" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-geometry-nonminimal-n-invalid" \
+  "spec/layout.cue" \
+  "spec/testdata/placement_geometry_nonminimal_n_invalid.json" \
+  "geometry: #PlacementGeometrySelection" \
+  "reject" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-geometry-wrong-stripe-count-invalid" \
+  "spec/layout.cue" \
+  "spec/testdata/placement_geometry_wrong_stripe_count_invalid.json" \
+  "geometry: #PlacementGeometrySelection" \
+  "reject" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "layout-recovered-variable-first-data-stripe-valid" \
+  "spec/layout.cue" \
+  "spec/testdata/layout_recovered_variable_first_data_stripe_valid.json" \
+  "object: #RecoveredObjectLayout" \
+  "pass" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "layout-recovered-multiple-stripes-nonmax-invalid" \
+  "spec/layout.cue" \
+  "spec/testdata/layout_recovered_multiple_stripes_nonmax_invalid.json" \
+  "object: #RecoveredObjectLayout" \
+  "reject" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "layout-recovered-second-data-stripe-nonmax-invalid" \
+  "spec/layout.cue" \
+  "spec/testdata/layout_recovered_second_data_stripe_nonmax_invalid.json" \
+  "object: #RecoveredObjectLayout" \
   "reject" \
   "spec/physical_layout.cue"
 
@@ -664,6 +784,36 @@ run_case \
   "object: #RecoveredObjectLayout" \
   "reject" \
   "spec/physical_layout.cue"
+
+run_case \
+  "placement-object-plan-variable-first-stripe-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_object_plan_variable_first_stripe_valid.json" \
+  "plan: #ObjectPlacementPlan" \
+  "pass" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-object-plan-first-stripe-nonmax-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_object_plan_first_stripe_nonmax_invalid.json" \
+  "plan: #ObjectPlacementPlan" \
+  "reject" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-object-plan-second-data-stripe-nonmax-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_object_plan_second_data_stripe_nonmax_invalid.json" \
+  "plan: #ObjectPlacementPlan" \
+  "reject" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "distribution-version-ownership-valid" \
@@ -2843,6 +2993,78 @@ run_case \
   "transition: #HardLinkCountTransition" \
   "pass" \
   "spec/object_namespace.cue"
+
+run_case \
+  "placement-geometry-backed-plan-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_geometry_backed_plan_valid.json" \
+  "plan: #GeometryBackedObjectPlacementPlan" \
+  "pass" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-resize-transition-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_resize_transition_valid.json" \
+  "transition: #PlacementResizeTransition" \
+  "pass" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+
+run_case \
+  "placement-resize-retain-changed-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_resize_retain_changed_invalid.json" \
+  "transition: #PlacementResizeTransition" \
+  "reject" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-geometry-backed-version-plan-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_geometry_backed_version_plan_valid.json" \
+  "plan: #GeometryBackedVersionPlacementPlan" \
+  "pass" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+
+run_case \
+  "placement-geometry-backed-version-plan-wrong-chunk-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_geometry_backed_version_plan_wrong_chunk_invalid.json" \
+  "plan: #GeometryBackedVersionPlacementPlan" \
+  "reject" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-geometry-backed-mirror-plan-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_geometry_backed_mirror_plan_valid.json" \
+  "plan: #GeometryBackedObjectPlacementPlan" \
+  "pass" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-resize-release-before-commit-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_resize_release_before_commit_invalid.json" \
+  "transition: #PlacementResizeTransition" \
+  "reject" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
 
 echo "CUE validation: $passed passed, $failed failed."
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then

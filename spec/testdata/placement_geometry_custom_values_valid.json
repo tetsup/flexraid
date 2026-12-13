@@ -1,0 +1,20 @@
+{
+  "geometry": {
+    "dataSize": 97281,
+    "allowedN": [
+      4,
+      2
+    ],
+    "constants": {
+      "blockSize": 4096,
+      "stripe0ChunkSize": 8192,
+      "headerSize": 1024,
+      "maxChunkSize": 16384
+    },
+    "selectedN": 4,
+    "mode": "Stripe",
+    "stripe0DataCapacity": 31744,
+    "stripe1ChunkSize": 16384,
+    "stripeCount": 3
+  }
+}

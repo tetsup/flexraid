@@ -37,7 +37,8 @@
     "constants": {
       "blockSize": 4096,
       "stripe0ChunkSize": 4096,
-      "headerSize": 1024
+      "headerSize": 1024,
+      "maxChunkSize": 8192
     },
     "stripeCount": 3,
     "capacity": {

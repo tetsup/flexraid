@@ -1,0 +1,50 @@
+{
+  "plan": {
+    "geometry": {
+      "dataSize": 3072,
+      "allowedN": [
+        2,
+        3
+      ],
+      "constants": {
+        "blockSize": 4096,
+        "stripe0ChunkSize": 4096,
+        "headerSize": 1024,
+        "maxChunkSize": 2097152
+      },
+      "selectedN": 2,
+      "mode": "Mirror",
+      "stripe0DataCapacity": 3072,
+      "stripe1ChunkSize": 4096,
+      "stripeCount": 1
+    },
+    "plan": {
+      "policy": {
+        "constants": {
+          "blockSize": 4096,
+          "stripe0ChunkSize": 4096,
+          "headerSize": 1024,
+          "maxChunkSize": 2097152
+        },
+        "layout": {
+          "mode": "Mirror",
+          "chunkSize": 4096,
+          "dataChunks": 2,
+          "parityChunks": 0
+        },
+        "minMirrorCopies": 2,
+        "maxChunkSize": 2097152
+      },
+      "stripes": {
+        "0": {
+          "stripeID": 0,
+          "layout": {
+            "type": "M",
+            "driveCount": 2
+          },
+          "chunkSize": 4096
+        }
+      }
+    }
+  }
+}

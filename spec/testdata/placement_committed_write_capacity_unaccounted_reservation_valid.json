@@ -15,7 +15,8 @@
           "constants": {
             "blockSize": 4096,
             "stripe0ChunkSize": 8192,
-            "headerSize": 1024
+            "headerSize": 1024,
+            "maxChunkSize": 8192
           }
         },
         "stripes": {
@@ -129,7 +130,8 @@
           "constants": {
             "blockSize": 4096,
             "stripe0ChunkSize": 8192,
-            "headerSize": 1024
+            "headerSize": 1024,
+            "maxChunkSize": 8192
           }
         },
         "stripes": {
