@@ -52,6 +52,7 @@ type options struct {
 	maxFiles       int
 	referenceBytes int64
 	ioSize         string
+	disableCleanup bool
 }
 
 var runtimeMetricsFileMu sync.Mutex
@@ -100,6 +101,7 @@ func Run(args []string) (runErr error) {
 	flags.IntVar(&opts.maxFiles, "max-files", 256, "maximum files per I/O size")
 	flags.Int64Var(&opts.referenceBytes, "reference-bytes", 768<<20, "logical byte target used to derive per-size file counts")
 	flags.StringVar(&opts.ioSize, "io-size", "", "run only the named I/O size (for example 4KiB or 64MiB)")
+	flags.BoolVar(&opts.disableCleanup, "disable-cleanup", false, "disable the Worker background Cleanup loop during measurement")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -221,7 +223,7 @@ func Run(args []string) (runErr error) {
 	if err := os.Mkdir(workerMountpoint, 0700); err != nil {
 		return fmt.Errorf("create temporary Worker mountpoint: %w", err)
 	}
-	workerConfig, err := renderWorkerConfig(selected, storageRoots, workerMountpoint, socketPath)
+	workerConfig, err := renderWorkerConfig(selected, storageRoots, workerMountpoint, socketPath, opts.disableCleanup)
 	if err != nil {
 		return err
 	}
@@ -540,7 +542,7 @@ func createTemporaryStorageRoots(disks []management.DriveConfig) ([]string, erro
 	return roots, nil
 }
 
-func renderWorkerConfig(disks []management.DriveConfig, roots []string, mountpoint, socketPath string) (string, error) {
+func renderWorkerConfig(disks []management.DriveConfig, roots []string, mountpoint, socketPath string, disableCleanup bool) (string, error) {
 	if len(disks) != len(roots) {
 		return "", fmt.Errorf("disk count %d does not match temporary storage root count %d", len(disks), len(roots))
 	}
@@ -562,6 +564,9 @@ func renderWorkerConfig(disks []management.DriveConfig, roots []string, mountpoi
 	fmt.Fprintf(&builder, "mountpoint: %s\n", mountpoint)
 	fmt.Fprintf(&builder, "grpc_socket_path: %s\n", socketPath)
 	builder.WriteString("grpc_enabled: true\n")
+	if disableCleanup {
+		builder.WriteString("disable_cleanup_worker: true\n")
+	}
 	return builder.String(), nil
 }
 
