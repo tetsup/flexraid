@@ -12,9 +12,10 @@ import (
 
 // Config is the startup configuration owned and loaded by Management.
 type Config struct {
-	Disks          []DriveConfig
-	Mountpoint     string
-	GRPCSocketPath string
+	Disks                []DriveConfig
+	Mountpoint           string
+	GRPCSocketPath       string
+	DisableCleanupWorker bool
 }
 
 // LoadConfig reads and validates the structural contents of the Management configuration.
@@ -100,6 +101,14 @@ func LoadConfig(path string) (Config, error) {
 			}
 			inDisks = false
 			result.Mountpoint = unquoteConfig(strings.TrimSpace(strings.TrimPrefix(line, "mountpoint:")))
+			continue
+		}
+		if indent == 0 && strings.HasPrefix(line, "disable_cleanup_worker:") {
+			value, err := strconv.ParseBool(unquoteConfig(strings.TrimSpace(strings.TrimPrefix(line, "disable_cleanup_worker:"))))
+			if err != nil {
+				return Config{}, fmt.Errorf("line %d: invalid disable_cleanup_worker: %w", lineNo, err)
+			}
+			result.DisableCleanupWorker = value
 			continue
 		}
 		if indent == 0 && strings.HasPrefix(line, "grpc_enabled:") {
