@@ -166,7 +166,7 @@ func (layer *Management) GetStatus(request GetStatusRequest) (response GetStatus
 			result.DistributionAvailable = true
 		}
 	}
-	result.CleanupWorkersStarted = backgroundProcessesStarted
+	result.CleanupWorkersStarted = backgroundProcessesStarted && !layer.disableCleanupWorker
 	if phase == LifecycleReady && (!result.CleanupWorkersStarted || !result.DistributionAvailable) {
 		result.Level = StatusDegraded
 	}
@@ -199,7 +199,7 @@ func (layer *Management) GetDetailedStatus(request GetDetailedStatusRequest) (re
 			result.Status = statusFromMetrics(layer.Phase(), metrics)
 		}
 	}
-	result.CleanupWorkersStarted = backgroundProcessesStarted
+	result.CleanupWorkersStarted = backgroundProcessesStarted && !layer.disableCleanupWorker
 	result.Status.CleanupWorkersStarted = result.CleanupWorkersStarted
 	result.Status.DistributionAvailable = result.DistributionAvailable
 	result.Status.DistributionError = result.DistributionError
@@ -316,7 +316,7 @@ func (layer *Management) Inspect(request InspectRequest) (response InspectRespon
 			result.Status = statusFromMetrics(layer.Phase(), metrics)
 		}
 	}
-	result.CleanupWorkersStarted = backgroundProcessesStarted
+	result.CleanupWorkersStarted = backgroundProcessesStarted && !layer.disableCleanupWorker
 	result.Status.CleanupWorkersStarted = result.CleanupWorkersStarted
 	result.Status.DistributionAvailable = result.DistributionAvailable
 	result.Status.DistributionError = result.DistributionError
