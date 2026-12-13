@@ -79,17 +79,17 @@ jobs:
           : > "$RUNNER_TEMP/flexraid-bench-links"
           for index in 0 1 2 3; do
             disk_number=$((index + 1))
-            image="$RUNNER_TEMP/flexraid-bench-disk-$disk_number.img"
             socket="$RUNNER_TEMP/flexraid-bench-disk-$disk_number.sock"
             pidfile="$RUNNER_TEMP/flexraid-bench-disk-$disk_number.pid"
             device="/dev/nbd$index"
             mount="/mnt/flexraid-bench-disk-$disk_number"
             link="/dev/disk/by-id/wwn-flexraid-bench-$disk_number"
-            if [[ "$disk_number" == "1" ]]; then truncate -s 5G "$image"; else truncate -s 4G "$image"; fi
+            if [[ "$disk_number" == "1" ]]; then disk_size=5G; else disk_size=4G; fi
 
-            # Each disk gets an independent 100 MB/s cap and per-request latency.
-            # nbdkit's rate filter takes bits/s, hence 800 Mbit/s = 100 MB/s.
-            sudo nbdkit --filter=rate --filter=delay --unix "$socket" --pidfile "$pidfile" file "$image" rate=800M rdelay=10ms wdelay=10ms
+            # Each drive is an independent RAM-backed NBD server. The memory
+            # plugin handles Flush immediately; no runner SSD is on the Sync path.
+            # Each process has its own 800 Mbit/s rate buckets and 10 ms delays.
+            sudo nbdkit --filter=rate --filter=delay --unix "$socket" --pidfile "$pidfile" memory "$disk_size" allocator=sparse rate=800M rdelay=10ms wdelay=10ms
             echo "$pidfile" >> "$RUNNER_TEMP/flexraid-bench-nbd-pids"
             echo "$socket" >> "$RUNNER_TEMP/flexraid-bench-nbd-sockets"
             for attempt in {1..50}; do
