@@ -169,6 +169,9 @@ func TestManagementCanDisableOrchestrationCleanupWorker(t *testing.T) {
 	if status.CleanupWorkersStarted {
 		t.Fatal("CleanupWorkersStarted = true while Cleanup worker is disabled")
 	}
+	if status.Level != StatusHealthy {
+		t.Fatalf("status level = %q while Cleanup worker is intentionally disabled; want healthy", status.Level)
+	}
 	if err := layer.Stop(ctx); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
