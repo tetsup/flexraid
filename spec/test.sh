@@ -610,6 +610,86 @@ run_case \
   "spec/physical_layout.cue"
 
 run_case \
+  "placement-geometry-mirror-boundary-valid" \
+  "spec/layout.cue" \
+  "spec/testdata/placement_geometry_mirror_boundary_valid.json" \
+  "geometry: #PlacementGeometrySelection" \
+  "pass" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-geometry-parity-boundary-valid" \
+  "spec/layout.cue" \
+  "spec/testdata/placement_geometry_parity_boundary_valid.json" \
+  "geometry: #PlacementGeometrySelection" \
+  "pass" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-geometry-stripe0-capacity-valid" \
+  "spec/layout.cue" \
+  "spec/testdata/placement_geometry_stripe0_capacity_valid.json" \
+  "geometry: #PlacementGeometrySelection" \
+  "pass" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-geometry-variable-first-stripe-valid" \
+  "spec/layout.cue" \
+  "spec/testdata/placement_geometry_variable_first_stripe_valid.json" \
+  "geometry: #PlacementGeometrySelection" \
+  "pass" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-geometry-max-first-stripe-valid" \
+  "spec/layout.cue" \
+  "spec/testdata/placement_geometry_max_first_stripe_valid.json" \
+  "geometry: #PlacementGeometrySelection" \
+  "pass" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-geometry-additional-stripe-valid" \
+  "spec/layout.cue" \
+  "spec/testdata/placement_geometry_additional_stripe_valid.json" \
+  "geometry: #PlacementGeometrySelection" \
+  "pass" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-geometry-intermediate-n-valid" \
+  "spec/layout.cue" \
+  "spec/testdata/placement_geometry_intermediate_n_valid.json" \
+  "geometry: #PlacementGeometrySelection" \
+  "pass" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-geometry-custom-values-valid" \
+  "spec/layout.cue" \
+  "spec/testdata/placement_geometry_custom_values_valid.json" \
+  "geometry: #PlacementGeometrySelection" \
+  "pass" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-geometry-nonminimal-n-invalid" \
+  "spec/layout.cue" \
+  "spec/testdata/placement_geometry_nonminimal_n_invalid.json" \
+  "geometry: #PlacementGeometrySelection" \
+  "reject" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-geometry-wrong-stripe-count-invalid" \
+  "spec/layout.cue" \
+  "spec/testdata/placement_geometry_wrong_stripe_count_invalid.json" \
+  "geometry: #PlacementGeometrySelection" \
+  "reject" \
+  "spec/physical_layout.cue"
+
+run_case \
   "layout-recovered-variable-first-data-stripe-valid" \
   "spec/layout.cue" \
   "spec/testdata/layout_recovered_variable_first_data_stripe_valid.json" \

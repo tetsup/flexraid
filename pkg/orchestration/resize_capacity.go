@@ -42,56 +42,26 @@ func (layer *Orchestration) validateResizeCapacity(ctx context.Context, old head
 		capacities = capacity.Capacities
 	}
 
-	first, err := geometryFor(old, 0)
+	policy := cfg.DefaultPlacement()
+	if err := validatePersistencePlacement(policy); err != nil {
+		return err
+	}
+	newGeometry, err := derivePlacementGeometry(
+		newSize, []int{2, policy.DataChunks}, uint32(cfg.MinimumChunkSize), policy.MaxChunkSize,
+	)
 	if err != nil {
 		return err
 	}
-	var firstLayout distribution.Layout
-	var firstChunk uint32
-	var firstCapacity uint64
-	var regularLayout distribution.Layout
-	var regularChunk uint32
-	if newSize <= first.Capacity {
-		plan, planErr := planPlacement(newSize)
-		if planErr != nil {
-			return planErr
-		}
-		firstLayout, err = distributionLayout(plan[0].Layout)
-		if err != nil {
-			return err
-		}
-		firstChunk = cfg.MinimumChunkSize
-		firstCapacity = first.Capacity
-		regularLayout = firstLayout
-	} else if first.Layout.Type == distribution.LayoutParity {
-		firstLayout = first.Layout
-		firstChunk = cfg.MinimumChunkSize
-		firstCapacity = first.Capacity
-		regularLayout = first.Layout
-		regularChunk = old.Layout.ChunkSize
-	} else {
-		p := cfg.DefaultPlacement()
-		firstCapacity = cfg.HeaderDataCapacity + uint64(p.DataChunks-1)*uint64(cfg.MinimumChunkSize)
-		firstLayout = distribution.Layout{Type: distribution.LayoutParity, NumChunks: uint8(p.DataChunks)}
-		firstChunk = cfg.MinimumChunkSize
-		regularLayout = firstLayout
-		if newSize > firstCapacity {
-			remaining := newSize - firstCapacity
-			blockCapacity := uint64(p.DataChunks) * uint64(cfg.MinimumChunkSize)
-			blocks := 1 + (remaining-1)/blockCapacity
-			chunk := blocks * uint64(cfg.MinimumChunkSize)
-			if chunk > uint64(p.MaxChunkSize) {
-				chunk = uint64(p.MaxChunkSize)
-			}
-			regularChunk = uint32(chunk)
-		}
+	newFirstLayout, err := distributionLayout(newGeometry.Layout)
+	if err != nil {
+		return err
 	}
-
-	firstRequired := int(firstLayout.NumChunks)
-	if firstLayout.Type == distribution.LayoutParity {
+	firstChunk := uint32(cfg.MinimumChunkSize)
+	firstIndexes := distribution.StripeIOIndexesResponse{}
+	firstRequired := int(newFirstLayout.NumChunks)
+	if newFirstLayout.Type == distribution.LayoutParity {
 		firstRequired++
 	}
-	firstIndexes := distribution.StripeIOIndexesResponse{}
 	if layer.placementReservations == nil {
 		firstIndexes, err = layer.distribution.StripeIOIndexes(distribution.StripeIOIndexesRequest{
 			ObjectID: old.ObjectID, StripeID: storage.StripeID(0),
@@ -121,33 +91,30 @@ func (layer *Orchestration) validateResizeCapacity(ctx context.Context, old head
 		}
 		available[index] -= uint64(firstChunk)
 	}
-	if regularChunk == 0 || newSize <= firstCapacity {
+	if newGeometry.StripeCount == 1 {
 		return nil
 	}
+	regularLayout := newFirstLayout
+	regularChunk := newGeometry.Stripe1ChunkSize
 	regularCapacity := uint64(regularChunk) * uint64(regularLayout.NumChunks)
 	if regularCapacity == 0 {
 		return syscall.ENOSPC
 	}
-	newCount := 1 + (newSize-firstCapacity-1)/regularCapacity
-
-	devicesPerStripe := int(regularLayout.NumChunks)
-	if regularLayout.Type == distribution.LayoutParity {
-		devicesPerStripe++
-	}
+	newCount := newGeometry.StripeCount - 1
 
 	var oldCount uint64
-	if first.Layout.Type == distribution.LayoutParity && old.Size > firstCapacity {
-		oldRegularCapacity := uint64(old.Layout.ChunkSize) * uint64(first.Layout.NumChunks)
-		if oldRegularCapacity > 0 {
-			oldCount = 1 + (old.Size-firstCapacity-1)/oldRegularCapacity
-		}
+	oldFirst, oldGeometryErr := geometryFor(old, 0)
+	oldRegularCapacity := uint64(old.Layout.ChunkSize) * uint64(oldFirst.Layout.NumChunks)
+	sameGeometry := oldGeometryErr == nil && oldFirst.Layout == newFirstLayout &&
+		old.Layout.ChunkSize == regularChunk && oldFirst.ChunkSize == firstChunk
+	if sameGeometry && old.Size > oldFirst.Capacity && oldRegularCapacity > 0 {
+		oldCount = 1 + (old.Size-oldFirst.Capacity-1)/oldRegularCapacity
 	}
 	required := uint64(0)
 	if newCount > oldCount {
 		required = newCount - oldCount
 	}
-	if first.Layout.Type == distribution.LayoutParity && old.Size > firstCapacity &&
-		old.Size%(uint64(old.Layout.ChunkSize)*uint64(first.Layout.NumChunks)) != 0 {
+	if sameGeometry && old.Size > oldFirst.Capacity && old.Size%oldRegularCapacity != 0 {
 		// The old partial tail must be rewritten to add its zero-filled suffix.
 		required++
 	}
@@ -155,6 +122,10 @@ func (layer *Orchestration) validateResizeCapacity(ctx context.Context, old head
 		return nil
 	}
 
+	devicesPerStripe := int(regularLayout.NumChunks)
+	if regularLayout.Type == distribution.LayoutParity {
+		devicesPerStripe++
+	}
 	chunksPerDevice := make([]uint64, len(available))
 	for i, bytes := range available {
 		chunksPerDevice[i] = bytes / uint64(regularChunk)

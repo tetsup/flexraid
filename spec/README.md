@@ -8,7 +8,7 @@ produce, recover, and maintain those states.
 
 - `object_namespace.cue`: the structure of persisted Object Headers.
 - `namespace_integrity.cue`: cross-Object constraints for a reconstructed Namespace.
-- `layout.cue`: parameterized placement capacity and persisted stripe-layout integrity.
+- `layout.cue`: parameterized placement geometry selection, capacity, and persisted stripe-layout integrity.
 - `physical_layout.cue`: physical layout reconstructed from LayoutID.
 - `distribution.cue`: Distribution Stripe / Chunk structure, Version validity, recoverability, watermark selection, and identity ownership.
 - `write.cue`: Write-start eligibility derived from the Object lock observation, watermark, and all recognized physical Versions; commit ordering and the incremental in-memory selected-Version transition for only the updated Stripes.
@@ -55,13 +55,30 @@ production values at 4 KiB blocks, a 4 KiB Stripe 0 Chunk, a 1 KiB Header, and a
 2 MiB maximum data Chunk. The smaller fixture values used by the CUE tests keep
 boundary cases compact; they do not change the production format values.
 
-Stripe 0 always uses the format-defined size. StripeID 1 is the first data
-Stripe and uses the per-Object `Header.chunkSize`, aligned to `blockSize` and
-allowed to vary up to `maxChunkSize`. If the Object needs StripeID 2, StripeID 1
-must have reached `maxChunkSize`; StripeID 2 and every later data Stripe use
-exactly `maxChunkSize`. Thus a small Object may have one variable-sized data
-Stripe, but a multi-data-Stripe Object cannot preserve an unnecessarily small
-ChunkSize and multiply its Stripe count.
+Stripe 0 always uses the format-defined size. `#PlacementGeometrySelection`
+selects the smallest permitted data-dispersal count N whose Stripe 0 capacity
+holds the logical file. N=2 means two-copy Mirror, whose Stripe 0 data capacity
+is `stripe0ChunkSize - headerSize`; N>=3 means single-parity data dispersion,
+whose Stripe 0 data capacity is `stripe0ChunkSize * N - headerSize`. If no
+permitted N can hold the file in Stripe 0, the largest permitted N is selected.
+
+For the current default N set `[2, 3]`, the Mirror threshold is 3 KiB and the
+3-data/1-parity Stripe 0 capacity is 11 KiB. Files through 3 KiB use one
+Mirror Stripe; files above 3 KiB through 11 KiB use one 3+1 Stripe. Above
+11 KiB, StripeID 1 is added. Its per-data-Chunk size is
+`min(maxChunkSize, ceil((dataSize - stripe0DataCapacity) / (blockSize * N)) * blockSize)`.
+The total Stripe count is `1 + ceil((dataSize - stripe0DataCapacity) / (chunkSize * N))`.
+At exactly `11 KiB + 6 MiB` (that is, `4 KiB * 3 - 1 KiB + 2 MiB * 3`),
+StripeID 1 reaches 2 MiB and there are two Stripes total; above that boundary,
+StripeID 2 is required. StripeID 2 and later use exactly `maxChunkSize`, and
+StripeID 1 is also fixed at that maximum whenever StripeID 2 exists.
+
+The selection inputs are parameterized by the permitted N set,
+`stripe0ChunkSize`, and `maxChunkSize`; block and Header sizes come from the
+format constants. The CUE definition validates the selected N, threshold,
+first data-Chunk size, and total Stripe count. Go derives the runtime placement
+with the same inputs and has independent boundary and alternate-configuration
+tests.
 
 `#StripeCapacity` records the capacity boundaries derived for a selected
 layout. Recovered Stripe IDs must form a contiguous sequence starting at zero.

@@ -50,6 +50,15 @@ func TestPlanPlacementRejectsInvalidOverride(t *testing.T) {
 	}
 }
 
+func TestPlanPlacementRejectsUnsupportedParityDataCount(t *testing.T) {
+	_, err := planPlacement(4096, cfg.Placement{
+		DiskCount: 4, DataChunks: 2, ParityChunks: 1, MaxChunkSize: cfg.DefaultChunkSize,
+	})
+	if err == nil {
+		t.Fatal("expected N=2 to remain reserved for two-copy Mirror")
+	}
+}
+
 func TestSelectIOIndexesUsesDescendingCapacityAndExactCount(t *testing.T) {
 	got, err := selectIOIndexes([]shared.Capacity{{AvailableBytes: 100}, {AvailableBytes: 900}, {AvailableBytes: 500}, {AvailableBytes: 900}, {AvailableBytes: 1}}, 3)
 	if err != nil {
@@ -83,5 +92,125 @@ func TestLocateFileOffsetUsesReservedFirstStripe(t *testing.T) {
 	}
 	if next.StripeID != 2 || local != 7 {
 		t.Fatalf("later location = %+v local=%d", next, local)
+	}
+}
+
+func TestDerivePlacementGeometryDefaultBoundaries(t *testing.T) {
+	const (
+		stripe0         = uint32(4 * 1024)
+		maxData         = uint32(2 * 1024 * 1024)
+		alpha           = uint64(3 * 1024)
+		stripe0Capacity = uint64(11 * 1024)
+		beta            = stripe0Capacity + 3*uint64(maxData)
+	)
+	tests := []struct {
+		name        string
+		size        uint64
+		mode        layoutMode
+		dataChunks  uint16
+		stripeCount uint64
+		chunkSize   uint32
+	}{
+		{name: "empty", size: 0, mode: layoutModeMirror, dataChunks: 2, stripeCount: 1, chunkSize: 4096},
+		{name: "alpha", size: alpha, mode: layoutModeMirror, dataChunks: 2, stripeCount: 1, chunkSize: 4096},
+		{name: "above alpha", size: alpha + 1, mode: layoutModeStripe, dataChunks: 3, stripeCount: 1, chunkSize: 4096},
+		{name: "stripe zero capacity", size: stripe0Capacity, mode: layoutModeStripe, dataChunks: 3, stripeCount: 1, chunkSize: 4096},
+		{name: "first data stripe begins", size: stripe0Capacity + 1, mode: layoutModeStripe, dataChunks: 3, stripeCount: 2, chunkSize: 4096},
+		{name: "beta", size: beta, mode: layoutModeStripe, dataChunks: 3, stripeCount: 2, chunkSize: maxData},
+		{name: "above beta", size: beta + 1, mode: layoutModeStripe, dataChunks: 3, stripeCount: 3, chunkSize: maxData},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := derivePlacementGeometry(tt.size, []int{2, 3}, stripe0, maxData)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Layout.Mode != tt.mode || got.Layout.DataChunks != tt.dataChunks ||
+				got.StripeCount != tt.stripeCount || got.Stripe1ChunkSize != tt.chunkSize {
+				t.Fatalf("geometry = %+v, want mode=%v N=%d stripes=%d chunk=%d", got, tt.mode, tt.dataChunks, tt.stripeCount, tt.chunkSize)
+			}
+		})
+	}
+}
+
+func TestDerivePlacementGeometryUsesConfiguredValues(t *testing.T) {
+	const (
+		stripe0        = uint32(8 * 1024)
+		maxData        = uint32(16 * 1024)
+		mirrorCapacity = uint64(stripe0) - cfg.HeaderReservedSize
+		parityCapacity = uint64(stripe0)*4 - cfg.HeaderReservedSize
+		beta           = parityCapacity + uint64(maxData)*4
+	)
+	tests := []struct {
+		name        string
+		size        uint64
+		wantN       uint16
+		wantStripes uint64
+		wantChunk   uint32
+	}{
+		{name: "mirror capacity", size: mirrorCapacity, wantN: 2, wantStripes: 1, wantChunk: 4096},
+		{name: "parity selected", size: mirrorCapacity + 1, wantN: 4, wantStripes: 1, wantChunk: 4096},
+		{name: "first data stripe", size: parityCapacity + 1, wantN: 4, wantStripes: 2, wantChunk: 4096},
+		{name: "maximum first data stripe", size: beta, wantN: 4, wantStripes: 2, wantChunk: maxData},
+		{name: "additional data stripe", size: beta + 1, wantN: 4, wantStripes: 3, wantChunk: maxData},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := derivePlacementGeometry(tt.size, []int{4, 2}, stripe0, maxData)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Layout.DataChunks != tt.wantN || got.StripeCount != tt.wantStripes || got.Stripe1ChunkSize != tt.wantChunk {
+				t.Fatalf("geometry = %+v, want N=%d stripes=%d chunk=%d", got, tt.wantN, tt.wantStripes, tt.wantChunk)
+			}
+		})
+	}
+}
+
+func TestDerivePlacementGeometrySelectsSmallestFittingN(t *testing.T) {
+	for _, tt := range []struct {
+		size  uint64
+		wantN uint16
+	}{
+		{size: 3073, wantN: 3},
+		{size: 11265, wantN: 4},
+	} {
+		got, err := derivePlacementGeometry(tt.size, []int{4, 2, 3}, 4096, 8192)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Layout.DataChunks != tt.wantN {
+			t.Fatalf("size %d selected N=%d, want %d", tt.size, got.Layout.DataChunks, tt.wantN)
+		}
+	}
+}
+
+func TestDerivePlacementGeometryRejectsInvalidConfiguration(t *testing.T) {
+	tests := []struct {
+		name    string
+		ns      []int
+		stripe0 uint32
+		maxData uint32
+	}{
+		{name: "no allowed N", ns: nil, stripe0: 4096, maxData: 2 * 1024 * 1024},
+		{name: "N below minimum", ns: []int{1, 3}, stripe0: 4096, maxData: 2 * 1024 * 1024},
+		{name: "duplicate N", ns: []int{2, 2, 3}, stripe0: 4096, maxData: 2 * 1024 * 1024},
+		{name: "N above maximum", ns: []int{9}, stripe0: 4096, maxData: 2 * 1024 * 1024},
+		{name: "unaligned Stripe 0", ns: []int{2, 3}, stripe0: 5000, maxData: 2 * 1024 * 1024},
+		{name: "unaligned maximum", ns: []int{2, 3}, stripe0: 4096, maxData: 5000},
+		{name: "maximum below block", ns: []int{2, 3}, stripe0: 4096, maxData: 2048},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := derivePlacementGeometry(1, tt.ns, tt.stripe0, tt.maxData); err == nil {
+				t.Fatal("expected invalid configuration error")
+			}
+		})
+	}
+}
+
+func TestDerivePlacementGeometryRequiresAParityOptionAboveMirrorCapacity(t *testing.T) {
+	if _, err := derivePlacementGeometry(3073, []int{2}, 4096, 2*1024*1024); err == nil {
+		t.Fatal("expected error when no allowed layout can hold the file")
 	}
 }

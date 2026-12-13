@@ -1,6 +1,9 @@
 package spec
 
-import "list"
+import (
+	"list"
+	"math"
+)
 
 // #LayoutConstants contains format-level sizes. Values are supplied by the
 // format configuration rather than hard-coded into the placement constraints.
@@ -59,6 +62,70 @@ import "list"
 	maxChunkSize:    constants.maxChunkSize
 
 	_mirrorFits: true & (diskCount >= minMirrorCopies)
+}
+
+// #PlacementGeometrySelection derives the smallest permitted layout that can
+// hold the logical file in Stripe 0, then derives the variable first data
+// Chunk and total Stripe count. N=2 denotes two-copy Mirror; N>=3 denotes
+// single-parity data dispersion. The selected N is an output checked against
+// the permitted set and the smallest-fitting rule.
+// [PlacementGeometrySelection]
+#PlacementGeometrySelection: {
+	dataSize: int & >=0
+	allowedN: [...int]
+	constants:           #LayoutConstants
+	selectedN:           int & >=2 & <=8
+	mode:                "Mirror" | "Stripe"
+	stripe0DataCapacity: int & >0
+	stripe1ChunkSize:    int & >0
+	stripeCount:         int & >=1
+
+	_allowedNNonempty: len(allowedN) > 0
+	_selectedNAllowed: list.Contains(allowedN, selectedN)
+	let allowedNSet = {for n in allowedN {"\(n)": true}}
+	_allowedNUnique: len(allowedNSet) == len(allowedN)
+	let checkedAllowedN = [for n in allowedN {n & >=2 & <=8}]
+	_allowedNRange: allowedN == checkedAllowedN
+	for n in allowedN if n < selectedN {
+		if n == 2 {
+			_smallerNDoesNotFit: true & (dataSize > constants.stripe0ChunkSize-constants.headerSize)
+		}
+		if n >= 3 {
+			_smallerNDoesNotFit: true & (dataSize > constants.stripe0ChunkSize*n-constants.headerSize)
+		}
+	}
+	if dataSize > stripe0DataCapacity {
+		selectedN: list.Max(allowedN)
+	}
+
+	if selectedN == 2 {
+		mode:                "Mirror"
+		stripe0DataCapacity: constants.stripe0ChunkSize - constants.headerSize
+		stripe1ChunkSize:    constants.blockSize
+		stripeCount:         1
+		dataSize:            int & <=stripe0DataCapacity
+	}
+	if selectedN >= 3 {
+		mode:                "Stripe"
+		stripe0DataCapacity: constants.stripe0ChunkSize*selectedN - constants.headerSize
+		if dataSize <= stripe0DataCapacity {
+			stripe1ChunkSize: constants.blockSize
+			stripeCount:      1
+		}
+		if dataSize > stripe0DataCapacity {
+			let remaining = dataSize - stripe0DataCapacity
+			let blockCapacity = selectedN * constants.blockSize
+			let rawChunkSize = math.Floor((remaining+blockCapacity-1)/blockCapacity) * constants.blockSize
+			if rawChunkSize <= constants.maxChunkSize {
+				stripe1ChunkSize: rawChunkSize
+			}
+			if rawChunkSize > constants.maxChunkSize {
+				stripe1ChunkSize: constants.maxChunkSize
+			}
+			let regularCapacity = stripe1ChunkSize * selectedN
+			stripeCount: 2 + math.Floor((remaining-1)/regularCapacity)
+		}
+	}
 }
 
 // #StripeCapacity carries the capacity boundaries derived by the placement
