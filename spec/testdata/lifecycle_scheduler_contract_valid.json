@@ -1,0 +1,15 @@
+{
+  "contract": {
+    "owner": "Management",
+    "foregroundEntry": "FUSE -> Management",
+    "backgroundAdmission": "ManagementPermitPerUnit",
+    "foregroundRegistration": "AtomicBeforeWaiting",
+    "backgroundBoundary": "MinimumSafeUnit",
+    "preemption": "BetweenUnitsOnly",
+    "concurrentForeground": true,
+    "schedulerMutexHeldDuringExecution": false,
+    "backgroundMayStartWithForegroundWaiting": false,
+    "backgroundMayStartWithForegroundActive": false,
+    "foregroundWaitsForActiveBackgroundUnit": true
+  }
+}

@@ -2681,6 +2681,48 @@ run_case \
   "spec/drive_state.cue"
 
 run_case \
+  "lifecycle-scheduler-contract" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_contract_valid.json" \
+  "contract: #ExecutionSchedulerContract" \
+  "pass"
+
+run_case \
+  "lifecycle-scheduler-idle-background" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_idle_background_valid.json" \
+  "admission: #ExecutionAdmission" \
+  "pass"
+
+run_case \
+  "lifecycle-scheduler-foreground-active-blocks-background" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_foreground_active_blocks_background_valid.json" \
+  "admission: #ExecutionAdmission" \
+  "pass"
+
+run_case \
+  "lifecycle-scheduler-foreground-waiting-blocks-background" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_foreground_waiting_blocks_background_valid.json" \
+  "admission: #ExecutionAdmission" \
+  "pass"
+
+run_case \
+  "lifecycle-scheduler-background-unit-blocks-foreground" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_background_unit_blocks_foreground_valid.json" \
+  "admission: #ExecutionAdmission" \
+  "pass"
+
+run_case \
+  "lifecycle-scheduler-background-foreground-overlap-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_background_mutual_exclusion_invalid.json" \
+  "admission: #ExecutionAdmission" \
+  "reject"
+
+run_case \
   "lifecycle-failure-drive-zero-valid" \
   "spec/lifecycle.cue" \
   "spec/testdata/lifecycle_failure_drive_zero_valid.json" \

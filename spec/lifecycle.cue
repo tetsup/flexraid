@@ -16,6 +16,54 @@ import "list"
 // Foreground work completes synchronously or is managed as a Task.
 #ExecutionResponse: "Synchronous" | "Task"
 
+// [ExecutionSchedulerState]
+// Management owns the shared admission state for FUSE Foreground requests and
+// Background work. Foreground requests may run concurrently with each other;
+// Background work is admitted only while no Foreground request is active or waiting.
+#ExecutionSchedulerState: close({
+	activeForeground:      int & >=0
+	waitingForeground:     int & >=0
+	activeBackgroundUnits: int & >=0 & <=1
+	if activeBackgroundUnits > 0 {activeForeground: 0}
+})
+
+// [ExecutionAdmission]
+// A Foreground request waits for the current Background unit to finish. A
+// Background unit starts only when both active and waiting Foreground counts
+// are zero; an already-running unit is not preempted.
+#ExecutionAdmission: close({
+	state:    #ExecutionSchedulerState
+	mode:     #ExecutionMode
+	canStart: bool
+	if mode == "Foreground" {
+		canStart: state.activeBackgroundUnits == 0
+	}
+	if mode == "Background" {
+		canStart: state.activeForeground == 0 && state.waitingForeground == 0 && state.activeBackgroundUnits == 0
+	}
+})
+
+// [ExecutionSchedulerContract]
+// Management atomically registers Foreground waiters and grants execution units.
+// It does not hold its scheduler mutex while a granted operation executes. Each
+// Background worker releases its permit after one minimum safe processing unit
+// and must reacquire it before the next unit. Continuous Foreground demand may
+// therefore postpone Background work indefinitely; Background work is not
+// allowed to delay a waiting Foreground request beyond its current unit.
+#ExecutionSchedulerContract: close({
+	owner:                                   "Management"
+	foregroundEntry:                         "FUSE -> Management"
+	backgroundAdmission:                     "ManagementPermitPerUnit"
+	foregroundRegistration:                  "AtomicBeforeWaiting"
+	backgroundBoundary:                      "MinimumSafeUnit"
+	preemption:                              "BetweenUnitsOnly"
+	concurrentForeground:                    true
+	schedulerMutexHeldDuringExecution:       false
+	backgroundMayStartWithForegroundWaiting: false
+	backgroundMayStartWithForegroundActive:  false
+	foregroundWaitsForActiveBackgroundUnit:  true
+})
+
 // [ExecutionProfile]
 // `condition` is the single source for both execution eligibility and admission.
 // Background work has no request-scoped response or Task; Foreground work does.

@@ -214,6 +214,7 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - Management 自身の操作メトリクスは Management が所有・集計する。監視 API の応答を構成するときは、Orchestration・Distribution・I/O がそれぞれ所有するメトリクス snapshot を各層の公開取得 API から直接取得する。下位層のメトリクスを別の下位層へ渡して再集計させない。Management は表示・集約の窓口であり、各層の統計の所有者にはならない。
 - Cleanup は Orchestration が所有する Background worker 系統で実行し、旧 Version の削除・異常 Version の保全・論理削除 Object の物理削除を同じ候補管理と実行判断の下で扱う。Management はこの worker の起動・停止、および Drive ごとの Cleanup 許可情報更新を行う。Distribution に独立した Cleanup worker を設けず、Distribution は Orchestration から指定された物理 Version の処理 API を提供する。Orchestration worker は Management の公開 Cleanup 経路を通じて実行し、Object ロックグループの規則を迂回しない。Cleanup の進捗は永続化せず、起動時・再開時に Orchestration が現在状態から候補を再構築する。
 - Management が Scheduler / MaintenanceExecutor を通じて実行する Background 作業は、Ready 中に Foreground との優先順位を Scheduler の admission / 実行枠で調停する。通常のファイルシステム操作をグローバルロックで直列化せず、論理 Object の競合は Orchestration の Object ロックグループで保護する。
+- [ExecutionSchedulerContract] FUSE の Foreground 要求はすべて Management で受付・調停する。Management は Foreground の実行中数と待機数を原子的に登録し、Foreground が実行中または待機中なら Background の新しい処理単位を開始させない。実行中の Background 処理単位は安全な境界まで完了させ、Foreground はその完了を待つ。Background worker は最小安全処理単位ごとに実行許可を解放・再取得し、Management の Scheduler ロックを下位レイヤー処理中に保持しない。Foreground 同士の通常操作はグローバル直列化しない。
 
 #### Maintenance Policy / Executor
 
