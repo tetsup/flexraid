@@ -130,7 +130,7 @@ func TestRenderWorkerConfigUsesIsolatedRootsAndEnablesGRPC(t *testing.T) {
 		{Root: "/original/disk4", Mountpoint: "/mnt/disk4", WWN: "drive-4"},
 	}
 	roots := []string{"/mnt/disk1/temp", "/mnt/disk2/temp", "/mnt/disk3/temp", "/mnt/disk4/temp"}
-	config, err := renderWorkerConfig(disks, roots, "/tmp/fuse-mount", "/tmp/worker.sock")
+	config, err := renderWorkerConfig(disks, roots, "/tmp/fuse-mount", "/tmp/worker.sock", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,6 +141,13 @@ func TestRenderWorkerConfigUsesIsolatedRootsAndEnablesGRPC(t *testing.T) {
 	}
 	if strings.Contains(config, "/original/") {
 		t.Fatalf("retained original roots:\n%s", config)
+	}
+	disabledConfig, err := renderWorkerConfig(disks, roots, "/tmp/fuse-mount", "/tmp/worker.sock", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(disabledConfig, "disable_cleanup_worker: true") {
+		t.Fatalf("disabled config did not disable Cleanup worker:\n%s", disabledConfig)
 	}
 }
 
