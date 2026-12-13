@@ -57,35 +57,56 @@ jobs:
       - name: Install benchmark and FUSE tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fuse3 e2fsprogs
+          sudo apt-get install -y --no-install-recommends fuse3 e2fsprogs nbdkit nbd-client
 
       - name: Build Worker
         run: |
           mkdir -p bin benchmark-results
           go build -o bin/flexraid ./cmd/flexraid
 
-      - name: Create four independent ext4 loopback drives
+      - name: Create four nbdkit-backed HDD-emulated ext4 drives
         shell: bash
         run: |
           set -euo pipefail
           sudo modprobe fuse
-          sudo modprobe loop
+          sudo modprobe nbd nbds_max=4 max_part=0
           sudo mkdir -p /dev/disk/by-id
-          : > "$RUNNER_TEMP/flexraid-bench-loops"
+          : > "$RUNNER_TEMP/flexraid-bench-nbd-devices"
+          : > "$RUNNER_TEMP/flexraid-bench-nbd-pids"
+          : > "$RUNNER_TEMP/flexraid-bench-nbd-sockets"
           : > "$RUNNER_TEMP/flexraid-bench-mounts"
           : > "$RUNNER_TEMP/flexraid-bench-links"
-          for index in 1 2 3 4; do
-            image="$RUNNER_TEMP/flexraid-bench-disk-$index.img"
-            if [[ "$index" == "1" ]]; then truncate -s 5G "$image"; else truncate -s 4G "$image"; fi
-            loop="$(sudo losetup --find --show "$image")"
-            echo "$loop" >> "$RUNNER_TEMP/flexraid-bench-loops"
-            sudo mkfs.ext4 -F -q "$loop"
-            mount="/mnt/flexraid-bench-disk-$index"
-            link="/dev/disk/by-id/wwn-flexraid-bench-$index"
+          for index in 0 1 2 3; do
+            disk_number=$((index + 1))
+            image="$RUNNER_TEMP/flexraid-bench-disk-$disk_number.img"
+            socket="$RUNNER_TEMP/flexraid-bench-disk-$disk_number.sock"
+            pidfile="$RUNNER_TEMP/flexraid-bench-disk-$disk_number.pid"
+            device="/dev/nbd$index"
+            mount="/mnt/flexraid-bench-disk-$disk_number"
+            link="/dev/disk/by-id/wwn-flexraid-bench-$disk_number"
+            if [[ "$disk_number" == "1" ]]; then truncate -s 5G "$image"; else truncate -s 4G "$image"; fi
+
+            # Each disk gets an independent 100 MB/s cap and per-request latency.
+            # nbdkit's rate filter takes bits/s, hence 800 Mbit/s = 100 MB/s.
+            sudo nbdkit --filter=rate --filter=delay --unix "$socket" --pidfile "$pidfile" file "$image" rate=800M rdelay=10ms wdelay=10ms
+            echo "$pidfile" >> "$RUNNER_TEMP/flexraid-bench-nbd-pids"
+            echo "$socket" >> "$RUNNER_TEMP/flexraid-bench-nbd-sockets"
+            for attempt in {1..50}; do
+              [[ -S "$socket" ]] && break
+              sleep 0.1
+            done
+            if [[ ! -S "$socket" ]]; then
+              echo "nbdkit did not create socket: $socket" >&2
+              exit 1
+            fi
+            sudo nbd-client -unix "$socket" "$device"
+            echo "$device" >> "$RUNNER_TEMP/flexraid-bench-nbd-devices"
+
+            sudo mkfs.ext4 -F -q "$device"
             sudo mkdir -p "$mount"
-            sudo mount "$loop" "$mount"
+            sudo mount "$device" "$mount"
             echo "$mount" >> "$RUNNER_TEMP/flexraid-bench-mounts"
-            sudo ln -s "$loop" "$link"
+            sudo ln -s "$device" "$link"
             echo "$link" >> "$RUNNER_TEMP/flexraid-bench-links"
             sudo mkdir -p "$mount/flexraid-data"
           done
@@ -155,7 +176,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Clean up loopback devices
+      - name: Clean up nbdkit-backed devices
         if: always()
         shell: bash
         run: |
@@ -166,8 +187,16 @@ jobs:
           if [[ -f "$RUNNER_TEMP/flexraid-bench-links" ]]; then
             while IFS= read -r link; do sudo rm -f "$link"; done < "$RUNNER_TEMP/flexraid-bench-links"
           fi
-          if [[ -f "$RUNNER_TEMP/flexraid-bench-loops" ]]; then
-            while IFS= read -r loop; do sudo losetup -d "$loop"; done < "$RUNNER_TEMP/flexraid-bench-loops"
+          if [[ -f "$RUNNER_TEMP/flexraid-bench-nbd-devices" ]]; then
+            while IFS= read -r device; do sudo nbd-client -d "$device"; done < "$RUNNER_TEMP/flexraid-bench-nbd-devices"
+          fi
+          if [[ -f "$RUNNER_TEMP/flexraid-bench-nbd-pids" ]]; then
+            while IFS= read -r pidfile; do
+              if [[ -s "$pidfile" ]]; then sudo kill "$(cat "$pidfile")"; fi
+            done < "$RUNNER_TEMP/flexraid-bench-nbd-pids"
+          fi
+          if [[ -f "$RUNNER_TEMP/flexraid-bench-nbd-sockets" ]]; then
+            while IFS= read -r socket; do sudo rm -f "$socket"; done < "$RUNNER_TEMP/flexraid-bench-nbd-sockets"
           fi
   dashboard:
     name: Build combined benchmark dashboard
