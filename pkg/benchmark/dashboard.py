@@ -41,8 +41,10 @@ def build_data(root):
     raw = root / "raw"
     trace_document = read_json(flexraid / "trace.json", {})
     trace = trace_document.get("trace", trace_document.get("Trace", trace_document))
+    metadata = read_json(flexraid / "run-metadata.json", {})
     return {
         "io_size": next(iter(read_summary(flexraid / "summary.csv")), {}).get("label", ""),
+        "cleanup_enabled": metadata.get("cleanup_enabled"),
         "summary": read_summary(raw / "summary.csv") + read_summary(flexraid / "summary.csv"),
         "trace": trace,
         "system": read_jsonl(flexraid / "system.jsonl"),
@@ -80,6 +82,8 @@ def discover_datasets(root):
             continue
         data = build_data(dataset_root)
         label = data["io_size"] or dataset_root.name
+        if data["cleanup_enabled"] is not None:
+            label = f"{label} / Cleanup {'on' if data['cleanup_enabled'] else 'off'}"
         datasets.append({"label": label, "data": data})
     return sorted(datasets, key=_sort_key)
 
