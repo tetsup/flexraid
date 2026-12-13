@@ -1,0 +1,46 @@
+{
+  "plan": {
+    "policy": {
+      "constants": {
+        "blockSize": 4096,
+        "stripe0ChunkSize": 4096,
+        "headerSize": 1024,
+        "maxChunkSize": 8192
+      },
+      "layout": {
+        "mode": "Stripe",
+        "chunkSize": 4096,
+        "dataChunks": 2,
+        "parityChunks": 1
+      },
+      "minMirrorCopies": 2,
+      "maxChunkSize": 8192
+    },
+    "stripes": {
+      "0": {
+        "stripeID": 0,
+        "layout": {
+          "type": "P",
+          "driveCount": 3
+        },
+        "chunkSize": 4096
+      },
+      "1": {
+        "stripeID": 1,
+        "layout": {
+          "type": "P",
+          "driveCount": 3
+        },
+        "chunkSize": 4096
+      },
+      "2": {
+        "stripeID": 2,
+        "layout": {
+          "type": "P",
+          "driveCount": 3
+        },
+        "chunkSize": 8192
+      }
+    }
+  }
+}

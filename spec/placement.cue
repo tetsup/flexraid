@@ -37,10 +37,12 @@ import "list"
 
 // [ObjectPlacementPolicy]
 #ObjectPlacementPolicy: close({
-	constants:       #LayoutConstants
-	layout:          #HeaderLayout
-	minMirrorCopies: int & >=2
-	maxChunkSize:    int & >=layout.chunkSize
+	constants:                #LayoutConstants
+	layout:                   #HeaderLayout
+	minMirrorCopies:          int & >=2
+	maxChunkSize:             constants.maxChunkSize
+	_firstChunkAligned:       mod(layout.chunkSize, constants.blockSize) == 0
+	_firstChunkWithinMaximum: layout.chunkSize <= maxChunkSize
 
 	if layout.mode == "Mirror" {
 		layout: {dataChunks: int & >=minMirrorCopies}
@@ -50,8 +52,8 @@ import "list"
 // [ObjectPlacementPlan]
 #ObjectPlacementPlan: {
 	policy: #ObjectPlacementPolicy
-	// Stripe assignments may use different Drive sets, but retain one
-	// Object-wide layout and the same regular-Stripe ChunkSize.
+	// Stripe assignments may use different Drive sets. StripeID 1 uses the
+	// variable first-data-Stripe size; StripeID 2 onward use maxChunkSize.
 	stripes: [string]: {
 		stripeID:  int & >=0
 		layout:    #PhysicalLayout
@@ -72,12 +74,17 @@ import "list"
 		if stripeID == 0 {
 			chunkSize: policy.constants.stripe0ChunkSize
 		}
-		if stripeID > 0 {
+		if stripeID == 1 {
 			chunkSize: policy.layout.chunkSize
 		}
-		chunkSize: int & <=policy.maxChunkSize
+		if stripeID >= 2 {
+			chunkSize: policy.maxChunkSize
+		}
 	}
 	stripes: "0": {stripeID: 0}
+	if len(stripes) >= 3 {
+		policy: {layout: {chunkSize: policy.maxChunkSize}}
+	}
 	let expectedStripeIDs = {for i in list.Range(0, len(stripes), 1) {"\(i)": true}}
 	let actualStripeIDs = {for id, _ in stripes {"\(id)": true}}
 	_stripeIDsContiguous: true & (len(expectedStripeIDs & actualStripeIDs) == len(stripes))

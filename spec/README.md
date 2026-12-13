@@ -49,12 +49,19 @@ runtime responsibility.
 
 ## Layout and capacity model
 
-`#LayoutConstants` supplies `blockSize`, `stripe0ChunkSize`, and `headerSize` as
-format parameters. `blockSize` is the minimum allocation unit: regular
-`chunkSize` values and the fixed Stripe 0 Chunk size must be aligned to it.
-Stripe 0 always uses the format-defined size; Stripe 1 and later use the
-per-Object `Header.chunkSize`, which may vary between Objects but is identical
-across all regular Stripes of one Object.
+`#LayoutConstants` supplies `blockSize`, `stripe0ChunkSize`, `headerSize`, and
+`maxChunkSize` as format parameters. `#FlexRAIDFormatConstants` fixes the
+production values at 4 KiB blocks, a 4 KiB Stripe 0 Chunk, a 1 KiB Header, and a
+2 MiB maximum data Chunk. The smaller fixture values used by the CUE tests keep
+boundary cases compact; they do not change the production format values.
+
+Stripe 0 always uses the format-defined size. StripeID 1 is the first data
+Stripe and uses the per-Object `Header.chunkSize`, aligned to `blockSize` and
+allowed to vary up to `maxChunkSize`. If the Object needs StripeID 2, StripeID 1
+must have reached `maxChunkSize`; StripeID 2 and every later data Stripe use
+exactly `maxChunkSize`. Thus a small Object may have one variable-sized data
+Stripe, but a multi-data-Stripe Object cannot preserve an unnecessarily small
+ChunkSize and multiply its Stripe count.
 
 `#StripeCapacity` records the capacity boundaries derived for a selected
 layout. Recovered Stripe IDs must form a contiguous sequence starting at zero.
@@ -392,9 +399,10 @@ whether a Drive has nonzero free space or its relative size ranking.
 
 `#ObjectPlacementPolicy` defines the Object-wide layout and redundancy policy.
 `#ObjectPlacementPlan` defines its contiguous logical Stripe layout, including
-mandatory Stripe 0 and the common regular-Stripe ChunkSize; it does not select
-physical Drives. `#VersionPlacementPlan` maps each Stripe to its physical Drive
-set and allows a new Version to use a placement distinct from earlier Versions.
+mandatory Stripe 0, the variable first data-Stripe ChunkSize, and the fixed
+maximum ChunkSize for StripeID 2 onward; it does not select physical Drives.
+`#VersionPlacementPlan` maps each Stripe to its physical Drive set and allows a
+new Version to use a placement distinct from earlier Versions.
 The aggregate per-Drive requirement must equal the sum of that Version's
 per-Stripe physical requirements. `#CommittedVersionPlacementImmutable` prevents changing
 the Object layout or Stripe-to-Drive assignments of an already committed
@@ -566,16 +574,19 @@ presence alone must not be treated as coverage.
 ## Layout specification boundary
 
 `#NewPlacementCandidate` checks whether a proposed new layout is permitted by
-the data length and the current external placement configuration. It does not
-require a unique chunk size or a unique number of stripes.
+the data length and placement configuration. StripeID 1 may use a variable
+ChunkSize when it is the only data Stripe. If StripeID 2 is present, the first
+data Stripe and every subsequent data Stripe must use the format maximum.
 
 `#RecoveredObjectLayout` checks persisted evidence independently of current
 external configuration. The physical redundancy layout is reconstructed from
 the `LayoutID` encoded in chunk filenames. The Header's layout metadata must
 agree with the Stripe 0 filename-derived layout, and every selected recoverable
 stripe in the logical file must use that same physical layout. Stripe 0 uses
-the fixed 4 KiB chunk size; regular stripes use the chunk size stored in the
-Header. Physical stripes beyond the logical EOF are not part of this evidence.
+the format-defined Chunk size; StripeID 1 uses the ChunkSize stored in the
+Header; StripeID 2 onward use the format-defined 2 MiB maximum. When StripeID 2
+exists, Header.chunkSize must also equal that maximum. Physical stripes beyond
+the logical EOF are not part of this evidence.
 
 The caller must supply the complete set of selected stripes in the logical
 file. Selecting recoverable Versions and ensuring that the physical scan is

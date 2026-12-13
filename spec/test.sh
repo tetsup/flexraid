@@ -546,6 +546,14 @@ run_case \
   "spec/physical_layout.cue"
 
 run_case \
+  "layout-new-placement-multiple-stripes-nonmax-invalid" \
+  "spec/layout.cue" \
+  "spec/testdata/layout_new_placement_multiple_stripes_nonmax_invalid.json" \
+  "placement: #NewPlacementCandidate" \
+  "reject" \
+  "spec/physical_layout.cue"
+
+run_case \
   "layout-new-placement-stripe0-chunk-size-mismatch-invalid" \
   "spec/layout.cue" \
   "spec/testdata/layout_new_placement_stripe0_chunk_size_mismatch_invalid.json" \
@@ -590,6 +598,38 @@ run_case \
   "spec/layout.cue" \
   "spec/testdata/layout_new_placement_capacity_invalid.json" \
   "placement: #NewPlacementCandidate" \
+  "reject" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "layout-flexraid-format-constants-valid" \
+  "spec/layout.cue" \
+  "spec/testdata/layout_flexraid_format_constants_valid.json" \
+  "constants: #FlexRAIDFormatConstants" \
+  "pass" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "layout-recovered-variable-first-data-stripe-valid" \
+  "spec/layout.cue" \
+  "spec/testdata/layout_recovered_variable_first_data_stripe_valid.json" \
+  "object: #RecoveredObjectLayout" \
+  "pass" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "layout-recovered-multiple-stripes-nonmax-invalid" \
+  "spec/layout.cue" \
+  "spec/testdata/layout_recovered_multiple_stripes_nonmax_invalid.json" \
+  "object: #RecoveredObjectLayout" \
+  "reject" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "layout-recovered-second-data-stripe-nonmax-invalid" \
+  "spec/layout.cue" \
+  "spec/testdata/layout_recovered_second_data_stripe_nonmax_invalid.json" \
+  "object: #RecoveredObjectLayout" \
   "reject" \
   "spec/physical_layout.cue"
 
@@ -664,6 +704,36 @@ run_case \
   "object: #RecoveredObjectLayout" \
   "reject" \
   "spec/physical_layout.cue"
+
+run_case \
+  "placement-object-plan-variable-first-stripe-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_object_plan_variable_first_stripe_valid.json" \
+  "plan: #ObjectPlacementPlan" \
+  "pass" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-object-plan-first-stripe-nonmax-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_object_plan_first_stripe_nonmax_invalid.json" \
+  "plan: #ObjectPlacementPlan" \
+  "reject" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
+
+run_case \
+  "placement-object-plan-second-data-stripe-nonmax-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_object_plan_second_data_stripe_nonmax_invalid.json" \
+  "plan: #ObjectPlacementPlan" \
+  "reject" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue" \
+  "spec/drive_state.cue"
 
 run_case \
   "distribution-version-ownership-valid" \

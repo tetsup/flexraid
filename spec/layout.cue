@@ -8,14 +8,27 @@ import "list"
 	blockSize:        int & >0
 	stripe0ChunkSize: int & >0
 	headerSize:       int & >=0
+	maxChunkSize:     int & >=blockSize
 
-	_stripe0Aligned: true & (mod(stripe0ChunkSize, blockSize) == 0)
-	_headerFits:     true & (headerSize < stripe0ChunkSize)
+	_stripe0Aligned:  true & (mod(stripe0ChunkSize, blockSize) == 0)
+	_maxChunkAligned: true & (mod(maxChunkSize, blockSize) == 0)
+	_headerFits:      true & (headerSize < stripe0ChunkSize)
+}
+
+// The production on-disk format uses 4 KiB blocks and Stripe 0 chunks,
+// a 1 KiB Header, and a 2 MiB maximum data Chunk.
+#FlexRAIDFormatConstants: #LayoutConstants & {
+	blockSize:        4096
+	stripe0ChunkSize: 4096
+	headerSize:       1024
+	maxChunkSize:     2097152
 }
 
 // #HeaderLayout is the layout metadata persisted in the Object Header.
-// chunkSize applies to every regular Stripe (StripeID >= 1); Stripe 0 uses
-// the format-level stripe0ChunkSize instead.
+// chunkSize is the size of the first data Stripe (StripeID 1). It may be
+// smaller than maxChunkSize while the Object fits in that Stripe. If another
+// data Stripe is needed, it is maxChunkSize; StripeID 2 and later are always
+// maxChunkSize. Stripe 0 uses the format-level stripe0ChunkSize.
 // [HeaderLayout]
 #HeaderLayout: {
 	mode:         "Mirror" | "Stripe"
@@ -43,10 +56,9 @@ import "list"
 	minMirrorCopies: int & >=2
 	dataChunks:      int & >=2
 	parityChunks:    1
-	maxChunkSize:    int & >=constants.blockSize
+	maxChunkSize:    constants.maxChunkSize
 
-	_maxChunkAligned: true & (mod(maxChunkSize, constants.blockSize) == 0)
-	_mirrorFits:      true & (diskCount >= minMirrorCopies)
+	_mirrorFits: true & (diskCount >= minMirrorCopies)
 }
 
 // #StripeCapacity carries the capacity boundaries derived by the placement
@@ -83,8 +95,9 @@ import "list"
 }
 
 // #NewPlacementCandidate checks that a proposed layout fits the logical data
-// size and configured resources. Stripe 0 has a format-fixed Chunk size; every
-// regular Stripe uses the same selected, block-aligned Chunk size.
+// size and configured resources. Stripe 0 has a format-fixed Chunk size.
+// StripeID 1 may be variable up to maxChunkSize; if StripeID 2 is needed,
+// StripeID 1 and every later data Stripe must use maxChunkSize.
 // [NewPlacementCandidate]
 #NewPlacementCandidate: {
 	dataSize:      int & >=0
@@ -141,6 +154,10 @@ import "list"
 		}
 	}
 
+	if stripeCount >= 3 {
+		layout: {chunkSize: configuration.maxChunkSize}
+	}
+
 	if stripeCount == 1 {
 		dataSize: int & >=capacity.minimumDataSize & <=capacity.maximumDataSize
 	}
@@ -158,8 +175,9 @@ import "list"
 }
 
 // #RecoveredObjectLayout validates persisted evidence using format constants,
-// not today's placement policy. Stripe 0 has the fixed format Chunk size; every
-// regular Stripe has the same Header-defined Chunk size.
+// not today's placement policy. Stripe 0 has the fixed format Chunk size;
+// StripeID 1 uses Header.chunkSize, and StripeID 2 onward use the fixed
+// format maxChunkSize.
 // [RecoveredObjectLayout]
 #RecoveredObjectLayout: {
 	dataSize:    int & >=0
@@ -186,7 +204,7 @@ import "list"
 	_stripeIDsContiguous: true & (len(expectedStripeIDs & actualStripeIDs) == stripeCount)
 
 	header: {
-		chunkSize:     int & >0
+		chunkSize:     int & >0 & <=constants.maxChunkSize
 		_chunkAligned: true & (mod(chunkSize, constants.blockSize) == 0)
 	}
 	capacity: {
@@ -216,6 +234,9 @@ import "list"
 	if stripeCount > 1 {
 		dataSize: int & >capacity.minimumDataSize & <=capacity.maximumDataSize
 	}
+	if stripeCount >= 3 {
+		header: {chunkSize: constants.maxChunkSize}
+	}
 
 	if header.mode == "Mirror" {
 		stripe0FilenameLayout: {type: "M", driveCount: header.dataChunks}
@@ -224,10 +245,15 @@ import "list"
 		stripe0FilenameLayout: {type: "P", driveCount: header.dataChunks + header.parityChunks}
 	}
 
-	for id, stripe in stripes {
-		stripes: "\(id)": {layout: stripe0FilenameLayout}
+	for id, _ in stripes {
 		if id != "0" {
+			stripes: "\(id)": {layout: stripe0FilenameLayout}
+		}
+		if id == "1" {
 			stripes: "\(id)": {chunkSize: header.chunkSize}
+		}
+		if id != "0" && id != "1" {
+			stripes: "\(id)": {chunkSize: constants.maxChunkSize}
 		}
 	}
 }

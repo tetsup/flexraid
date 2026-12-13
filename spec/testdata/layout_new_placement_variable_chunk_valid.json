@@ -5,7 +5,8 @@
       "constants": {
         "blockSize": 1024,
         "stripe0ChunkSize": 8192,
-        "headerSize": 2048
+        "headerSize": 2048,
+        "maxChunkSize": 16384
       },
       "diskCount": 3,
       "minMirrorCopies": 2,
