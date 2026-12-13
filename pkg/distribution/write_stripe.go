@@ -175,7 +175,9 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 			versions[version] = &versionInfo{method: method, chunkSize: request.ChunkSize, totalLength: uint64(len(request.Data)), hasTotalLength: true, chunks: cloneChunks(written), recoverable: false}
 		}
 	}
-	for _, no := range orderedChunkNos(chunks) {
+	chunkNos := orderedChunkNos(chunks)
+	writeRequests := make([]chunkWriteRequest, len(chunkNos))
+	for index, no := range chunkNos {
 		if err = request.Context.Err(); err != nil {
 			savePartial()
 			return response, err
@@ -188,16 +190,39 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 		finishEncode := d.startTraceSpan("ChunkEncode")
 		encoded := encodeChunk(uint64(len(request.Data)), chunks[no])
 		finishEncode(nil)
-		_, writeErr := d.ios[ioIndex].Write(physicalio.WriteRequest{Context: request.Context, Key: fileKey, Data: encoded, Sync: request.Sync})
-		d.recordChunkOperation("Write", writeErr)
-		if writeErr != nil {
-			savePartial()
-			err = fmt.Errorf("write chunk %d to I/O %d: %w", no, ioIndex, writeErr)
-			d.logger.Error("stripe write failed", "object_id", request.ObjectID.String(), "stripe_id", request.StripeID, "io_index", ioIndex, "chunk", no, "error", err)
-			return response, err
+		writeRequests[index] = chunkWriteRequest{
+			chunk:   no,
+			ioIndex: ioIndex,
+			request: physicalio.WriteRequest{Context: request.Context, Key: fileKey, Data: encoded, Sync: request.Sync},
 		}
-		written[no] = chunkLocation{ioIndex: ioIndex, key: fileKey, totalLength: uint64(len(request.Data)), sizeBytes: uint64(len(encoded))}
+	}
+	writeResults := writeChunksConcurrently(writeRequests, func(writeRequest chunkWriteRequest) error {
+		_, writeErr := d.ios[writeRequest.ioIndex].Write(writeRequest.request)
+		return writeErr
+	})
+	var firstWriteErr error
+	for index, result := range writeResults {
+		writeRequest := writeRequests[index]
+		d.recordChunkOperation("Write", result.err)
+		if result.err != nil {
+			if firstWriteErr == nil {
+				firstWriteErr = fmt.Errorf("write chunk %d to I/O %d: %w", writeRequest.chunk, writeRequest.ioIndex, result.err)
+			}
+			continue
+		}
+		written[writeRequest.chunk] = chunkLocation{
+			ioIndex:     writeRequest.ioIndex,
+			key:         writeRequest.request.Key,
+			totalLength: uint64(len(request.Data)),
+			sizeBytes:   uint64(len(writeRequest.request.Data)),
+		}
 		response.WrittenChunks++
+	}
+	if firstWriteErr != nil {
+		savePartial()
+		err = firstWriteErr
+		d.logger.Error("stripe write failed", "object_id", request.ObjectID.String(), "stripe_id", request.StripeID, "error", err)
+		return response, err
 	}
 	finishPublish := d.startTraceSpan("StripeVersionPublish")
 	defer func() { finishPublish(err) }()
