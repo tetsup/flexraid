@@ -24,13 +24,14 @@ permissions:
 
 jobs:
   compare:
-    name: I/O benchmark raw ext4 vs FlexRAID FUSE (${{ matrix.io_size }})
+    name: I/O benchmark raw ext4 vs FlexRAID FUSE (${{ matrix.io_size }}, Cleanup ${{ matrix.cleanup_mode }})
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         io_size: ["4KiB", "4KiB+1B", "64KiB", "6MiB+11KiB", "6MiB+11KiB+1B", "64MiB"]
+        cleanup_mode: ["enabled", "disabled"]
     steps:
       - name: Check out source
         uses: actions/checkout@v6
@@ -112,6 +113,7 @@ jobs:
           done
 
       - name: Run raw directory benchmark
+        if: matrix.cleanup_mode == 'enabled'
         shell: bash
         run: |
           set -euo pipefail
@@ -153,6 +155,13 @@ jobs:
           YAML
           output="$GITHUB_WORKSPACE/benchmark-results/flexraid"
           mkdir -p "$output"
+          cleanup_args=()
+          cleanup_enabled=true
+          if [[ "${{ matrix.cleanup_mode }}" == "disabled" ]]; then
+            cleanup_args+=(--disable-cleanup)
+            cleanup_enabled=false
+          fi
+          printf '{"cleanup_enabled":%s}\n' "$cleanup_enabled" > "$output/run-metadata.json"
           python3 pkg/benchmark/ci_resource_monitor.py "$output/system.jsonl" "$output/worker.pid" "$output/benchmark.pid" &
           monitor_pid=$!
           trap 'kill "$monitor_pid" 2>/dev/null || true; wait "$monitor_pid" 2>/dev/null || true' EXIT
@@ -161,7 +170,8 @@ jobs:
             --io-size '${{ matrix.io_size }}' \
             --reference-bytes 805306368 \
             --max-files 256 \
-            --output "$output"
+            --output "$output" \
+            "${cleanup_args[@]}"
           for disk in 1 2 3 4; do
             sudo fstrim -v "/mnt/flexraid-bench-disk-$disk"
           done
@@ -171,7 +181,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: benchmark-performance-${{ matrix.io_size }}
+          name: benchmark-performance-${{ matrix.io_size }}-${{ matrix.cleanup_mode }}
           path: benchmark-results/
           if-no-files-found: error
           retention-days: 30
