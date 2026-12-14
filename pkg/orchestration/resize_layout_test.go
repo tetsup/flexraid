@@ -13,7 +13,7 @@ func TestGrowthReplansMirrorToParityWithinStripeZero(t *testing.T) {
 	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
 	const offset = uint64(3500)
 	patch := []byte("x")
-	if _, err := fixture.layer.WriteLocked(WriteRequest{
+	if _, err := fixture.layer.Write(WriteRequest{
 		Handle: writer, ObjectID: fixture.fileID, Offset: offset, Data: patch,
 	}); err != nil {
 		t.Fatalf("grow across Mirror Stripe 0 capacity: %v", err)
@@ -30,7 +30,7 @@ func TestGrowthReplansMirrorToParityWithinStripeZero(t *testing.T) {
 	}
 
 	reader := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDONLY))
-	got, err := fixture.layer.ReadLocked(ReadRequest{
+	got, err := fixture.layer.Read(ReadRequest{
 		Handle: reader, ObjectID: fixture.fileID, Offset: 0, Size: uint32(offset + 1),
 	})
 	if err != nil {

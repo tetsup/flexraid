@@ -28,7 +28,7 @@ type StatFsResponse struct {
 
 // StatFs reports physical totals/free space and the logical space that can be
 // newly placed using the configured Mirror and Parity layouts.
-func (layer *Orchestration) StatFsLocked(request StatFsRequest) (response StatFsResponse, err error) {
+func (layer *Orchestration) StatFs(request StatFsRequest) (response StatFsResponse, err error) {
 	started := time.Now()
 	group, lockErr := layer.lockAllObjects(objectLockShared)
 	if lockErr != nil {

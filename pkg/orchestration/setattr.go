@@ -34,7 +34,7 @@ type SetAttrResponse struct{}
 
 // SetAttr updates logical attributes. A handle is optional, as FUSE may invoke
 // setattr for path-based operations without an open file description.
-func (layer *Orchestration) SetAttrLocked(request SetAttrRequest) (response SetAttrResponse, err error) {
+func (layer *Orchestration) SetAttr(request SetAttrRequest) (response SetAttrResponse, err error) {
 	started := time.Now()
 	group, lockErr := layer.lockFileObjectsWithModes(request.ObjectID, objectLockShared, objectLockExclusive)
 	if lockErr != nil {

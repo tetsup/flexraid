@@ -62,7 +62,7 @@ func TestStartupRebuildsDeletionQueueAndCleanupDeletesObject(t *testing.T) {
 	if err := started.Layer.SetCleanupPermissionStore(permissionStore); err != nil {
 		t.Fatal(err)
 	}
-	blocked, err := started.Layer.CleanupLocked(CleanupRequest{Context: ctx})
+	blocked, err := started.Layer.Cleanup(CleanupRequest{Context: ctx})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestStartupRebuildsDeletionQueueAndCleanupDeletesObject(t *testing.T) {
 	var cleanupErr error
 	go func() {
 		close(cleanupStarted)
-		cleaned, cleanupErr = started.Layer.CleanupLocked(CleanupRequest{Context: ctx})
+		cleaned, cleanupErr = started.Layer.Cleanup(CleanupRequest{Context: ctx})
 		close(cleanupDone)
 	}()
 	<-cleanupStarted
@@ -183,7 +183,7 @@ func newPhysicalCleanupFixture(t *testing.T) (*Orchestration, []*physicalio.IO, 
 
 func TestCleanupClassifiesPhysicalVersionsFromCachedWatermarkAndHeader(t *testing.T) {
 	layer, ios, objectID := newPhysicalCleanupFixture(t)
-	response, err := layer.CleanupLocked(CleanupRequest{Context: context.Background()})
+	response, err := layer.Cleanup(CleanupRequest{Context: context.Background()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +215,7 @@ func TestPhysicalCleanupWaitsForObjectLock(t *testing.T) {
 	file.mu.Lock()
 	cleanupDone := make(chan error, 1)
 	go func() {
-		_, err := layer.CleanupLocked(CleanupRequest{Context: context.Background()})
+		_, err := layer.Cleanup(CleanupRequest{Context: context.Background()})
 		cleanupDone <- err
 	}()
 	select {
@@ -254,7 +254,7 @@ func TestCleanupAppliesDrivePermissionsInOrchestration(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	response, err := layer.CleanupLocked(CleanupRequest{Context: context.Background()})
+	response, err := layer.Cleanup(CleanupRequest{Context: context.Background()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +313,7 @@ func TestCleanupPreservesAbnormalPhysicalVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	layer = restartedOrchestration.Layer
-	response, err := layer.CleanupLocked(CleanupRequest{Context: context.Background()})
+	response, err := layer.Cleanup(CleanupRequest{Context: context.Background()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +344,7 @@ func TestCleanupRetainsObjectLockThroughPhysicalOperation(t *testing.T) {
 	}
 	cleanupDone := make(chan error, 1)
 	go func() {
-		_, err := layer.CleanupLocked(CleanupRequest{Context: context.Background()})
+		_, err := layer.Cleanup(CleanupRequest{Context: context.Background()})
 		cleanupDone <- err
 	}()
 	select {
@@ -444,7 +444,7 @@ func TestCleanupDeletesOldVersionsOutsideLatestHeaderRange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response, err := started.Layer.CleanupLocked(CleanupRequest{Context: ctx})
+	response, err := started.Layer.Cleanup(CleanupRequest{Context: ctx})
 	if err != nil {
 		t.Fatal(err)
 	}

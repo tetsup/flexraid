@@ -52,7 +52,7 @@ type OpenResponse struct {
 	Handle *FileHandle
 }
 
-func (layer *Orchestration) OpenLocked(request OpenRequest) (response OpenResponse, err error) {
+func (layer *Orchestration) Open(request OpenRequest) (response OpenResponse, err error) {
 	started := time.Now()
 	group, lockErr := layer.lockFileObjects(request.ObjectID, objectLockShared)
 	if lockErr != nil {
@@ -144,7 +144,7 @@ type ReleaseRequest struct {
 
 type ReleaseResponse struct{}
 
-func (layer *Orchestration) ReleaseLocked(request ReleaseRequest) (response ReleaseResponse, err error) {
+func (layer *Orchestration) Release(request ReleaseRequest) (response ReleaseResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Release", started, err) }()
 	return layer.releaseLocked(request)

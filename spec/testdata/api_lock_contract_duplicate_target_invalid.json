@@ -1,7 +1,7 @@
 {
   "contract": {
     "package": "pkg/orchestration",
-    "name": "Orchestration.ReadLocked",
+    "name": "Orchestration.Read",
     "locks": [
       {
         "scope": "Object",

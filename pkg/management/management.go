@@ -109,7 +109,7 @@ func (layer *Management) Cleanup(request orchestration.CleanupRequest) (response
 	if admissionErr != nil {
 		return orchestration.CleanupResponse{}, admissionErr
 	}
-	return orchestrationLayer.CleanupLocked(request)
+	return orchestrationLayer.Cleanup(request)
 }
 
 func (layer *Management) runOrchestrationCleanup(ctx context.Context) (err error) {
@@ -122,7 +122,7 @@ func (layer *Management) runOrchestrationCleanup(ctx context.Context) (err error
 	if admissionErr != nil {
 		return admissionErr
 	}
-	_, err = orchestrationLayer.CleanupLocked(orchestration.CleanupRequest{Context: ctx})
+	_, err = orchestrationLayer.Cleanup(orchestration.CleanupRequest{Context: ctx})
 	return err
 }
 
@@ -133,7 +133,7 @@ func (layer *Management) Create(request orchestration.CreateRequest) (response o
 	if admissionErr != nil {
 		return orchestration.CreateResponse{}, admissionErr
 	}
-	return orchestrationLayer.CreateLocked(request)
+	return orchestrationLayer.Create(request)
 }
 
 func (layer *Management) Flush(request orchestration.FlushRequest) (response orchestration.FlushResponse, err error) {
@@ -143,7 +143,7 @@ func (layer *Management) Flush(request orchestration.FlushRequest) (response orc
 	if admissionErr != nil {
 		return orchestration.FlushResponse{}, admissionErr
 	}
-	return orchestrationLayer.FlushLocked(request)
+	return orchestrationLayer.Flush(request)
 }
 
 func (layer *Management) Fsync(request orchestration.FsyncRequest) (response orchestration.FsyncResponse, err error) {
@@ -153,7 +153,7 @@ func (layer *Management) Fsync(request orchestration.FsyncRequest) (response orc
 	if admissionErr != nil {
 		return orchestration.FsyncResponse{}, admissionErr
 	}
-	return orchestrationLayer.FsyncLocked(request)
+	return orchestrationLayer.Fsync(request)
 }
 
 func (layer *Management) GetAttr(request orchestration.GetAttrRequest) (response orchestration.GetAttrResponse, err error) {
@@ -163,7 +163,7 @@ func (layer *Management) GetAttr(request orchestration.GetAttrRequest) (response
 	if admissionErr != nil {
 		return orchestration.GetAttrResponse{}, admissionErr
 	}
-	return orchestrationLayer.GetAttrLocked(request)
+	return orchestrationLayer.GetAttr(request)
 }
 
 func (layer *Management) Link(request orchestration.LinkRequest) (response orchestration.LinkResponse, err error) {
@@ -173,7 +173,7 @@ func (layer *Management) Link(request orchestration.LinkRequest) (response orche
 	if admissionErr != nil {
 		return orchestration.LinkResponse{}, admissionErr
 	}
-	return orchestrationLayer.LinkLocked(request)
+	return orchestrationLayer.Link(request)
 }
 
 func (layer *Management) Lookup(request orchestration.LookupRequest) (response orchestration.LookupResponse, err error) {
@@ -183,7 +183,7 @@ func (layer *Management) Lookup(request orchestration.LookupRequest) (response o
 	if admissionErr != nil {
 		return orchestration.LookupResponse{}, admissionErr
 	}
-	return orchestrationLayer.LookupLocked(request)
+	return orchestrationLayer.Lookup(request)
 }
 
 func (layer *Management) Mkdir(request orchestration.MkdirRequest) (response orchestration.MkdirResponse, err error) {
@@ -193,7 +193,7 @@ func (layer *Management) Mkdir(request orchestration.MkdirRequest) (response orc
 	if admissionErr != nil {
 		return orchestration.MkdirResponse{}, admissionErr
 	}
-	return orchestrationLayer.MkdirLocked(request)
+	return orchestrationLayer.Mkdir(request)
 }
 
 func (layer *Management) Open(request orchestration.OpenRequest) (response orchestration.OpenResponse, err error) {
@@ -203,7 +203,7 @@ func (layer *Management) Open(request orchestration.OpenRequest) (response orche
 	if admissionErr != nil {
 		return orchestration.OpenResponse{}, admissionErr
 	}
-	return orchestrationLayer.OpenLocked(request)
+	return orchestrationLayer.Open(request)
 }
 
 func (layer *Management) Release(request orchestration.ReleaseRequest) (response orchestration.ReleaseResponse, err error) {
@@ -213,7 +213,7 @@ func (layer *Management) Release(request orchestration.ReleaseRequest) (response
 	if admissionErr != nil {
 		return orchestration.ReleaseResponse{}, admissionErr
 	}
-	return orchestrationLayer.ReleaseLocked(request)
+	return orchestrationLayer.Release(request)
 }
 
 func (layer *Management) Read(request orchestration.ReadRequest) (response orchestration.ReadResponse, err error) {
@@ -223,7 +223,7 @@ func (layer *Management) Read(request orchestration.ReadRequest) (response orche
 	if admissionErr != nil {
 		return orchestration.ReadResponse{}, admissionErr
 	}
-	return orchestrationLayer.ReadLocked(request)
+	return orchestrationLayer.Read(request)
 }
 
 func (layer *Management) ReadDir(request orchestration.ReadDirRequest) (response orchestration.ReadDirResponse, err error) {
@@ -233,7 +233,7 @@ func (layer *Management) ReadDir(request orchestration.ReadDirRequest) (response
 	if admissionErr != nil {
 		return orchestration.ReadDirResponse{}, admissionErr
 	}
-	return orchestrationLayer.ReadDirLocked(request)
+	return orchestrationLayer.ReadDir(request)
 }
 
 func (layer *Management) ReadLink(request orchestration.ReadLinkRequest) (response orchestration.ReadLinkResponse, err error) {
@@ -243,7 +243,7 @@ func (layer *Management) ReadLink(request orchestration.ReadLinkRequest) (respon
 	if admissionErr != nil {
 		return orchestration.ReadLinkResponse{}, admissionErr
 	}
-	return orchestrationLayer.ReadLinkLocked(request)
+	return orchestrationLayer.ReadLink(request)
 }
 
 func (layer *Management) Rename(request orchestration.RenameRequest) (response orchestration.RenameResponse, err error) {
@@ -253,7 +253,7 @@ func (layer *Management) Rename(request orchestration.RenameRequest) (response o
 	if admissionErr != nil {
 		return orchestration.RenameResponse{}, admissionErr
 	}
-	return orchestrationLayer.RenameLocked(request)
+	return orchestrationLayer.Rename(request)
 }
 
 func (layer *Management) Rmdir(request orchestration.RmdirRequest) (response orchestration.RmdirResponse, err error) {
@@ -263,7 +263,7 @@ func (layer *Management) Rmdir(request orchestration.RmdirRequest) (response orc
 	if admissionErr != nil {
 		return orchestration.RmdirResponse{}, admissionErr
 	}
-	return orchestrationLayer.RmdirLocked(request)
+	return orchestrationLayer.Rmdir(request)
 }
 
 func (layer *Management) SetAttr(request orchestration.SetAttrRequest) (response orchestration.SetAttrResponse, err error) {
@@ -273,7 +273,7 @@ func (layer *Management) SetAttr(request orchestration.SetAttrRequest) (response
 	if admissionErr != nil {
 		return orchestration.SetAttrResponse{}, admissionErr
 	}
-	return orchestrationLayer.SetAttrLocked(request)
+	return orchestrationLayer.SetAttr(request)
 }
 
 func (layer *Management) StatFs(request orchestration.StatFsRequest) (response orchestration.StatFsResponse, err error) {
@@ -283,7 +283,7 @@ func (layer *Management) StatFs(request orchestration.StatFsRequest) (response o
 	if admissionErr != nil {
 		return orchestration.StatFsResponse{}, admissionErr
 	}
-	return orchestrationLayer.StatFsLocked(request)
+	return orchestrationLayer.StatFs(request)
 }
 
 func (layer *Management) Symlink(request orchestration.SymlinkRequest) (response orchestration.SymlinkResponse, err error) {
@@ -293,7 +293,7 @@ func (layer *Management) Symlink(request orchestration.SymlinkRequest) (response
 	if admissionErr != nil {
 		return orchestration.SymlinkResponse{}, admissionErr
 	}
-	return orchestrationLayer.SymlinkLocked(request)
+	return orchestrationLayer.Symlink(request)
 }
 
 func (layer *Management) Truncate(request orchestration.TruncateRequest) (response orchestration.TruncateResponse, err error) {
@@ -303,7 +303,7 @@ func (layer *Management) Truncate(request orchestration.TruncateRequest) (respon
 	if admissionErr != nil {
 		return orchestration.TruncateResponse{}, admissionErr
 	}
-	return orchestrationLayer.TruncateLocked(request)
+	return orchestrationLayer.Truncate(request)
 }
 
 func (layer *Management) Unlink(request orchestration.UnlinkRequest) (response orchestration.UnlinkResponse, err error) {
@@ -313,7 +313,7 @@ func (layer *Management) Unlink(request orchestration.UnlinkRequest) (response o
 	if admissionErr != nil {
 		return orchestration.UnlinkResponse{}, admissionErr
 	}
-	return orchestrationLayer.UnlinkLocked(request)
+	return orchestrationLayer.Unlink(request)
 }
 
 func (layer *Management) Write(request orchestration.WriteRequest) (response orchestration.WriteResponse, err error) {
@@ -323,5 +323,5 @@ func (layer *Management) Write(request orchestration.WriteRequest) (response orc
 	if admissionErr != nil {
 		return orchestration.WriteResponse{}, admissionErr
 	}
-	return orchestrationLayer.WriteLocked(request)
+	return orchestrationLayer.Write(request)
 }

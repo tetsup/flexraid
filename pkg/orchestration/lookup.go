@@ -25,7 +25,7 @@ type LookupResponse struct {
 }
 
 // Lookup resolves a child name in a directory.
-func (layer *Orchestration) LookupLocked(request LookupRequest) (response LookupResponse, err error) {
+func (layer *Orchestration) Lookup(request LookupRequest) (response LookupResponse, err error) {
 	started := time.Now()
 	group, lockErr := layer.lockNamespaceEntries(objectLockShared, false, namespaceLockEntry{parentID: request.ParentID, name: request.Name})
 	if lockErr != nil {

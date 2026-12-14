@@ -43,33 +43,33 @@ func TestObjectHeaderMutationsUpdateTheirStripe0CacheFirst(t *testing.T) {
 	fixture := newNamespaceFixture(t)
 	assertObjectHeaderCache(t, fixture.layer, fixture.rootID, stripeCacheClean)
 
-	created, err := fixture.layer.CreateLocked(CreateRequest{ParentID: fixture.rootID, Name: "file", Mode: 0640})
+	created, err := fixture.layer.Create(CreateRequest{ParentID: fixture.rootID, Name: "file", Mode: 0640})
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertObjectHeaderCache(t, fixture.layer, created.ObjectID, stripeCacheClean)
 	assertObjectHeaderCache(t, fixture.layer, fixture.rootID, stripeCacheClean)
 
-	opened, err := fixture.layer.OpenLocked(OpenRequest{ObjectID: created.ObjectID, Flags: syscall.O_RDWR})
+	opened, err := fixture.layer.Open(OpenRequest{ObjectID: created.ObjectID, Flags: syscall.O_RDWR})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer fixture.layer.ReleaseLocked(ReleaseRequest{Handle: opened.Handle})
-	if _, err := fixture.layer.WriteLocked(WriteRequest{Handle: opened.Handle, ObjectID: created.ObjectID, Data: []byte("x")}); err != nil {
+	defer fixture.layer.Release(ReleaseRequest{Handle: opened.Handle})
+	if _, err := fixture.layer.Write(WriteRequest{Handle: opened.Handle, ObjectID: created.ObjectID, Data: []byte("x")}); err != nil {
 		t.Fatal(err)
 	}
 	assertObjectHeaderCache(t, fixture.layer, created.ObjectID, stripeCacheDirty)
 	mode := uint32(0600)
-	if _, err := fixture.layer.SetAttrLocked(SetAttrRequest{ObjectID: created.ObjectID, Handle: opened.Handle, Mode: &mode}); err != nil {
+	if _, err := fixture.layer.SetAttr(SetAttrRequest{ObjectID: created.ObjectID, Handle: opened.Handle, Mode: &mode}); err != nil {
 		t.Fatal(err)
 	}
 	assertObjectHeaderCache(t, fixture.layer, created.ObjectID, stripeCacheDirty)
-	if _, err := fixture.layer.FlushLocked(FlushRequest{Handle: opened.Handle}); err != nil {
+	if _, err := fixture.layer.Flush(FlushRequest{Handle: opened.Handle}); err != nil {
 		t.Fatal(err)
 	}
 	assertObjectHeaderCache(t, fixture.layer, created.ObjectID, stripeCacheClean)
 
-	linked, err := fixture.layer.LinkLocked(LinkRequest{SourceID: created.ObjectID, ParentID: fixture.rootID, Name: "alias"})
+	linked, err := fixture.layer.Link(LinkRequest{SourceID: created.ObjectID, ParentID: fixture.rootID, Name: "alias"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,42 +77,42 @@ func TestObjectHeaderMutationsUpdateTheirStripe0CacheFirst(t *testing.T) {
 	if fixture.layer.objects[linked.ObjectID].stripe0Entry() == fixture.layer.objects[created.ObjectID].stripe0Entry() {
 		t.Fatal("HardLink Header cache aliases the backing File data cache")
 	}
-	if _, err := fixture.layer.UnlinkLocked(UnlinkRequest{ParentID: fixture.rootID, Name: "file"}); err != nil {
+	if _, err := fixture.layer.Unlink(UnlinkRequest{ParentID: fixture.rootID, Name: "file"}); err != nil {
 		t.Fatal(err)
 	}
 	assertObjectHeaderCache(t, fixture.layer, created.ObjectID, stripeCacheClean)
-	if _, err := fixture.layer.UnlinkLocked(UnlinkRequest{ParentID: fixture.rootID, Name: "alias"}); err != nil {
+	if _, err := fixture.layer.Unlink(UnlinkRequest{ParentID: fixture.rootID, Name: "alias"}); err != nil {
 		t.Fatal(err)
 	}
 	assertObjectHeaderCache(t, fixture.layer, linked.ObjectID, stripeCacheClean)
 	assertObjectHeaderCache(t, fixture.layer, created.ObjectID, stripeCacheClean)
 
-	directory, err := fixture.layer.MkdirLocked(MkdirRequest{ParentID: fixture.rootID, Name: "directory"})
+	directory, err := fixture.layer.Mkdir(MkdirRequest{ParentID: fixture.rootID, Name: "directory"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertObjectHeaderCache(t, fixture.layer, directory.ObjectID, stripeCacheClean)
 	atime := time.Now().Add(time.Second)
-	if _, err := fixture.layer.SetAttrLocked(SetAttrRequest{ObjectID: directory.ObjectID, Atime: &atime}); err != nil {
+	if _, err := fixture.layer.SetAttr(SetAttrRequest{ObjectID: directory.ObjectID, Atime: &atime}); err != nil {
 		t.Fatal(err)
 	}
 	assertObjectHeaderCache(t, fixture.layer, directory.ObjectID, stripeCacheClean)
 
-	symlink, err := fixture.layer.SymlinkLocked(SymlinkRequest{ParentID: fixture.rootID, Name: "symbol", Target: "file"})
+	symlink, err := fixture.layer.Symlink(SymlinkRequest{ParentID: fixture.rootID, Name: "symbol", Target: "file"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertObjectHeaderCache(t, fixture.layer, symlink.ObjectID, stripeCacheClean)
-	if _, err := fixture.layer.RenameLocked(RenameRequest{SourceParentID: fixture.rootID, SourceName: "symbol", DestinationParentID: fixture.rootID, DestinationName: "renamed-symbol"}); err != nil {
+	if _, err := fixture.layer.Rename(RenameRequest{SourceParentID: fixture.rootID, SourceName: "symbol", DestinationParentID: fixture.rootID, DestinationName: "renamed-symbol"}); err != nil {
 		t.Fatal(err)
 	}
 	assertObjectHeaderCache(t, fixture.layer, symlink.ObjectID, stripeCacheClean)
-	if _, err := fixture.layer.UnlinkLocked(UnlinkRequest{ParentID: fixture.rootID, Name: "renamed-symbol"}); err != nil {
+	if _, err := fixture.layer.Unlink(UnlinkRequest{ParentID: fixture.rootID, Name: "renamed-symbol"}); err != nil {
 		t.Fatal(err)
 	}
 	assertObjectHeaderCache(t, fixture.layer, symlink.ObjectID, stripeCacheClean)
 	assertObjectHeaderCache(t, fixture.layer, linked.ObjectID, stripeCacheClean)
-	if _, err := fixture.layer.RmdirLocked(RmdirRequest{ParentID: fixture.rootID, Name: "directory"}); err != nil {
+	if _, err := fixture.layer.Rmdir(RmdirRequest{ParentID: fixture.rootID, Name: "directory"}); err != nil {
 		t.Fatal(err)
 	}
 	assertObjectHeaderCache(t, fixture.layer, directory.ObjectID, stripeCacheClean)
@@ -121,19 +121,19 @@ func TestObjectHeaderMutationsUpdateTheirStripe0CacheFirst(t *testing.T) {
 
 func TestInitializeRestoresStripe0HeaderCacheForEveryObjectKind(t *testing.T) {
 	fixture := newNamespaceFixture(t)
-	file, err := fixture.layer.CreateLocked(CreateRequest{ParentID: fixture.rootID, Name: "file"})
+	file, err := fixture.layer.Create(CreateRequest{ParentID: fixture.rootID, Name: "file"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	link, err := fixture.layer.LinkLocked(LinkRequest{SourceID: file.ObjectID, ParentID: fixture.rootID, Name: "alias"})
+	link, err := fixture.layer.Link(LinkRequest{SourceID: file.ObjectID, ParentID: fixture.rootID, Name: "alias"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	directory, err := fixture.layer.MkdirLocked(MkdirRequest{ParentID: fixture.rootID, Name: "directory"})
+	directory, err := fixture.layer.Mkdir(MkdirRequest{ParentID: fixture.rootID, Name: "directory"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	symlink, err := fixture.layer.SymlinkLocked(SymlinkRequest{ParentID: fixture.rootID, Name: "symlink", Target: "file"})
+	symlink, err := fixture.layer.Symlink(SymlinkRequest{ParentID: fixture.rootID, Name: "symlink", Target: "file"})
 	if err != nil {
 		t.Fatal(err)
 	}

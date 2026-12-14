@@ -25,7 +25,7 @@ type DirectoryEntry struct {
 type ReadDirResponse struct{ Entries []DirectoryEntry }
 
 // ReadDir returns the immediate children of a directory in name order.
-func (layer *Orchestration) ReadDirLocked(request ReadDirRequest) (response ReadDirResponse, err error) {
+func (layer *Orchestration) ReadDir(request ReadDirRequest) (response ReadDirResponse, err error) {
 	started := time.Now()
 	group, lockErr := layer.lockDirectoryContents(request.ObjectID, objectLockShared)
 	if lockErr != nil {

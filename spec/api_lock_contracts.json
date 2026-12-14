@@ -572,7 +572,7 @@
         "locks": [],
         "delegatesTo": {
           "package": "pkg/orchestration",
-          "name": "Orchestration.CleanupLocked"
+          "name": "Orchestration.Cleanup"
         },
         "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
       },
@@ -588,7 +588,7 @@
         "locks": [],
         "delegatesTo": {
           "package": "pkg/orchestration",
-          "name": "Orchestration.CreateLocked"
+          "name": "Orchestration.Create"
         },
         "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
       },
@@ -598,7 +598,7 @@
         "locks": [],
         "delegatesTo": {
           "package": "pkg/orchestration",
-          "name": "Orchestration.FlushLocked"
+          "name": "Orchestration.Flush"
         },
         "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
       },
@@ -608,7 +608,7 @@
         "locks": [],
         "delegatesTo": {
           "package": "pkg/orchestration",
-          "name": "Orchestration.FsyncLocked"
+          "name": "Orchestration.Fsync"
         },
         "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
       },
@@ -618,7 +618,7 @@
         "locks": [],
         "delegatesTo": {
           "package": "pkg/orchestration",
-          "name": "Orchestration.GetAttrLocked"
+          "name": "Orchestration.GetAttr"
         },
         "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
       },
@@ -683,7 +683,7 @@
         "locks": [],
         "delegatesTo": {
           "package": "pkg/orchestration",
-          "name": "Orchestration.LinkLocked"
+          "name": "Orchestration.Link"
         },
         "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
       },
@@ -693,7 +693,7 @@
         "locks": [],
         "delegatesTo": {
           "package": "pkg/orchestration",
-          "name": "Orchestration.LookupLocked"
+          "name": "Orchestration.Lookup"
         },
         "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
       },
@@ -703,7 +703,7 @@
         "locks": [],
         "delegatesTo": {
           "package": "pkg/orchestration",
-          "name": "Orchestration.MkdirLocked"
+          "name": "Orchestration.Mkdir"
         },
         "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
       },
@@ -713,7 +713,7 @@
         "locks": [],
         "delegatesTo": {
           "package": "pkg/orchestration",
-          "name": "Orchestration.OpenLocked"
+          "name": "Orchestration.Open"
         },
         "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
       },
@@ -735,7 +735,7 @@
         "locks": [],
         "delegatesTo": {
           "package": "pkg/orchestration",
-          "name": "Orchestration.ReadLocked"
+          "name": "Orchestration.Read"
         },
         "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
       },
@@ -745,7 +745,7 @@
         "locks": [],
         "delegatesTo": {
           "package": "pkg/orchestration",
-          "name": "Orchestration.ReadDirLocked"
+          "name": "Orchestration.ReadDir"
         },
         "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
       },
@@ -755,7 +755,7 @@
         "locks": [],
         "delegatesTo": {
           "package": "pkg/orchestration",
-          "name": "Orchestration.ReadLinkLocked"
+          "name": "Orchestration.ReadLink"
         },
         "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
       },
@@ -765,7 +765,7 @@
         "locks": [],
         "delegatesTo": {
           "package": "pkg/orchestration",
-          "name": "Orchestration.ReleaseLocked"
+          "name": "Orchestration.Release"
         },
         "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
       },
@@ -781,7 +781,7 @@
         "locks": [],
         "delegatesTo": {
           "package": "pkg/orchestration",
-          "name": "Orchestration.RenameLocked"
+          "name": "Orchestration.Rename"
         },
         "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
       },
@@ -797,7 +797,7 @@
         "locks": [],
         "delegatesTo": {
           "package": "pkg/orchestration",
-          "name": "Orchestration.RmdirLocked"
+          "name": "Orchestration.Rmdir"
         },
         "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
       },
@@ -807,7 +807,7 @@
         "locks": [],
         "delegatesTo": {
           "package": "pkg/orchestration",
-          "name": "Orchestration.SetAttrLocked"
+          "name": "Orchestration.SetAttr"
         },
         "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
       },
@@ -883,7 +883,7 @@
         "locks": [],
         "delegatesTo": {
           "package": "pkg/orchestration",
-          "name": "Orchestration.StatFsLocked"
+          "name": "Orchestration.StatFs"
         },
         "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
       },
@@ -911,7 +911,7 @@
         "locks": [],
         "delegatesTo": {
           "package": "pkg/orchestration",
-          "name": "Orchestration.SymlinkLocked"
+          "name": "Orchestration.Symlink"
         },
         "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
       },
@@ -921,7 +921,7 @@
         "locks": [],
         "delegatesTo": {
           "package": "pkg/orchestration",
-          "name": "Orchestration.TruncateLocked"
+          "name": "Orchestration.Truncate"
         },
         "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
       },
@@ -931,7 +931,7 @@
         "locks": [],
         "delegatesTo": {
           "package": "pkg/orchestration",
-          "name": "Orchestration.UnlinkLocked"
+          "name": "Orchestration.Unlink"
         },
         "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
       },
@@ -947,7 +947,7 @@
         "locks": [],
         "delegatesTo": {
           "package": "pkg/orchestration",
-          "name": "Orchestration.WriteLocked"
+          "name": "Orchestration.Write"
         },
         "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
       },
@@ -1056,7 +1056,7 @@
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.CleanupLocked",
+        "name": "Orchestration.Cleanup",
         "locks": [
           {
             "scope": "Object",
@@ -1085,7 +1085,7 @@
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.CreateLocked",
+        "name": "Orchestration.Create",
         "locks": [
           {
             "scope": "Object",
@@ -1103,7 +1103,7 @@
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.FlushLocked",
+        "name": "Orchestration.Flush",
         "locks": [
           {
             "scope": "Object",
@@ -1133,7 +1133,7 @@
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.FsyncLocked",
+        "name": "Orchestration.Fsync",
         "locks": [
           {
             "scope": "Object",
@@ -1162,7 +1162,7 @@
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.GetAttrLocked",
+        "name": "Orchestration.GetAttr",
         "locks": [
           {
             "scope": "Object",
@@ -1236,7 +1236,7 @@
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.LinkLocked",
+        "name": "Orchestration.Link",
         "locks": [
           {
             "scope": "Object",
@@ -1275,7 +1275,7 @@
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.LookupLocked",
+        "name": "Orchestration.Lookup",
         "locks": [
           {
             "scope": "Object",
@@ -1302,7 +1302,7 @@
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.MkdirLocked",
+        "name": "Orchestration.Mkdir",
         "locks": [
           {
             "scope": "Object",
@@ -1320,7 +1320,7 @@
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.OpenLocked",
+        "name": "Orchestration.Open",
         "locks": [
           {
             "scope": "Object",
@@ -1347,7 +1347,7 @@
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.ReadDirLocked",
+        "name": "Orchestration.ReadDir",
         "locks": [
           {
             "scope": "Object",
@@ -1374,7 +1374,7 @@
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.ReadLinkLocked",
+        "name": "Orchestration.ReadLink",
         "locks": [
           {
             "scope": "Object",
@@ -1391,7 +1391,7 @@
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.ReadLocked",
+        "name": "Orchestration.Read",
         "locks": [
           {
             "scope": "Object",
@@ -1430,7 +1430,7 @@
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.ReleaseLocked",
+        "name": "Orchestration.Release",
         "locks": [
           {
             "scope": "Object",
@@ -1449,7 +1449,7 @@
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.RenameLocked",
+        "name": "Orchestration.Rename",
         "locks": [
           {
             "scope": "Object",
@@ -1518,7 +1518,7 @@
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.RmdirLocked",
+        "name": "Orchestration.Rmdir",
         "locks": [
           {
             "scope": "Object",
@@ -1545,7 +1545,7 @@
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.SetAttrLocked",
+        "name": "Orchestration.SetAttr",
         "locks": [
           {
             "scope": "Object",
@@ -1607,7 +1607,7 @@
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.StatFsLocked",
+        "name": "Orchestration.StatFs",
         "locks": [
           {
             "scope": "Object",
@@ -1630,7 +1630,7 @@
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.SymlinkLocked",
+        "name": "Orchestration.Symlink",
         "locks": [
           {
             "scope": "Object",
@@ -1648,7 +1648,7 @@
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.TruncateLocked",
+        "name": "Orchestration.Truncate",
         "locks": [
           {
             "scope": "Object",
@@ -1686,7 +1686,7 @@
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.UnlinkLocked",
+        "name": "Orchestration.Unlink",
         "locks": [
           {
             "scope": "Object",
@@ -1724,7 +1724,7 @@
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.WriteLocked",
+        "name": "Orchestration.Write",
         "locks": [
           {
             "scope": "Object",

@@ -18,14 +18,14 @@ func TestGetMetricsTracksLogicalOperationsAndReadErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	layer := createdRoot.Layer
-	file, err := layer.CreateLocked(CreateRequest{ParentID: createdRoot.RootID, Name: "metrics-file"})
+	file, err := layer.Create(CreateRequest{ParentID: createdRoot.RootID, Name: "metrics-file"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := layer.LookupLocked(LookupRequest{ParentID: createdRoot.RootID, Name: "metrics-file"}); err != nil {
+	if _, err := layer.Lookup(LookupRequest{ParentID: createdRoot.RootID, Name: "metrics-file"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := layer.LookupLocked(LookupRequest{ParentID: createdRoot.RootID, Name: "missing"}); !errors.Is(err, os.ErrNotExist) {
+	if _, err := layer.Lookup(LookupRequest{ParentID: createdRoot.RootID, Name: "missing"}); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("missing Lookup unexpectedly succeeded")
 	}
 

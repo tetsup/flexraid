@@ -397,7 +397,7 @@ I/O -> Platform
 
 ### 現行実装からの移行
 
-- FUSE callback は Management の公開 API を呼び出すアダプターであり、Object ロックを取得しない。Management のファイルシステム API は Lifecycle admission とレイヤー参照を調停した後、対応する Orchestration の公開 `*Locked` API へ委譲する。Object ロックグループの取得・対象列挙・再検証は Orchestration が各 API の操作範囲に応じて行う。複数の Management API を呼ぶ FUSE callback であっても、API 間で Object ロックグループを共有しない。各 API は独立した Orchestration 操作として実行する。
+- FUSE callback は Management の公開 API を呼び出すアダプターであり、Object ロックを取得しない。Management のファイルシステム API は Lifecycle admission とレイヤー参照を調停した後、対応する Orchestration の公開 API へ委譲する。Object ロックグループの取得・対象列挙・再検証は Orchestration が各 API の操作範囲に応じて行う。複数の Management API を呼ぶ FUSE callback であっても、API 間で Object ロックグループを共有しない。各 API は独立した Orchestration 操作として実行する。
 - Orchestration の論理状態保護は Object ロックグループへ統一する。旧来の Orchestration グローバル mutex や FUSE 単位ロックを残したまま重ねて使用せず、Object ロックグループへ移行する際は保護対象・操作境界を確認してから置き換える。
 - Distribution の Stripe ロックは Distribution 自身が所有する。Management / Orchestration が Distribution の内部ロックを直接操作しない。
 
@@ -434,7 +434,7 @@ I/O -> Platform
 - Orchestration 内で一つの論理操作を構成する処理は、その操作の Object ロックグループを共有し、下位処理が独立して同じ Object ロックを再取得しない。Object ロックを保持したまま別経路から Object ロックを直接取得したり、逆順で取得したりしない。Management API の呼び出し境界を越えてロックグループを共有しない。
 - Management は Lifecycle admission、Foreground / Background の優先順位、Exclusive / Stop の drain を担当するが、通常操作の Object ロックを所有・代替しない。Exclusive / Stop は新規操作の受付を止め、受付済み操作がロックグループを解放して終了するのを待つ。
 - Release / Releasedir / Forget / Interrupt 等の kernel bookkeeping と handle teardown は、FUSE mount 後の停止・Draining・Maintenance・Failed 状態でも実行可能にする。Initializing 中は FUSE を mount しないため、Bookkeeping は受け付けない。Release は通常、handle / runtime-file mutex で handle と openCount を更新する。最後の open handle を閉じた結果、論理削除済み Object を deletion queue に登録する場合だけ、その Object の排他ロックを取得して queue への反映を保護する。Flush は通常操作として扱い、Release の代替にしない。
-- FUSE callback は Management の公開 API を呼び出すだけであり、Object ロック機構・順序制御・再検証を実装しない。Management は各ファイルシステム API を対応する Orchestration の公開 `*Locked` API へ委譲し、ObjectID の列挙、ロック取得、ロック取得後の再検証、および Snapshot が不整合だった場合のグループ再取得は Orchestration が行う。複数の Management API を連続して呼ぶ callback でも、API ごとに Orchestration が独立してロックを管理する。
+- FUSE callback は Management の公開 API を呼び出すだけであり、Object ロック機構・順序制御・再検証を実装しない。Management は各ファイルシステム API を対応する Orchestration の公開 API へ委譲し、ObjectID の列挙、ロック取得、ロック取得後の再検証、および Snapshot が不整合だった場合のグループ再取得は Orchestration が行う。複数の Management API を連続して呼ぶ callback でも、API ごとに Orchestration が独立してロックを管理する。
 
 ### Orchestration の Runtime Object Cache
 

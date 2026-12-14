@@ -23,7 +23,7 @@ type ReadLinkResponse struct {
 
 // ReadLink returns the target path stored in a symlink without resolving it.
 // The target is loaded during initialization, so this operation performs no I/O.
-func (layer *Orchestration) ReadLinkLocked(request ReadLinkRequest) (response ReadLinkResponse, err error) {
+func (layer *Orchestration) ReadLink(request ReadLinkRequest) (response ReadLinkResponse, err error) {
 	started := time.Now()
 	group, lockErr := layer.lockObjects(objectLockMemberRequest{id: request.ObjectID, mode: objectLockShared})
 	if lockErr != nil {
