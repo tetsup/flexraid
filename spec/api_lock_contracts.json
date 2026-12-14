@@ -1113,29 +1113,18 @@
         "name": "Orchestration.Flush",
         "locks": [
           {
-            "scope": "Object",
-            "objectSelector": "Handle backing File ObjectID",
-            "stripeSelector": null,
-            "versionSelector": null,
-            "mode": "exclusive",
-            "acquiredBy": "Orchestration",
-            "lifetime": "CommitBoundary",
-            "protectedData": "HeaderAndNamespace",
-            "condition": "only when Sync is requested or the backing File has at least one Dirty Stripe"
-          },
-          {
             "scope": "Stripe",
             "objectSelector": "Handle backing File ObjectID",
             "stripeSelector": "all Dirty StripeIDs, including Stripe 0",
             "versionSelector": null,
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
-            "lifetime": "CommitBoundary",
+            "lifetime": "Snapshot",
             "protectedData": "RuntimeStripeCache",
-            "condition": "only the actual Dirty StripeIDs; empty when no Stripe Cache is Dirty"
+            "condition": "only actual Dirty StripeIDs including Stripe 0; held only while copying the immutable generation snapshot"
           }
         ],
-        "note": "The Distribution WriteStripeSet call separately acquires its Stripe and target-Version locks through Stripe 0 commit.",
+        "note": "The per-Object Commit gate serializes Worker and Fsync publication but is not a data lock. Stripe Cache locks are released before physical I/O; Distribution separately protects target Versions through Stripe 0 commit.",
         "delegatesTo": null
       },
       {
@@ -1143,28 +1132,18 @@
         "name": "Orchestration.Fsync",
         "locks": [
           {
-            "scope": "Object",
-            "objectSelector": "Handle backing File ObjectID",
-            "stripeSelector": null,
-            "versionSelector": null,
-            "mode": "exclusive",
-            "acquiredBy": "Orchestration",
-            "lifetime": "CommitBoundary",
-            "protectedData": "HeaderAndNamespace"
-          },
-          {
             "scope": "Stripe",
             "objectSelector": "Handle backing File ObjectID",
             "stripeSelector": "all Dirty StripeIDs, including Stripe 0",
             "versionSelector": null,
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
-            "lifetime": "CommitBoundary",
+            "lifetime": "Snapshot",
             "protectedData": "RuntimeStripeCache",
-            "condition": "only the actual Dirty StripeIDs; empty when no Stripe Cache is Dirty"
+            "condition": "only actual Dirty StripeIDs including Stripe 0; held only while copying the immutable generation snapshot"
           }
         ],
-        "note": "The Distribution WriteStripeSet call separately acquires its Stripe and target-Version locks through Stripe 0 commit.",
+        "note": "The per-Object Commit gate serializes Worker and Fsync publication but is not a data lock. Stripe Cache locks are released before physical I/O; Distribution separately protects target Versions through Stripe 0 commit.",
         "delegatesTo": null
       },
       {

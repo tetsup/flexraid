@@ -1,0 +1,11 @@
+{
+  "state": {
+    "workerActiveAtRequest": true,
+    "workerCompleted": true,
+    "fsyncStartedAfterWorker": true,
+    "requestedGeneration": 14,
+    "fsyncSnapshotGeneration": 13,
+    "fsyncCommitSucceeded": true,
+    "committedGeneration": 13
+  }
+}

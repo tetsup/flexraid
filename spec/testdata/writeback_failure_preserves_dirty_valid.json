@@ -1,0 +1,12 @@
+{
+  "state": {
+    "watermark": 7,
+    "snapshotGeneration": 10,
+    "dirtyBefore": true,
+    "stripe0WriteSucceeded": false,
+    "stripe0Recoverable": false,
+    "watermarkAfter": 7,
+    "clearedThroughGeneration": 0,
+    "dirtyAfter": true
+  }
+}

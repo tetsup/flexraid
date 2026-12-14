@@ -1,0 +1,14 @@
+{
+  "state": {
+    "snapshotGeneration": 10,
+    "writeCacheGeneration": 11,
+    "commitCompleted": true,
+    "commitWatermarkPublished": true,
+    "committedWatermark": 8,
+    "prepareWriteStartDuringCommit": true,
+    "prepareWriteStartAfterCommit": true,
+    "prepareObservedWatermark": 7,
+    "nextWriteTargetVersion": 8,
+    "writeCacheMutationWaitedForCommitGate": false
+  }
+}

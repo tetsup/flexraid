@@ -1,0 +1,16 @@
+{
+  "state": {
+    "snapshotGeneration": 10,
+    "liveGenerationAfterConcurrentWrite": 11,
+    "watermarkBefore": 7,
+    "committedVersion": 8,
+    "persistentStripe0Generation": 10,
+    "persistentWatermark": 8,
+    "liveWatermarkAfterReconcile": 8,
+    "liveHeaderGenerationAfterReconcile": 11,
+    "newerHeaderFieldsPreserved": true,
+    "newerGenerationRemainsDirty": true,
+    "physicalLocksReleasedBeforeCacheReconcile": true,
+    "cacheLockHeldDuringPhysicalIO": false
+  }
+}

@@ -1165,3 +1165,124 @@ run_case \
   "spec/testdata/lifecycle_scheduler_exclusive_active_foreground_overlap_invalid.json" \
   "exclusive: #ExclusiveAdmission" \
   "reject"
+
+run_case \
+  "distribution-version-data-match-reordered-valid" \
+  "spec/distribution.cue" \
+  "spec/testdata/distribution_version_data_match_reordered_valid.json" \
+  "match: #VersionDataMatch" \
+  "pass" \
+  "spec/object_namespace.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "writeback-concurrent-write-valid" \
+  "spec/writeback.cue" \
+  "spec/testdata/writeback_concurrent_write_valid.json" \
+  "state: #BackgroundWritebackConcurrentWrite" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "writeback-clean-newer-generation-invalid" \
+  "spec/writeback.cue" \
+  "spec/testdata/writeback_clean_newer_generation_invalid.json" \
+  "state: #BackgroundWritebackConcurrentWrite" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "writeback-failure-preserves-dirty-valid" \
+  "spec/writeback.cue" \
+  "spec/testdata/writeback_failure_preserves_dirty_valid.json" \
+  "state: #BackgroundWritebackFailure" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "writeback-same-object-double-commit-invalid" \
+  "spec/writeback.cue" \
+  "spec/testdata/writeback_same_object_double_commit_invalid.json" \
+  "state: #ObjectCommitSerialization" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "writeback-distinct-object-commits-valid" \
+  "spec/writeback.cue" \
+  "spec/testdata/writeback_distinct_object_commits_valid.json" \
+  "state: #ObjectCommitSerialization" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "writeback-stripe0-not-last-invalid" \
+  "spec/writeback.cue" \
+  "spec/testdata/writeback_stripe0_not_last_invalid.json" \
+  "state: #BackgroundWritebackCommit" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "writeback-queue-distinct-objects-valid" \
+  "spec/writeback.cue" \
+  "spec/testdata/writeback_queue_distinct_objects_valid.json" \
+  "state: #BackgroundWritebackQueue" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "writeback-queue-duplicate-object-invalid" \
+  "spec/writeback.cue" \
+  "spec/testdata/writeback_queue_duplicate_object_invalid.json" \
+  "state: #BackgroundWritebackQueue" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "writeback-fsync-waits-for-worker-valid" \
+  "spec/writeback.cue" \
+  "spec/testdata/writeback_fsync_waits_for_worker_valid.json" \
+  "state: #FsyncWaitsForWorker" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "writeback-fsync-misses-request-generation-invalid" \
+  "spec/writeback.cue" \
+  "spec/testdata/writeback_fsync_misses_request_generation_invalid.json" \
+  "state: #FsyncWaitsForWorker" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "writeback-publication-preserves-concurrent-header-valid" \
+  "spec/writeback.cue" \
+  "spec/testdata/writeback_publication_preserves_concurrent_header_valid.json" \
+  "state: #BackgroundWritebackPublication" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "writeback-publication-cache-lock-inversion-invalid" \
+  "spec/writeback.cue" \
+  "spec/testdata/writeback_publication_cache_lock_inversion_invalid.json" \
+  "state: #BackgroundWritebackPublication" \
+  "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "writeback-write-start-deferred-valid" \
+  "spec/writeback.cue" \
+  "spec/testdata/writeback_write_start_deferred_valid.json" \
+  "state: #WriteStartAfterCommit" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "writeback-write-start-runs-during-commit-invalid" \
+  "spec/writeback.cue" \
+  "spec/testdata/writeback_write_start_runs_during_commit_invalid.json" \
+  "state: #WriteStartAfterCommit" \
+  "reject" \
+  "spec/object_namespace.cue"
