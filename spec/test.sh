@@ -1286,6 +1286,7 @@ run_case \
   "state: #WriteStartAfterCommit" \
   "reject" \
   "spec/object_namespace.cue"
+run_case \
   "lifecycle-scheduler-accepted-foreground-after-closure" \
   "spec/lifecycle.cue" \
   "spec/testdata/lifecycle_scheduler_accepted_foreground_after_closure_valid.json" \
