@@ -50,6 +50,32 @@ func TestObjectLockGroupOrdersAndMergesClaims(t *testing.T) {
 	}
 }
 
+func TestObjectLockGroupRejectsAddWhileLockedAndAllowsAddAfterUnlock(t *testing.T) {
+	first, second := testObjectID(1), testObjectID(2)
+	layer := &Orchestration{objects: map[shared.ObjectID]*runtimeObject{first: {}, second: {}}}
+	group := newObjectLockGroup(layer)
+	if err := group.Add(first, objectLockShared); err != nil {
+		t.Fatal(err)
+	}
+	if err := group.Lock(); err != nil {
+		t.Fatal(err)
+	}
+	if err := group.Add(second, objectLockExclusive); err == nil {
+		t.Fatal("Add while locked unexpectedly succeeded")
+	}
+	group.Unlock()
+	if err := group.Add(second, objectLockExclusive); err != nil {
+		t.Fatalf("Add after Unlock: %v", err)
+	}
+	if err := group.Lock(); err != nil {
+		t.Fatalf("Lock after extending unlocked group: %v", err)
+	}
+	defer group.Unlock()
+	if len(group.locked) != 2 {
+		t.Fatalf("locked %d Objects after Add, want 2", len(group.locked))
+	}
+}
+
 func TestObjectLockGroupUnlocksInReverseOrderAndCanRelock(t *testing.T) {
 	id := testObjectID(1)
 	layer := &Orchestration{objects: map[shared.ObjectID]*runtimeObject{id: {}}}

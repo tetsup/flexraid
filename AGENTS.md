@@ -397,7 +397,7 @@ I/O -> Platform
 
 ### 現行実装からの移行
 
-- FUSE callback は Management の公開 API を呼び出すアダプターであり、すべての操作は Object ロックグループの保護下で実行する。単一 Management API で完結する callback は Management がグループを取得し、複数 API を呼ぶ callback は FUSE adapter が Management のグループ API で外側のグループを取得して Context を引き回す。FUSE 自身は mutex・Object ロックの取得順序・追加取得・再検証を実装しない。
+- FUSE callback は Management の公開 API を呼び出すアダプターであり、Object ロックを取得しない。Management のファイルシステム API は Lifecycle admission とレイヤー参照を調停した後、対応する Orchestration の公開 `*Locked` API へ委譲する。Object ロックグループの取得・対象列挙・再検証は Orchestration が各 API の操作範囲に応じて行う。複数の Management API を呼ぶ FUSE callback であっても、API 間で Object ロックグループを共有しない。各 API は独立した Orchestration 操作として実行する。
 - Orchestration の論理状態保護は Object ロックグループへ統一する。旧来の Orchestration グローバル mutex や FUSE 単位ロックを残したまま重ねて使用せず、Object ロックグループへ移行する際は保護対象・操作境界を確認してから置き換える。
 - Distribution の Stripe ロックは Distribution 自身が所有する。Management / Orchestration が Distribution の内部ロックを直接操作しない。
 
@@ -426,18 +426,15 @@ I/O -> Platform
 
 - 論理 Object / Namespace の競合を保護するロックは Orchestration が所有する。FUSE callback 単位のロック、および通常ファイルシステム操作を一律に直列化するグローバル実行ロックは設けない。
 - 一つの論理操作は、その操作に必要な ObjectID をまとめた一つの Object ロックグループを保持する。プロセス全体で保持できるグループ数を一つに制限しない。異なるグループは、含まれる ObjectID が重複しない限り並行して保持・実行でき、ObjectID が重複する場合は該当 Object のロックで競合を直列化する。
-- ロックグループは空の状態で作成し、ObjectID の追加とロック取得を分離する。`Add(ObjectID)` はロック取得前・取得後のどちらでも呼び出せ、重複 ObjectID は no-op とする。`Lock(mode)` はその呼び出し時に Read / Write を指定し、Read は RLock、Write は Lock を使用する。モードは一回の Lock〜Unlock 区間で固定する。`Unlock()` は全ロックを降順で解放するが、対象 ObjectID 集合は保持し、Unlock 後に異なるモードで再度 Lock できる。必要な ObjectID は UUID のバイト列による辞書順で昇順に取得し、取得・解放の順序を個々の呼び出し元が独自実装しない。
-- ObjectID の集合を列挙できたら、全 Object ロックを取得し終えるまで Namespace / Object の状態を変更しない。全ロック取得後、列挙時に観測した親子関係、Directory entry、HardLink の参照先、対象の存在・Kind・状態など、操作成立の前提をまとめて再検証する。検証に失敗した場合は状態を変更せず、全ロックを解放して対象の再列挙からやり直す。
-- 操作に必要な ObjectID が追加で判明した場合、状態変更を開始する前にロック集合を拡張する。単純な方式では全ロックを降順に解放してから新しい集合を昇順で取得し直す。効率化する場合は、新規 ObjectID より大きい既取得ロックを降順に解放し、新規 ObjectID を取得した後、解放したロックを昇順で再取得してよい。どちらの方式でも全ロック取得後に、列挙済みの前提を必ず再検証する。
-- 部分解放方式では、追加対象 ObjectID のうち最小の ID より大きい既取得ロックだけを降順で解放し、それより小さい既取得ロックは保持する。追加対象と解放したロックを合わせた不足分を昇順で取得し直す。例えば A と C を保持中に B（A < B < C）が必要になった場合、C だけを解放し、B → C の順で取得する。追加対象が複数ある場合も同様に、追加対象の最小 ID を境界として適用する。
-- 追加ロックのために一部のロックを解放した場合、その Object は他の操作によって変更され得る。したがって、再取得前の検証結果を引き継がず、全ロックを再取得した後に関係する前提を再検証する。
-- 最初の状態変更を開始した後は Object ロックの追加取得・途中解放を禁止する。状態変更後に新たな Object が必要と判明した操作は、その場でロックを追加せず、操作固有の失敗処理・ロールバックが可能な場合を除き、設計上の不備として扱う。操作に必要な Object の列挙と検証を完了してから書き込みを開始する。
-- ロックグループの操作は空のグループ作成、Object の追加、Lock、Unlock とする。ロック取得前の Add は対象集合への登録だけを行い、Lock 後の Add は追加対象より大きい既取得ロックを降順で解放し、追加対象と解放した Object を昇順で取得し直す。追加対象より小さい既取得ロックは保持する。追加に失敗した場合はグループが保持する全ロックを解放して未ロック状態へ戻し、対象集合は保持する。Unlock は保持中の ObjectID を降順で解放し、対象集合を保持したまま未ロック状態へ戻す。Unlock は複数回呼び出しても安全とし、その後に異なるモードで Lock し直せる。Lock 中の再 Lock はエラーとする。キャンセル・エラー・panic 等のすべての終了経路で、取得済みロックを漏れなく解放する。
-- Object ロックグループの Add に伴う再取得や Unlock は、その Object ロック配下で保持している Stripe / Version ロックをすべて解放してから行う。再取得後は Object → Stripe → Version の順で下位ロックを取得し直し、解放中に変化し得た前提を再検証する。
-- 全操作・全レイヤーで同じロックグループ API と順序規則を使用する。グループ Context を引き継ぐ入れ子の API 呼び出しは同じグループを再利用する。Object ロックを保持したまま別経路から Object ロックを直接取得したり、逆順で取得したりしない。
+- ロックグループは空の状態で作成し、ロックを保持していない間に `Add(ObjectID, mode)` で対象 Object と個別の Read / Write モードを登録する。Lock 中の Add は拒否する。重複 ObjectID は一つに統合し、Write（exclusive）を優先する。`Lock()` は登録済みの全 Object を UUID の16バイト値による辞書順で昇順に取得し、`Unlock()` は逆順で解放する。Unlock は対象 ObjectID と各モードを保持したまま未ロック状態に戻し、複数回呼び出しても安全とする。その後、同じ対象集合を同じモードで再取得できる。Unlock 後の Add で対象集合を拡張できるが、既存メンバーのモードは exclusive 優先で統合し、shared へ降格しない。モードを変更する場合は新しいグループを作成する。
+- 操作に必要な ObjectID をすべて列挙してからロックグループへ登録し、全 Object ロックを取得し終えるまで Namespace / Object の状態を変更しない。全ロック取得後、列挙時に観測した親子関係、Directory entry、HardLink の参照先、対象の存在・Kind・状態など、操作成立の前提をまとめて再検証する。
+- Object Map の Snapshot とロック取得の間に Object の追加・削除・置換が発生し、取得した Object pointer が Snapshot と一致しなくなった場合は、取得済みロックをすべて逆順で解放し、最新の Map Snapshot からロック取得をやり直す。Namespace entry や Directory contents の再検証に失敗した場合も、グループ全体を解放し、対象の再列挙からやり直す。再取得後は前回の検証結果を引き継がず、関係する前提を再検証する。
+- Lock 中に新たな Object が必要と判明した場合、取得済みグループへ追加取得せず、状態変更前であればグループ全体を解放して対象の列挙からやり直す。最初の状態変更を開始した後に新たな Object が必要と判明した操作は、その場でロックを追加せず、操作固有の失敗処理・ロールバックが可能な場合を除き、設計上の不備として扱う。操作に必要な Object の列挙と検証を完了してから書き込みを開始する。
+- Object ロックグループを Unlock または再取得する場合は、その Object ロック配下で保持している Stripe / Version ロックをすべて先に解放する。再取得後は Object → Stripe → Version の順で下位ロックを取得する。
+- Orchestration 内で一つの論理操作を構成する処理は、その操作の Object ロックグループを共有し、下位処理が独立して同じ Object ロックを再取得しない。Object ロックを保持したまま別経路から Object ロックを直接取得したり、逆順で取得したりしない。Management API の呼び出し境界を越えてロックグループを共有しない。
 - Management は Lifecycle admission、Foreground / Background の優先順位、Exclusive / Stop の drain を担当するが、通常操作の Object ロックを所有・代替しない。Exclusive / Stop は新規操作の受付を止め、受付済み操作がロックグループを解放して終了するのを待つ。
 - Release / Releasedir / Forget / Interrupt 等の kernel bookkeeping と handle teardown は、FUSE mount 後の停止・Draining・Maintenance・Failed 状態でも実行可能にする。Initializing 中は FUSE を mount しないため、Bookkeeping は受け付けない。Release は通常、handle / runtime-file mutex で handle と openCount を更新する。最後の open handle を閉じた結果、論理削除済み Object を deletion queue に登録する場合だけ、その Object の排他ロックを取得して queue への反映を保護する。Flush は通常操作として扱い、Release の代替にしない。
-- FUSE callback は Management の公開 API を呼び出すアダプターであり、ロック機構・順序制御・再検証を実装しない。単一の Management API で完結しない callback は、開始時に Management の Object ロックグループ API を呼び出し、返された Context を同一 callback 内のすべての Management API 呼び出しへ伝播する。入れ子の Management API は既存グループを再利用し、callback の最後に外側だけが解放する。Object の追加・再取得・整合性検証は Orchestration が行う。
+- FUSE callback は Management の公開 API を呼び出すだけであり、Object ロック機構・順序制御・再検証を実装しない。Management は各ファイルシステム API を対応する Orchestration の公開 `*Locked` API へ委譲し、ObjectID の列挙、ロック取得、ロック取得後の再検証、および Snapshot が不整合だった場合のグループ再取得は Orchestration が行う。複数の Management API を連続して呼ぶ callback でも、API ごとに Orchestration が独立してロックを管理する。
 
 ### Orchestration の Runtime Object Cache
 
