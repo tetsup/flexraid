@@ -1,0 +1,10 @@
+{
+  "state": {
+    "queueReadCount": 0,
+    "queueMutationCount": 0,
+    "dirtyBefore": false,
+    "fsyncSucceeded": true,
+    "dirtyAfter": false,
+    "staleQueueCandidateAfterFsync": "SkipClean"
+  }
+}

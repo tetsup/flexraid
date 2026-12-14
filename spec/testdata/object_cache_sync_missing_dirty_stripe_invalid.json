@@ -32,6 +32,9 @@
     "watermarkAfter": 6,
     "dirtyStripeIDs": [
       0
-    ]
+    ],
+    "objectLockHeldThroughCommit": true,
+    "stripeCacheLocksHeldThroughPhysicalIO": true,
+    "concurrentWriteDuringCommit": false
   }
 }

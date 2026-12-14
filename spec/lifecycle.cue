@@ -7,7 +7,7 @@ import "list"
 
 // [OperationNature]
 // The nature of work is the canonical key for execution requirements and admission.
-#OperationNature: "POSIX" | "Bookkeeping" | "Status" | "Observation" | "Audit" | "MaintenanceRequest" | "Reinitialize" | "Stop" | "CleanupExecution" | "CleanupPolicyMutation" | "TaskControl" | "OrchestrationCleanup" | "ManagementBackgroundWork" | "Recovery" | "Scrub"
+#OperationNature: "POSIX" | "Bookkeeping" | "Status" | "Observation" | "Audit" | "MaintenanceRequest" | "Reinitialize" | "Stop" | "CleanupExecution" | "CleanupPolicyMutation" | "TaskControl" | "OrchestrationWriteback" | "OrchestrationCleanup" | "ManagementBackgroundWork" | "Recovery" | "Scrub"
 
 // [ExecutionMode]
 #ExecutionMode: "Background" | "Foreground"
@@ -17,16 +17,16 @@ import "list"
 #ExecutionResponse: "Synchronous" | "Task"
 
 // [ExecutionSchedulerState]
-// The scheduler accounts for every active safe unit, including externally owned
-// Background workers such as Orchestration Cleanup.
+// The scheduler accounts for every active safe unit, including the independent
+// Orchestration Writeback and Cleanup workers.
 #ExecutionSchedulerState: close({
-	activeForeground:          int & >=0
-	waitingForeground:         int & >=0
-	activeBackgroundUnits:     int & >=0 & <=1
-	exclusiveAdmissionClosed:  bool
-	queuedExclusiveRequests:   int & >=0
-	activeExclusive:           bool
-	stopRequested:             bool
+	activeForeground:         int & >=0
+	waitingForeground:        int & >=0
+	activeBackgroundUnits:    int & >=0 & <=1
+	exclusiveAdmissionClosed: bool
+	queuedExclusiveRequests:  int & >=0
+	activeExclusive:          bool
+	stopRequested:            bool
 
 	if activeBackgroundUnits > 0 {activeForeground: 0}
 	if activeExclusive {
@@ -45,18 +45,18 @@ import "list"
 // Background starts only when all Foreground demand and Exclusive / Stop
 // admission are absent.
 #ExecutionAdmission: close({
-	state:              #ExecutionSchedulerState
-	mode:               #ExecutionMode
-	phase:              *"Ready" | #LifecyclePhase
-	bookkeeping:        *false | bool
+	state:                 #ExecutionSchedulerState
+	mode:                  #ExecutionMode
+	phase:                 *"Ready" | #LifecyclePhase
+	bookkeeping:           *false | bool
 	acceptedBeforeClosure: *false | bool
-	canAccept:          bool
-	canStart:           bool
-	canRunAccepted:     bool
+	canAccept:             bool
+	canStart:              bool
+	canRunAccepted:        bool
 	if mode == "Foreground" {
 		canAccept: phase == "Ready" && (!state.exclusiveAdmissionClosed || bookkeeping) ||
-			bookkeeping && phase != "Initializing"
-		canStart: canAccept && state.activeBackgroundUnits == 0 && !state.activeExclusive
+				bookkeeping && phase != "Initializing"
+		canStart:       canAccept && state.activeBackgroundUnits == 0 && !state.activeExclusive
 		canRunAccepted: (canAccept || acceptedBeforeClosure &&
 			(phase == "Draining" || phase == "Maintenance")) &&
 			state.activeBackgroundUnits == 0 && !state.activeExclusive
@@ -100,7 +100,7 @@ import "list"
 	owner:                                   "Management"
 	foregroundEntry:                         "FUSE -> Management"
 	foregroundAdmissionUnit:                 "CompleteFUSECallback"
-	singleAPICallbackAdmission:               "ManagementAPIEntry"
+	singleAPICallbackAdmission:              "ManagementAPIEntry"
 	nestedManagementAPIs:                    "ReuseForegroundContext"
 	backgroundAdmission:                     "ManagementPermitPerUnit"
 	foregroundRegistration:                  "AtomicBeforeWaiting"
@@ -108,12 +108,12 @@ import "list"
 	orchestrationCleanupUnit:                "ObjectIDPhysicalVersionCandidatesOrLogicalDeletedObject"
 	maintenanceWorkUnit:                     "ProviderMinimumSafeUnit"
 	preemption:                              "BetweenUnitsOnly"
-	exclusiveAdmission:                     "CloseBeforeEnqueue"
+	exclusiveAdmission:                      "CloseBeforeEnqueue"
 	exclusiveDrain:                          "AcceptedForegroundAndActiveBackgroundUnits"
 	acceptedForegroundAfterClosure:          "DrainBeforeExclusiveUnit"
-	bookkeepingDuringExclusiveDrain:          true
-	bookkeepingRequestCancellation:           "IgnoredAfterAdmission"
-	fuseCloseFlushCancellation:               "IgnoredAfterAdmission"
+	bookkeepingDuringExclusiveDrain:         true
+	bookkeepingRequestCancellation:          "IgnoredAfterAdmission"
+	fuseCloseFlushCancellation:              "IgnoredAfterAdmission"
 	stopAdmission:                           "CloseAndDrain"
 	concurrentForeground:                    true
 	schedulerMutexHeldDuringExecution:       false
@@ -121,8 +121,8 @@ import "list"
 	backgroundMayStartWithForegroundActive:  false
 	backgroundMayStartAfterExclusiveClosure: false
 	foregroundWaitsForActiveBackgroundUnit:  true
-	exclusiveWaitsForActiveForeground:      true
-	exclusiveWaitsForActiveBackgroundUnit: true
+	exclusiveWaitsForActiveForeground:       true
+	exclusiveWaitsForActiveBackgroundUnit:   true
 })
 
 // [ExecutionProfile]
@@ -194,6 +194,10 @@ import "list"
 		mode:     "Foreground"
 		response: "Synchronous"
 	}
+	OrchestrationWriteback: #ExecutionProfile & {
+		condition: ["Ready"]
+		mode: "Background"
+	}
 	OrchestrationCleanup: #ExecutionProfile & {
 		condition: ["Ready"]
 		mode: "Background"
@@ -234,6 +238,7 @@ import "list"
 	CleanupCycleRequest: #OperationDefinition & {nature: "CleanupExecution"}
 	CleanupPolicyRead: #OperationDefinition & {nature: "Observation"}
 	CleanupPolicyMutation: #OperationDefinition & {nature: "CleanupPolicyMutation"}
+	OrchestrationWritebackWorker: #OperationDefinition & {nature: "OrchestrationWriteback"}
 	OrchestrationCleanupWorker: #OperationDefinition & {nature: "OrchestrationCleanup"}
 	ManagementBackgroundWork: #OperationDefinition & {nature: "ManagementBackgroundWork"}
 	Recovery: #OperationDefinition & {nature: "Recovery"}
@@ -410,9 +415,10 @@ transitions: #TransitionSet & [
 // CleanupExecution: synchronous request to the owning Cleanup loop; it does not select candidates,
 // bypass loop ownership, or become a Management Task.
 // CleanupPolicyMutation: update permission flags only; it does not invoke Cleanup. Policy reads are Observation.
-// OrchestrationCleanup / ManagementBackgroundWork: Background mode in Ready.
-// Orchestration owns the single Cleanup worker and all candidate classification / eligibility
-// decisions. Distribution only executes explicitly selected physical Version operations.
+// OrchestrationWriteback / OrchestrationCleanup / ManagementBackgroundWork: Background mode in Ready.
+// Writeback and Cleanup have independent queues and workers. Management arbitrates the shared
+// Background Scheduler; the initial priority is Writeback before Cleanup. Metric-driven
+// arbitration criteria are not specified here. Orchestration owns each worker and its candidates.
 // Recovery: explicit full workflow, not on-demand Stripe reconstruction / same-Version repair in Read.
 // Recovery is Foreground / Task and Maintenance-only.
 // Scrub is currently Foreground / Task and conservatively Maintenance-only until its scan / repair

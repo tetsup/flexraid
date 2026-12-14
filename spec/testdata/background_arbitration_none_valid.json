@@ -1,0 +1,8 @@
+{
+  "state": {
+    "writebackPending": false,
+    "cleanupPending": false,
+    "selected": "None",
+    "policy": "WritebackBeforeCleanup"
+  }
+}

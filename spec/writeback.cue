@@ -1,176 +1,102 @@
 package spec
 
 // [BackgroundWritebackQueue]
-// The shared registry represents each dirty Object once; its Stripe 0 is part
-// of the Object commit unit rather than an independently schedulable item.
+// Every operation that marks a Stripe Cache Dirty appends an Object candidate.
+// Queue entries are notifications only: duplicates are valid and Dirty State
+// remains the sole source of truth for whether persistence is required.
 #BackgroundWritebackQueue: close({
 	entries: [...close({
 		objectID: #ObjectID
-		dirty:    true
-		queued:   true
+		trigger:  "DirtyMark"
 	})]
-	let ids = [for _, entry in entries {entry.objectID}]
-	let duplicates = [for i, left in ids for j, right in ids if i < j && left == right {true}]
-	uniqueObjects: true & (len(duplicates) == 0)
+	fifo:                  true
+	duplicatesAllowed:     true
+	queueOwnsDirtyState:   false
+	queueOwnsRunningState: false
+})
+
+// [BackgroundWritebackDequeue]
+// A worker dequeues one candidate, obtains the existing Object and Stripe Cache
+// locks, then rechecks Dirty State. A stale candidate is a successful no-op.
+#BackgroundWritebackDequeue: close({
+	entries: [close({objectID: #ObjectID, trigger: "DirtyMark"}), ...close({objectID: #ObjectID, trigger: "DirtyMark"})]
+	objectID:        entries[0].objectID
+	dirtyAfterLocks: bool
+	result:          "Persist" | "SkipClean"
+	lockOrder:       "ObjectThenStripeCacheThenDistributionStripeThenVersion"
+	if dirtyAfterLocks {result: "Persist"}
+	if !dirtyAfterLocks {result: "SkipClean"}
+	cleanCandidateStartsCommit: false
 })
 
 // [BackgroundWritebackCommit]
-// One Object commit snapshots one dirty generation and commits all dirty data
-// Stripes before Stripe 0. Stripe 0 publishes the new watermark exactly once.
-// Writes arriving after the snapshot belong to a later generation and must
-// remain dirty; they must not be cleared by completion of the older commit.
+// Writeback uses the same Object / Stripe synchronization and commit procedure
+// as an explicit Sync. Data Stripes become recoverable before Stripe 0 publishes
+// the new watermark. Dirty State is cleared only after successful publication.
 #BackgroundWritebackCommit: close({
-	watermark:     int & >=0 & <=18446744073709551614
-	targetVersion: watermark + 1
-	snapshotGeneration: int & >=1
-	dirtyBefore: true
-	dirtyStripeIDsAtSnapshot: [...(int & >=0)]
-	dirtyStripes: [...close({
-		stripeID: int & >=0
-		generation: int & >=1
-		writeOrder: int & >=1
-		version: targetVersion
-		writeSucceeded: bool
-		recoverable: bool
-	})]
-	watermarkAfter: int & >=0 & <=18446744073709551615
-	clearedThroughGeneration: int & >=0
-	dirtyAfter: false
-	let ids = [for _, stripe in dirtyStripes {stripe.stripeID}]
-	let duplicates = [for i, left in ids for j, right in ids if i < j && left == right {true}]
-	let dirtyDuplicates = [for i, left in dirtyStripeIDsAtSnapshot for j, right in dirtyStripeIDsAtSnapshot if i < j && left == right {true}]
-	if len(dirtyStripes) > 0 {
-		_stripe0Included: true & (len([for _, id in ids if id == 0 {true}]) >= 1)
-		_uniqueStripes: true & (len(duplicates) == 0 && len(dirtyDuplicates) == 0)
-		_exactDirtySnapshot: true & (len(ids) == len(dirtyStripeIDsAtSnapshot))
-		for _, id in dirtyStripeIDsAtSnapshot {
-			_snapshotContainsEveryDirtyStripe: true & (len([for _, stripeID in ids if stripeID == id {true}]) == 1)
-		}
-		for _, stripe in dirtyStripes {
-			_snapshotOnly: true & (stripe.generation <= snapshotGeneration)
-			if stripe.stripeID > 0 {
-				_dataReady: true & (stripe.writeSucceeded && stripe.recoverable)
-			}
-			if stripe.stripeID == 0 {
-				for _, dataStripe in dirtyStripes {
-					if dataStripe.stripeID > 0 {
-						_stripe0WrittenLast: true & (stripe.writeOrder > dataStripe.writeOrder)
-					}
-				}
-				_headerMatchesSnapshot: true & (stripe.generation == snapshotGeneration)
-				_headerWriteReady: true & (stripe.writeSucceeded && stripe.recoverable)
-			}
-		}
-	}
-	stripe0WriteSucceeded: true
-	stripe0Recoverable: true
-	watermarkAfter: targetVersion
-	clearedThroughGeneration: snapshotGeneration
+	watermark:            int & >=0 & <=18446744073709551614
+	targetVersion:        watermark + 1
+	dirtyBefore:          true
+	dataStripesSucceeded: true
+	stripe0WrittenLast:   true
+	stripe0Succeeded:     true
+	stripe0Recoverable:   true
+	commitSucceeded:      true
+	watermarkAfter:       targetVersion
+	dirtyAfter:           false
 })
 
-// A failed physical commit cannot publish Stripe 0 or clear any Dirty state.
+// [BackgroundWritebackFailure]
+// A failed writeback never publishes a new watermark or clears Dirty State.
 #BackgroundWritebackFailure: close({
-	watermark: int & >=0 & <=18446744073709551614
-	targetVersion: watermark + 1
-	snapshotGeneration: int & >=1
-	dirtyBefore: true
-	stripe0WriteSucceeded: bool
-	stripe0Recoverable: bool
-	watermarkAfter: watermark
-	clearedThroughGeneration: 0
-	dirtyAfter: true
-	stripe0WriteSucceeded: false
-	stripe0Recoverable: false
+	watermark:       int & >=0 & <=18446744073709551614
+	targetVersion:   watermark + 1
+	dirtyBefore:     true
+	commitSucceeded: false
+	watermarkAfter:  watermark
+	dirtyAfter:      true
 })
 
-// [BackgroundWritebackConcurrentWrite]
-// A Write may update the live cache while an immutable commit snapshot is in
-// physical I/O. Its newer generation is not part of that snapshot and remains
-// dirty after the older generation commits.
-#BackgroundWritebackConcurrentWrite: close({
-	commit: #BackgroundWritebackCommit
-	writeDuringIO: "Yes"
-	liveGenerationAfterWrite: int & >=1
-	liveDirtyAfterCommit: bool
-	liveGenerationAfterWrite: >commit.snapshotGeneration
-	liveDirtyAfterCommit: true
+// [BackgroundWritebackFsync]
+// Fsync bypasses the queue entirely. It synchronizes directly through the
+// existing Object / Stripe lock path; queued candidates become stale if Fsync
+// clears Dirty State before the worker reaches them.
+#BackgroundWritebackFsync: close({
+	queueReadCount:     0
+	queueMutationCount: 0
+	dirtyBefore:        bool
+	fsyncSucceeded:     bool
+	dirtyAfter:         bool
+	if fsyncSucceeded {dirtyAfter: false}
+	if !dirtyBefore {fsyncSucceeded: true}
+	staleQueueCandidateAfterFsync: "SkipClean"
 })
 
-// [ObjectCommitSerialization]
-// Worker and Fsync share one per-Object commit gate. At most one commit may
-// publish a watermark for an Object at a time; distinct Objects may commit
-// concurrently. The gate does not protect mutable cache bytes and is not held
-// by ordinary Write while it updates the live cache.
-#ObjectCommitSerialization: close({
-	activeCommits: {[=~"(?i)^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"]: "Worker" | "Fsync"}
+// [BackgroundWorkIndependence]
+// Writeback and Cleanup own independent queues and workers. They do not form
+// a combined per-Object pipeline or retain one worker's locks while running
+// the other worker's operation. Management arbitrates their Background permits.
+#BackgroundWorkIndependence: close({
+	writebackQueue:             "IndependentFIFO"
+	cleanupQueue:               "Independent"
+	sharedWorker:               false
+	writebackInvokesCleanup:    false
+	cleanupInvokesWriteback:    false
+	locksHeldAcrossWorkClasses: false
+	arbitrationOwner:           "Management"
 })
 
-// [FsyncWaitsForWorker]
-// If a Worker owns the Object commit gate when Fsync is requested, Fsync
-// starts its own snapshot only after that Worker completes. Its successful
-// snapshot must include at least the generation visible at the Fsync boundary.
-#FsyncWaitsForWorker: close({
-	workerActiveAtRequest: true
-	workerCompleted: true
-	fsyncStartedAfterWorker: true
-	requestedGeneration: int & >=1
-	fsyncSnapshotGeneration: int & >=requestedGeneration
-	fsyncCommitSucceeded: true
-	committedGeneration: int & >=requestedGeneration
-})
-
-// [Stripe0CommitBottleneck]
-// Stripe 0 is the per-Object commit publication point, not a global lock.
-// Every successful Object commit writes it once after all snapshot data Stripes
-// are recoverable. Different Objects do not contend on the same Stripe 0.
-#Stripe0CommitBottleneck: close({
-	commits: [...close({
-		objectID: #ObjectID
-		dataStripesReady: true
-		stripe0Writes: int & >=1
-		watermarkAdvances: int & >=1
-	})]
-	for _, commit in commits {
-		stripe0Writes: 1
-		watermarkAdvances: 1
-	}
-})
-
-// [BackgroundWritebackPublication]
-// After the physical snapshot (including Stripe 0) is committed, release all
-// Distribution Stripe / Version locks before briefly reacquiring the live
-// Stripe 0 Cache lock. Reconcile only the watermark, preserving any newer
-// Header generation written while physical I/O was in progress.
-#BackgroundWritebackPublication: close({
-	snapshotGeneration: int & >=1
-	liveGenerationAfterConcurrentWrite: int & >snapshotGeneration
-	watermarkBefore: int & >=0 & <=18446744073709551614
-	committedVersion: watermarkBefore + 1
-	persistentStripe0Generation: snapshotGeneration
-	persistentWatermark: committedVersion
-	liveWatermarkAfterReconcile: committedVersion
-	liveHeaderGenerationAfterReconcile: liveGenerationAfterConcurrentWrite
-	newerHeaderFieldsPreserved: true
-	newerGenerationRemainsDirty: true
-	physicalLocksReleasedBeforeCacheReconcile: true
-	cacheLockHeldDuringPhysicalIO: false
-})
-
-// [WriteStartAfterCommit]
-// A Write may publish a newer in-memory generation while a commit is in I/O,
-// but physical write-start cleanup must not inspect or remove the in-flight
-// target Version. Defer PrepareWriteStart until the commit has published its
-// watermark; it then observes the committed watermark and prepares the next
-// Version. The cache mutation itself does not wait for the Commit gate.
-#WriteStartAfterCommit: close({
-	writeCacheGeneration: int & >snapshotGeneration
-	snapshotGeneration: int & >=1
-	commitCompleted: true
-	commitWatermarkPublished: true
-	committedWatermark: int & >=1
-	prepareWriteStartDuringCommit: false
-	prepareWriteStartAfterCommit: true
-	prepareObservedWatermark: committedWatermark
-	nextWriteTargetVersion: committedWatermark + 1
-	writeCacheMutationWaitedForCommitGate: false
+// [BackgroundWorkArbitration]
+// Initial policy prefers Writeback over Cleanup. The policy is intentionally
+// fixed here; metric inputs and adaptive thresholds are a separate decision.
+#BackgroundWorkArbitration: close({
+	writebackPending:    bool
+	cleanupPending:      bool
+	selected:            "Writeback" | "Cleanup" | "None"
+	policy:              "WritebackBeforeCleanup"
+	preemption:          "BetweenSafeUnits"
+	activeUnitPreempted: false
+	if writebackPending {selected: "Writeback"}
+	if !writebackPending && cleanupPending {selected: "Cleanup"}
+	if !writebackPending && !cleanupPending {selected: "None"}
 })

@@ -1113,24 +1113,16 @@
         "name": "Orchestration.Flush",
         "locks": [
           {
-            "scope": "Stripe",
+            "scope": "Object",
             "objectSelector": "Handle backing File ObjectID",
-            "stripeSelector": "all Dirty StripeIDs, including Stripe 0",
+            "stripeSelector": null,
             "versionSelector": null,
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
-            "lifetime": "Snapshot",
-            "protectedData": "RuntimeStripeCache",
-            "condition": "only actual Dirty StripeIDs including Stripe 0; held only while copying the immutable generation snapshot"
-          }
-        ],
-        "note": "The per-Object Commit gate serializes Worker and Fsync publication but is not a data lock. Stripe Cache locks are released before physical I/O; Distribution separately protects target Versions through Stripe 0 commit.",
-        "delegatesTo": null
-      },
-      {
-        "package": "pkg/orchestration",
-        "name": "Orchestration.Fsync",
-        "locks": [
+            "lifetime": "CommitBoundary",
+            "protectedData": "HeaderAndNamespace",
+            "condition": "only when Sync is requested or Dirty cache is present"
+          },
           {
             "scope": "Stripe",
             "objectSelector": "Handle backing File ObjectID",
@@ -1138,12 +1130,42 @@
             "versionSelector": null,
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
-            "lifetime": "Snapshot",
+            "lifetime": "CommitBoundary",
             "protectedData": "RuntimeStripeCache",
-            "condition": "only actual Dirty StripeIDs including Stripe 0; held only while copying the immutable generation snapshot"
+            "condition": "only actual Dirty StripeIDs including Stripe 0; held through physical persistence and Commit"
           }
         ],
-        "note": "The per-Object Commit gate serializes Worker and Fsync publication but is not a data lock. Stripe Cache locks are released before physical I/O; Distribution separately protects target Versions through Stripe 0 commit.",
+        "note": "Object and Dirty Stripe Cache locks remain held through physical persistence and Commit. These existing locks serialize Writeback with Fsync / Flush for the same Object; Distribution separately protects target physical Stripe / Version data.",
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.Fsync",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "Handle backing File ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "HeaderAndNamespace",
+            "condition": "always for Fsync"
+          },
+          {
+            "scope": "Stripe",
+            "objectSelector": "Handle backing File ObjectID",
+            "stripeSelector": "all Dirty StripeIDs, including Stripe 0",
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "RuntimeStripeCache",
+            "condition": "only actual Dirty StripeIDs including Stripe 0; held through physical persistence and Commit"
+          }
+        ],
+        "note": "Object and Dirty Stripe Cache locks remain held through physical persistence and Commit. These existing locks serialize Writeback with Fsync / Flush for the same Object; Distribution separately protects target physical Stripe / Version data.",
         "delegatesTo": null
       },
       {

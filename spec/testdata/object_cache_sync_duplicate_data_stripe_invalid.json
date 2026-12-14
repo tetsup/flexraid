@@ -42,6 +42,9 @@
     "dirtyStripeIDs": [
       0,
       1
-    ]
+    ],
+    "objectLockHeldThroughCommit": true,
+    "stripeCacheLocksHeldThroughPhysicalIO": true,
+    "concurrentWriteDuringCommit": false
   }
 }

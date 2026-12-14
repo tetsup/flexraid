@@ -1,0 +1,14 @@
+{
+  "state": {
+    "watermark": 7,
+    "targetVersion": 8,
+    "dirtyBefore": true,
+    "dataStripesSucceeded": true,
+    "stripe0WrittenLast": true,
+    "stripe0Succeeded": true,
+    "stripe0Recoverable": true,
+    "commitSucceeded": true,
+    "watermarkAfter": 8,
+    "dirtyAfter": false
+  }
+}

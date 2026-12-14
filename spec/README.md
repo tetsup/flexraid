@@ -13,7 +13,7 @@ produce, recover, and maintain those states.
 - `distribution.cue`: Distribution Stripe / Chunk structure, Version validity, recoverability, watermark selection, and identity ownership.
 - `write.cue`: Write-start eligibility derived from the Object lock observation, watermark, and all recognized physical Versions; commit ordering and the incremental in-memory selected-Version transition for only the updated Stripes.
 - `durability.cue`: Fsync durability required to reconstruct the same logical file state through ordinary Read after cache loss.
-- `writeback.cue`: deduplicated dirty-Object scheduling, immutable generation snapshots, concurrent Write during physical commit, Worker/Fsync per-Object commit serialization and handoff, retry state, post-commit cache reconciliation, deferred write-start cleanup, and Stripe 0 publication constraints.
+- `writeback.cue`: Dirty-triggered FIFO writeback candidates (duplicates allowed), Dirty-State-only truth, dequeue-time Dirty recheck, Fsync queue independence, shared Object / Stripe lock serialization, independent Writeback and Cleanup workers, and Management-owned initial Writeback-before-Cleanup priority.
 - `object_cache_resolution.cue`: distinct cache contracts for Initialize, Read, Write, and Sync; the paired Object watermark / per-Stripe DirtyState transition; shared read-through behavior for requested Stripes.
 - `cache_lifecycle.cue`: Runtime Object Cache eviction eligibility and the implementation-independent memory bound.
 - `concurrency.cue`: lock-dependency forests, Object lock groups, Orchestration map synchronization, acquisition / release order, mutation overlap, concurrent mutation safety, and the complete lock scope for a multi-Stripe commit.
@@ -23,7 +23,7 @@ produce, recover, and maintain those states.
 - `lifecycle.cue`: Lifecycle phases and transitions; OperationNature catalog (including lifecycle-only Status); parallel execution condition / Background-or-Foreground mode / Foreground response profile; Management-owned Foreground-priority admission between Background processing units; callback-scoped Foreground registration; Exclusive / Stop admission closure and drain; Bookkeeping execution between Exclusive units; AdmissionMatrix derived from the same execution conditions; phase-specific Snapshot integrity; per-Map-entry consecutive integrity-anomaly counters; and system-wide Failed conditions.
 - `drive_state.cue`: per-drive physical observations, observation certainty, and derived I/O / Cleanup control permissions.
 - `placement.cue`: Object placement policy, per-Stripe physical placement capacity checks, per-Version capacity reservations, atomic multi-Drive reservation admission, and write outcome separation.
-- `test.sh`: valid/invalid fixture runner used locally and by CI.
+- `test.sh`: valid/invalid fixture runner and exported API lock-catalog validator used locally and by CI.
 - `testdata/`: input fixtures for the specifications.
 
 ## Specification identifiers
@@ -377,12 +377,35 @@ all Dirty Stripes of the Object, including Stripe 0, at that same target; it
 cannot advance the Object-wide watermark while leaving another Stripe Dirty.
 Write changes
 DirtyState but does not advance the watermark. `#ObjectCacheSync` persists the
-accumulated Dirty data Stripes at that target Version and composes
+accumulated Dirty data Stripes at that target Version while retaining the Object
+and required Stripe Cache locks through physical I/O and composes
 `#WriteCommitOrder`; only successful Stripe 0 commit advances the watermark
 exactly once and clears the persisted DirtyState. A failed Sync preserves both
 the prior watermark and DirtyState. The Stripe lock serializes Sync with Writes
 to the same Stripe. Synchronous write modes such as O_SYNC / O_DSYNC follow
 their own completion requirements.
+
+### Background Writeback and Cleanup
+
+Each operation that marks a Stripe Cache Dirty appends its ObjectID to the
+Writeback FIFO. Duplicate ObjectIDs are allowed: the queue is only a list of
+work candidates and does not mirror Dirty, Queued, or Running state. The worker
+dequeues in FIFO order, acquires the existing Object lock and required Stripe
+locks, and rechecks Dirty State under those locks. If the Object is already
+Clean (for example, because Fsync persisted it after queue insertion), the
+candidate is discarded without a Commit. Otherwise the worker uses the same
+Sync / Commit path as Fsync. Existing Object and Stripe locks serialize Worker,
+Fsync, and Write operations; no additional per-Object Commit gate is defined.
+Fsync never reads from or mutates the Writeback queue. A failed Commit leaves the Watermark and Dirty State unchanged; retry scheduling is not defined by this contract.
+
+Writeback and Cleanup have independent queues and workers. They are not chained
+into one operation, and neither worker retains locks while the other performs
+its work. Management arbitrates their access to the shared Background Scheduler.
+The initial priority is Writeback before Cleanup. Metric-driven priority
+selection and its thresholds are intentionally unspecified here and will be
+defined separately. Both workers request the shared Management Background
+admission independently and release their locks at the end of each safe unit. The shared Scheduler still yields between safe units to
+Foreground work and drains Background work for Exclusive / Stop.
 
 `#ObjectStripeRead` is the shared read-through rule: use a Stripe's cache
 entry when present, otherwise read it from persistent storage, and retain the
@@ -391,6 +414,10 @@ selected Versions against the Distribution selection derived from the Stripe
 0 watermark. `#CacheEvictionEligibility` and `#CacheMemoryBound` separately
 define when entries may be evicted and the implementation-independent memory
 bound.
+
+The Writeback fixtures cover duplicate FIFO candidates, head-of-queue selection,
+Dirty and Clean dequeue paths, Fsync bypassing the queue, successful and failed
+Stripe 0 publication, independent workers, and the initial Management priority.
 
 The cache fixtures exercise the contract boundaries independently:
 
@@ -718,8 +745,8 @@ Their callers must explicitly request Maintenance first; these operations do not
 implicitly perform the Draining → Maintenance transition and do not automatically
 Reinitialize when they complete.
 
-Orchestration Cleanup and Management-owned background work are Background
-operations that run while the Worker is Ready. Orchestration owns the Cleanup worker, candidate queue, Watermark-based
+Orchestration Writeback, Orchestration Cleanup, and Management-owned background work are Background
+operations that run while the Worker is Ready. Writeback and Cleanup use independent queues and workers; Management selects the next Background class. Orchestration owns the Cleanup worker, candidate queue, Watermark-based
 classification, drive-permission checks, and logical eligibility decisions for
 both physical Version cleanup and logical Object deletion. It holds the target Object lock from the cached Stripe 0
 Watermark read through completion of the delegated physical operation. Distribution
