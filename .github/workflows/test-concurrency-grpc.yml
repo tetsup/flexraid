@@ -91,7 +91,9 @@ jobs:
             image="$RUNNER_TEMP/flexraid-ci-disk-$index.img"
             mount="/mnt/flexraid-ci-disk-$index"
             link="/dev/disk/by-id/wwn-flexraid-ci-$index"
-            truncate -s 512M "$image"
+            # The off condition intentionally runs without cleanup; repeated
+            # stripe commits retain old versions until the Worker exits.
+            truncate -s 4G "$image"
             loop="$(sudo losetup --find --show "$image")"
             loops+=("$loop")
             sudo mkfs.ext4 -F -q "$loop"
