@@ -459,3 +459,72 @@ func TestCleanupDeletesOldVersionsOutsideLatestHeaderRange(t *testing.T) {
 		t.Fatalf("physical inventory after shrink Cleanup = %+v", inventory.Versions)
 	}
 }
+
+func TestCleanupHonorsMaximumSafeObjectUnits(t *testing.T) {
+	ctx := context.Background()
+	ios := []*physicalio.IO{
+		physicalio.New(physicalio.NewRequest{Root: t.TempDir()}).Layer,
+		physicalio.New(physicalio.NewRequest{Root: t.TempDir()}).Layer,
+	}
+	distributed, err := distribution.New(distribution.NewRequest{IOs: ios})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootID := testID("12345678-9abc-4def-8abc-1234567890ab")
+	firstID := testID("22345678-9abc-4def-8abc-1234567890ab")
+	secondID := testID("32345678-9abc-4def-8abc-1234567890ab")
+	root := testHeader(objectKindDirectory, rootID, nil, nil, "")
+	rootData, err := root.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeCommittedStripesForTest(t, distributed.Layer, rootID, 1, distribution.WriteStripeRequest{
+		Context: ctx, ObjectID: rootID, StripeID: 0, ChunkSize: 4096,
+		Layout:    distribution.Layout{Type: distribution.LayoutMirror, NumChunks: 2},
+		IOIndexes: []int{0, 1}, Data: rootData,
+	})
+	for _, item := range []struct {
+		id   shared.ObjectID
+		name string
+	}{{firstID, "first"}, {secondID, "second"}} {
+		header := testHeader(objectKindFile, item.id, &rootID, nil, item.name)
+		header.Deleted = true
+		data, marshalErr := header.MarshalBinary()
+		if marshalErr != nil {
+			t.Fatal(marshalErr)
+		}
+		writeCommittedStripesForTest(t, distributed.Layer, item.id, 1, distribution.WriteStripeRequest{
+			Context: ctx, ObjectID: item.id, StripeID: 0, ChunkSize: 4096,
+			Layout:    distribution.Layout{Type: distribution.LayoutMirror, NumChunks: 2},
+			IOIndexes: []int{0, 1}, Data: data,
+		})
+	}
+
+	restarted, err := distribution.New(distribution.NewRequest{IOs: ios})
+	if err != nil {
+		t.Fatal(err)
+	}
+	permissions := shared.NewCleanupPermissionStore([]shared.DriveCleanupPermission{
+		{DeleteLogicalObjectsAllowed: true},
+		{DeleteLogicalObjectsAllowed: true},
+	})
+	started, err := New(NewRequest{Context: ctx, Distribution: restarted.Layer, CleanupPermissions: permissions})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	first, err := started.Layer.Cleanup(CleanupRequest{Context: ctx, MaxUnits: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.DeletedObjects != 1 || !first.MoreWork {
+		t.Fatalf("first bounded cleanup = %+v; want one deleted Object and more work", first)
+	}
+	second, err := started.Layer.Cleanup(CleanupRequest{Context: ctx, MaxUnits: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.DeletedObjects != 1 || second.MoreWork {
+		t.Fatalf("second bounded cleanup = %+v; want one deleted Object and no more work", second)
+	}
+}

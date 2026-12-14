@@ -2,6 +2,7 @@ package management
 
 import (
 	"context"
+	"fmt"
 	"syscall"
 	"testing"
 	"time"
@@ -199,5 +200,72 @@ func TestManagementOrchestrationCleanupWorkerLifecycle(t *testing.T) {
 	}
 	if err := layer.Stop(ctx); err != nil {
 		t.Fatalf("Stop: %v", err)
+	}
+}
+
+func TestRunForegroundGroupsNestedManagementAPICalls(t *testing.T) {
+	ctx := context.Background()
+	ios := make([]*physicalio.IO, 4)
+	disks := make([]DriveConfig, len(ios))
+	for index := range ios {
+		root := t.TempDir()
+		ios[index] = physicalio.New(physicalio.NewRequest{Root: root}).Layer
+		disks[index] = DriveConfig{Root: root, Mountpoint: t.TempDir(), WWN: "wwn-foreground-" + string(rune('a'+index))}
+	}
+	distributed, err := distribution.New(distribution.NewRequest{Context: ctx, IOs: ios})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := orchestration.CreateRoot(orchestration.CreateRootRequest{Context: ctx, Distribution: distributed.Layer, Mode: 0755})
+	if err != nil {
+		t.Fatal(err)
+	}
+	layer, err := New(NewRequest{
+		Orchestration: root.Layer,
+		Distribution:  distributed.Layer,
+		IOs:           ios,
+		Config:        Config{Disks: disks, DisableCleanupWorker: true},
+		Initialization: InitializationTaskFunc(func(context.Context) (bool, error) {
+			return true, nil
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := layer.Start(); err != nil {
+		t.Fatal(err)
+	}
+	readyContext, cancelReady := context.WithTimeout(ctx, 3*time.Second)
+	defer cancelReady()
+	if err := layer.WaitReady(readyContext); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		stopContext, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := layer.Stop(stopContext); err != nil {
+			t.Errorf("Stop: %v", err)
+		}
+	}()
+
+	err = layer.RunForeground(ctx, func(foregroundContext context.Context) error {
+		assertSingleForeground := func(stage string) error {
+			layer.scheduler.admissionMu.Lock()
+			defer layer.scheduler.admissionMu.Unlock()
+			if layer.scheduler.foregroundActive != 1 || layer.scheduler.foregroundWaiting != 0 {
+				return fmt.Errorf("%s: foreground active=%d waiting=%d; want 1 active and 0 waiting", stage, layer.scheduler.foregroundActive, layer.scheduler.foregroundWaiting)
+			}
+			return nil
+		}
+		if err := assertSingleForeground("before nested API"); err != nil {
+			return err
+		}
+		if _, err := layer.GetAttr(orchestration.GetAttrRequest{Context: foregroundContext, ObjectID: root.RootID}); err != nil {
+			return err
+		}
+		return assertSingleForeground("after nested API")
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

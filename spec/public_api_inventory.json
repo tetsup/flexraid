@@ -319,6 +319,10 @@
       },
       {
         "package": "pkg/management",
+        "name": "Management.RunForeground"
+      },
+      {
+        "package": "pkg/management",
         "name": "Management.SetAttr"
       },
       {

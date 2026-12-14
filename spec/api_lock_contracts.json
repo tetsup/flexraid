@@ -803,6 +803,13 @@
       },
       {
         "package": "pkg/management",
+        "name": "Management.RunForeground",
+        "locks": [],
+        "delegatesTo": null,
+        "note": "Establishes one Foreground admission scope for a complete callback; nested Management APIs reuse its context and do not register another Foreground request."
+      },
+      {
+        "package": "pkg/management",
         "name": "Management.SetAttr",
         "locks": [],
         "delegatesTo": {
