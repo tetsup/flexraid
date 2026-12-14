@@ -45,6 +45,41 @@ func newPublicAPIContractManagement(t *testing.T) (*Management, shared.ObjectID)
 	return layer, root.RootID
 }
 
+func TestReleaseCompletesAfterRequestContextCancellation(t *testing.T) {
+	ctx := context.Background()
+	layer, rootID := newPublicAPIContractManagement(t)
+	layer.scheduler = NewScheduler(nil)
+	if err := layer.Start(); err != nil {
+		t.Fatalf("start Management: %v", err)
+	}
+	readyContext, cancelReady := context.WithTimeout(ctx, 3*time.Second)
+	defer cancelReady()
+	if err := layer.WaitReady(readyContext); err != nil {
+		t.Fatalf("wait for Scheduler readiness: %v", err)
+	}
+	defer func() {
+		stopContext, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := layer.Stop(stopContext); err != nil {
+			t.Errorf("stop Management: %v", err)
+		}
+	}()
+
+	created, err := layer.Create(orchestration.CreateRequest{Context: ctx, ParentID: rootID, Name: "cancelled-release", Mode: 0600})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	opened, err := layer.Open(orchestration.OpenRequest{Context: ctx, ObjectID: created.ObjectID, Flags: syscall.O_RDWR})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	releaseContext, cancelRelease := context.WithCancel(ctx)
+	cancelRelease()
+	if _, err := layer.Release(orchestration.ReleaseRequest{Context: releaseContext, Handle: opened.Handle}); err != nil {
+		t.Fatalf("Release after request cancellation: %v", err)
+	}
+}
+
 func TestManagementPublicFilesystemAPIsDelegateWithConsistentState(t *testing.T) {
 	ctx := context.Background()
 	layer, rootID := newPublicAPIContractManagement(t)

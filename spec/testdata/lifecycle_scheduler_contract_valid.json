@@ -23,6 +23,7 @@
     "orchestrationCleanupUnit": "ObjectIDPhysicalVersionCandidatesOrLogicalDeletedObject",
     "maintenanceWorkUnit": "ProviderMinimumSafeUnit",
     "exclusiveWaitsForActiveForeground": true,
-    "acceptedForegroundAfterClosure": "DrainBeforeExclusiveUnit"
+    "acceptedForegroundAfterClosure": "DrainBeforeExclusiveUnit",
+    "bookkeepingRequestCancellation": "IgnoredAfterAdmission"
   }
 }

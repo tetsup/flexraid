@@ -874,3 +874,39 @@ func TestSchedulerAcceptedForegroundDrainsWhenExclusiveEnqueuesFirst(t *testing.
 		t.Fatalf("accepted-before-closure request in Failed phase = %v; want EIO rejection", rejected)
 	}
 }
+
+// [ExecutionAdmission]
+func TestBookkeepingForegroundIgnoresRequestCancellation(t *testing.T) {
+	scheduler := NewScheduler(nil)
+	if err := scheduler.Start(); err != nil {
+		t.Fatal(err)
+	}
+	readyContext, cancelReady := context.WithTimeout(context.Background(), time.Second)
+	defer cancelReady()
+	if err := scheduler.WaitReady(readyContext); err != nil {
+		t.Fatal(err)
+	}
+	defer stopAndWaitScheduler(t, scheduler)
+
+	type contextKey struct{}
+	requestContext, cancelRequest := context.WithCancel(context.WithValue(context.Background(), contextKey{}, "retained"))
+	cancelRequest()
+
+	var operationContext context.Context
+	layer := &Management{scheduler: scheduler}
+	if err := layer.runForegroundMode(requestContext, func(ctx context.Context) error {
+		operationContext = ctx
+		return nil
+	}, true); err != nil {
+		t.Fatalf("bookkeeping operation returned error: %v", err)
+	}
+	if operationContext == nil {
+		t.Fatal("bookkeeping operation did not run")
+	}
+	if err := operationContext.Err(); err != nil {
+		t.Fatalf("bookkeeping operation context is cancelled: %v", err)
+	}
+	if got := operationContext.Value(contextKey{}); got != "retained" {
+		t.Fatalf("bookkeeping context value = %v, want retained request value", got)
+	}
+}

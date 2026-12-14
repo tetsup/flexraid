@@ -139,6 +139,11 @@ func (layer *Management) runForegroundMode(ctx context.Context, run ForegroundOp
 	if run == nil {
 		return fmt.Errorf("foreground operation is required")
 	}
+	// Handle release is bookkeeping: once requested, it must finish even if
+	// the FUSE request context is cancelled while the Scheduler is admitting it.
+	if bookkeeping && ctx != nil {
+		ctx = context.WithoutCancel(ctx)
+	}
 	if ctx != nil && ctx.Value(foregroundContextKey{}) == layer {
 		return run(ctx)
 	}

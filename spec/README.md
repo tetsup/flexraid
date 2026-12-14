@@ -756,7 +756,10 @@ Maintenance. A transition to Failed does not revive those operations. Exclusive
 starts only after active and waiting Foreground work and the active Background
 unit have drained. Bookkeeping operations remain
 admissible while normal admission is closed so existing handles can be released;
-they run between Exclusive safe units. Stop closes admission permanently.
+they run between Exclusive safe units. Handle-release Bookkeeping preserves
+request context values but ignores request cancellation after admission, so a
+cancelled FUSE request cannot abandon handle teardown. Stop closes admission
+permanently.
 After an Exclusive queue drains and Lifecycle returns to Ready, normal admission
 reopens.
 

@@ -89,7 +89,8 @@ import "list"
 // closes new Foreground and Background admission, lets already accepted
 // Foreground requests drain, and waits for the active Background unit to finish.
 // Bookkeeping requests remain admissible while normal admission is closed and
-// are drained between Exclusive safe units. The Scheduler mutex is never held
+// are drained between Exclusive safe units. Handle-release Bookkeeping ignores
+// request cancellation after admission so teardown cannot be abandoned. The Scheduler mutex is never held
 // while a granted operation executes. Continuous Foreground demand may postpone
 // Background work indefinitely; Background never delays a waiting Foreground
 // request beyond its current safe unit.
@@ -109,6 +110,7 @@ import "list"
 	exclusiveDrain:                          "AcceptedForegroundAndActiveBackgroundUnits"
 	acceptedForegroundAfterClosure:          "DrainBeforeExclusiveUnit"
 	bookkeepingDuringExclusiveDrain:          true
+	bookkeepingRequestCancellation:           "IgnoredAfterAdmission"
 	stopAdmission:                           "CloseAndDrain"
 	concurrentForeground:                    true
 	schedulerMutexHeldDuringExecution:       false
