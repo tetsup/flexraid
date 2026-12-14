@@ -749,9 +749,12 @@ the Foreground count again. The Orchestration Object lock group remains separate
 and is acquired independently by each Orchestration API.
 
 Exclusive and Stop requests close new Foreground and Background admission before
-being queued. Foreground requests accepted before closure are still allowed to
-start and drain. Exclusive starts only after active and waiting Foreground work
-and the active Background unit have drained. Bookkeeping operations remain
+being queued. Foreground requests whose admission was registered before closure are still
+accepted even if their queue publication races behind the Exclusive request;
+they drain before the next Exclusive safe unit while Lifecycle is Draining or
+Maintenance. A transition to Failed does not revive those operations. Exclusive
+starts only after active and waiting Foreground work and the active Background
+unit have drained. Bookkeeping operations remain
 admissible while normal admission is closed so existing handles can be released;
 they run between Exclusive safe units. Stop closes admission permanently.
 After an Exclusive queue drains and Lifecycle returns to Ready, normal admission

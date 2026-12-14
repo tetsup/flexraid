@@ -63,8 +63,9 @@ type InitializationFailed struct {
 }
 
 type NormalOperationRequested struct {
-	ID          string
-	Bookkeeping bool
+	ID                    string
+	Bookkeeping           bool
+	AcceptedBeforeClosure bool
 }
 type NormalOperationCompleted struct {
 	ID string
@@ -212,7 +213,9 @@ func (LifecycleMachine) Transition(state LifecycleState, input LifecycleInput) (
 		if event.ID == "" {
 			return cloneLifecycleState(state), nil, fmt.Errorf("normal operation ID is required")
 		}
-		if state.Phase != LifecycleReady && (!event.Bookkeeping || state.Phase == LifecycleInitializing) {
+		acceptedDuringExclusiveDrain := event.AcceptedBeforeClosure &&
+			(state.Phase == LifecycleDraining || state.Phase == LifecycleMaintenance)
+		if state.Phase != LifecycleReady && ((!event.Bookkeeping && !acceptedDuringExclusiveDrain) || state.Phase == LifecycleInitializing) {
 			errno := syscall.EBUSY
 			if state.Phase == LifecycleFailed && !event.Bookkeeping {
 				errno = syscall.EIO

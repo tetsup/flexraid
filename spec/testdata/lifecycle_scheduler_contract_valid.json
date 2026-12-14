@@ -22,6 +22,7 @@
     "exclusiveWaitsForActiveBackgroundUnit": true,
     "orchestrationCleanupUnit": "ObjectIDPhysicalVersionCandidatesOrLogicalDeletedObject",
     "maintenanceWorkUnit": "ProviderMinimumSafeUnit",
-    "exclusiveWaitsForActiveForeground": true
+    "exclusiveWaitsForActiveForeground": true,
+    "acceptedForegroundAfterClosure": "DrainBeforeExclusiveUnit"
   }
 }

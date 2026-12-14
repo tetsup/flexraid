@@ -4,6 +4,7 @@ targets:
       - receiver: "*Scheduler"
         names:
           - registerForegroundWaiter
+          - enqueueForegroundRequest
           - tryAcquireBackgroundPermit
           - runScheduledBackgroundUnit
           - closeForegroundAdmission

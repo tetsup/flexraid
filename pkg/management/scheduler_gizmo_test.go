@@ -273,3 +273,175 @@ func TestSchedulerStopDrainsExternalBackgroundAndRejectsWaitingPermitWithGizmo(t
 		t.Fatal(err)
 	}
 }
+
+// [ExclusiveAdmission]
+func TestSchedulerAcceptedForegroundDrainsWhenExclusiveEnqueuesFirstWithGizmo(t *testing.T) {
+	scheduler := NewScheduler(nil)
+	adapter := NewGizmoAdapterModule()
+	scope := adapter.For(scheduler)
+
+	foregroundEnqueueReached := make(chan struct{})
+	releaseForegroundEnqueue := make(chan struct{})
+	foregroundStarted := make(chan struct{})
+	releaseForeground := make(chan struct{})
+	exclusiveStarted := make(chan struct{})
+	releaseExclusive := make(chan struct{})
+	var enqueueOnce sync.Once
+
+	scope.SetFunc(managementPackagePath, "enqueueForegroundRequest", func(original func(*foregroundRequest) error, request *foregroundRequest) error {
+		enqueueOnce.Do(func() {
+			close(foregroundEnqueueReached)
+			<-releaseForegroundEnqueue
+		})
+		return original(request)
+	})
+	adapter.Activate(t)
+
+	if err := scheduler.Start(); err != nil {
+		t.Fatal(err)
+	}
+	readyContext, cancelReady := context.WithTimeout(context.Background(), time.Second)
+	defer cancelReady()
+	if err := scheduler.WaitReady(readyContext); err != nil {
+		t.Fatal(err)
+	}
+
+	type foregroundResult struct {
+		handle *ForegroundHandle
+		err    error
+	}
+	foregroundDone := make(chan foregroundResult, 1)
+	go func() {
+		handle, err := scheduler.SubmitForeground(context.Background(), "accepted-before-exclusive", func(context.Context) error {
+			close(foregroundStarted)
+			<-releaseForeground
+			return nil
+		})
+		foregroundDone <- foregroundResult{handle: handle, err: err}
+	}()
+	waitSignal(t, foregroundEnqueueReached, "Foreground admission registered before queue publication")
+
+	exclusiveDone := make(chan struct {
+		handle *ExclusiveHandle
+		err    error
+	}, 1)
+	go func() {
+		handle, err := scheduler.SubmitExclusive(context.Background(), "exclusive-after-accepted-foreground", ExclusiveTaskFunc(func(context.Context) (bool, error) {
+			close(exclusiveStarted)
+			<-releaseExclusive
+			return true, nil
+		}))
+		exclusiveDone <- struct {
+			handle *ExclusiveHandle
+			err    error
+		}{handle: handle, err: err}
+	}()
+	var exclusive *ExclusiveHandle
+	select {
+	case result := <-exclusiveDone:
+		if result.err != nil {
+			t.Fatal(result.err)
+		}
+		exclusive = result.handle
+	case <-time.After(time.Second):
+		t.Fatal("Exclusive request was not accepted")
+	}
+
+	select {
+	case <-exclusiveStarted:
+		t.Fatal("Exclusive safe unit started while a previously accepted Foreground request was not yet queued")
+	default:
+	}
+	close(releaseForegroundEnqueue)
+
+	var foreground *ForegroundHandle
+	select {
+	case result := <-foregroundDone:
+		if result.err != nil {
+			t.Fatalf("previously accepted Foreground request was rejected after Exclusive enqueue: %v", result.err)
+		}
+		foreground = result.handle
+	case <-time.After(time.Second):
+		t.Fatal("previously accepted Foreground request was not admitted")
+	}
+	waitSignal(t, foregroundStarted, "previously accepted Foreground operation during Exclusive drain")
+	select {
+	case <-exclusiveStarted:
+		t.Fatal("Exclusive safe unit overlapped the accepted Foreground operation")
+	default:
+	}
+
+	close(releaseForeground)
+	if err := foreground.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	waitSignal(t, exclusiveStarted, "Exclusive after accepted Foreground drained")
+	close(releaseExclusive)
+	if err := exclusive.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	stopAndWaitScheduler(t, scheduler)
+}
+
+// [ExecutionAdmission]
+func TestSchedulerBackgroundPermitWaitsForForegroundWithGizmo(t *testing.T) {
+	scheduler := NewScheduler(nil)
+	adapter := NewGizmoAdapterModule()
+	scope := adapter.For(scheduler)
+	backgroundWaiterEntered := make(chan struct{})
+	var waiterOnce sync.Once
+	scope.SetFunc(managementPackagePath, "backgroundPermitBlocked", func(original func() bool) bool {
+		blocked := original()
+		if blocked {
+			waiterOnce.Do(func() { close(backgroundWaiterEntered) })
+		}
+		return blocked
+	})
+	adapter.Activate(t)
+
+	if err := scheduler.Start(); err != nil {
+		t.Fatal(err)
+	}
+	readyContext, cancelReady := context.WithTimeout(context.Background(), time.Second)
+	defer cancelReady()
+	if err := scheduler.WaitReady(readyContext); err != nil {
+		t.Fatal(err)
+	}
+
+	foregroundStarted := make(chan struct{})
+	releaseForeground := make(chan struct{})
+	foreground, err := scheduler.SubmitForeground(context.Background(), "foreground-before-background", func(context.Context) error {
+		close(foregroundStarted)
+		<-releaseForeground
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSignal(t, foregroundStarted, "active Foreground operation")
+
+	backgroundStarted := make(chan struct{})
+	backgroundDone := make(chan error, 1)
+	go func() {
+		backgroundDone <- scheduler.runBackground(context.Background(), func(context.Context) error {
+			close(backgroundStarted)
+			return nil
+		})
+	}()
+	waitSignal(t, backgroundWaiterEntered, "Background permit blocked by Foreground")
+	select {
+	case <-backgroundStarted:
+		t.Fatal("Background started while Foreground was active")
+	default:
+	}
+
+	close(releaseForeground)
+	if err := foreground.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	waitSignal(t, backgroundStarted, "Background after Foreground completion")
+	if err := <-backgroundDone; err != nil {
+		t.Fatal(err)
+	}
+	stopAndWaitScheduler(t, scheduler)
+}

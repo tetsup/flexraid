@@ -40,23 +40,29 @@ import "list"
 
 // [ExecutionAdmission]
 // New Foreground requests are rejected after Exclusive / Stop closes admission,
-// except Bookkeeping operations. Already accepted Foreground requests still drain
-// before Exclusive starts. Background starts only when all Foreground demand and
-// Exclusive / Stop admission are absent.
+// except Bookkeeping operations. Requests registered before closure remain
+// admissible even if their queue publication races behind the Exclusive request.
+// Background starts only when all Foreground demand and Exclusive / Stop
+// admission are absent.
 #ExecutionAdmission: close({
 	state:              #ExecutionSchedulerState
 	mode:               #ExecutionMode
+	phase:              *"Ready" | #LifecyclePhase
 	bookkeeping:        *false | bool
+	acceptedBeforeClosure: *false | bool
 	canAccept:          bool
 	canStart:           bool
 	canRunAccepted:     bool
 	if mode == "Foreground" {
-		canAccept:      !state.exclusiveAdmissionClosed || bookkeeping
-		canStart:       canAccept && state.activeBackgroundUnits == 0 && !state.activeExclusive
-		canRunAccepted: state.activeBackgroundUnits == 0 && !state.activeExclusive
+		canAccept: phase == "Ready" && (!state.exclusiveAdmissionClosed || bookkeeping) ||
+			bookkeeping && phase != "Initializing"
+		canStart: canAccept && state.activeBackgroundUnits == 0 && !state.activeExclusive
+		canRunAccepted: (canAccept || acceptedBeforeClosure &&
+			(phase == "Draining" || phase == "Maintenance")) &&
+			state.activeBackgroundUnits == 0 && !state.activeExclusive
 	}
 	if mode == "Background" {
-		canAccept:      !state.exclusiveAdmissionClosed
+		canAccept:      phase == "Ready" && !state.exclusiveAdmissionClosed
 		canStart:       canAccept && !state.activeExclusive && state.activeForeground == 0 && state.waitingForeground == 0 && state.activeBackgroundUnits == 0
 		canRunAccepted: canStart
 	}
@@ -101,6 +107,7 @@ import "list"
 	preemption:                              "BetweenUnitsOnly"
 	exclusiveAdmission:                     "CloseBeforeEnqueue"
 	exclusiveDrain:                          "AcceptedForegroundAndActiveBackgroundUnits"
+	acceptedForegroundAfterClosure:          "DrainBeforeExclusiveUnit"
 	bookkeepingDuringExclusiveDrain:          true
 	stopAdmission:                           "CloseAndDrain"
 	concurrentForeground:                    true

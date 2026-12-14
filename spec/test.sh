@@ -1286,3 +1286,15 @@ run_case \
   "state: #WriteStartAfterCommit" \
   "reject" \
   "spec/object_namespace.cue"
+  "lifecycle-scheduler-accepted-foreground-after-closure" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_accepted_foreground_after_closure_valid.json" \
+  "admission: #ExecutionAdmission" \
+  "pass"
+
+run_case \
+  "lifecycle-scheduler-failed-rejects-accepted-foreground" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_failed_rejects_accepted_foreground_valid.json" \
+  "admission: #ExecutionAdmission" \
+  "pass"

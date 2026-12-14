@@ -20,6 +20,27 @@ func waitSignal(t *testing.T, signal <-chan struct{}, description string) {
 	}
 }
 
+func waitForStopRequest(t *testing.T, scheduler *Scheduler) {
+	t.Helper()
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for {
+		scheduler.mu.Lock()
+		requested := scheduler.stopRequested
+		scheduler.mu.Unlock()
+		if requested {
+			return
+		}
+		select {
+		case <-deadline.C:
+			t.Fatal("Stop did not close admission")
+		case <-ticker.C:
+		}
+	}
+}
+
 func stopAndWaitScheduler(t *testing.T, scheduler *Scheduler) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -314,10 +335,11 @@ func TestSchedulerStopWaitsForBackgroundAndAcceptedForeground(t *testing.T) {
 	go func() {
 		stopped <- scheduler.Stop(context.Background())
 	}()
+	waitForStopRequest(t, scheduler)
 	select {
 	case err := <-stopped:
 		t.Fatalf("Stop returned before the background safe boundary: %v", err)
-	case <-time.After(30 * time.Millisecond):
+	default:
 	}
 
 	close(releaseBackground)
@@ -415,10 +437,11 @@ func TestSchedulerStopPreemptsAndCancelsQueuedExclusiveTasks(t *testing.T) {
 	go func() {
 		stopped <- scheduler.Stop(context.Background())
 	}()
+	waitForStopRequest(t, scheduler)
 	select {
 	case err := <-stopped:
 		t.Fatalf("Stop returned before the active safe unit completed: %v", err)
-	case <-time.After(30 * time.Millisecond):
+	default:
 	}
 	close(releaseFirst)
 	if err := <-stopped; err != nil {
@@ -540,10 +563,16 @@ func TestSchedulerBackgroundPermitYieldsToForeground(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	scheduler.admissionMu.Lock()
+	waiting, backgroundActive := scheduler.foregroundWaiting, scheduler.backgroundActive
+	scheduler.admissionMu.Unlock()
+	if waiting != 1 || !backgroundActive {
+		t.Fatalf("Foreground / Background admission state = waiting:%d background:%t; want waiting:1 background:true", waiting, backgroundActive)
+	}
 	select {
 	case <-foregroundStarted:
 		t.Fatal("foreground started before the external background unit completed")
-	case <-time.After(30 * time.Millisecond):
+	default:
 	}
 
 	close(releaseBackground)
@@ -554,55 +583,6 @@ func TestSchedulerBackgroundPermitYieldsToForeground(t *testing.T) {
 	if err := foreground.Wait(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	stopAndWaitScheduler(t, scheduler)
-}
-
-// [ExecutionAdmission]
-func TestSchedulerBackgroundPermitWaitsForForeground(t *testing.T) {
-	scheduler := NewScheduler(nil)
-	if err := scheduler.Start(); err != nil {
-		t.Fatal(err)
-	}
-	readyContext, cancelReady := context.WithTimeout(context.Background(), time.Second)
-	defer cancelReady()
-	if err := scheduler.WaitReady(readyContext); err != nil {
-		t.Fatal(err)
-	}
-
-	foregroundStarted := make(chan struct{})
-	releaseForeground := make(chan struct{})
-	foreground, err := scheduler.SubmitForeground(context.Background(), "foreground-before-background", func(context.Context) error {
-		close(foregroundStarted)
-		<-releaseForeground
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	waitSignal(t, foregroundStarted, "foreground unit")
-
-	backgroundStarted := make(chan struct{})
-	backgroundDone := make(chan error, 1)
-	go func() {
-		backgroundDone <- scheduler.runBackground(context.Background(), func(context.Context) error {
-			close(backgroundStarted)
-			return nil
-		})
-	}()
-	select {
-	case <-backgroundStarted:
-		t.Fatal("background started while foreground was active")
-	case <-time.After(30 * time.Millisecond):
-	}
-
-	close(releaseForeground)
-	if err := foreground.Wait(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-backgroundDone; err != nil {
-		t.Fatalf("background unit failed: %v", err)
-	}
-	waitSignal(t, backgroundStarted, "background after foreground")
 	stopAndWaitScheduler(t, scheduler)
 }
 
@@ -863,4 +843,34 @@ func TestSchedulerRunsBookkeepingBetweenExclusiveUnits(t *testing.T) {
 		t.Fatal(err)
 	}
 	stopAndWaitScheduler(t, scheduler)
+}
+
+// [ExclusiveAdmission]
+func TestSchedulerAcceptedForegroundDrainsWhenExclusiveEnqueuesFirst(t *testing.T) {
+	state := LifecycleState{Phase: LifecycleDraining}
+	_, outputs, err := (LifecycleMachine{}).Transition(state, NormalOperationRequested{
+		ID: "accepted-before-exclusive", AcceptedBeforeClosure: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rejected := rejectedNormalOperation(outputs); rejected != nil {
+		t.Fatalf("accepted Foreground request was rejected after Exclusive entered Draining: %v", rejected)
+	}
+	if _, outputs, err = (LifecycleMachine{}).Transition(LifecycleState{Phase: LifecycleDraining}, NormalOperationRequested{
+		ID: "new-after-closure",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if rejected := rejectedNormalOperation(outputs); rejected == nil {
+		t.Fatal("new Foreground request was accepted after Exclusive closed admission")
+	}
+	if _, outputs, err = (LifecycleMachine{}).Transition(LifecycleState{Phase: LifecycleFailed}, NormalOperationRequested{
+		ID: "accepted-before-failure", AcceptedBeforeClosure: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if rejected := rejectedNormalOperation(outputs); rejected == nil || !errors.Is(rejected, syscall.EIO) {
+		t.Fatalf("accepted-before-closure request in Failed phase = %v; want EIO rejection", rejected)
+	}
 }

@@ -304,16 +304,8 @@ func (scheduler *Scheduler) submitForeground(
 		foregroundGateRegistered: gateRegistered,
 		accepted:                 make(chan error, 1),
 	}
-	select {
-	case scheduler.commands <- request:
-	case <-scheduler.done:
-		scheduler.mu.Lock()
-		scheduler.foregroundPending--
-		scheduler.mu.Unlock()
-		if request.foregroundGateRegistered {
-			scheduler.cancelForegroundWaiter()
-		}
-		return nil, ErrSchedulerStopping
+	if err := scheduler.enqueueForegroundRequest(request); err != nil {
+		return nil, err
 	}
 	select {
 	case err := <-request.accepted:
@@ -662,7 +654,10 @@ func (scheduler *Scheduler) run() {
 			if event.bookkeeping && !event.foregroundGateRegistered {
 				event.foregroundGateRegistered = scheduler.registerForegroundWaiter(true)
 			}
-			outputs, err := transition(NormalOperationRequested{ID: event.id, Bookkeeping: event.bookkeeping})
+			outputs, err := transition(NormalOperationRequested{
+				ID: event.id, Bookkeeping: event.bookkeeping,
+				AcceptedBeforeClosure: event.foregroundGateRegistered && scheduler.foregroundAdmissionClosed() && !event.bookkeeping,
+			})
 			if err == nil {
 				err = rejectedNormalOperation(outputs)
 			}
@@ -839,6 +834,23 @@ func containsCompleteExclusive(outputs []LifecycleOutput, id string) bool {
 	return false
 }
 
+// enqueueForegroundRequest publishes a request after its admission registration.
+// Keeping this boundary separate makes the registration-to-queue ordering explicit.
+func (scheduler *Scheduler) enqueueForegroundRequest(request *foregroundRequest) error {
+	select {
+	case scheduler.commands <- request:
+		return nil
+	case <-scheduler.done:
+		scheduler.mu.Lock()
+		scheduler.foregroundPending--
+		scheduler.mu.Unlock()
+		if request.foregroundGateRegistered {
+			scheduler.cancelForegroundWaiter()
+		}
+		return ErrSchedulerStopping
+	}
+}
+
 // [ExecutionAdmission]
 func (scheduler *Scheduler) registerForegroundWaiter(bookkeeping bool) bool {
 	scheduler.admissionMu.Lock()
@@ -868,6 +880,12 @@ func (scheduler *Scheduler) openForegroundAdmission() {
 	}
 	scheduler.admissionChanged.Broadcast()
 	scheduler.admissionMu.Unlock()
+}
+
+func (scheduler *Scheduler) foregroundAdmissionClosed() bool {
+	scheduler.admissionMu.Lock()
+	defer scheduler.admissionMu.Unlock()
+	return scheduler.exclusiveAdmissionClosed
 }
 
 func (scheduler *Scheduler) backgroundPermitActive() bool {
