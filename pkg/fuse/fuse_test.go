@@ -2,12 +2,15 @@ package fuse
 
 import (
 	"context"
+	"fmt"
 	"syscall"
 	"testing"
 	"time"
 
 	gofs "github.com/hanwen/go-fuse/v2/fs"
 	gofuse "github.com/hanwen/go-fuse/v2/fuse"
+	"github.com/tetsup/flexraid/pkg/distribution"
+	physicalio "github.com/tetsup/flexraid/pkg/io"
 	"github.com/tetsup/flexraid/pkg/management"
 	"github.com/tetsup/flexraid/pkg/orchestration"
 	"github.com/tetsup/flexraid/pkg/shared"
@@ -148,6 +151,53 @@ func TestHandleOperationsRejectInvalidHandle(t *testing.T) {
 func TestNewRejectsNilOrchestration(t *testing.T) {
 	if _, err := New(nil, testObjectID(t)); err == nil {
 		t.Fatal("New with nil Orchestration succeeded")
+	}
+}
+
+func TestNewAdmitsRootAttributeLookupAsForeground(t *testing.T) {
+	ioLayers := make([]*physicalio.IO, 4)
+	for index := range ioLayers {
+		ioLayers[index] = physicalio.New(physicalio.NewRequest{Root: t.TempDir()}).Layer
+	}
+	distributed, err := distribution.New(distribution.NewRequest{IOs: ioLayers})
+	if err != nil {
+		t.Fatalf("initialize Distribution: %v", err)
+	}
+	root, err := orchestration.CreateRoot(orchestration.CreateRootRequest{Distribution: distributed.Layer, Mode: 0755})
+	if err != nil {
+		t.Fatalf("create root: %v", err)
+	}
+
+	disks := make([]management.DriveConfig, len(ioLayers))
+	for index := range disks {
+		disks[index] = management.DriveConfig{
+			Root: t.TempDir(), Mountpoint: t.TempDir(), WWN: fmt.Sprintf("foreground-test-%d", index),
+		}
+	}
+	managed, err := management.New(management.NewRequest{
+		Orchestration: root.Layer,
+		Config:        management.Config{Disks: disks},
+		Initialization: management.InitializationTaskFunc(func(context.Context) (bool, error) {
+			return true, nil
+		}),
+	})
+	if err != nil {
+		t.Fatalf("initialize Management: %v", err)
+	}
+	if err := managed.Start(); err != nil {
+		t.Fatalf("start Management: %v", err)
+	}
+	if err := managed.WaitReady(context.Background()); err != nil {
+		t.Fatalf("wait for Management readiness: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := managed.Stop(context.Background()); err != nil {
+			t.Errorf("stop Management: %v", err)
+		}
+	})
+
+	if _, err := New(managed, root.RootID); err != nil {
+		t.Fatalf("New with active Scheduler: %v", err)
 	}
 }
 

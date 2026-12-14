@@ -27,7 +27,15 @@ func New(layer *management.Management, rootID shared.ObjectID) (*FileSystem, err
 	if layer == nil {
 		return nil, fmt.Errorf("orchestration layer is nil")
 	}
-	attributes, err := layer.GetAttr(orchestration.GetAttrRequest{ObjectID: rootID})
+	var attributes orchestration.GetAttrResponse
+	err := layer.RunForeground(context.Background(), func(operationContext context.Context) error {
+		var getAttrErr error
+		attributes, getAttrErr = layer.GetAttr(orchestration.GetAttrRequest{
+			Context:  operationContext,
+			ObjectID: rootID,
+		})
+		return getAttrErr
+	})
 	if err != nil {
 		return nil, fmt.Errorf("get root attributes: %w", err)
 	}
