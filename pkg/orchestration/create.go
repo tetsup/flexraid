@@ -24,7 +24,7 @@ type CreateResponse struct {
 
 // Create creates an empty regular file and publishes it in the parent
 // directory only after its initial data and Header have been persisted.
-func (layer *Orchestration) CreateLocked(request CreateRequest) (response CreateResponse, err error) {
+func (layer *Orchestration) Create(request CreateRequest) (response CreateResponse, err error) {
 	started := time.Now()
 	group, lockErr := layer.lockObjects(objectLockMemberRequest{id: request.ParentID, mode: objectLockExclusive})
 	if lockErr != nil {

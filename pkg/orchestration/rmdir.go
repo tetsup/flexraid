@@ -21,7 +21,7 @@ type RmdirResponse struct{}
 // Rmdir removes an empty directory from its parent Namespace. NLink is
 // derived from the Namespace, so removing the child entry updates it without
 // persisting a separate link-count field.
-func (layer *Orchestration) RmdirLocked(request RmdirRequest) (response RmdirResponse, err error) {
+func (layer *Orchestration) Rmdir(request RmdirRequest) (response RmdirResponse, err error) {
 	started := time.Now()
 	group, lockErr := layer.lockNamespaceEntries(objectLockExclusive, false, namespaceLockEntry{parentID: request.ParentID, name: request.Name})
 	if lockErr != nil {

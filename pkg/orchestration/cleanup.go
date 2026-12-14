@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"time"
 
@@ -10,17 +11,23 @@ import (
 	"github.com/tetsup/flexraid/pkg/storage"
 )
 
+// MaxUnits bounds Object-scoped safe units; zero processes all available work.
+// SkipCandidateRebuild lets a worker continue draining the candidate snapshot
+// built by its first unit without rescanning every Object between units.
 type CleanupRequest struct {
-	Context context.Context
+	Context              context.Context
+	MaxUnits             int
+	SkipCandidateRebuild bool
 }
 
 type CleanupResponse struct {
 	DeletedObjects int
 	DeletedFiles   int
 	SkippedObjects int
+	MoreWork       bool
 }
 
-func (layer *Orchestration) CleanupLocked(request CleanupRequest) (response CleanupResponse, err error) {
+func (layer *Orchestration) Cleanup(request CleanupRequest) (response CleanupResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Cleanup", started, err) }()
 	return layer.cleanupLocked(request)
@@ -34,8 +41,24 @@ func (layer *Orchestration) cleanupLocked(request CleanupRequest) (response Clea
 	}
 	defer func() { logCleanup(layer.logger, started, err, response) }()
 
-	if err = layer.cleanupPhysicalVersions(ctx, &response); err != nil {
-		return response, err
+	if request.MaxUnits < 0 {
+		return response, fmt.Errorf("cleanup MaxUnits must not be negative")
+	}
+	processedUnits, more, cleanupErr := layer.cleanupPhysicalVersions(ctx, &response, request.MaxUnits, request.SkipCandidateRebuild)
+	if cleanupErr != nil {
+		return response, cleanupErr
+	}
+	if more {
+		response.MoreWork = true
+		return response, nil
+	}
+	remainingUnits := request.MaxUnits
+	if remainingUnits > 0 {
+		remainingUnits -= processedUnits
+		if remainingUnits <= 0 && layer.deletionCount() > 0 {
+			response.MoreWork = true
+			return response, nil
+		}
 	}
 
 	ids := make([]shared.ObjectID, 0, layer.deletionCount())
@@ -44,7 +67,11 @@ func (layer *Orchestration) cleanupLocked(request CleanupRequest) (response Clea
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i].String() < ids[j].String() })
 
-	for _, objectID := range ids {
+	for index, objectID := range ids {
+		if remainingUnits == 0 && request.MaxUnits > 0 {
+			response.MoreWork = true
+			break
+		}
 		if err = ctx.Err(); err != nil {
 			return response, err
 		}
@@ -53,11 +80,18 @@ func (layer *Orchestration) cleanupLocked(request CleanupRequest) (response Clea
 			response.SkippedObjects++
 			continue
 		}
-		response.DeletedFiles += result.DeletedFiles
 		if deleteErr != nil {
 			return response, deleteErr
 		}
+		response.DeletedFiles += result.DeletedFiles
 		response.DeletedObjects++
+		if remainingUnits > 0 {
+			remainingUnits--
+		}
+		if request.MaxUnits > 0 && index+1 < len(ids) && remainingUnits == 0 {
+			response.MoreWork = true
+			break
+		}
 	}
 	return response, nil
 }
@@ -114,9 +148,11 @@ func (layer *Orchestration) deleteObjectForCleanup(ctx context.Context, objectID
 	return result, false, nil
 }
 
-func (layer *Orchestration) cleanupPhysicalVersions(ctx context.Context, response *CleanupResponse) error {
-	if err := layer.rebuildCleanupCandidateQueue(ctx); err != nil {
-		return err
+func (layer *Orchestration) cleanupPhysicalVersions(ctx context.Context, response *CleanupResponse, maxUnits int, skipRebuild bool) (int, bool, error) {
+	if !skipRebuild {
+		if err := layer.rebuildCleanupCandidateQueue(ctx); err != nil {
+			return 0, false, err
+		}
 	}
 
 	layer.cleanupCandidateMu.Lock()
@@ -142,6 +178,7 @@ func (layer *Orchestration) cleanupPhysicalVersions(ctx context.Context, respons
 		return left.method < right.method
 	})
 
+	processedUnits := 0
 	for start := 0; start < len(queued); {
 		end := start + 1
 		for end < len(queued) && queued[end].objectID == queued[start].objectID {
@@ -152,16 +189,24 @@ func (layer *Orchestration) cleanupPhysicalVersions(ctx context.Context, respons
 		if object == nil || object.file == nil {
 			layer.removeCleanupCandidates(queued[start:end])
 			start = end
+			processedUnits++
+			if maxUnits > 0 && processedUnits >= maxUnits && start < len(queued) {
+				return processedUnits, true, nil
+			}
 			continue
 		}
 		group, lockErr := layer.lockObjects(objectLockMemberRequest{id: objectID, mode: objectLockExclusive})
 		if lockErr != nil {
-			return lockErr
+			return processedUnits, false, lockErr
 		}
 		object = layer.getObject(objectID)
 		if object == nil || object.file == nil {
 			group.Unlock()
 			start = end
+			processedUnits++
+			if maxUnits > 0 && processedUnits >= maxUnits && start < len(queued) {
+				return processedUnits, true, nil
+			}
 			continue
 		}
 		file := object.file
@@ -170,14 +215,14 @@ func (layer *Orchestration) cleanupPhysicalVersions(ctx context.Context, respons
 		if err != nil {
 			file.mu.Unlock()
 			group.Unlock()
-			return err
+			return processedUnits, false, err
 		}
 		completed := make([]cleanupCandidateKey, 0, end-start)
 		for _, candidate := range queued[start:end] {
 			if err := ctx.Err(); err != nil {
 				file.mu.Unlock()
 				group.Unlock()
-				return err
+				return processedUnits, false, err
 			}
 			if _, stillEligible := eligible[candidate]; !stillEligible {
 				completed = append(completed, candidate)
@@ -190,7 +235,7 @@ func (layer *Orchestration) cleanupPhysicalVersions(ctx context.Context, respons
 			if cleanupErr != nil {
 				file.mu.Unlock()
 				group.Unlock()
-				return cleanupErr
+				return processedUnits, false, cleanupErr
 			}
 			if candidate.method == distribution.CleanupMethodDeleteOldVersion {
 				response.DeletedFiles += result.FilesProcessed
@@ -201,8 +246,12 @@ func (layer *Orchestration) cleanupPhysicalVersions(ctx context.Context, respons
 		group.Unlock()
 		layer.removeCleanupCandidates(completed)
 		start = end
+		processedUnits++
+		if maxUnits > 0 && processedUnits >= maxUnits && start < len(queued) {
+			return processedUnits, true, nil
+		}
 	}
-	return nil
+	return processedUnits, false, nil
 }
 
 // rebuildCleanupCandidateQueue derives a fresh candidate index from current

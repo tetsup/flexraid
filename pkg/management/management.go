@@ -3,8 +3,10 @@ package management
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/tetsup/flexraid/pkg/distribution"
@@ -12,6 +14,8 @@ import (
 	"github.com/tetsup/flexraid/pkg/orchestration"
 	"github.com/tetsup/flexraid/pkg/shared"
 )
+
+type foregroundContextKey struct{}
 
 type Management struct {
 	stateMu                       sync.RWMutex
@@ -31,6 +35,7 @@ type Management struct {
 	cleanupPermissionStore        *shared.CleanupPermissionStore
 	backgroundProcessesStarted    bool
 	scheduler                     *Scheduler
+	foregroundSequence            atomic.Uint64
 	metrics                       *metricsCollector
 	trace                         *traceRecorder
 	grpcMu                        sync.Mutex
@@ -102,6 +107,63 @@ func New(request NewRequest) (*Management, error) {
 	return layer, nil
 }
 
+// [ExecutionSchedulerContract]
+// RunForeground admits one complete Foreground callback. Nested Management APIs
+// reuse the derived context and do not register another request.
+func (layer *Management) RunForeground(ctx context.Context, run ForegroundOperation) error {
+	if layer == nil {
+		return fmt.Errorf("Management layer is required")
+	}
+	if ctx == nil {
+		if layer.scheduler != nil {
+			return fmt.Errorf("foreground operation context is required")
+		}
+		ctx = context.Background()
+	}
+	if run == nil {
+		return fmt.Errorf("foreground operation is required")
+	}
+	if ctx.Value(foregroundContextKey{}) == layer {
+		return run(ctx)
+	}
+	return layer.runForeground(ctx, func(operationContext context.Context) error {
+		return run(context.WithValue(operationContext, foregroundContextKey{}, layer))
+	})
+}
+
+func (layer *Management) runForeground(ctx context.Context, run ForegroundOperation) error {
+	return layer.runForegroundMode(ctx, run, false)
+}
+
+func (layer *Management) runForegroundMode(ctx context.Context, run ForegroundOperation, bookkeeping bool) error {
+	if run == nil {
+		return fmt.Errorf("foreground operation is required")
+	}
+	// Handle release is bookkeeping: once requested, it must finish even if
+	// the FUSE request context is cancelled while the Scheduler is admitting it.
+	if bookkeeping && ctx != nil {
+		ctx = context.WithoutCancel(ctx)
+	}
+	if ctx != nil && ctx.Value(foregroundContextKey{}) == layer {
+		return run(ctx)
+	}
+	if layer.scheduler == nil {
+		if ctx != nil {
+			return run(ctx)
+		}
+		return run(context.Background())
+	}
+	if ctx == nil {
+		return fmt.Errorf("foreground operation context is required")
+	}
+	id := fmt.Sprintf("management-foreground-%d", layer.foregroundSequence.Add(1))
+	handle, err := layer.scheduler.submitForeground(ctx, id, run, bookkeeping)
+	if err != nil {
+		return err
+	}
+	return handle.Wait(ctx)
+}
+
 func (layer *Management) Cleanup(request orchestration.CleanupRequest) (response orchestration.CleanupResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Cleanup", started, err) }()
@@ -109,7 +171,12 @@ func (layer *Management) Cleanup(request orchestration.CleanupRequest) (response
 	if admissionErr != nil {
 		return orchestration.CleanupResponse{}, admissionErr
 	}
-	return orchestrationLayer.CleanupLocked(request)
+	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+		request.Context = operationContext
+		response, err = orchestrationLayer.Cleanup(request)
+		return err
+	})
+	return response, err
 }
 
 func (layer *Management) runOrchestrationCleanup(ctx context.Context) (err error) {
@@ -120,10 +187,38 @@ func (layer *Management) runOrchestrationCleanup(ctx context.Context) (err error
 	}
 	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNatureOrchestrationCleanup)
 	if admissionErr != nil {
+		if layer.Phase() != LifecycleReady {
+			return nil
+		}
 		return admissionErr
 	}
-	_, err = orchestrationLayer.CleanupLocked(orchestration.CleanupRequest{Context: ctx})
-	return err
+	skipCandidateRebuild := false
+	for {
+		var response orchestration.CleanupResponse
+		cleanup := func(unitContext context.Context) error {
+			if layer.Phase() != LifecycleReady {
+				return nil
+			}
+			var cleanupErr error
+			response, cleanupErr = orchestrationLayer.Cleanup(orchestration.CleanupRequest{
+				Context: unitContext, MaxUnits: 1, SkipCandidateRebuild: skipCandidateRebuild,
+			})
+			return cleanupErr
+		}
+		var cleanupErr error
+		if layer.scheduler == nil {
+			cleanupErr = cleanup(ctx)
+		} else {
+			cleanupErr = layer.scheduler.runBackground(ctx, cleanup)
+		}
+		if errors.Is(cleanupErr, ErrSchedulerStopping) || errors.Is(cleanupErr, context.Canceled) {
+			return nil
+		}
+		if cleanupErr != nil || !response.MoreWork || layer.Phase() != LifecycleReady {
+			return cleanupErr
+		}
+		skipCandidateRebuild = true
+	}
 }
 
 func (layer *Management) Create(request orchestration.CreateRequest) (response orchestration.CreateResponse, err error) {
@@ -133,7 +228,12 @@ func (layer *Management) Create(request orchestration.CreateRequest) (response o
 	if admissionErr != nil {
 		return orchestration.CreateResponse{}, admissionErr
 	}
-	return orchestrationLayer.CreateLocked(request)
+	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+		request.Context = operationContext
+		response, err = orchestrationLayer.Create(request)
+		return err
+	})
+	return response, err
 }
 
 func (layer *Management) Flush(request orchestration.FlushRequest) (response orchestration.FlushResponse, err error) {
@@ -143,7 +243,12 @@ func (layer *Management) Flush(request orchestration.FlushRequest) (response orc
 	if admissionErr != nil {
 		return orchestration.FlushResponse{}, admissionErr
 	}
-	return orchestrationLayer.FlushLocked(request)
+	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+		request.Context = operationContext
+		response, err = orchestrationLayer.Flush(request)
+		return err
+	})
+	return response, err
 }
 
 func (layer *Management) Fsync(request orchestration.FsyncRequest) (response orchestration.FsyncResponse, err error) {
@@ -153,7 +258,12 @@ func (layer *Management) Fsync(request orchestration.FsyncRequest) (response orc
 	if admissionErr != nil {
 		return orchestration.FsyncResponse{}, admissionErr
 	}
-	return orchestrationLayer.FsyncLocked(request)
+	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+		request.Context = operationContext
+		response, err = orchestrationLayer.Fsync(request)
+		return err
+	})
+	return response, err
 }
 
 func (layer *Management) GetAttr(request orchestration.GetAttrRequest) (response orchestration.GetAttrResponse, err error) {
@@ -163,7 +273,12 @@ func (layer *Management) GetAttr(request orchestration.GetAttrRequest) (response
 	if admissionErr != nil {
 		return orchestration.GetAttrResponse{}, admissionErr
 	}
-	return orchestrationLayer.GetAttrLocked(request)
+	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+		request.Context = operationContext
+		response, err = orchestrationLayer.GetAttr(request)
+		return err
+	})
+	return response, err
 }
 
 func (layer *Management) Link(request orchestration.LinkRequest) (response orchestration.LinkResponse, err error) {
@@ -173,7 +288,12 @@ func (layer *Management) Link(request orchestration.LinkRequest) (response orche
 	if admissionErr != nil {
 		return orchestration.LinkResponse{}, admissionErr
 	}
-	return orchestrationLayer.LinkLocked(request)
+	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+		request.Context = operationContext
+		response, err = orchestrationLayer.Link(request)
+		return err
+	})
+	return response, err
 }
 
 func (layer *Management) Lookup(request orchestration.LookupRequest) (response orchestration.LookupResponse, err error) {
@@ -183,7 +303,12 @@ func (layer *Management) Lookup(request orchestration.LookupRequest) (response o
 	if admissionErr != nil {
 		return orchestration.LookupResponse{}, admissionErr
 	}
-	return orchestrationLayer.LookupLocked(request)
+	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+		request.Context = operationContext
+		response, err = orchestrationLayer.Lookup(request)
+		return err
+	})
+	return response, err
 }
 
 func (layer *Management) Mkdir(request orchestration.MkdirRequest) (response orchestration.MkdirResponse, err error) {
@@ -193,7 +318,12 @@ func (layer *Management) Mkdir(request orchestration.MkdirRequest) (response orc
 	if admissionErr != nil {
 		return orchestration.MkdirResponse{}, admissionErr
 	}
-	return orchestrationLayer.MkdirLocked(request)
+	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+		request.Context = operationContext
+		response, err = orchestrationLayer.Mkdir(request)
+		return err
+	})
+	return response, err
 }
 
 func (layer *Management) Open(request orchestration.OpenRequest) (response orchestration.OpenResponse, err error) {
@@ -203,7 +333,12 @@ func (layer *Management) Open(request orchestration.OpenRequest) (response orche
 	if admissionErr != nil {
 		return orchestration.OpenResponse{}, admissionErr
 	}
-	return orchestrationLayer.OpenLocked(request)
+	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+		request.Context = operationContext
+		response, err = orchestrationLayer.Open(request)
+		return err
+	})
+	return response, err
 }
 
 func (layer *Management) Release(request orchestration.ReleaseRequest) (response orchestration.ReleaseResponse, err error) {
@@ -213,7 +348,12 @@ func (layer *Management) Release(request orchestration.ReleaseRequest) (response
 	if admissionErr != nil {
 		return orchestration.ReleaseResponse{}, admissionErr
 	}
-	return orchestrationLayer.ReleaseLocked(request)
+	err = layer.runForegroundMode(request.Context, func(operationContext context.Context) error {
+		request.Context = operationContext
+		response, err = orchestrationLayer.Release(request)
+		return err
+	}, true)
+	return response, err
 }
 
 func (layer *Management) Read(request orchestration.ReadRequest) (response orchestration.ReadResponse, err error) {
@@ -223,7 +363,12 @@ func (layer *Management) Read(request orchestration.ReadRequest) (response orche
 	if admissionErr != nil {
 		return orchestration.ReadResponse{}, admissionErr
 	}
-	return orchestrationLayer.ReadLocked(request)
+	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+		request.Context = operationContext
+		response, err = orchestrationLayer.Read(request)
+		return err
+	})
+	return response, err
 }
 
 func (layer *Management) ReadDir(request orchestration.ReadDirRequest) (response orchestration.ReadDirResponse, err error) {
@@ -233,7 +378,12 @@ func (layer *Management) ReadDir(request orchestration.ReadDirRequest) (response
 	if admissionErr != nil {
 		return orchestration.ReadDirResponse{}, admissionErr
 	}
-	return orchestrationLayer.ReadDirLocked(request)
+	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+		request.Context = operationContext
+		response, err = orchestrationLayer.ReadDir(request)
+		return err
+	})
+	return response, err
 }
 
 func (layer *Management) ReadLink(request orchestration.ReadLinkRequest) (response orchestration.ReadLinkResponse, err error) {
@@ -243,7 +393,12 @@ func (layer *Management) ReadLink(request orchestration.ReadLinkRequest) (respon
 	if admissionErr != nil {
 		return orchestration.ReadLinkResponse{}, admissionErr
 	}
-	return orchestrationLayer.ReadLinkLocked(request)
+	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+		request.Context = operationContext
+		response, err = orchestrationLayer.ReadLink(request)
+		return err
+	})
+	return response, err
 }
 
 func (layer *Management) Rename(request orchestration.RenameRequest) (response orchestration.RenameResponse, err error) {
@@ -253,7 +408,12 @@ func (layer *Management) Rename(request orchestration.RenameRequest) (response o
 	if admissionErr != nil {
 		return orchestration.RenameResponse{}, admissionErr
 	}
-	return orchestrationLayer.RenameLocked(request)
+	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+		request.Context = operationContext
+		response, err = orchestrationLayer.Rename(request)
+		return err
+	})
+	return response, err
 }
 
 func (layer *Management) Rmdir(request orchestration.RmdirRequest) (response orchestration.RmdirResponse, err error) {
@@ -263,7 +423,12 @@ func (layer *Management) Rmdir(request orchestration.RmdirRequest) (response orc
 	if admissionErr != nil {
 		return orchestration.RmdirResponse{}, admissionErr
 	}
-	return orchestrationLayer.RmdirLocked(request)
+	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+		request.Context = operationContext
+		response, err = orchestrationLayer.Rmdir(request)
+		return err
+	})
+	return response, err
 }
 
 func (layer *Management) SetAttr(request orchestration.SetAttrRequest) (response orchestration.SetAttrResponse, err error) {
@@ -273,7 +438,12 @@ func (layer *Management) SetAttr(request orchestration.SetAttrRequest) (response
 	if admissionErr != nil {
 		return orchestration.SetAttrResponse{}, admissionErr
 	}
-	return orchestrationLayer.SetAttrLocked(request)
+	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+		request.Context = operationContext
+		response, err = orchestrationLayer.SetAttr(request)
+		return err
+	})
+	return response, err
 }
 
 func (layer *Management) StatFs(request orchestration.StatFsRequest) (response orchestration.StatFsResponse, err error) {
@@ -283,7 +453,12 @@ func (layer *Management) StatFs(request orchestration.StatFsRequest) (response o
 	if admissionErr != nil {
 		return orchestration.StatFsResponse{}, admissionErr
 	}
-	return orchestrationLayer.StatFsLocked(request)
+	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+		request.Context = operationContext
+		response, err = orchestrationLayer.StatFs(request)
+		return err
+	})
+	return response, err
 }
 
 func (layer *Management) Symlink(request orchestration.SymlinkRequest) (response orchestration.SymlinkResponse, err error) {
@@ -293,7 +468,12 @@ func (layer *Management) Symlink(request orchestration.SymlinkRequest) (response
 	if admissionErr != nil {
 		return orchestration.SymlinkResponse{}, admissionErr
 	}
-	return orchestrationLayer.SymlinkLocked(request)
+	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+		request.Context = operationContext
+		response, err = orchestrationLayer.Symlink(request)
+		return err
+	})
+	return response, err
 }
 
 func (layer *Management) Truncate(request orchestration.TruncateRequest) (response orchestration.TruncateResponse, err error) {
@@ -303,7 +483,12 @@ func (layer *Management) Truncate(request orchestration.TruncateRequest) (respon
 	if admissionErr != nil {
 		return orchestration.TruncateResponse{}, admissionErr
 	}
-	return orchestrationLayer.TruncateLocked(request)
+	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+		request.Context = operationContext
+		response, err = orchestrationLayer.Truncate(request)
+		return err
+	})
+	return response, err
 }
 
 func (layer *Management) Unlink(request orchestration.UnlinkRequest) (response orchestration.UnlinkResponse, err error) {
@@ -313,7 +498,12 @@ func (layer *Management) Unlink(request orchestration.UnlinkRequest) (response o
 	if admissionErr != nil {
 		return orchestration.UnlinkResponse{}, admissionErr
 	}
-	return orchestrationLayer.UnlinkLocked(request)
+	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+		request.Context = operationContext
+		response, err = orchestrationLayer.Unlink(request)
+		return err
+	})
+	return response, err
 }
 
 func (layer *Management) Write(request orchestration.WriteRequest) (response orchestration.WriteResponse, err error) {
@@ -323,5 +513,10 @@ func (layer *Management) Write(request orchestration.WriteRequest) (response orc
 	if admissionErr != nil {
 		return orchestration.WriteResponse{}, admissionErr
 	}
-	return orchestrationLayer.WriteLocked(request)
+	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+		request.Context = operationContext
+		response, err = orchestrationLayer.Write(request)
+		return err
+	})
+	return response, err
 }

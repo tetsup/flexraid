@@ -38,5 +38,9 @@ jobs:
             echo "Coverage profile was not generated."
           fi
           exit "$test_status"
+      - name: Run Management scheduler tests with Gizmo method mocks
+        env:
+          GOFLAGS: -tags=gizmo
+        run: go tool gizmo ./pkg/management
       - name: Test benchmark dashboard generator
         run: python3 -m unittest discover -s pkg/benchmark -p 'test_*.py' -v

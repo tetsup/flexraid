@@ -68,7 +68,7 @@ func TestTraceRecorderPropagatesToLayersPublishedDuringInitialization(t *testing
 	if _, err := distributed.Layer.ListObjects(distribution.ListObjectsRequest{Context: ctx}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := root.Layer.GetAttrLocked(orchestration.GetAttrRequest{Context: ctx, ObjectID: root.RootID}); err != nil {
+	if _, err := root.Layer.GetAttr(orchestration.GetAttrRequest{Context: ctx, ObjectID: root.RootID}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ioLayers[0].ListChunks(physicalio.ListChunksRequest{

@@ -134,13 +134,12 @@ import "list"
 })
 
 // [ObjectCacheSync]
-// Sync persists every Dirty Stripe cache for the Object as one new Version
-// at watermark+1. Stripe 0 is always part of the Dirty set because its Header
-// carries the commit watermark. The watermark remains the last committed
-// Version while caches are Dirty; it advances exactly once after Stripe 0
-// makes the new Version recoverable. A failed Sync leaves watermark and all
-// DirtyState values unchanged. Object and Stripe locks serialize Sync with
-// conflicting Writes; Version locks protect the persistent target Versions.
+// Sync persists one immutable Dirty-generation snapshot as a new Version at
+// watermark+1. Stripe 0 is part of the snapshot because its Header carries the
+// commit watermark. The watermark advances exactly once after Stripe 0 makes
+// the new Version recoverable. A failed Sync leaves the watermark and Dirty
+// state unchanged. Cache locks protect snapshot capture, not physical I/O;
+// a per-Object Commit gate serializes publication with Worker / Fsync.
 #ObjectCacheSync: close({
 	watermark:     int & >=0 & <=18446744073709551614
 	targetVersion: watermark + 1
@@ -184,11 +183,11 @@ import "list"
 
 // [ObjectCacheWatermarkDirtyState]
 // The Object watermark is the last committed Version shared by its Stripes.
-// A Dirty Stripe cache contains data for watermark+1. Writes set DirtyState but
-// do not advance the watermark; repeated Writes may update that same pending
-// Version. Successful Sync commits watermark+1 through Stripe 0, then clears
-// DirtyState for every persisted Stripe and advances the in-memory watermark
-// exactly once. Failed Sync preserves the old watermark and DirtyState.
+// Writes update Dirty generations without advancing the watermark. A Sync
+// snapshot commits watermark+1 through Stripe 0, then clears only generations
+// included in that snapshot and advances the watermark exactly once. Writes
+// after snapshot capture remain Dirty for the next commit. Failed Sync
+// preserves the old watermark and all uncommitted Dirty generations.
 #ObjectCacheWatermarkDirtyState: close({
 	watermark: int & >=0 & <=18446744073709551614
 	dirtyBefore: bool

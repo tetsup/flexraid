@@ -18,7 +18,7 @@ type TruncateRequest struct {
 }
 type TruncateResponse struct{}
 
-func (layer *Orchestration) TruncateLocked(request TruncateRequest) (response TruncateResponse, err error) {
+func (layer *Orchestration) Truncate(request TruncateRequest) (response TruncateResponse, err error) {
 	started := time.Now()
 	group, lockErr := layer.lockFileObjectsWithModes(request.ObjectID, objectLockShared, objectLockExclusive)
 	if lockErr != nil {

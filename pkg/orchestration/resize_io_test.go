@@ -60,7 +60,7 @@ func TestTruncateToStripeZeroDoesNotReadRemovedDataStripes(t *testing.T) {
 	}
 
 	size := uint64(1024)
-	if _, err := fixture.layer.SetAttrLocked(SetAttrRequest{
+	if _, err := fixture.layer.SetAttr(SetAttrRequest{
 		ObjectID: fixture.fileID, Size: &size,
 	}); err != nil {
 		t.Fatalf("truncate with unavailable removed Stripes: %v", err)
@@ -70,7 +70,7 @@ func TestTruncateToStripeZeroDoesNotReadRemovedDataStripes(t *testing.T) {
 		t.Fatalf("truncated Header = %+v, want Mirror size %d", file.header, size)
 	}
 	reader := openWriteHandle(t, fixture.layer, fixture.fileID, 0)
-	got, err := fixture.layer.ReadLocked(ReadRequest{
+	got, err := fixture.layer.Read(ReadRequest{
 		Handle: reader, ObjectID: fixture.fileID, Offset: 0, Size: uint32(size),
 	})
 	if err != nil {
@@ -91,7 +91,7 @@ func TestTruncateRetainedStripeDoesNotReadRemovedTailStripes(t *testing.T) {
 
 	firstCapacity := uint64(cfg.MinimumChunkSize)*3 - cfg.HeaderReservedSize
 	size := firstCapacity + 4096
-	if _, err := fixture.layer.SetAttrLocked(SetAttrRequest{
+	if _, err := fixture.layer.SetAttr(SetAttrRequest{
 		ObjectID: fixture.fileID, Size: &size,
 	}); err != nil {
 		t.Fatalf("truncate with unavailable removed tail Stripes: %v", err)
@@ -101,7 +101,7 @@ func TestTruncateRetainedStripeDoesNotReadRemovedTailStripes(t *testing.T) {
 		t.Fatalf("resized Header = %+v, want size %d and first data ChunkSize 4096", file.header, size)
 	}
 	reader := openWriteHandle(t, fixture.layer, fixture.fileID, 0)
-	got, err := fixture.layer.ReadLocked(ReadRequest{
+	got, err := fixture.layer.Read(ReadRequest{
 		Handle: reader, ObjectID: fixture.fileID, Offset: 0, Size: uint32(size),
 	})
 	if err != nil {

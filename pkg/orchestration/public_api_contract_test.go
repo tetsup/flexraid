@@ -18,7 +18,7 @@ func (recorder *orchestrationTraceRecorder) Record(operation string, _ time.Time
 
 func TestInspectNamespaceReturnsDetachedSortedSnapshot(t *testing.T) {
 	fixture := newNamespaceFixture(t)
-	created, err := fixture.layer.MkdirLocked(MkdirRequest{
+	created, err := fixture.layer.Mkdir(MkdirRequest{
 		Context: context.Background(), ParentID: fixture.rootID, Name: "directory", Mode: 0755,
 	})
 	if err != nil {
@@ -62,7 +62,7 @@ func TestSetTraceRecorderRecordsOrchestrationAndDistributionOperations(t *testin
 	fixture := newNamespaceFixture(t)
 	recorder := &orchestrationTraceRecorder{}
 	fixture.layer.SetTraceRecorder(recorder)
-	if _, err := fixture.layer.GetAttrLocked(GetAttrRequest{Context: context.Background(), ObjectID: fixture.rootID}); err != nil {
+	if _, err := fixture.layer.GetAttr(GetAttrRequest{Context: context.Background(), ObjectID: fixture.rootID}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := fixture.layer.distribution.ListObjects(distribution.ListObjectsRequest{Context: context.Background()}); err != nil {
@@ -79,7 +79,7 @@ func TestSetTraceRecorderRecordsOrchestrationAndDistributionOperations(t *testin
 
 func TestStatFsLockedReportsPhysicalAndLogicalCapacity(t *testing.T) {
 	fixture := newNamespaceFixture(t)
-	response, err := fixture.layer.StatFsLocked(StatFsRequest{Context: context.Background()})
+	response, err := fixture.layer.StatFs(StatFsRequest{Context: context.Background()})
 	if err != nil {
 		t.Fatal(err)
 	}

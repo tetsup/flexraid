@@ -4,7 +4,7 @@
     "name": "Management.Read",
     "delegatesTo": {
       "package": "pkg/orchestration",
-      "name": "Orchestration.ReadLocked"
+      "name": "Orchestration.Read"
     },
     "locks": [
       {

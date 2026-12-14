@@ -106,7 +106,7 @@ func TestWriteLocksOnlyAffectedStripeCachesInAscendingOrder(t *testing.T) {
 	held := lockStripeCacheIDs(file, []uint64{blockedStripe}, true)
 	finished := make(chan error, 1)
 	go func() {
-		_, writeErr := fixture.layer.WriteLocked(WriteRequest{
+		_, writeErr := fixture.layer.Write(WriteRequest{
 			Context:  nil,
 			Handle:   writer,
 			ObjectID: fixture.fileID,
@@ -153,7 +153,7 @@ func TestReadLocksOnlyRequestedStripeCache(t *testing.T) {
 	unrelated := lockStripeCacheIDs(file, []uint64{1}, true)
 	readResult := make(chan error, 1)
 	go func() {
-		_, err := fixture.layer.ReadLocked(ReadRequest{Handle: reader, ObjectID: fixture.fileID, Size: 8})
+		_, err := fixture.layer.Read(ReadRequest{Handle: reader, ObjectID: fixture.fileID, Size: 8})
 		readResult <- err
 	}()
 	select {
@@ -170,7 +170,7 @@ func TestReadLocksOnlyRequestedStripeCache(t *testing.T) {
 
 	target := lockStripeCacheIDs(file, []uint64{0}, true)
 	go func() {
-		_, err := fixture.layer.ReadLocked(ReadRequest{Handle: reader, ObjectID: fixture.fileID, Size: 8})
+		_, err := fixture.layer.Read(ReadRequest{Handle: reader, ObjectID: fixture.fileID, Size: 8})
 		readResult <- err
 	}()
 	select {
@@ -193,7 +193,7 @@ func TestReadLocksOnlyRequestedStripeCache(t *testing.T) {
 func TestFlushLocksOnlyDirtyStripeCacheSet(t *testing.T) {
 	fixture := newWriteFixture(t)
 	writer := openWriteHandle(t, fixture.layer, fixture.fileID, 2)
-	if _, err := fixture.layer.WriteLocked(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Data: []byte("dirty")}); err != nil {
+	if _, err := fixture.layer.Write(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Data: []byte("dirty")}); err != nil {
 		t.Fatal(err)
 	}
 	file := writer.runtimeFile
@@ -204,7 +204,7 @@ func TestFlushLocksOnlyDirtyStripeCacheSet(t *testing.T) {
 	held := lockStripeCacheIDs(file, []uint64{0}, true)
 	finished := make(chan error, 1)
 	go func() {
-		_, err := fixture.layer.FlushLocked(FlushRequest{Handle: writer})
+		_, err := fixture.layer.Flush(FlushRequest{Handle: writer})
 		finished <- err
 	}()
 	deadline := time.Now().Add(time.Second)

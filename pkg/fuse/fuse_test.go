@@ -2,12 +2,16 @@ package fuse
 
 import (
 	"context"
+	"fmt"
 	"syscall"
 	"testing"
 	"time"
 
 	gofs "github.com/hanwen/go-fuse/v2/fs"
 	gofuse "github.com/hanwen/go-fuse/v2/fuse"
+	"github.com/tetsup/flexraid/pkg/distribution"
+	physicalio "github.com/tetsup/flexraid/pkg/io"
+	"github.com/tetsup/flexraid/pkg/management"
 	"github.com/tetsup/flexraid/pkg/orchestration"
 	"github.com/tetsup/flexraid/pkg/shared"
 )
@@ -121,6 +125,26 @@ func TestReadWriteRejectInvalidHandleAndOffset(t *testing.T) {
 	}
 }
 
+func TestFlushCompletesDirtyCacheAfterRequestContextCancellation(t *testing.T) {
+	adapter, ctx := newCallbackTestFilesystem(t)
+	inode, handle, _, errno := adapter.root.Create(ctx, "flush-after-cancel", uint32(syscall.O_RDWR), 0600, &gofuse.EntryOut{})
+	if errno != 0 {
+		t.Fatalf("Create: %v", errno)
+	}
+	file := inode.Operations().(*node)
+	if _, errno := file.Write(ctx, handle, []byte("pending data"), 0); errno != 0 {
+		t.Fatalf("Write: %v", errno)
+	}
+	cancelledContext, cancel := context.WithCancel(ctx)
+	cancel()
+	if errno := file.Flush(cancelledContext, handle); errno != 0 {
+		t.Fatalf("Flush after request cancellation: %v", errno)
+	}
+	if errno := file.Release(context.Background(), handle); errno != 0 {
+		t.Fatalf("Release after Flush: %v", errno)
+	}
+}
+
 func TestHandleOperationsRejectInvalidHandle(t *testing.T) {
 	n := &node{}
 	if errno := n.Flush(nil, nil); errno != syscall.EBADF {
@@ -147,6 +171,53 @@ func TestHandleOperationsRejectInvalidHandle(t *testing.T) {
 func TestNewRejectsNilOrchestration(t *testing.T) {
 	if _, err := New(nil, testObjectID(t)); err == nil {
 		t.Fatal("New with nil Orchestration succeeded")
+	}
+}
+
+func TestNewAdmitsRootAttributeLookupAsForeground(t *testing.T) {
+	ioLayers := make([]*physicalio.IO, 4)
+	for index := range ioLayers {
+		ioLayers[index] = physicalio.New(physicalio.NewRequest{Root: t.TempDir()}).Layer
+	}
+	distributed, err := distribution.New(distribution.NewRequest{IOs: ioLayers})
+	if err != nil {
+		t.Fatalf("initialize Distribution: %v", err)
+	}
+	root, err := orchestration.CreateRoot(orchestration.CreateRootRequest{Distribution: distributed.Layer, Mode: 0755})
+	if err != nil {
+		t.Fatalf("create root: %v", err)
+	}
+
+	disks := make([]management.DriveConfig, len(ioLayers))
+	for index := range disks {
+		disks[index] = management.DriveConfig{
+			Root: t.TempDir(), Mountpoint: t.TempDir(), WWN: fmt.Sprintf("foreground-test-%d", index),
+		}
+	}
+	managed, err := management.New(management.NewRequest{
+		Orchestration: root.Layer,
+		Config:        management.Config{Disks: disks},
+		Initialization: management.InitializationTaskFunc(func(context.Context) (bool, error) {
+			return true, nil
+		}),
+	})
+	if err != nil {
+		t.Fatalf("initialize Management: %v", err)
+	}
+	if err := managed.Start(); err != nil {
+		t.Fatalf("start Management: %v", err)
+	}
+	if err := managed.WaitReady(context.Background()); err != nil {
+		t.Fatalf("wait for Management readiness: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := managed.Stop(context.Background()); err != nil {
+			t.Errorf("stop Management: %v", err)
+		}
+	})
+
+	if _, err := New(managed, root.RootID); err != nil {
+		t.Fatalf("New with active Scheduler: %v", err)
 	}
 }
 
@@ -239,5 +310,46 @@ func TestToErrnoMapsCanceledRequestsToInterrupted(t *testing.T) {
 	}
 	if got := toErrno(context.DeadlineExceeded); got != syscall.ETIMEDOUT {
 		t.Fatalf("toErrno(context.DeadlineExceeded) = %v, want ETIMEDOUT", got)
+	}
+}
+
+type foregroundRunnerStub struct {
+	calls int
+}
+
+func (stub *foregroundRunnerStub) RunForeground(ctx context.Context, run management.ForegroundOperation) error {
+	stub.calls++
+	return run(ctx)
+}
+
+// [ExecutionSchedulerContract]
+func TestWithForegroundUsesOneCallbackAdmissionScope(t *testing.T) {
+	ctx := context.WithValue(context.Background(), struct{}{}, "callback-context")
+	runner := &foregroundRunnerStub{}
+	result, errno := withForeground[int](runner, ctx, func(operationContext context.Context) (int, syscall.Errno) {
+		if operationContext != ctx {
+			t.Fatal("callback Context was not propagated unchanged")
+		}
+		return 42, 0
+	})
+	if errno != 0 || result != 42 {
+		t.Fatalf("withForeground = (%d, %v), want (42, 0)", result, errno)
+	}
+	if runner.calls != 1 {
+		t.Fatalf("RunForeground calls = %d, want exactly one callback admission", runner.calls)
+	}
+}
+
+// [ExecutionSchedulerContract]
+func TestWithForegroundMapsCallbackError(t *testing.T) {
+	runner := &foregroundRunnerStub{}
+	result, errno := withForeground[int](runner, context.Background(), func(context.Context) (int, syscall.Errno) {
+		return 0, syscall.EIO
+	})
+	if result != 0 || errno != syscall.EIO {
+		t.Fatalf("withForeground error = (%d, %v), want (0, EIO)", result, errno)
+	}
+	if runner.calls != 1 {
+		t.Fatalf("RunForeground calls = %d, want exactly one callback admission", runner.calls)
 	}
 }

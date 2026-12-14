@@ -3,6 +3,8 @@ package management
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -15,6 +17,27 @@ func waitSignal(t *testing.T, signal <-chan struct{}, description string) {
 	case <-signal:
 	case <-time.After(2 * time.Second):
 		t.Fatalf("timed out waiting for %s", description)
+	}
+}
+
+func waitForStopRequest(t *testing.T, scheduler *Scheduler) {
+	t.Helper()
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for {
+		scheduler.mu.Lock()
+		requested := scheduler.stopRequested
+		scheduler.mu.Unlock()
+		if requested {
+			return
+		}
+		select {
+		case <-deadline.C:
+			t.Fatal("Stop did not close admission")
+		case <-ticker.C:
+		}
 	}
 }
 
@@ -130,6 +153,8 @@ func TestSchedulerInitializationFailureEntersFailedAndAllowsStop(t *testing.T) {
 	stopAndWaitScheduler(t, scheduler)
 }
 
+// [ExecutionSchedulerState]
+// [ExecutionAdmission]
 func TestSchedulerForegroundWaitsForBackgroundSafeBoundary(t *testing.T) {
 	backgroundStarted := make(chan struct{})
 	releaseBackground := make(chan struct{})
@@ -187,7 +212,9 @@ func TestSchedulerForegroundWaitsForBackgroundSafeBoundary(t *testing.T) {
 	stopAndWaitScheduler(t, scheduler)
 }
 
-func TestSchedulerSerializesForegroundOperations(t *testing.T) {
+// [ExecutionSchedulerState]
+// [ExecutionAdmission]
+func TestSchedulerAllowsConcurrentForegroundOperations(t *testing.T) {
 	scheduler := NewScheduler(nil)
 	if err := scheduler.Start(); err != nil {
 		t.Fatal(err)
@@ -213,11 +240,7 @@ func TestSchedulerSerializesForegroundOperations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case <-secondStarted:
-		t.Fatal("second foreground operation overlapped the first")
-	case <-time.After(30 * time.Millisecond):
-	}
+	waitSignal(t, secondStarted, "concurrent second foreground operation")
 
 	close(releaseFirst)
 	if err := first.Wait(context.Background()); err != nil {
@@ -230,6 +253,7 @@ func TestSchedulerSerializesForegroundOperations(t *testing.T) {
 	stopAndWaitScheduler(t, scheduler)
 }
 
+// [ExclusiveAdmission]
 func TestSchedulerExclusiveDrainsForegroundAndBlocksNewRequests(t *testing.T) {
 	scheduler := NewScheduler(nil)
 	if err := scheduler.Start(); err != nil {
@@ -283,6 +307,7 @@ func TestSchedulerExclusiveDrainsForegroundAndBlocksNewRequests(t *testing.T) {
 	stopAndWaitScheduler(t, scheduler)
 }
 
+// [ExclusiveAdmission]
 func TestSchedulerStopWaitsForBackgroundAndAcceptedForeground(t *testing.T) {
 	backgroundStarted := make(chan struct{})
 	releaseBackground := make(chan struct{})
@@ -310,10 +335,11 @@ func TestSchedulerStopWaitsForBackgroundAndAcceptedForeground(t *testing.T) {
 	go func() {
 		stopped <- scheduler.Stop(context.Background())
 	}()
+	waitForStopRequest(t, scheduler)
 	select {
 	case err := <-stopped:
 		t.Fatalf("Stop returned before the background safe boundary: %v", err)
-	case <-time.After(30 * time.Millisecond):
+	default:
 	}
 
 	close(releaseBackground)
@@ -411,10 +437,11 @@ func TestSchedulerStopPreemptsAndCancelsQueuedExclusiveTasks(t *testing.T) {
 	go func() {
 		stopped <- scheduler.Stop(context.Background())
 	}()
+	waitForStopRequest(t, scheduler)
 	select {
 	case err := <-stopped:
 		t.Fatalf("Stop returned before the active safe unit completed: %v", err)
-	case <-time.After(30 * time.Millisecond):
+	default:
 	}
 	close(releaseFirst)
 	if err := <-stopped; err != nil {
@@ -501,5 +528,385 @@ func TestNewSchedulerWithLifecycleHooks(t *testing.T) {
 	}
 	if scheduler.Phase() != LifecycleInitializing {
 		t.Fatalf("initial scheduler phase = %v", scheduler.Phase())
+	}
+}
+
+// [ExecutionAdmission]
+func TestSchedulerBackgroundPermitYieldsToForeground(t *testing.T) {
+	scheduler := NewScheduler(nil)
+	if err := scheduler.Start(); err != nil {
+		t.Fatal(err)
+	}
+	readyContext, cancelReady := context.WithTimeout(context.Background(), time.Second)
+	defer cancelReady()
+	if err := scheduler.WaitReady(readyContext); err != nil {
+		t.Fatal(err)
+	}
+
+	backgroundStarted := make(chan struct{})
+	releaseBackground := make(chan struct{})
+	backgroundDone := make(chan error, 1)
+	go func() {
+		backgroundDone <- scheduler.runBackground(context.Background(), func(context.Context) error {
+			close(backgroundStarted)
+			<-releaseBackground
+			return nil
+		})
+	}()
+	waitSignal(t, backgroundStarted, "external background unit")
+
+	foregroundStarted := make(chan struct{})
+	foreground, err := scheduler.SubmitForeground(context.Background(), "foreground-after-background", func(context.Context) error {
+		close(foregroundStarted)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scheduler.admissionMu.Lock()
+	waiting, backgroundActive := scheduler.foregroundWaiting, scheduler.backgroundActive
+	scheduler.admissionMu.Unlock()
+	if waiting != 1 || !backgroundActive {
+		t.Fatalf("Foreground / Background admission state = waiting:%d background:%t; want waiting:1 background:true", waiting, backgroundActive)
+	}
+	select {
+	case <-foregroundStarted:
+		t.Fatal("foreground started before the external background unit completed")
+	default:
+	}
+
+	close(releaseBackground)
+	if err := <-backgroundDone; err != nil {
+		t.Fatalf("background unit failed: %v", err)
+	}
+	waitSignal(t, foregroundStarted, "foreground after background")
+	if err := foreground.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	stopAndWaitScheduler(t, scheduler)
+}
+
+// [ExclusiveAdmission]
+func TestSchedulerClosesForegroundAdmissionBeforeExclusiveTransitionHooks(t *testing.T) {
+	enteredHook := make(chan struct{})
+	releaseHook := make(chan struct{})
+	var hookOnce sync.Once
+	scheduler := NewSchedulerWithLifecycleHooks(nil, nil, StateHookRegistry{
+		LifecycleReady: {
+			OnExit: func(context.Context) error {
+				hookOnce.Do(func() {
+					close(enteredHook)
+					<-releaseHook
+				})
+				return nil
+			},
+		},
+	})
+	if err := scheduler.Start(); err != nil {
+		t.Fatal(err)
+	}
+	readyContext, cancelReady := context.WithTimeout(context.Background(), time.Second)
+	defer cancelReady()
+	if err := scheduler.WaitReady(readyContext); err != nil {
+		t.Fatal(err)
+	}
+
+	exclusiveDone := make(chan error, 1)
+	go func() {
+		handle, err := scheduler.SubmitExclusive(context.Background(), "exclusive-hook", ExclusiveTaskFunc(func(context.Context) (bool, error) {
+			return true, nil
+		}))
+		if err == nil {
+			err = handle.Wait(context.Background())
+		}
+		exclusiveDone <- err
+	}()
+	waitSignal(t, enteredHook, "exclusive lifecycle hook")
+	if _, err := scheduler.SubmitForeground(context.Background(), "during-hook", func(context.Context) error { return nil }); !errors.Is(err, syscall.EBUSY) {
+		t.Fatalf("Foreground admission during exclusive hook = %v, want EBUSY", err)
+	}
+	close(releaseHook)
+	if err := <-exclusiveDone; err != nil {
+		t.Fatal(err)
+	}
+	stopAndWaitScheduler(t, scheduler)
+}
+
+// [ExclusiveAdmission]
+func TestSchedulerCancelsBackgroundWaiterWithoutBlockingShutdown(t *testing.T) {
+	scheduler := NewScheduler(nil)
+	if err := scheduler.Start(); err != nil {
+		t.Fatal(err)
+	}
+	readyContext, cancelReady := context.WithTimeout(context.Background(), time.Second)
+	defer cancelReady()
+	if err := scheduler.WaitReady(readyContext); err != nil {
+		t.Fatal(err)
+	}
+
+	foregroundStarted := make(chan struct{})
+	releaseForeground := make(chan struct{})
+	foreground, err := scheduler.SubmitForeground(context.Background(), "foreground-for-cancel", func(context.Context) error {
+		close(foregroundStarted)
+		<-releaseForeground
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSignal(t, foregroundStarted, "foreground operation")
+
+	backgroundContext, cancelBackground := context.WithCancel(context.Background())
+	backgroundDone := make(chan error, 1)
+	go func() {
+		backgroundDone <- scheduler.runBackground(backgroundContext, func(context.Context) error {
+			t.Error("background operation ran after its waiting context was cancelled")
+			return nil
+		})
+	}()
+	cancelBackground()
+	if err := <-backgroundDone; !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled background admission error = %v, want context.Canceled", err)
+	}
+	close(releaseForeground)
+	if err := foreground.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	stopAndWaitScheduler(t, scheduler)
+}
+
+// [ExecutionSchedulerState]
+// [ExecutionAdmission]
+func TestSchedulerMultipleForegroundWaitersDrainBeforeBackgroundResumes(t *testing.T) {
+	backgroundStarted := make(chan struct{})
+	releaseBackground := make(chan struct{})
+	secondBackgroundStarted := make(chan struct{})
+	var units atomic.Int32
+	scheduler := NewScheduler(BackgroundTaskFunc(func(context.Context) (bool, error) {
+		switch units.Add(1) {
+		case 1:
+			close(backgroundStarted)
+			<-releaseBackground
+			return false, nil
+		case 2:
+			close(secondBackgroundStarted)
+			return true, nil
+		default:
+			return true, nil
+		}
+	}))
+	if err := scheduler.Start(); err != nil {
+		t.Fatal(err)
+	}
+	readyContext, cancelReady := context.WithTimeout(context.Background(), time.Second)
+	defer cancelReady()
+	if err := scheduler.WaitReady(readyContext); err != nil {
+		t.Fatal(err)
+	}
+	waitSignal(t, backgroundStarted, "first Background unit")
+
+	const foregroundCount = 3
+	foregroundStarted := make(chan struct{}, foregroundCount)
+	releaseForeground := make(chan struct{})
+	handles := make([]*ForegroundHandle, 0, foregroundCount)
+	for index := 0; index < foregroundCount; index++ {
+		handle, err := scheduler.SubmitForeground(context.Background(), fmt.Sprintf("foreground-%d", index), func(context.Context) error {
+			foregroundStarted <- struct{}{}
+			<-releaseForeground
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		handles = append(handles, handle)
+	}
+
+	close(releaseBackground)
+	for index := 0; index < foregroundCount; index++ {
+		waitSignal(t, foregroundStarted, "concurrent waiting Foreground operation")
+	}
+	select {
+	case <-secondBackgroundStarted:
+		t.Fatal("Background resumed before all accepted Foreground operations completed")
+	default:
+	}
+
+	close(releaseForeground)
+	for _, handle := range handles {
+		if err := handle.Wait(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitSignal(t, secondBackgroundStarted, "Background after all Foreground operations")
+	stopAndWaitScheduler(t, scheduler)
+}
+
+// [ExecutionSchedulerState]
+// [ExecutionAdmission]
+func TestSchedulerAllowsFourConcurrentForegroundOperations(t *testing.T) {
+	const foregroundCount = 4
+	scheduler := NewScheduler(nil)
+	if err := scheduler.Start(); err != nil {
+		t.Fatal(err)
+	}
+	readyContext, cancelReady := context.WithTimeout(context.Background(), time.Second)
+	defer cancelReady()
+	if err := scheduler.WaitReady(readyContext); err != nil {
+		t.Fatal(err)
+	}
+
+	started := make(chan struct{}, foregroundCount)
+	release := make(chan struct{})
+	handles := make([]*ForegroundHandle, 0, foregroundCount)
+	for index := 0; index < foregroundCount; index++ {
+		handle, err := scheduler.SubmitForeground(context.Background(), fmt.Sprintf("parallel-%d", index), func(context.Context) error {
+			started <- struct{}{}
+			<-release
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		handles = append(handles, handle)
+	}
+	for index := 0; index < foregroundCount; index++ {
+		waitSignal(t, started, "concurrent Foreground operation")
+	}
+	close(release)
+	for _, handle := range handles {
+		if err := handle.Wait(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stopAndWaitScheduler(t, scheduler)
+}
+
+// [ExclusiveAdmission]
+func TestSchedulerRunsBookkeepingBetweenExclusiveUnits(t *testing.T) {
+	scheduler := NewScheduler(nil)
+	if err := scheduler.Start(); err != nil {
+		t.Fatal(err)
+	}
+	readyContext, cancelReady := context.WithTimeout(context.Background(), time.Second)
+	defer cancelReady()
+	if err := scheduler.WaitReady(readyContext); err != nil {
+		t.Fatal(err)
+	}
+
+	exclusiveFirstStarted := make(chan struct{})
+	releaseExclusiveFirst := make(chan struct{})
+	exclusiveSecondStarted := make(chan struct{})
+	var exclusiveUnits atomic.Int32
+	exclusive, err := scheduler.SubmitExclusive(context.Background(), "exclusive-with-bookkeeping", ExclusiveTaskFunc(func(context.Context) (bool, error) {
+		switch exclusiveUnits.Add(1) {
+		case 1:
+			close(exclusiveFirstStarted)
+			<-releaseExclusiveFirst
+			return false, nil
+		case 2:
+			close(exclusiveSecondStarted)
+			return true, nil
+		default:
+			return true, nil
+		}
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSignal(t, exclusiveFirstStarted, "first Exclusive safe unit")
+
+	bookkeepingStarted := make(chan struct{})
+	releaseBookkeeping := make(chan struct{})
+	bookkeeping, err := scheduler.submitForeground(context.Background(), "release-handle", func(context.Context) error {
+		close(bookkeepingStarted)
+		<-releaseBookkeeping
+		return nil
+	}, true)
+	if err != nil {
+		t.Fatalf("Bookkeeping was rejected during Exclusive drain: %v", err)
+	}
+
+	close(releaseExclusiveFirst)
+	waitSignal(t, bookkeepingStarted, "Bookkeeping between Exclusive units")
+	select {
+	case <-exclusiveSecondStarted:
+		t.Fatal("the next Exclusive unit started before accepted Bookkeeping completed")
+	default:
+	}
+
+	close(releaseBookkeeping)
+	if err := bookkeeping.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	waitSignal(t, exclusiveSecondStarted, "second Exclusive unit after Bookkeeping")
+	if err := exclusive.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	stopAndWaitScheduler(t, scheduler)
+}
+
+// [ExclusiveAdmission]
+func TestSchedulerAcceptedForegroundDrainsWhenExclusiveEnqueuesFirst(t *testing.T) {
+	state := LifecycleState{Phase: LifecycleDraining}
+	_, outputs, err := (LifecycleMachine{}).Transition(state, NormalOperationRequested{
+		ID: "accepted-before-exclusive", AcceptedBeforeClosure: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rejected := rejectedNormalOperation(outputs); rejected != nil {
+		t.Fatalf("accepted Foreground request was rejected after Exclusive entered Draining: %v", rejected)
+	}
+	if _, outputs, err = (LifecycleMachine{}).Transition(LifecycleState{Phase: LifecycleDraining}, NormalOperationRequested{
+		ID: "new-after-closure",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if rejected := rejectedNormalOperation(outputs); rejected == nil {
+		t.Fatal("new Foreground request was accepted after Exclusive closed admission")
+	}
+	if _, outputs, err = (LifecycleMachine{}).Transition(LifecycleState{Phase: LifecycleFailed}, NormalOperationRequested{
+		ID: "accepted-before-failure", AcceptedBeforeClosure: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if rejected := rejectedNormalOperation(outputs); rejected == nil || !errors.Is(rejected, syscall.EIO) {
+		t.Fatalf("accepted-before-closure request in Failed phase = %v; want EIO rejection", rejected)
+	}
+}
+
+// [ExecutionAdmission]
+func TestBookkeepingForegroundIgnoresRequestCancellation(t *testing.T) {
+	scheduler := NewScheduler(nil)
+	if err := scheduler.Start(); err != nil {
+		t.Fatal(err)
+	}
+	readyContext, cancelReady := context.WithTimeout(context.Background(), time.Second)
+	defer cancelReady()
+	if err := scheduler.WaitReady(readyContext); err != nil {
+		t.Fatal(err)
+	}
+	defer stopAndWaitScheduler(t, scheduler)
+
+	type contextKey struct{}
+	requestContext, cancelRequest := context.WithCancel(context.WithValue(context.Background(), contextKey{}, "retained"))
+	cancelRequest()
+
+	var operationContext context.Context
+	layer := &Management{scheduler: scheduler}
+	if err := layer.runForegroundMode(requestContext, func(ctx context.Context) error {
+		operationContext = ctx
+		return nil
+	}, true); err != nil {
+		t.Fatalf("bookkeeping operation returned error: %v", err)
+	}
+	if operationContext == nil {
+		t.Fatal("bookkeeping operation did not run")
+	}
+	if err := operationContext.Err(); err != nil {
+		t.Fatalf("bookkeeping operation context is cancelled: %v", err)
+	}
+	if got := operationContext.Value(contextKey{}); got != "retained" {
+		t.Fatalf("bookkeeping context value = %v, want retained request value", got)
 	}
 }

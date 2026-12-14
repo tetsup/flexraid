@@ -319,6 +319,10 @@
       },
       {
         "package": "pkg/management",
+        "name": "Management.RunForeground"
+      },
+      {
+        "package": "pkg/management",
         "name": "Management.SetAttr"
       },
       {
@@ -471,23 +475,23 @@
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.CleanupLocked"
+        "name": "Orchestration.Cleanup"
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.CreateLocked"
+        "name": "Orchestration.Create"
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.FlushLocked"
+        "name": "Orchestration.Flush"
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.FsyncLocked"
+        "name": "Orchestration.Fsync"
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.GetAttrLocked"
+        "name": "Orchestration.GetAttr"
       },
       {
         "package": "pkg/orchestration",
@@ -499,47 +503,47 @@
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.LinkLocked"
+        "name": "Orchestration.Link"
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.LookupLocked"
+        "name": "Orchestration.Lookup"
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.MkdirLocked"
+        "name": "Orchestration.Mkdir"
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.OpenLocked"
+        "name": "Orchestration.Open"
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.ReadDirLocked"
+        "name": "Orchestration.Read"
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.ReadLinkLocked"
+        "name": "Orchestration.ReadDir"
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.ReadLocked"
+        "name": "Orchestration.ReadLink"
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.ReleaseLocked"
+        "name": "Orchestration.Release"
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.RenameLocked"
+        "name": "Orchestration.Rename"
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.RmdirLocked"
+        "name": "Orchestration.Rmdir"
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.SetAttrLocked"
+        "name": "Orchestration.SetAttr"
       },
       {
         "package": "pkg/orchestration",
@@ -559,7 +563,7 @@
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.StatFsLocked"
+        "name": "Orchestration.StatFs"
       },
       {
         "package": "pkg/orchestration",
@@ -567,19 +571,19 @@
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.SymlinkLocked"
+        "name": "Orchestration.Symlink"
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.TruncateLocked"
+        "name": "Orchestration.Truncate"
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.UnlinkLocked"
+        "name": "Orchestration.Unlink"
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.WriteLocked"
+        "name": "Orchestration.Write"
       },
       {
         "package": "pkg/platform",

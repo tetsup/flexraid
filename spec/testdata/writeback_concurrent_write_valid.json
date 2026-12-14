@@ -1,0 +1,39 @@
+{
+  "state": {
+    "commit": {
+      "watermark": 7,
+      "snapshotGeneration": 10,
+      "dirtyBefore": true,
+      "dirtyStripes": [
+        {
+          "stripeID": 0,
+          "generation": 10,
+          "writeOrder": 2,
+          "version": 8,
+          "writeSucceeded": true,
+          "recoverable": true
+        },
+        {
+          "stripeID": 1,
+          "generation": 10,
+          "writeOrder": 1,
+          "version": 8,
+          "writeSucceeded": true,
+          "recoverable": true
+        }
+      ],
+      "stripe0WriteSucceeded": true,
+      "stripe0Recoverable": true,
+      "watermarkAfter": 8,
+      "clearedThroughGeneration": 10,
+      "dirtyAfter": false,
+      "dirtyStripeIDsAtSnapshot": [
+        0,
+        1
+      ]
+    },
+    "writeDuringIO": "Yes",
+    "liveGenerationAfterWrite": 11,
+    "liveDirtyAfterCommit": true
+  }
+}

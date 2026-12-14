@@ -50,6 +50,32 @@ func TestObjectLockGroupOrdersAndMergesClaims(t *testing.T) {
 	}
 }
 
+func TestObjectLockGroupRejectsAddWhileLockedAndAllowsAddAfterUnlock(t *testing.T) {
+	first, second := testObjectID(1), testObjectID(2)
+	layer := &Orchestration{objects: map[shared.ObjectID]*runtimeObject{first: {}, second: {}}}
+	group := newObjectLockGroup(layer)
+	if err := group.Add(first, objectLockShared); err != nil {
+		t.Fatal(err)
+	}
+	if err := group.Lock(); err != nil {
+		t.Fatal(err)
+	}
+	if err := group.Add(second, objectLockExclusive); err == nil {
+		t.Fatal("Add while locked unexpectedly succeeded")
+	}
+	group.Unlock()
+	if err := group.Add(second, objectLockExclusive); err != nil {
+		t.Fatalf("Add after Unlock: %v", err)
+	}
+	if err := group.Lock(); err != nil {
+		t.Fatalf("Lock after extending unlocked group: %v", err)
+	}
+	defer group.Unlock()
+	if len(group.locked) != 2 {
+		t.Fatalf("locked %d Objects after Add, want 2", len(group.locked))
+	}
+}
+
 func TestObjectLockGroupUnlocksInReverseOrderAndCanRelock(t *testing.T) {
 	id := testObjectID(1)
 	layer := &Orchestration{objects: map[shared.ObjectID]*runtimeObject{id: {}}}
@@ -163,7 +189,7 @@ func TestLookupWaitsForParentObjectLock(t *testing.T) {
 	}
 	result := make(chan error, 1)
 	go func() {
-		_, lookupErr := layer.LookupLocked(LookupRequest{ParentID: rootID, Name: "docs"})
+		_, lookupErr := layer.Lookup(LookupRequest{ParentID: rootID, Name: "docs"})
 		result <- lookupErr
 	}()
 	select {
@@ -292,17 +318,17 @@ func TestConcurrentCreateLookupAndUnlinkShareParentLockProtocol(t *testing.T) {
 			defer wait.Done()
 			for iteration := 0; iteration < iterations; iteration++ {
 				name := fmt.Sprintf("worker-%d-%d", worker, iteration)
-				created, err := layer.CreateLocked(CreateRequest{ParentID: rootID, Name: name, Mode: 0644})
+				created, err := layer.Create(CreateRequest{ParentID: rootID, Name: name, Mode: 0644})
 				if err != nil {
 					errors <- fmt.Errorf("Create(%q): %w", name, err)
 					return
 				}
-				lookedUp, err := layer.LookupLocked(LookupRequest{ParentID: rootID, Name: name})
+				lookedUp, err := layer.Lookup(LookupRequest{ParentID: rootID, Name: name})
 				if err != nil || lookedUp.ObjectID != created.ObjectID {
 					errors <- fmt.Errorf("Lookup(%q) = %+v, %v", name, lookedUp, err)
 					return
 				}
-				if _, err := layer.UnlinkLocked(UnlinkRequest{ParentID: rootID, Name: name}); err != nil {
+				if _, err := layer.Unlink(UnlinkRequest{ParentID: rootID, Name: name}); err != nil {
 					errors <- fmt.Errorf("Unlink(%q): %w", name, err)
 					return
 				}
@@ -314,7 +340,7 @@ func TestConcurrentCreateLookupAndUnlinkShareParentLockProtocol(t *testing.T) {
 	for err := range errors {
 		t.Error(err)
 	}
-	entries, err := layer.ReadDirLocked(ReadDirRequest{ObjectID: rootID})
+	entries, err := layer.ReadDir(ReadDirRequest{ObjectID: rootID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,7 +368,7 @@ func TestReadDirWaitsForImmediateChildObjectLock(t *testing.T) {
 	result := make(chan error, 1)
 	go func() {
 		close(started)
-		_, readErr := layer.ReadDirLocked(ReadDirRequest{ObjectID: rootID})
+		_, readErr := layer.ReadDir(ReadDirRequest{ObjectID: rootID})
 		result <- readErr
 	}()
 	<-started
@@ -361,11 +387,11 @@ func TestReadDirWaitsForImmediateChildObjectLock(t *testing.T) {
 // [ObjectLockGroup]
 func TestHardLinkAliasesShareBackingFileLock(t *testing.T) {
 	fixture := newNamespaceFixture(t)
-	created, err := fixture.layer.CreateLocked(CreateRequest{ParentID: fixture.rootID, Name: "source", Mode: 0644})
+	created, err := fixture.layer.Create(CreateRequest{ParentID: fixture.rootID, Name: "source", Mode: 0644})
 	if err != nil {
 		t.Fatal(err)
 	}
-	alias, err := fixture.layer.LinkLocked(LinkRequest{SourceID: created.ObjectID, ParentID: fixture.rootID, Name: "alias"})
+	alias, err := fixture.layer.Link(LinkRequest{SourceID: created.ObjectID, ParentID: fixture.rootID, Name: "alias"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,15 +434,15 @@ func TestHardLinkAliasesShareBackingFileLock(t *testing.T) {
 // [ObjectLockGroup] [RenameAncestorLockCondition]
 func TestRenameWaitsForDestinationAncestorLock(t *testing.T) {
 	fixture := newNamespaceFixture(t)
-	ancestor, err := fixture.layer.MkdirLocked(MkdirRequest{ParentID: fixture.rootID, Name: "destination-ancestor", Mode: 0755})
+	ancestor, err := fixture.layer.Mkdir(MkdirRequest{ParentID: fixture.rootID, Name: "destination-ancestor", Mode: 0755})
 	if err != nil {
 		t.Fatal(err)
 	}
-	directory, err := fixture.layer.MkdirLocked(MkdirRequest{ParentID: ancestor.ObjectID, Name: "destination", Mode: 0755})
+	directory, err := fixture.layer.Mkdir(MkdirRequest{ParentID: ancestor.ObjectID, Name: "destination", Mode: 0755})
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := fixture.layer.MkdirLocked(MkdirRequest{ParentID: fixture.rootID, Name: "source-directory", Mode: 0755})
+	source, err := fixture.layer.Mkdir(MkdirRequest{ParentID: fixture.rootID, Name: "source-directory", Mode: 0755})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +454,7 @@ func TestRenameWaitsForDestinationAncestorLock(t *testing.T) {
 	completed := make(chan error, 1)
 	go func() {
 		close(started)
-		_, renameErr := fixture.layer.RenameLocked(RenameRequest{
+		_, renameErr := fixture.layer.Rename(RenameRequest{
 			SourceParentID: fixture.rootID, SourceName: "source-directory",
 			DestinationParentID: directory.ObjectID, DestinationName: "moved",
 		})
@@ -445,7 +471,7 @@ func TestRenameWaitsForDestinationAncestorLock(t *testing.T) {
 	if err := <-completed; err != nil {
 		t.Fatal(err)
 	}
-	moved, err := fixture.layer.LookupLocked(LookupRequest{ParentID: directory.ObjectID, Name: "moved"})
+	moved, err := fixture.layer.Lookup(LookupRequest{ParentID: directory.ObjectID, Name: "moved"})
 	if err != nil || moved.ObjectID != source.ObjectID {
 		t.Fatalf("Lookup(moved) = %+v, %v; expected the moved Directory", moved, err)
 	}
@@ -454,15 +480,15 @@ func TestRenameWaitsForDestinationAncestorLock(t *testing.T) {
 // [ObjectLockGroup] [RenameAncestorLockCondition]
 func TestFileRenameDoesNotLockStrictDestinationAncestors(t *testing.T) {
 	fixture := newNamespaceFixture(t)
-	sourceParent, err := fixture.layer.MkdirLocked(MkdirRequest{ParentID: fixture.rootID, Name: "source-parent", Mode: 0755})
+	sourceParent, err := fixture.layer.Mkdir(MkdirRequest{ParentID: fixture.rootID, Name: "source-parent", Mode: 0755})
 	if err != nil {
 		t.Fatal(err)
 	}
-	destinationParent, err := fixture.layer.MkdirLocked(MkdirRequest{ParentID: fixture.rootID, Name: "destination-parent", Mode: 0755})
+	destinationParent, err := fixture.layer.Mkdir(MkdirRequest{ParentID: fixture.rootID, Name: "destination-parent", Mode: 0755})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.layer.CreateLocked(CreateRequest{ParentID: sourceParent.ObjectID, Name: "source", Mode: 0644}); err != nil {
+	if _, err := fixture.layer.Create(CreateRequest{ParentID: sourceParent.ObjectID, Name: "source", Mode: 0644}); err != nil {
 		t.Fatal(err)
 	}
 	group, err := fixture.layer.lockObjects(objectLockMemberRequest{id: fixture.rootID, mode: objectLockExclusive})
@@ -471,7 +497,7 @@ func TestFileRenameDoesNotLockStrictDestinationAncestors(t *testing.T) {
 	}
 	completed := make(chan error, 1)
 	go func() {
-		_, renameErr := fixture.layer.RenameLocked(RenameRequest{
+		_, renameErr := fixture.layer.Rename(RenameRequest{
 			SourceParentID: sourceParent.ObjectID, SourceName: "source",
 			DestinationParentID: destinationParent.ObjectID, DestinationName: "moved",
 		})
@@ -493,11 +519,11 @@ func TestFileRenameDoesNotLockStrictDestinationAncestors(t *testing.T) {
 // [ObjectLockGroup]
 func TestUnlinkHardLinkWaitsForBackingFileObjectLock(t *testing.T) {
 	fixture := newNamespaceFixture(t)
-	created, err := fixture.layer.CreateLocked(CreateRequest{ParentID: fixture.rootID, Name: "source", Mode: 0644})
+	created, err := fixture.layer.Create(CreateRequest{ParentID: fixture.rootID, Name: "source", Mode: 0644})
 	if err != nil {
 		t.Fatal(err)
 	}
-	alias, err := fixture.layer.LinkLocked(LinkRequest{SourceID: created.ObjectID, ParentID: fixture.rootID, Name: "alias"})
+	alias, err := fixture.layer.Link(LinkRequest{SourceID: created.ObjectID, ParentID: fixture.rootID, Name: "alias"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -509,7 +535,7 @@ func TestUnlinkHardLinkWaitsForBackingFileObjectLock(t *testing.T) {
 	completed := make(chan error, 1)
 	go func() {
 		close(started)
-		_, unlinkErr := fixture.layer.UnlinkLocked(UnlinkRequest{ParentID: fixture.rootID, Name: "alias"})
+		_, unlinkErr := fixture.layer.Unlink(UnlinkRequest{ParentID: fixture.rootID, Name: "alias"})
 		completed <- unlinkErr
 	}()
 	<-started
@@ -531,19 +557,19 @@ func TestUnlinkHardLinkWaitsForBackingFileObjectLock(t *testing.T) {
 // [ObjectLockGroup] [ReleaseObjectLockCondition]
 func TestReleaseTakesObjectLockOnlyForLastDeletedFileHandle(t *testing.T) {
 	fixture := newNamespaceFixture(t)
-	created, err := fixture.layer.CreateLocked(CreateRequest{ParentID: fixture.rootID, Name: "open-file", Mode: 0644})
+	created, err := fixture.layer.Create(CreateRequest{ParentID: fixture.rootID, Name: "open-file", Mode: 0644})
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := fixture.layer.OpenLocked(OpenRequest{ObjectID: created.ObjectID})
+	first, err := fixture.layer.Open(OpenRequest{ObjectID: created.ObjectID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := fixture.layer.OpenLocked(OpenRequest{ObjectID: created.ObjectID})
+	second, err := fixture.layer.Open(OpenRequest{ObjectID: created.ObjectID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.layer.UnlinkLocked(UnlinkRequest{ParentID: fixture.rootID, Name: "open-file"}); err != nil {
+	if _, err := fixture.layer.Unlink(UnlinkRequest{ParentID: fixture.rootID, Name: "open-file"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -555,7 +581,7 @@ func TestReleaseTakesObjectLockOnlyForLastDeletedFileHandle(t *testing.T) {
 	firstReleased := make(chan error, 1)
 	go func() {
 		close(firstStarted)
-		_, releaseErr := fixture.layer.ReleaseLocked(ReleaseRequest{Handle: first.Handle})
+		_, releaseErr := fixture.layer.Release(ReleaseRequest{Handle: first.Handle})
 		firstReleased <- releaseErr
 	}()
 	<-firstStarted
@@ -574,7 +600,7 @@ func TestReleaseTakesObjectLockOnlyForLastDeletedFileHandle(t *testing.T) {
 	lastReleased := make(chan error, 1)
 	go func() {
 		close(lastStarted)
-		_, releaseErr := fixture.layer.ReleaseLocked(ReleaseRequest{Handle: second.Handle})
+		_, releaseErr := fixture.layer.Release(ReleaseRequest{Handle: second.Handle})
 		lastReleased <- releaseErr
 	}()
 	<-lastStarted
@@ -596,15 +622,15 @@ func TestReleaseTakesObjectLockOnlyForLastDeletedFileHandle(t *testing.T) {
 // [ObjectLockGroup] [FlushObjectLockCondition]
 func TestCleanFlushDoesNotTakeObjectLockAndDirtyFlushDoes(t *testing.T) {
 	fixture := newNamespaceFixture(t)
-	created, err := fixture.layer.CreateLocked(CreateRequest{ParentID: fixture.rootID, Name: "flush-file", Mode: 0644})
+	created, err := fixture.layer.Create(CreateRequest{ParentID: fixture.rootID, Name: "flush-file", Mode: 0644})
 	if err != nil {
 		t.Fatal(err)
 	}
-	opened, err := fixture.layer.OpenLocked(OpenRequest{ObjectID: created.ObjectID, Flags: uint32(syscall.O_RDWR)})
+	opened, err := fixture.layer.Open(OpenRequest{ObjectID: created.ObjectID, Flags: uint32(syscall.O_RDWR)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer fixture.layer.ReleaseLocked(ReleaseRequest{Handle: opened.Handle})
+	defer fixture.layer.Release(ReleaseRequest{Handle: opened.Handle})
 
 	group, err := fixture.layer.lockObjects(objectLockMemberRequest{id: created.ObjectID, mode: objectLockExclusive})
 	if err != nil {
@@ -612,7 +638,7 @@ func TestCleanFlushDoesNotTakeObjectLockAndDirtyFlushDoes(t *testing.T) {
 	}
 	cleanFlush := make(chan error, 1)
 	go func() {
-		_, flushErr := fixture.layer.FlushLocked(FlushRequest{Handle: opened.Handle})
+		_, flushErr := fixture.layer.Flush(FlushRequest{Handle: opened.Handle})
 		cleanFlush <- flushErr
 	}()
 	select {
@@ -627,7 +653,7 @@ func TestCleanFlushDoesNotTakeObjectLockAndDirtyFlushDoes(t *testing.T) {
 	}
 	group.Unlock()
 
-	if _, err := fixture.layer.WriteLocked(WriteRequest{Handle: opened.Handle, ObjectID: created.ObjectID, Data: []byte("dirty")}); err != nil {
+	if _, err := fixture.layer.Write(WriteRequest{Handle: opened.Handle, ObjectID: created.ObjectID, Data: []byte("dirty")}); err != nil {
 		t.Fatal(err)
 	}
 	group, err = fixture.layer.lockObjects(objectLockMemberRequest{id: created.ObjectID, mode: objectLockExclusive})
@@ -638,7 +664,7 @@ func TestCleanFlushDoesNotTakeObjectLockAndDirtyFlushDoes(t *testing.T) {
 	dirtyFlush := make(chan error, 1)
 	go func() {
 		close(dirtyStarted)
-		_, flushErr := fixture.layer.FlushLocked(FlushRequest{Handle: opened.Handle})
+		_, flushErr := fixture.layer.Flush(FlushRequest{Handle: opened.Handle})
 		dirtyFlush <- flushErr
 	}()
 	<-dirtyStarted
@@ -657,7 +683,7 @@ func TestCleanFlushDoesNotTakeObjectLockAndDirtyFlushDoes(t *testing.T) {
 // [ObjectLockGroup] [CleanupCandidateSnapshotLockScope]
 func TestCleanupCandidateRebuildUsesSharedObjectLock(t *testing.T) {
 	fixture := newNamespaceFixture(t)
-	created, err := fixture.layer.CreateLocked(CreateRequest{ParentID: fixture.rootID, Name: "cleanup-scan", Mode: 0644})
+	created, err := fixture.layer.Create(CreateRequest{ParentID: fixture.rootID, Name: "cleanup-scan", Mode: 0644})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -685,22 +711,22 @@ func TestCleanupCandidateRebuildUsesSharedObjectLock(t *testing.T) {
 // [ObjectLockGroup] [WriteObjectLockCondition]
 func TestEmptyWriteDoesNotTakeObjectLock(t *testing.T) {
 	fixture := newNamespaceFixture(t)
-	created, err := fixture.layer.CreateLocked(CreateRequest{ParentID: fixture.rootID, Name: "empty-write", Mode: 0644})
+	created, err := fixture.layer.Create(CreateRequest{ParentID: fixture.rootID, Name: "empty-write", Mode: 0644})
 	if err != nil {
 		t.Fatal(err)
 	}
-	opened, err := fixture.layer.OpenLocked(OpenRequest{ObjectID: created.ObjectID, Flags: uint32(syscall.O_RDWR)})
+	opened, err := fixture.layer.Open(OpenRequest{ObjectID: created.ObjectID, Flags: uint32(syscall.O_RDWR)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer fixture.layer.ReleaseLocked(ReleaseRequest{Handle: opened.Handle})
+	defer fixture.layer.Release(ReleaseRequest{Handle: opened.Handle})
 	group, err := fixture.layer.lockObjects(objectLockMemberRequest{id: created.ObjectID, mode: objectLockExclusive})
 	if err != nil {
 		t.Fatal(err)
 	}
 	completed := make(chan error, 1)
 	go func() {
-		_, writeErr := fixture.layer.WriteLocked(WriteRequest{Handle: opened.Handle, ObjectID: created.ObjectID})
+		_, writeErr := fixture.layer.Write(WriteRequest{Handle: opened.Handle, ObjectID: created.ObjectID})
 		completed <- writeErr
 	}()
 	select {
@@ -755,7 +781,7 @@ func TestGetAttrDirectoryWaitsForImmediateChildObjectLock(t *testing.T) {
 	completed := make(chan error, 1)
 	go func() {
 		close(started)
-		_, attrErr := layer.GetAttrLocked(GetAttrRequest{ObjectID: rootID})
+		_, attrErr := layer.GetAttr(GetAttrRequest{ObjectID: rootID})
 		completed <- attrErr
 	}()
 	<-started
@@ -774,15 +800,15 @@ func TestGetAttrDirectoryWaitsForImmediateChildObjectLock(t *testing.T) {
 // [ObjectLockGroup]
 func TestFsyncTakesObjectLockEvenWhenCacheIsClean(t *testing.T) {
 	fixture := newNamespaceFixture(t)
-	created, err := fixture.layer.CreateLocked(CreateRequest{ParentID: fixture.rootID, Name: "fsync-file", Mode: 0644})
+	created, err := fixture.layer.Create(CreateRequest{ParentID: fixture.rootID, Name: "fsync-file", Mode: 0644})
 	if err != nil {
 		t.Fatal(err)
 	}
-	opened, err := fixture.layer.OpenLocked(OpenRequest{ObjectID: created.ObjectID, Flags: uint32(syscall.O_RDWR)})
+	opened, err := fixture.layer.Open(OpenRequest{ObjectID: created.ObjectID, Flags: uint32(syscall.O_RDWR)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer fixture.layer.ReleaseLocked(ReleaseRequest{Handle: opened.Handle})
+	defer fixture.layer.Release(ReleaseRequest{Handle: opened.Handle})
 	group, err := fixture.layer.lockObjects(objectLockMemberRequest{id: created.ObjectID, mode: objectLockShared})
 	if err != nil {
 		t.Fatal(err)
@@ -791,7 +817,7 @@ func TestFsyncTakesObjectLockEvenWhenCacheIsClean(t *testing.T) {
 	completed := make(chan error, 1)
 	go func() {
 		close(started)
-		_, fsyncErr := fixture.layer.FsyncLocked(FsyncRequest{Handle: opened.Handle})
+		_, fsyncErr := fixture.layer.Fsync(FsyncRequest{Handle: opened.Handle})
 		completed <- fsyncErr
 	}()
 	<-started

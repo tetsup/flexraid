@@ -27,7 +27,15 @@ func New(layer *management.Management, rootID shared.ObjectID) (*FileSystem, err
 	if layer == nil {
 		return nil, fmt.Errorf("orchestration layer is nil")
 	}
-	attributes, err := layer.GetAttr(orchestration.GetAttrRequest{ObjectID: rootID})
+	var attributes orchestration.GetAttrResponse
+	err := layer.RunForeground(context.Background(), func(operationContext context.Context) error {
+		var getAttrErr error
+		attributes, getAttrErr = layer.GetAttr(orchestration.GetAttrRequest{
+			Context:  operationContext,
+			ObjectID: rootID,
+		})
+		return getAttrErr
+	})
 	if err != nil {
 		return nil, fmt.Errorf("get root attributes: %w", err)
 	}
@@ -72,7 +80,100 @@ var (
 	_ fs.NodeStatfser   = (*node)(nil)
 )
 
+type createCallbackResult struct {
+	inode  *fs.Inode
+	handle fs.FileHandle
+	flags  uint32
+}
+
+type foregroundRunner interface {
+	RunForeground(context.Context, management.ForegroundOperation) error
+}
+
+// [ExecutionSchedulerContract]
+func withForeground[T any](layer foregroundRunner, ctx context.Context, run func(context.Context) (T, syscall.Errno)) (T, syscall.Errno) {
+	var result T
+	err := layer.RunForeground(ctx, func(operationContext context.Context) error {
+		var errno syscall.Errno
+		result, errno = run(operationContext)
+		if errno != 0 {
+			return errno
+		}
+		return nil
+	})
+	if err != nil {
+		var zero T
+		return zero, toErrno(err)
+	}
+	return result, 0
+}
+
 func (n *node) Lookup(ctx context.Context, name string, out *gofuse.EntryOut) (*fs.Inode, syscall.Errno) {
+	return withForeground(n.layer, ctx, func(operationContext context.Context) (*fs.Inode, syscall.Errno) {
+		return n.lookup(operationContext, name, out)
+	})
+}
+
+func (n *node) Readdir(ctx context.Context) (fs.DirStream, syscall.Errno) {
+	return withForeground(n.layer, ctx, n.readdir)
+}
+
+func (n *node) Create(ctx context.Context, name string, flags, mode uint32, out *gofuse.EntryOut) (*fs.Inode, fs.FileHandle, uint32, syscall.Errno) {
+	if flags&uint32(syscall.O_ACCMODE) == uint32(syscall.O_ACCMODE) {
+		return nil, nil, 0, syscall.EINVAL
+	}
+	result, errno := withForeground(n.layer, ctx, func(operationContext context.Context) (createCallbackResult, syscall.Errno) {
+		inode, handle, openFlags, callbackErrno := n.create(operationContext, name, flags, mode, out)
+		return createCallbackResult{inode: inode, handle: handle, flags: openFlags}, callbackErrno
+	})
+	return result.inode, result.handle, result.flags, errno
+}
+
+func (n *node) Mknod(ctx context.Context, name string, mode, umask uint32, out *gofuse.EntryOut) (*fs.Inode, syscall.Errno) {
+	fileType := mode & syscall.S_IFMT
+	if fileType == 0 {
+		return nil, syscall.EINVAL
+	}
+	if fileType != syscall.S_IFREG {
+		return nil, syscall.EOPNOTSUPP
+	}
+	return withForeground(n.layer, ctx, func(operationContext context.Context) (*fs.Inode, syscall.Errno) {
+		return n.mknod(operationContext, name, mode, umask, out)
+	})
+}
+
+func (n *node) Mkdir(ctx context.Context, name string, mode uint32, out *gofuse.EntryOut) (*fs.Inode, syscall.Errno) {
+	return withForeground(n.layer, ctx, func(operationContext context.Context) (*fs.Inode, syscall.Errno) {
+		return n.mkdir(operationContext, name, mode, out)
+	})
+}
+
+func (n *node) Link(ctx context.Context, existing fs.InodeEmbedder, name string, out *gofuse.EntryOut) (*fs.Inode, syscall.Errno) {
+	if existing == nil || existing.EmbeddedInode() == nil {
+		return nil, syscall.EXDEV
+	}
+	return withForeground(n.layer, ctx, func(operationContext context.Context) (*fs.Inode, syscall.Errno) {
+		return n.link(operationContext, existing, name, out)
+	})
+}
+
+func (n *node) Symlink(ctx context.Context, target, name string, out *gofuse.EntryOut) (*fs.Inode, syscall.Errno) {
+	return withForeground(n.layer, ctx, func(operationContext context.Context) (*fs.Inode, syscall.Errno) {
+		return n.symlink(operationContext, target, name, out)
+	})
+}
+
+func (n *node) Setattr(ctx context.Context, fh fs.FileHandle, in *gofuse.SetAttrIn, out *gofuse.AttrOut) syscall.Errno {
+	if in == nil {
+		return syscall.EINVAL
+	}
+	_, errno := withForeground(n.layer, ctx, func(operationContext context.Context) (struct{}, syscall.Errno) {
+		return struct{}{}, n.setattr(operationContext, fh, in, out)
+	})
+	return errno
+}
+
+func (n *node) lookup(ctx context.Context, name string, out *gofuse.EntryOut) (*fs.Inode, syscall.Errno) {
 	defer traceFUSECallback("Lookup", "parent_id", n.objectID.String(), "name", name)()
 	if errno := n.layer.LifecycleErrno(); errno != 0 {
 		return nil, errno
@@ -103,7 +204,7 @@ func (n *node) Getattr(ctx context.Context, _ fs.FileHandle, out *gofuse.AttrOut
 	return 0
 }
 
-func (n *node) Readdir(ctx context.Context) (fs.DirStream, syscall.Errno) {
+func (n *node) readdir(ctx context.Context) (fs.DirStream, syscall.Errno) {
 	defer traceFUSECallback("Readdir", "object_id", n.objectID.String())()
 	if errno := n.layer.LifecycleErrno(); errno != 0 {
 		return nil, errno
@@ -185,8 +286,18 @@ func (n *node) Flush(ctx context.Context, fh fs.FileHandle) syscall.Errno {
 	if errno := n.layer.LifecycleErrno(); errno != 0 {
 		return errno
 	}
-	_, err := n.layer.Flush(orchestration.FlushRequest{Context: ctx, Handle: handle.handle})
-	return toErrno(err)
+	// FUSE Flush is the close(2) path for dirty cache publication. The kernel
+	// ignores Release errors, so an interrupted Flush could otherwise abandon
+	// the only remaining opportunity to commit pending writes before the handle
+	// is forgotten. Keep Foreground admission, but detach request cancellation.
+	if ctx != nil {
+		ctx = context.WithoutCancel(ctx)
+	}
+	_, errno := withForeground(n.layer, ctx, func(operationContext context.Context) (struct{}, syscall.Errno) {
+		_, err := n.layer.Flush(orchestration.FlushRequest{Context: operationContext, Handle: handle.handle})
+		return struct{}{}, toErrno(err)
+	})
+	return errno
 }
 
 func (n *node) Fsync(ctx context.Context, fh fs.FileHandle, _ uint32) syscall.Errno {
@@ -212,7 +323,7 @@ func (n *node) Release(ctx context.Context, fh fs.FileHandle) syscall.Errno {
 	return toErrno(err)
 }
 
-func (n *node) Create(ctx context.Context, name string, flags, mode uint32, out *gofuse.EntryOut) (*fs.Inode, fs.FileHandle, uint32, syscall.Errno) {
+func (n *node) create(ctx context.Context, name string, flags, mode uint32, out *gofuse.EntryOut) (*fs.Inode, fs.FileHandle, uint32, syscall.Errno) {
 	defer traceFUSECallback("Create", "parent_id", n.objectID.String(), "name", name, "mode", mode, "flags", flags)()
 	if flags&uint32(syscall.O_ACCMODE) == uint32(syscall.O_ACCMODE) {
 		return nil, nil, 0, syscall.EINVAL
@@ -246,7 +357,7 @@ func (n *node) Create(ctx context.Context, name string, flags, mode uint32, out 
 
 // Mknod creates regular files through the same Orchestration path as Create.
 // Special files are intentionally unsupported by the initial FlexRAID format.
-func (n *node) Mknod(ctx context.Context, name string, mode, _ uint32, out *gofuse.EntryOut) (*fs.Inode, syscall.Errno) {
+func (n *node) mknod(ctx context.Context, name string, mode, _ uint32, out *gofuse.EntryOut) (*fs.Inode, syscall.Errno) {
 	defer traceFUSECallback("Mknod", "parent_id", n.objectID.String(), "name", name, "mode", mode)()
 	fileType := mode & syscall.S_IFMT
 	if fileType == 0 {
@@ -278,7 +389,7 @@ func (n *node) Mknod(ctx context.Context, name string, mode, _ uint32, out *gofu
 	return inode, 0
 }
 
-func (n *node) Mkdir(ctx context.Context, name string, mode uint32, out *gofuse.EntryOut) (*fs.Inode, syscall.Errno) {
+func (n *node) mkdir(ctx context.Context, name string, mode uint32, out *gofuse.EntryOut) (*fs.Inode, syscall.Errno) {
 	defer traceFUSECallback("Mkdir", "parent_id", n.objectID.String(), "name", name, "mode", mode)()
 	if errno := n.layer.LifecycleErrno(); errno != 0 {
 		return nil, errno
@@ -341,7 +452,7 @@ func (n *node) Rename(ctx context.Context, name string, newParent fs.InodeEmbedd
 	return toErrno(err)
 }
 
-func (n *node) Link(ctx context.Context, existing fs.InodeEmbedder, name string, out *gofuse.EntryOut) (*fs.Inode, syscall.Errno) {
+func (n *node) link(ctx context.Context, existing fs.InodeEmbedder, name string, out *gofuse.EntryOut) (*fs.Inode, syscall.Errno) {
 	defer traceFUSECallback("Link", "parent_id", n.objectID.String(), "name", name)()
 	if existing == nil || existing.EmbeddedInode() == nil {
 		return nil, syscall.EXDEV
@@ -367,7 +478,7 @@ func (n *node) Link(ctx context.Context, existing fs.InodeEmbedder, name string,
 	return inode, 0
 }
 
-func (n *node) Symlink(ctx context.Context, target, name string, out *gofuse.EntryOut) (*fs.Inode, syscall.Errno) {
+func (n *node) symlink(ctx context.Context, target, name string, out *gofuse.EntryOut) (*fs.Inode, syscall.Errno) {
 	defer traceFUSECallback("Symlink", "parent_id", n.objectID.String(), "name", name, "target_len", len(target))()
 	if errno := n.layer.LifecycleErrno(); errno != 0 {
 		return nil, errno
@@ -402,7 +513,7 @@ func (n *node) Readlink(ctx context.Context) ([]byte, syscall.Errno) {
 	return []byte(result.Target), 0
 }
 
-func (n *node) Setattr(ctx context.Context, fh fs.FileHandle, in *gofuse.SetAttrIn, out *gofuse.AttrOut) syscall.Errno {
+func (n *node) setattr(ctx context.Context, fh fs.FileHandle, in *gofuse.SetAttrIn, out *gofuse.AttrOut) syscall.Errno {
 	var valid uint32
 	if in != nil {
 		valid = in.Valid

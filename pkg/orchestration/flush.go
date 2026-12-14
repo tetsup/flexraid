@@ -16,7 +16,7 @@ type FlushRequest struct {
 }
 type FlushResponse struct{ PersistedStripes uint32 }
 
-func (o *Orchestration) FlushLocked(r FlushRequest) (response FlushResponse, err error) {
+func (o *Orchestration) Flush(r FlushRequest) (response FlushResponse, err error) {
 	started := time.Now()
 	defer func() { o.recordOperation("Flush", started, err) }()
 
@@ -134,7 +134,7 @@ type FsyncRequest struct {
 }
 type FsyncResponse struct{ PersistedStripes uint32 }
 
-func (o *Orchestration) FsyncLocked(r FsyncRequest) (response FsyncResponse, err error) {
+func (o *Orchestration) Fsync(r FsyncRequest) (response FsyncResponse, err error) {
 	started := time.Now()
 	group, lockErr := o.lockHandleObject(r.Handle, objectLockExclusive)
 	if lockErr != nil {

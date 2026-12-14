@@ -20,7 +20,7 @@ type UnlinkResponse struct{}
 
 // Unlink removes a name from a directory. Object-kind-specific state changes
 // are kept in separate internal functions.
-func (layer *Orchestration) UnlinkLocked(request UnlinkRequest) (response UnlinkResponse, err error) {
+func (layer *Orchestration) Unlink(request UnlinkRequest) (response UnlinkResponse, err error) {
 	started := time.Now()
 	group, lockErr := layer.lockNamespaceEntries(objectLockExclusive, true, namespaceLockEntry{parentID: request.ParentID, name: request.Name})
 	if lockErr != nil {

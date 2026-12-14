@@ -74,11 +74,11 @@ func newWriteFixture(t *testing.T) writeFixture {
 
 func openWriteHandle(t *testing.T, layer *Orchestration, id shared.ObjectID, flags uint32) *FileHandle {
 	t.Helper()
-	opened, err := layer.OpenLocked(OpenRequest{ObjectID: id, Flags: flags})
+	opened, err := layer.Open(OpenRequest{ObjectID: id, Flags: flags})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = layer.ReleaseLocked(ReleaseRequest{Handle: opened.Handle}) })
+	t.Cleanup(func() { _, _ = layer.Release(ReleaseRequest{Handle: opened.Handle}) })
 	return opened.Handle
 }
 
@@ -87,10 +87,10 @@ func TestWriteUpdatesSharedCacheVisibleToOtherHandle(t *testing.T) {
 	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
 	reader := openWriteHandle(t, fixture.layer, fixture.linkID, uint32(syscall.O_RDONLY))
 	patch := []byte("modified-across-stripes")
-	if got, err := fixture.layer.WriteLocked(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Offset: 53, Data: patch}); err != nil || got.Written != uint32(len(patch)) {
+	if got, err := fixture.layer.Write(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Offset: 53, Data: patch}); err != nil || got.Written != uint32(len(patch)) {
 		t.Fatalf("Write = %+v, %v", got, err)
 	}
-	read, err := fixture.layer.ReadLocked(ReadRequest{Handle: reader, ObjectID: fixture.linkID, Offset: 45, Size: 45})
+	read, err := fixture.layer.Read(ReadRequest{Handle: reader, ObjectID: fixture.linkID, Offset: 45, Size: 45})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestConcurrentReadWriteFlushAndMetricsShareObjectLock(t *testing.T) {
 		go func() {
 			defer group.Done()
 			for index := 0; index < 30; index++ {
-				if _, err := fixture.layer.ReadLocked(ReadRequest{Handle: reader, ObjectID: fixture.fileID, Offset: 0, Size: 32}); err != nil {
+				if _, err := fixture.layer.Read(ReadRequest{Handle: reader, ObjectID: fixture.fileID, Offset: 0, Size: 32}); err != nil {
 					errorsFound <- err
 					return
 				}
@@ -146,12 +146,12 @@ func TestConcurrentReadWriteFlushAndMetricsShareObjectLock(t *testing.T) {
 	go func() {
 		defer group.Done()
 		for index := 0; index < 20; index++ {
-			if _, err := fixture.layer.WriteLocked(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Offset: 4, Data: []byte("lock")}); err != nil {
+			if _, err := fixture.layer.Write(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Offset: 4, Data: []byte("lock")}); err != nil {
 				errorsFound <- err
 				return
 			}
 			if index%5 == 4 {
-				if _, err := fixture.layer.FlushLocked(FlushRequest{Handle: writer}); err != nil {
+				if _, err := fixture.layer.Flush(FlushRequest{Handle: writer}); err != nil {
 					errorsFound <- err
 					return
 				}
@@ -180,11 +180,11 @@ func TestWriteExtendsFileAndZeroFillsGap(t *testing.T) {
 	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
 	offset := uint64(len(fixture.payload) + 7)
 	patch := []byte("tail")
-	if _, err := fixture.layer.WriteLocked(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Offset: offset, Data: patch}); err != nil {
+	if _, err := fixture.layer.Write(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Offset: offset, Data: patch}); err != nil {
 		t.Fatal(err)
 	}
 	reader := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDONLY))
-	read, err := fixture.layer.ReadLocked(ReadRequest{Handle: reader, ObjectID: fixture.fileID, Offset: uint64(len(fixture.payload)), Size: 11})
+	read, err := fixture.layer.Read(ReadRequest{Handle: reader, ObjectID: fixture.fileID, Offset: uint64(len(fixture.payload)), Size: 11})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +192,7 @@ func TestWriteExtendsFileAndZeroFillsGap(t *testing.T) {
 	if !bytes.Equal(read.Data, want) {
 		t.Fatalf("extended range = %v, want %v", read.Data, want)
 	}
-	attrs, err := fixture.layer.GetAttrLocked(GetAttrRequest{ObjectID: fixture.fileID})
+	attrs, err := fixture.layer.GetAttr(GetAttrRequest{ObjectID: fixture.fileID})
 	if err != nil || attrs.Attributes.Size != offset+uint64(len(patch)) {
 		t.Fatalf("GetAttr = %+v, %v", attrs, err)
 	}
@@ -206,12 +206,12 @@ func TestWriteAppendUsesSharedCurrentSize(t *testing.T) {
 		handle *FileHandle
 		data   []byte
 	}{{first, []byte("one")}, {second, []byte("two")}} {
-		if _, err := fixture.layer.WriteLocked(WriteRequest{Handle: item.handle, ObjectID: fixture.fileID, Data: item.data}); err != nil {
+		if _, err := fixture.layer.Write(WriteRequest{Handle: item.handle, ObjectID: fixture.fileID, Data: item.data}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	reader := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDONLY))
-	read, err := fixture.layer.ReadLocked(ReadRequest{Handle: reader, ObjectID: fixture.fileID, Offset: uint64(len(fixture.payload)), Size: 6})
+	read, err := fixture.layer.Read(ReadRequest{Handle: reader, ObjectID: fixture.fileID, Offset: uint64(len(fixture.payload)), Size: 6})
 	if err != nil || !bytes.Equal(read.Data, []byte("onetwo")) {
 		t.Fatalf("append Read = %q, %v", read.Data, err)
 	}
@@ -219,15 +219,15 @@ func TestWriteAppendUsesSharedCurrentSize(t *testing.T) {
 
 func TestWriteRejectsInvalidHandleAndAccessMode(t *testing.T) {
 	fixture := newWriteFixture(t)
-	if _, err := fixture.layer.WriteLocked(WriteRequest{ObjectID: fixture.fileID, Data: []byte("x")}); !errors.Is(err, os.ErrInvalid) {
+	if _, err := fixture.layer.Write(WriteRequest{ObjectID: fixture.fileID, Data: []byte("x")}); !errors.Is(err, os.ErrInvalid) {
 		t.Fatalf("Write without handle = %v", err)
 	}
 	reader := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDONLY))
-	if _, err := fixture.layer.WriteLocked(WriteRequest{Handle: reader, ObjectID: fixture.fileID, Data: []byte("x")}); !errors.Is(err, os.ErrPermission) {
+	if _, err := fixture.layer.Write(WriteRequest{Handle: reader, ObjectID: fixture.fileID, Data: []byte("x")}); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("Write through read-only handle = %v", err)
 	}
 	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_WRONLY))
-	if _, err := fixture.layer.WriteLocked(WriteRequest{Handle: writer, ObjectID: fixture.linkID, Data: []byte("x")}); err != nil {
+	if _, err := fixture.layer.Write(WriteRequest{Handle: writer, ObjectID: fixture.linkID, Data: []byte("x")}); err != nil {
 		t.Fatalf("Write through HardLink = %v", err)
 	}
 }
@@ -243,7 +243,7 @@ func TestWriteSyncModesPersistBeforeReturning(t *testing.T) {
 		t.Run(mode.name, func(t *testing.T) {
 			fixture := newWriteFixture(t)
 			writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_WRONLY)|mode.flag)
-			if got, err := fixture.layer.WriteLocked(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Data: []byte("x")}); err != nil || got.Written != 1 {
+			if got, err := fixture.layer.Write(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Data: []byte("x")}); err != nil || got.Written != 1 {
 				t.Fatalf("synchronous Write = %+v, %v; want one byte, success", got, err)
 			}
 			persisted, err := fixture.layer.distribution.ReadStripe(distribution.ReadStripeRequest{
@@ -264,7 +264,7 @@ func TestWriteCancellationDoesNotChangeCache(t *testing.T) {
 	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := fixture.layer.WriteLocked(WriteRequest{Context: ctx, Handle: writer, ObjectID: fixture.fileID, Data: []byte("x")}); !errors.Is(err, context.Canceled) {
+	if _, err := fixture.layer.Write(WriteRequest{Context: ctx, Handle: writer, ObjectID: fixture.fileID, Data: []byte("x")}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled Write = %v", err)
 	}
 	file := fixture.layer.objects[fixture.fileID].file
@@ -276,21 +276,21 @@ func TestWriteCancellationDoesNotChangeCache(t *testing.T) {
 func TestWriteReplansAndFlushesAcrossMirrorParityBoundary(t *testing.T) {
 	fixture := newWriteFixture(t)
 	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
-	if _, err := fixture.layer.WriteLocked(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Offset: 3072, Data: []byte("x")}); err != nil {
+	if _, err := fixture.layer.Write(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Offset: 3072, Data: []byte("x")}); err != nil {
 		t.Fatal(err)
 	}
 	file := fixture.layer.objects[fixture.fileID].file
 	if file.header.Size != 3073 || file.header.Layout.Mode != layoutModeStripe {
 		t.Fatalf("updated header = %+v", file.header)
 	}
-	flushed, err := fixture.layer.FlushLocked(FlushRequest{Handle: writer})
+	flushed, err := fixture.layer.Flush(FlushRequest{Handle: writer})
 	if err != nil || flushed.PersistedStripes != 1 {
 		t.Fatalf("Flush = %+v, %v", flushed, err)
 	}
 	stripe0 := file.stripeCache[0]
 	file.stripeCache = map[uint64]*stripeCacheEntry{0: stripe0}
 	reader := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDONLY))
-	got, err := fixture.layer.ReadLocked(ReadRequest{Handle: reader, ObjectID: fixture.fileID, Offset: 3072, Size: 1})
+	got, err := fixture.layer.Read(ReadRequest{Handle: reader, ObjectID: fixture.fileID, Offset: 3072, Size: 1})
 	if err != nil || !bytes.Equal(got.Data, []byte("x")) {
 		t.Fatalf("Read after replan+Flush = %q, %v", got.Data, err)
 	}
@@ -299,14 +299,14 @@ func TestWriteReplansAndFlushesAcrossMirrorParityBoundary(t *testing.T) {
 func TestTruncateReplansAndZeroFillsGrowth(t *testing.T) {
 	fixture := newWriteFixture(t)
 	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
-	if _, err := fixture.layer.TruncateLocked(TruncateRequest{Handle: writer, ObjectID: fixture.fileID, Size: 100}); err != nil {
+	if _, err := fixture.layer.Truncate(TruncateRequest{Handle: writer, ObjectID: fixture.fileID, Size: 100}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixture.layer.TruncateLocked(TruncateRequest{Handle: writer, ObjectID: fixture.fileID, Size: 120}); err != nil {
+	if _, err := fixture.layer.Truncate(TruncateRequest{Handle: writer, ObjectID: fixture.fileID, Size: 120}); err != nil {
 		t.Fatal(err)
 	}
 	reader := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDONLY))
-	got, err := fixture.layer.ReadLocked(ReadRequest{Handle: reader, ObjectID: fixture.fileID, Offset: 100, Size: 20})
+	got, err := fixture.layer.Read(ReadRequest{Handle: reader, ObjectID: fixture.fileID, Offset: 100, Size: 20})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,13 +318,13 @@ func TestTruncateReplansAndZeroFillsGrowth(t *testing.T) {
 func TestFsyncSynchronizesAlreadyCleanStripes(t *testing.T) {
 	fixture := newWriteFixture(t)
 	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
-	if _, err := fixture.layer.WriteLocked(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Data: []byte("sync")}); err != nil {
+	if _, err := fixture.layer.Write(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Data: []byte("sync")}); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
-	if result, err := fixture.layer.FlushLocked(FlushRequest{Handle: writer}); err != nil || result.PersistedStripes == 0 {
+	if result, err := fixture.layer.Flush(FlushRequest{Handle: writer}); err != nil || result.PersistedStripes == 0 {
 		t.Fatalf("Flush before Fsync = %+v, %v; want persisted stripe", result, err)
 	}
-	if result, err := fixture.layer.FsyncLocked(FsyncRequest{Handle: writer}); err != nil || result.PersistedStripes != 0 {
+	if result, err := fixture.layer.Fsync(FsyncRequest{Handle: writer}); err != nil || result.PersistedStripes != 0 {
 		t.Fatalf("Fsync clean cache = %+v, %v; want no pending stripe writes", result, err)
 	}
 
@@ -354,7 +354,7 @@ func TestFsyncSynchronizesAlreadyCleanStripes(t *testing.T) {
 	if _, err := ioLayer.Delete(physicalio.DeleteRequest{Context: context.Background(), Key: chunkKey}); err != nil {
 		t.Fatalf("delete chunk to make Fsync fail: %v", err)
 	}
-	if _, err := fixture.layer.FsyncLocked(FsyncRequest{Handle: writer}); err == nil {
+	if _, err := fixture.layer.Fsync(FsyncRequest{Handle: writer}); err == nil {
 		t.Error("Fsync succeeded after a latest physical chunk was removed; want synchronization error")
 	}
 }
@@ -362,16 +362,16 @@ func TestFsyncSynchronizesAlreadyCleanStripes(t *testing.T) {
 func TestFlushOfCleanFileSucceedsWhenRequestCanceled(t *testing.T) {
 	fixture := newWriteFixture(t)
 	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
-	if _, err := fixture.layer.WriteLocked(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Data: []byte("sync")}); err != nil {
+	if _, err := fixture.layer.Write(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Data: []byte("sync")}); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
-	if result, err := fixture.layer.FsyncLocked(FsyncRequest{Handle: writer}); err != nil {
+	if result, err := fixture.layer.Fsync(FsyncRequest{Handle: writer}); err != nil {
 		t.Fatalf("Fsync: %+v, %v", result, err)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	result, err := fixture.layer.FlushLocked(FlushRequest{Context: ctx, Handle: writer})
+	result, err := fixture.layer.Flush(FlushRequest{Context: ctx, Handle: writer})
 	if err != nil {
 		t.Fatalf("Flush after successful Fsync with canceled request: %+v, %v", result, err)
 	}
@@ -383,13 +383,13 @@ func TestFlushOfCleanFileSucceedsWhenRequestCanceled(t *testing.T) {
 func TestFlushWithDirtyDataStillHonorsCanceledRequest(t *testing.T) {
 	fixture := newWriteFixture(t)
 	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
-	if _, err := fixture.layer.WriteLocked(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Data: []byte("dirty")}); err != nil {
+	if _, err := fixture.layer.Write(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Data: []byte("dirty")}); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := fixture.layer.FlushLocked(FlushRequest{Context: ctx, Handle: writer}); !errors.Is(err, context.Canceled) {
+	if _, err := fixture.layer.Flush(FlushRequest{Context: ctx, Handle: writer}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Flush with dirty data error = %v, want context.Canceled", err)
 	}
 	entry := fixture.layer.objects[fixture.fileID].file.stripeCache[0]
@@ -404,7 +404,7 @@ func TestFailedStripe0CommitKeepsCacheDirtyAndRetriesSameVersion(t *testing.T) {
 	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
 	firstCapacity := uint64(cfg.MinimumChunkSize)*3 - cfg.HeaderReservedSize
 	patch := []byte("commit-retry")
-	if _, err := fixture.layer.WriteLocked(WriteRequest{
+	if _, err := fixture.layer.Write(WriteRequest{
 		Handle: writer, ObjectID: fixture.fileID,
 		Offset: firstCapacity + 17, Data: patch,
 	}); err != nil {
@@ -419,7 +419,7 @@ func TestFailedStripe0CommitKeepsCacheDirtyAndRetriesSameVersion(t *testing.T) {
 	}
 	stripe0Length := len(stripe0.data)
 	stripe0.data = append(stripe0.data, 0) // Force Stripe 0 to reject after data Stripe 1 was written.
-	if _, err := fixture.layer.FlushLocked(FlushRequest{Handle: writer}); err == nil {
+	if _, err := fixture.layer.Flush(FlushRequest{Handle: writer}); err == nil {
 		t.Fatal("Flush succeeded with an oversized Stripe 0 payload")
 	}
 	if stripe0.state != stripeCacheDirty || stripe1.state != stripeCacheDirty {
@@ -449,7 +449,7 @@ func TestFailedStripe0CommitKeepsCacheDirtyAndRetriesSameVersion(t *testing.T) {
 	}
 
 	stripe0.data = stripe0.data[:stripe0Length]
-	if result, err := fixture.layer.FlushLocked(FlushRequest{Handle: writer}); err != nil || result.PersistedStripes != 2 {
+	if result, err := fixture.layer.Flush(FlushRequest{Handle: writer}); err != nil || result.PersistedStripes != 2 {
 		t.Fatalf("retry Flush = %+v, %v; want two committed Stripes", result, err)
 	}
 	targetVersion := watermarkBefore + 1
@@ -482,7 +482,7 @@ func TestWriteDoesNotReloadStripeZeroWhenCacheIsMissing(t *testing.T) {
 	fixture := newWriteFixture(t)
 	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
 	fixture.layer.objects[fixture.fileID].file.stripeCache = make(map[uint64]*stripeCacheEntry)
-	_, err := fixture.layer.WriteLocked(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Offset: 0, Data: []byte("x")})
+	_, err := fixture.layer.Write(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Offset: 0, Data: []byte("x")})
 	if !errors.Is(err, distribution.ErrDataCorrupted) {
 		t.Fatalf("Write without Stripe 0 cache = %v, want ErrDataCorrupted", err)
 	}

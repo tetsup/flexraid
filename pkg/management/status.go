@@ -212,7 +212,7 @@ func (layer *Management) GetDetailedStatus(request GetDetailedStatusRequest) (re
 			return GetDetailedStatusResponse{}, cacheErr
 		}
 		result.CleanupCandidateCount = cache.RuntimeMemory.CleanupCandidateCount
-		statfs, statErr := orchestrationLayer.StatFsLocked(orchestration.StatFsRequest{Context: request.Context})
+		statfs, statErr := orchestrationLayer.StatFs(orchestration.StatFsRequest{Context: request.Context})
 		if statErr != nil {
 			result.LogicalCapacityError = statErr.Error()
 		} else {
@@ -337,7 +337,7 @@ func (layer *Management) Inspect(request InspectRequest) (response InspectRespon
 			result.Namespace = namespace
 			result.NamespaceAvailable = true
 		}
-		statfs, statErr := orchestrationLayer.StatFsLocked(orchestration.StatFsRequest{Context: request.Context})
+		statfs, statErr := orchestrationLayer.StatFs(orchestration.StatFsRequest{Context: request.Context})
 		if statErr != nil {
 			result.LogicalCapacityError = statErr.Error()
 		} else {

@@ -22,7 +22,7 @@ type LinkResponse struct {
 }
 
 // Link creates a namespace entry that directly references the source File data object.
-func (layer *Orchestration) LinkLocked(request LinkRequest) (response LinkResponse, err error) {
+func (layer *Orchestration) Link(request LinkRequest) (response LinkResponse, err error) {
 	started := time.Now()
 	requests := []objectLockMemberRequest{{id: request.ParentID, mode: objectLockExclusive}, {id: request.SourceID, mode: objectLockShared}}
 	if source := layer.getObject(request.SourceID); source != nil {

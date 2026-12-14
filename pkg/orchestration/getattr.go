@@ -34,7 +34,7 @@ type ObjectAttributes struct {
 type GetAttrResponse struct{ Attributes ObjectAttributes }
 
 // GetAttr returns the in-memory logical attributes of an object.
-func (layer *Orchestration) GetAttrLocked(request GetAttrRequest) (response GetAttrResponse, err error) {
+func (layer *Orchestration) GetAttr(request GetAttrRequest) (response GetAttrResponse, err error) {
 	started := time.Now()
 	group, lockErr := layer.lockGetAttrObjects(request.ObjectID)
 	if lockErr != nil {
