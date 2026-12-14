@@ -998,3 +998,81 @@ func (scheduler *Scheduler) runScheduledBackgroundUnit(task BackgroundTask) (don
 	return done, err, func() {
 		unlock()
 		scheduler.releaseBackgroundPermit()
+	}
+}
+
+// RunBackground admits one externally owned Background safe unit. The owner
+// retains its own worker loop and calls this method once per unit.
+func (scheduler *Scheduler) runBackground(ctx context.Context, run func(context.Context) error) error {
+	if ctx == nil {
+		return errors.New("background context is required")
+	}
+	if run == nil {
+		return errors.New("background operation is required")
+	}
+	if scheduler.Phase() != LifecycleReady {
+		return nil
+	}
+	if err := scheduler.acquireBackgroundPermit(ctx); err != nil {
+		return err
+	}
+	defer scheduler.releaseBackgroundPermitAndNotify()
+	if scheduler.Phase() != LifecycleReady {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return run(ctx)
+}
+
+func runInitializationUnit(lock *sync.Mutex, task InitializationTask) (done bool, err error, release func()) {
+	lock.Lock()
+	release = lock.Unlock
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			done = true
+			err = fmt.Errorf("initialization unit panicked: %v", recovered)
+		}
+	}()
+	done, err = task.Next(context.Background())
+	return done, err, release
+}
+
+func runBackgroundUnit(lock *sync.Mutex, task BackgroundTask) (done bool, err error, release func()) {
+	lock.Lock()
+	release = lock.Unlock
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			done = true
+			err = fmt.Errorf("background unit panicked: %v", recovered)
+		}
+	}()
+	done, err = task.Next(context.Background())
+	return done, err, release
+}
+
+func runExclusiveUnit(lock *sync.Mutex, ctx context.Context, task ExclusiveTask) (done bool, err error, release func()) {
+	lock.Lock()
+	release = lock.Unlock
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			done = true
+			err = fmt.Errorf("exclusive unit panicked: %v", recovered)
+		}
+	}()
+	if err := ctx.Err(); err != nil {
+		return true, err, release
+	}
+	done, err = task.Next(ctx)
+	return done, err, release
+}
+
+func inputIsInitializationCompletion(input LifecycleInput) bool {
+	switch input.(type) {
+	case InitializationUnitCompleted, InitializationFailed:
+		return true
+	default:
+		return false
+	}
+}

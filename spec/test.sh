@@ -998,3 +998,170 @@ run_case \
   "spec/object_namespace.cue" \
   "spec/physical_layout.cue"
 
+run_case \
+  "lifecycle-scheduler-contract" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_contract_valid.json" \
+  "contract: #ExecutionSchedulerContract" \
+  "pass"
+
+run_case \
+  "lifecycle-scheduler-idle-background" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_idle_background_valid.json" \
+  "admission: #ExecutionAdmission" \
+  "pass"
+
+run_case \
+  "lifecycle-scheduler-foreground-active-blocks-background" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_foreground_active_blocks_background_valid.json" \
+  "admission: #ExecutionAdmission" \
+  "pass"
+
+run_case \
+  "lifecycle-scheduler-foreground-waiting-blocks-background" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_foreground_waiting_blocks_background_valid.json" \
+  "admission: #ExecutionAdmission" \
+  "pass"
+
+run_case \
+  "lifecycle-scheduler-background-unit-blocks-foreground" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_background_unit_blocks_foreground_valid.json" \
+  "admission: #ExecutionAdmission" \
+  "pass"
+
+run_case \
+  "lifecycle-scheduler-background-mutual-exclusion" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_background_mutual_exclusion_invalid.json" \
+  "admission: #ExecutionAdmission" \
+  "reject"
+
+run_case \
+  "lifecycle-scheduler-exclusive-closes-foreground" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_exclusive_closes_foreground_valid.json" \
+  "admission: #ExecutionAdmission" \
+  "pass"
+
+run_case \
+  "lifecycle-scheduler-bookkeeping-during-exclusive" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_bookkeeping_during_exclusive_valid.json" \
+  "admission: #ExecutionAdmission" \
+  "pass"
+
+run_case \
+  "lifecycle-scheduler-exclusive-closes-background" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_exclusive_closes_background_valid.json" \
+  "admission: #ExecutionAdmission" \
+  "pass"
+
+run_case \
+  "lifecycle-scheduler-exclusive-active-blocks-foreground" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_exclusive_active_blocks_foreground_valid.json" \
+  "admission: #ExecutionAdmission" \
+  "pass"
+
+run_case \
+  "lifecycle-scheduler-exclusive-active-blocks-background" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_exclusive_active_blocks_background_valid.json" \
+  "admission: #ExecutionAdmission" \
+  "pass"
+
+run_case \
+  "lifecycle-scheduler-exclusive-waits-for-background" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_exclusive_waits_background_valid.json" \
+  "exclusive: #ExclusiveAdmission" \
+  "pass"
+
+run_case \
+  "lifecycle-scheduler-exclusive-starts-after-drain" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_exclusive_starts_after_drain_valid.json" \
+  "exclusive: #ExclusiveAdmission" \
+  "pass"
+
+run_case \
+  "lifecycle-scheduler-exclusive-active-overlap" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_exclusive_active_overlap_invalid.json" \
+  "exclusive: #ExclusiveAdmission" \
+  "reject"
+
+run_case \
+  "lifecycle-scheduler-exclusive-queue-open-admission" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_exclusive_queue_open_admission_invalid.json" \
+  "exclusive: #ExclusiveAdmission" \
+  "reject"
+
+run_case \
+  "lifecycle-scheduler-multiple-foreground-blocks-background" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_multiple_foreground_blocks_background_valid.json" \
+  "admission: #ExecutionAdmission" \
+  "pass"
+
+run_case \
+  "lifecycle-scheduler-multiple-foreground-waiters-block-background" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_multiple_foreground_waiters_blocks_background_valid.json" \
+  "admission: #ExecutionAdmission" \
+  "pass"
+
+run_case \
+  "lifecycle-scheduler-exclusive-waits-for-foreground" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_exclusive_waits_foreground_valid.json" \
+  "exclusive: #ExclusiveAdmission" \
+  "pass"
+
+run_case \
+  "lifecycle-scheduler-multiple-background-units-invalid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_background_units_multiple_invalid.json" \
+  "admission: #ExecutionAdmission" \
+  "reject"
+
+run_case \
+  "lifecycle-scheduler-bookkeeping-waits-for-exclusive-boundary" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_bookkeeping_waits_for_exclusive_boundary_valid.json" \
+  "admission: #ExecutionAdmission" \
+  "pass"
+
+run_case \
+  "lifecycle-scheduler-stop-closes-background" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_stop_closes_background_valid.json" \
+  "admission: #ExecutionAdmission" \
+  "pass"
+
+run_case \
+  "lifecycle-scheduler-stop-waits-for-background" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_stop_waits_background_valid.json" \
+  "exclusive: #ExclusiveAdmission" \
+  "pass"
+
+run_case \
+  "lifecycle-scheduler-stop-starts-after-drain" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_stop_starts_after_drain_valid.json" \
+  "exclusive: #ExclusiveAdmission" \
+  "pass"
+
+run_case \
+  "lifecycle-scheduler-exclusive-active-foreground-overlap" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_exclusive_active_foreground_overlap_invalid.json" \
+  "exclusive: #ExclusiveAdmission" \
+  "reject"
