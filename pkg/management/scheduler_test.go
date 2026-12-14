@@ -3,6 +3,7 @@ package management
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -131,6 +132,8 @@ func TestSchedulerInitializationFailureEntersFailedAndAllowsStop(t *testing.T) {
 	stopAndWaitScheduler(t, scheduler)
 }
 
+// [ExecutionSchedulerState]
+// [ExecutionAdmission]
 func TestSchedulerForegroundWaitsForBackgroundSafeBoundary(t *testing.T) {
 	backgroundStarted := make(chan struct{})
 	releaseBackground := make(chan struct{})
@@ -188,6 +191,8 @@ func TestSchedulerForegroundWaitsForBackgroundSafeBoundary(t *testing.T) {
 	stopAndWaitScheduler(t, scheduler)
 }
 
+// [ExecutionSchedulerState]
+// [ExecutionAdmission]
 func TestSchedulerAllowsConcurrentForegroundOperations(t *testing.T) {
 	scheduler := NewScheduler(nil)
 	if err := scheduler.Start(); err != nil {
@@ -227,6 +232,7 @@ func TestSchedulerAllowsConcurrentForegroundOperations(t *testing.T) {
 	stopAndWaitScheduler(t, scheduler)
 }
 
+// [ExclusiveAdmission]
 func TestSchedulerExclusiveDrainsForegroundAndBlocksNewRequests(t *testing.T) {
 	scheduler := NewScheduler(nil)
 	if err := scheduler.Start(); err != nil {
@@ -280,6 +286,7 @@ func TestSchedulerExclusiveDrainsForegroundAndBlocksNewRequests(t *testing.T) {
 	stopAndWaitScheduler(t, scheduler)
 }
 
+// [ExclusiveAdmission]
 func TestSchedulerStopWaitsForBackgroundAndAcceptedForeground(t *testing.T) {
 	backgroundStarted := make(chan struct{})
 	releaseBackground := make(chan struct{})
@@ -501,6 +508,7 @@ func TestNewSchedulerWithLifecycleHooks(t *testing.T) {
 	}
 }
 
+// [ExecutionAdmission]
 func TestSchedulerBackgroundPermitYieldsToForeground(t *testing.T) {
 	scheduler := NewScheduler(nil)
 	if err := scheduler.Start(); err != nil {
@@ -549,6 +557,7 @@ func TestSchedulerBackgroundPermitYieldsToForeground(t *testing.T) {
 	stopAndWaitScheduler(t, scheduler)
 }
 
+// [ExecutionAdmission]
 func TestSchedulerBackgroundPermitWaitsForForeground(t *testing.T) {
 	scheduler := NewScheduler(nil)
 	if err := scheduler.Start(); err != nil {
@@ -597,6 +606,7 @@ func TestSchedulerBackgroundPermitWaitsForForeground(t *testing.T) {
 	stopAndWaitScheduler(t, scheduler)
 }
 
+// [ExclusiveAdmission]
 func TestSchedulerClosesForegroundAdmissionBeforeExclusiveTransitionHooks(t *testing.T) {
 	enteredHook := make(chan struct{})
 	releaseHook := make(chan struct{})
@@ -642,6 +652,7 @@ func TestSchedulerClosesForegroundAdmissionBeforeExclusiveTransitionHooks(t *tes
 	stopAndWaitScheduler(t, scheduler)
 }
 
+// [ExclusiveAdmission]
 func TestSchedulerCancelsBackgroundWaiterWithoutBlockingShutdown(t *testing.T) {
 	scheduler := NewScheduler(nil)
 	if err := scheduler.Start(); err != nil {
@@ -679,6 +690,176 @@ func TestSchedulerCancelsBackgroundWaiterWithoutBlockingShutdown(t *testing.T) {
 	}
 	close(releaseForeground)
 	if err := foreground.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	stopAndWaitScheduler(t, scheduler)
+}
+
+// [ExecutionSchedulerState]
+// [ExecutionAdmission]
+func TestSchedulerMultipleForegroundWaitersDrainBeforeBackgroundResumes(t *testing.T) {
+	backgroundStarted := make(chan struct{})
+	releaseBackground := make(chan struct{})
+	secondBackgroundStarted := make(chan struct{})
+	var units atomic.Int32
+	scheduler := NewScheduler(BackgroundTaskFunc(func(context.Context) (bool, error) {
+		switch units.Add(1) {
+		case 1:
+			close(backgroundStarted)
+			<-releaseBackground
+			return false, nil
+		case 2:
+			close(secondBackgroundStarted)
+			return true, nil
+		default:
+			return true, nil
+		}
+	}))
+	if err := scheduler.Start(); err != nil {
+		t.Fatal(err)
+	}
+	readyContext, cancelReady := context.WithTimeout(context.Background(), time.Second)
+	defer cancelReady()
+	if err := scheduler.WaitReady(readyContext); err != nil {
+		t.Fatal(err)
+	}
+	waitSignal(t, backgroundStarted, "first Background unit")
+
+	const foregroundCount = 3
+	foregroundStarted := make(chan struct{}, foregroundCount)
+	releaseForeground := make(chan struct{})
+	handles := make([]*ForegroundHandle, 0, foregroundCount)
+	for index := 0; index < foregroundCount; index++ {
+		handle, err := scheduler.SubmitForeground(context.Background(), fmt.Sprintf("foreground-%d", index), func(context.Context) error {
+			foregroundStarted <- struct{}{}
+			<-releaseForeground
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		handles = append(handles, handle)
+	}
+
+	close(releaseBackground)
+	for index := 0; index < foregroundCount; index++ {
+		waitSignal(t, foregroundStarted, "concurrent waiting Foreground operation")
+	}
+	select {
+	case <-secondBackgroundStarted:
+		t.Fatal("Background resumed before all accepted Foreground operations completed")
+	default:
+	}
+
+	close(releaseForeground)
+	for _, handle := range handles {
+		if err := handle.Wait(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitSignal(t, secondBackgroundStarted, "Background after all Foreground operations")
+	stopAndWaitScheduler(t, scheduler)
+}
+
+// [ExecutionSchedulerState]
+// [ExecutionAdmission]
+func TestSchedulerAllowsFourConcurrentForegroundOperations(t *testing.T) {
+	const foregroundCount = 4
+	scheduler := NewScheduler(nil)
+	if err := scheduler.Start(); err != nil {
+		t.Fatal(err)
+	}
+	readyContext, cancelReady := context.WithTimeout(context.Background(), time.Second)
+	defer cancelReady()
+	if err := scheduler.WaitReady(readyContext); err != nil {
+		t.Fatal(err)
+	}
+
+	started := make(chan struct{}, foregroundCount)
+	release := make(chan struct{})
+	handles := make([]*ForegroundHandle, 0, foregroundCount)
+	for index := 0; index < foregroundCount; index++ {
+		handle, err := scheduler.SubmitForeground(context.Background(), fmt.Sprintf("parallel-%d", index), func(context.Context) error {
+			started <- struct{}{}
+			<-release
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		handles = append(handles, handle)
+	}
+	for index := 0; index < foregroundCount; index++ {
+		waitSignal(t, started, "concurrent Foreground operation")
+	}
+	close(release)
+	for _, handle := range handles {
+		if err := handle.Wait(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stopAndWaitScheduler(t, scheduler)
+}
+
+// [ExclusiveAdmission]
+func TestSchedulerRunsBookkeepingBetweenExclusiveUnits(t *testing.T) {
+	scheduler := NewScheduler(nil)
+	if err := scheduler.Start(); err != nil {
+		t.Fatal(err)
+	}
+	readyContext, cancelReady := context.WithTimeout(context.Background(), time.Second)
+	defer cancelReady()
+	if err := scheduler.WaitReady(readyContext); err != nil {
+		t.Fatal(err)
+	}
+
+	exclusiveFirstStarted := make(chan struct{})
+	releaseExclusiveFirst := make(chan struct{})
+	exclusiveSecondStarted := make(chan struct{})
+	var exclusiveUnits atomic.Int32
+	exclusive, err := scheduler.SubmitExclusive(context.Background(), "exclusive-with-bookkeeping", ExclusiveTaskFunc(func(context.Context) (bool, error) {
+		switch exclusiveUnits.Add(1) {
+		case 1:
+			close(exclusiveFirstStarted)
+			<-releaseExclusiveFirst
+			return false, nil
+		case 2:
+			close(exclusiveSecondStarted)
+			return true, nil
+		default:
+			return true, nil
+		}
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSignal(t, exclusiveFirstStarted, "first Exclusive safe unit")
+
+	bookkeepingStarted := make(chan struct{})
+	releaseBookkeeping := make(chan struct{})
+	bookkeeping, err := scheduler.submitForeground(context.Background(), "release-handle", func(context.Context) error {
+		close(bookkeepingStarted)
+		<-releaseBookkeeping
+		return nil
+	}, true)
+	if err != nil {
+		t.Fatalf("Bookkeeping was rejected during Exclusive drain: %v", err)
+	}
+
+	close(releaseExclusiveFirst)
+	waitSignal(t, bookkeepingStarted, "Bookkeeping between Exclusive units")
+	select {
+	case <-exclusiveSecondStarted:
+		t.Fatal("the next Exclusive unit started before accepted Bookkeeping completed")
+	default:
+	}
+
+	close(releaseBookkeeping)
+	if err := bookkeeping.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	waitSignal(t, exclusiveSecondStarted, "second Exclusive unit after Bookkeeping")
+	if err := exclusive.Wait(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	stopAndWaitScheduler(t, scheduler)

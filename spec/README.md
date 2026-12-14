@@ -19,7 +19,7 @@ produce, recover, and maintain those states.
 - `api_lock_contracts.cue` / `api_lock_contracts.json`: the lock scope of every exported API in the mechanically checked inventory, including explicit empty lock sets and Management-to-Orchestration delegation.
 - `cleanup_recovery.cue`: Stripe recovery states, Version cleanup classification (including retained physical Stripes outside the latest logical Stripe count), and runtime cleanup eligibility decisions.
 - `logical_object.cue`: composition of selected Distribution Versions with the recovered logical-file layout.
-- `lifecycle.cue`: Lifecycle phases and transitions; OperationNature catalog (including lifecycle-only Status); parallel execution condition / Background-or-Foreground mode / Foreground response profile; Management-owned Foreground-priority admission between Background processing units; AdmissionMatrix derived from the same execution conditions; phase-specific Snapshot integrity; per-Map-entry consecutive integrity-anomaly counters; and system-wide Failed conditions.
+- `lifecycle.cue`: Lifecycle phases and transitions; OperationNature catalog (including lifecycle-only Status); parallel execution condition / Background-or-Foreground mode / Foreground response profile; Management-owned Foreground-priority admission between Background processing units; callback-scoped Foreground registration; Exclusive / Stop admission closure and drain; Bookkeeping execution between Exclusive units; AdmissionMatrix derived from the same execution conditions; phase-specific Snapshot integrity; per-Map-entry consecutive integrity-anomaly counters; and system-wide Failed conditions.
 - `drive_state.cue`: per-drive physical observations, observation certainty, and derived I/O / Cleanup control permissions.
 - `placement.cue`: Object placement policy, per-Stripe physical placement capacity checks, per-Version capacity reservations, atomic multi-Drive reservation admission, and write outcome separation.
 - `test.sh`: valid/invalid fixture runner used locally and by CI.
@@ -729,6 +729,43 @@ the Orchestration Cleanup worker while Ready. It is not admitted in Maintenance
 because Ready-dependent workers have stopped, and it does not create a second
 Management Task or bypass worker ownership. Cleanup progress is observed from the
 Orchestration worker's status.
+
+### Foreground / Background / Exclusive admission
+
+`#ExecutionSchedulerState`, `#ExecutionAdmission`, `#ExclusiveAdmission`, and
+`#ExecutionSchedulerContract` define the shared Management Scheduler gate. The
+Scheduler counts active and waiting Foreground requests and admits at most one
+Background safe unit. A Background unit can start only when there is no active
+or waiting Foreground request and no Exclusive / Stop admission closure. A unit
+already in progress is not preempted; it completes its owner-defined safe
+boundary before a waiting Foreground request or Exclusive task can proceed.
+
+The Foreground admission unit is one complete FUSE callback. A callback that
+calls one Management API is admitted at that API entry; a callback that calls
+multiple Management APIs uses `Management.RunForeground` once and propagates its
+Context to nested calls. Nested APIs reuse that admission instead of incrementing
+the Foreground count again. The Orchestration Object lock group remains separate
+and is acquired independently by each Orchestration API.
+
+Exclusive and Stop requests close new Foreground and Background admission before
+being queued. Foreground requests accepted before closure are still allowed to
+start and drain. Exclusive starts only after active and waiting Foreground work
+and the active Background unit have drained. Bookkeeping operations remain
+admissible while normal admission is closed so existing handles can be released;
+they run between Exclusive safe units. Stop closes admission permanently.
+After an Exclusive queue drains and Lifecycle returns to Ready, normal admission
+reopens.
+
+Orchestration Cleanup uses one ObjectID's physical Version candidate group or
+one logical-deletion Object as its safe unit. Management MaintenanceExecutor
+uses the Provider's minimum safe unit. Both release and reacquire the same
+Background permit between units. Continuous Foreground demand may starve
+Background work by design; Background work must not delay a waiting Foreground
+request beyond the unit already in progress.
+
+The Scheduler fixtures exercise idle admission, active and waiting Foreground,
+active Background, Exclusive closure, Bookkeeping exceptions, drain readiness,
+and invalid overlapping states. These fixtures are executed by `spec/test.sh`.
 
 The current CLI command tree names `system`, `drive`, `cleanup`, and `config`.
 MaintenanceRequest, Reinitialize, and Recovery / Scrub task operations are

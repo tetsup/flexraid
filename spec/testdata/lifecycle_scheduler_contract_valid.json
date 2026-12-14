@@ -2,14 +2,26 @@
   "contract": {
     "owner": "Management",
     "foregroundEntry": "FUSE -> Management",
+    "foregroundAdmissionUnit": "CompleteFUSECallback",
+    "singleAPICallbackAdmission": "ManagementAPIEntry",
+    "nestedManagementAPIs": "ReuseForegroundContext",
     "backgroundAdmission": "ManagementPermitPerUnit",
     "foregroundRegistration": "AtomicBeforeWaiting",
     "backgroundBoundary": "MinimumSafeUnit",
     "preemption": "BetweenUnitsOnly",
+    "exclusiveAdmission": "CloseBeforeEnqueue",
+    "exclusiveDrain": "AcceptedForegroundAndActiveBackgroundUnits",
+    "bookkeepingDuringExclusiveDrain": true,
+    "stopAdmission": "CloseAndDrain",
     "concurrentForeground": true,
     "schedulerMutexHeldDuringExecution": false,
     "backgroundMayStartWithForegroundWaiting": false,
     "backgroundMayStartWithForegroundActive": false,
-    "foregroundWaitsForActiveBackgroundUnit": true
+    "backgroundMayStartAfterExclusiveClosure": false,
+    "foregroundWaitsForActiveBackgroundUnit": true,
+    "exclusiveWaitsForActiveBackgroundUnit": true,
+    "orchestrationCleanupUnit": "ObjectIDPhysicalVersionCandidatesOrLogicalDeletedObject",
+    "maintenanceWorkUnit": "ProviderMinimumSafeUnit",
+    "exclusiveWaitsForActiveForeground": true
   }
 }

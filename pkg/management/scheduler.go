@@ -145,36 +145,40 @@ type stopCompleted struct {
 	release func()
 }
 
+// [ExecutionSchedulerState]
 // Scheduler admits concurrent Foreground operations while ensuring that
 // Background units yield whenever Foreground work is active or waiting.
 type Scheduler struct {
-	initialization     InitializationTask
-	background         BackgroundTask
-	stateHooks         StateHookRegistry
-	execution          sync.Mutex
-	commands           chan any
-	done               chan struct{}
-	ready              chan struct{}
-	initializationDone chan struct{}
-	readyOnce          sync.Once
-	initializationOnce sync.Once
+	initialization          InitializationTask
+	background              BackgroundTask
+	stateHooks              StateHookRegistry
+	execution               sync.Mutex
+	commands                chan any
+	backgroundPermitChanged chan struct{}
+	done                    chan struct{}
+	ready                   chan struct{}
+	initializationDone      chan struct{}
+	readyOnce               sync.Once
+	initializationOnce      sync.Once
 
 	phaseMu sync.RWMutex
 	phase   LifecyclePhase
 
-	mu                    sync.Mutex
-	started               bool
-	stopRequested         bool
-	foregroundPending     int
-	normalAdmissionClosed bool
-	exclusivePending      int
-	admissionMu           sync.Mutex
-	admissionChanged      *sync.Cond
-	foregroundWaiting     int
-	foregroundActive      int
-	backgroundActive      bool
-	backgroundError       error
-	initializationError   error
+	mu                sync.Mutex
+	started           bool
+	stopRequested     bool
+	foregroundPending int
+	exclusivePending  int
+
+	admissionMu              sync.Mutex
+	admissionChanged         *sync.Cond
+	foregroundWaiting        int
+	foregroundActive         int
+	backgroundActive         bool
+	exclusiveAdmissionClosed bool
+	admissionStopping        bool
+	backgroundError          error
+	initializationError      error
 }
 
 func NewScheduler(background BackgroundTask) *Scheduler {
@@ -190,13 +194,14 @@ func NewSchedulerWithInitialization(initialization InitializationTask, backgroun
 // NewSchedulerWithLifecycleHooks configures lifecycle transition side effects.
 func NewSchedulerWithLifecycleHooks(initialization InitializationTask, background BackgroundTask, hooks StateHookRegistry) *Scheduler {
 	scheduler := &Scheduler{
-		initialization:     initialization,
-		background:         background,
-		stateHooks:         hooks,
-		commands:           make(chan any, 128),
-		done:               make(chan struct{}),
-		ready:              make(chan struct{}),
-		initializationDone: make(chan struct{}),
+		initialization:          initialization,
+		background:              background,
+		stateHooks:              hooks,
+		commands:                make(chan any, 128),
+		backgroundPermitChanged: make(chan struct{}, 1),
+		done:                    make(chan struct{}),
+		ready:                   make(chan struct{}),
+		initializationDone:      make(chan struct{}),
 	}
 	scheduler.admissionChanged = sync.NewCond(&scheduler.admissionMu)
 	return scheduler
@@ -256,6 +261,7 @@ func (scheduler *Scheduler) SubmitForeground(
 	return scheduler.submitForeground(ctx, id, run, false)
 }
 
+// [ExecutionAdmission]
 func (scheduler *Scheduler) submitForeground(
 	ctx context.Context,
 	id string,
@@ -280,13 +286,10 @@ func (scheduler *Scheduler) submitForeground(
 		scheduler.mu.Unlock()
 		return nil, ErrSchedulerStopping
 	}
-	if scheduler.normalAdmissionClosed && !bookkeeping {
+	gateRegistered := scheduler.registerForegroundWaiter(bookkeeping)
+	if !gateRegistered && !bookkeeping {
 		scheduler.mu.Unlock()
 		return nil, fmt.Errorf("foreground admission is closed: %w", syscall.EBUSY)
-	}
-	gateRegistered := !scheduler.normalAdmissionClosed || !bookkeeping
-	if gateRegistered {
-		scheduler.registerForegroundWaiter()
 	}
 	scheduler.foregroundPending++
 	scheduler.mu.Unlock()
@@ -326,6 +329,7 @@ func (scheduler *Scheduler) submitForeground(
 // SubmitExclusive queues a maintenance task. It closes normal admission,
 // waits for the current safe unit and accepted foreground work to finish, and
 // then executes each exclusive unit with the same shared execution lock.
+// [ExclusiveAdmission]
 func (scheduler *Scheduler) SubmitExclusive(
 	ctx context.Context,
 	id string,
@@ -349,7 +353,7 @@ func (scheduler *Scheduler) SubmitExclusive(
 		scheduler.mu.Unlock()
 		return nil, ErrSchedulerStopping
 	}
-	scheduler.normalAdmissionClosed = true
+	scheduler.closeForegroundAdmission(false)
 	scheduler.exclusivePending++
 	scheduler.mu.Unlock()
 
@@ -380,6 +384,7 @@ func (scheduler *Scheduler) SubmitExclusive(
 	}
 }
 
+// [ExclusiveAdmission]
 func (scheduler *Scheduler) Stop(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("stop context is required")
@@ -391,7 +396,7 @@ func (scheduler *Scheduler) Stop(ctx context.Context) error {
 	}
 	firstRequest := !scheduler.stopRequested
 	scheduler.stopRequested = true
-	scheduler.normalAdmissionClosed = true
+	scheduler.closeForegroundAdmission(true)
 	scheduler.mu.Unlock()
 
 	if firstRequest {
@@ -444,6 +449,7 @@ func (scheduler *Scheduler) setBackgroundError(err error) {
 	scheduler.mu.Unlock()
 }
 
+// [ExecutionSchedulerContract]
 func (scheduler *Scheduler) run() {
 	machine := LifecycleMachine{}
 	state := LifecycleState{Phase: LifecycleInitializing}
@@ -502,8 +508,8 @@ func (scheduler *Scheduler) run() {
 		delete(exclusiveTasks, request.request.ID)
 		if len(exclusiveTasks) == 0 && state.Phase == LifecycleReady && state.RunningExclusive == nil && !stopping {
 			scheduler.mu.Lock()
-			if scheduler.exclusivePending == 0 {
-				scheduler.normalAdmissionClosed = false
+			if scheduler.exclusivePending == 0 && !scheduler.stopRequested {
+				scheduler.openForegroundAdmission()
 			}
 			scheduler.mu.Unlock()
 		}
@@ -544,7 +550,7 @@ func (scheduler *Scheduler) run() {
 		}
 
 		if state.RunningExclusive != nil {
-			if len(foregroundQueue) > 0 && !backgroundActive && !exclusiveActive {
+			if len(foregroundQueue) > 0 && !backgroundActive && !exclusiveActive && !scheduler.backgroundPermitActive() {
 				queued := foregroundQueue
 				foregroundQueue = nil
 				for _, request := range queued {
@@ -556,7 +562,7 @@ func (scheduler *Scheduler) run() {
 				}
 				return
 			}
-			if len(activeForeground) != 0 || backgroundActive || exclusiveActive {
+			if len(activeForeground) != 0 || scheduler.pendingForeground() > 0 || backgroundActive || exclusiveActive || scheduler.backgroundPermitActive() {
 				return
 			}
 			running := *state.RunningExclusive
@@ -606,8 +612,12 @@ func (scheduler *Scheduler) run() {
 
 		if !stopping && backgroundMore && !backgroundActive && len(activeForeground) == 0 &&
 			state.Phase == LifecycleReady && state.BackgroundUnit == "" &&
-			scheduler.pendingForeground() == 0 && len(scheduler.commands) == 0 {
+			scheduler.pendingForeground() == 0 && scheduler.pendingExclusive() == 0 && len(scheduler.commands) == 0 {
+			if !scheduler.tryAcquireBackgroundPermit() {
+				return
+			}
 			if _, err := transition(BackgroundUnitRequested{TaskID: "background"}); err != nil {
+				scheduler.releaseBackgroundPermit()
 				scheduler.setBackgroundError(err)
 				backgroundMore = false
 				return
@@ -630,7 +640,15 @@ func (scheduler *Scheduler) run() {
 
 	dispatch()
 	for !finished {
-		command := <-scheduler.commands
+		var command any
+		select {
+		case command = <-scheduler.commands:
+		case <-scheduler.backgroundPermitChanged:
+		}
+		if command == nil {
+			dispatch()
+			continue
+		}
 		switch event := command.(type) {
 		case *foregroundRequest:
 			if stopping {
@@ -642,8 +660,7 @@ func (scheduler *Scheduler) run() {
 				continue
 			}
 			if event.bookkeeping && !event.foregroundGateRegistered {
-				scheduler.registerForegroundWaiter()
-				event.foregroundGateRegistered = true
+				event.foregroundGateRegistered = scheduler.registerForegroundWaiter(true)
 			}
 			outputs, err := transition(NormalOperationRequested{ID: event.id, Bookkeeping: event.bookkeeping})
 			if err == nil {
@@ -673,8 +690,8 @@ func (scheduler *Scheduler) run() {
 			if err != nil {
 				scheduler.mu.Lock()
 				scheduler.exclusivePending--
-				if scheduler.exclusivePending == 0 && len(exclusiveTasks) == 0 && state.Phase == LifecycleReady {
-					scheduler.normalAdmissionClosed = false
+				if scheduler.exclusivePending == 0 && len(exclusiveTasks) == 0 && state.Phase == LifecycleReady && !scheduler.stopRequested {
+					scheduler.openForegroundAdmission()
 				}
 				scheduler.mu.Unlock()
 				event.accepted <- err
@@ -822,11 +839,53 @@ func containsCompleteExclusive(outputs []LifecycleOutput, id string) bool {
 	return false
 }
 
-func (scheduler *Scheduler) registerForegroundWaiter() {
+// [ExecutionAdmission]
+func (scheduler *Scheduler) registerForegroundWaiter(bookkeeping bool) bool {
 	scheduler.admissionMu.Lock()
+	defer scheduler.admissionMu.Unlock()
+	if scheduler.admissionStopping || (scheduler.exclusiveAdmissionClosed && !bookkeeping) {
+		return false
+	}
 	scheduler.foregroundWaiting++
 	scheduler.admissionChanged.Broadcast()
+	return true
+}
+
+// [ExclusiveAdmission]
+func (scheduler *Scheduler) closeForegroundAdmission(stopping bool) {
+	scheduler.admissionMu.Lock()
+	scheduler.exclusiveAdmissionClosed = true
+	scheduler.admissionStopping = scheduler.admissionStopping || stopping
+	scheduler.admissionChanged.Broadcast()
 	scheduler.admissionMu.Unlock()
+}
+
+// [ExclusiveAdmission]
+func (scheduler *Scheduler) openForegroundAdmission() {
+	scheduler.admissionMu.Lock()
+	if !scheduler.admissionStopping {
+		scheduler.exclusiveAdmissionClosed = false
+	}
+	scheduler.admissionChanged.Broadcast()
+	scheduler.admissionMu.Unlock()
+}
+
+func (scheduler *Scheduler) backgroundPermitActive() bool {
+	scheduler.admissionMu.Lock()
+	defer scheduler.admissionMu.Unlock()
+	return scheduler.backgroundActive
+}
+
+// [ExecutionAdmission]
+func (scheduler *Scheduler) tryAcquireBackgroundPermit() bool {
+	scheduler.admissionMu.Lock()
+	defer scheduler.admissionMu.Unlock()
+	if scheduler.exclusiveAdmissionClosed || scheduler.admissionStopping || scheduler.backgroundActive ||
+		scheduler.foregroundActive > 0 || scheduler.foregroundWaiting > 0 {
+		return false
+	}
+	scheduler.backgroundActive = true
+	return true
 }
 
 func (scheduler *Scheduler) runForegroundOperation(ctx context.Context, run ForegroundOperation) (err error) {
@@ -880,6 +939,12 @@ func (scheduler *Scheduler) cancelForegroundWaiter() {
 	scheduler.admissionMu.Unlock()
 }
 
+// backgroundPermitBlocked is evaluated while admissionMu is held.
+func (scheduler *Scheduler) backgroundPermitBlocked() bool {
+	return scheduler.backgroundActive || scheduler.foregroundActive > 0 || scheduler.foregroundWaiting > 0 || scheduler.exclusiveAdmissionClosed
+}
+
+// [ExecutionAdmission]
 func (scheduler *Scheduler) acquireBackgroundPermit(ctx context.Context) error {
 	wakeOnCancel := make(chan struct{})
 	go func() {
@@ -893,8 +958,13 @@ func (scheduler *Scheduler) acquireBackgroundPermit(ctx context.Context) error {
 	}()
 
 	scheduler.admissionMu.Lock()
-	for (scheduler.backgroundActive || scheduler.foregroundActive > 0 || scheduler.foregroundWaiting > 0) && ctx.Err() == nil {
+	for scheduler.backgroundPermitBlocked() && ctx.Err() == nil && !scheduler.admissionStopping {
 		scheduler.admissionChanged.Wait()
+	}
+	if scheduler.admissionStopping {
+		scheduler.admissionMu.Unlock()
+		close(wakeOnCancel)
+		return ErrSchedulerStopping
 	}
 	if err := ctx.Err(); err != nil {
 		scheduler.admissionMu.Unlock()
@@ -914,90 +984,17 @@ func (scheduler *Scheduler) releaseBackgroundPermit() {
 	scheduler.admissionMu.Unlock()
 }
 
-func (scheduler *Scheduler) runScheduledBackgroundUnit(task BackgroundTask) (done bool, err error, release func()) {
-	if err = scheduler.acquireBackgroundPermit(context.Background()); err != nil {
-		return true, err, func() {}
+func (scheduler *Scheduler) releaseBackgroundPermitAndNotify() {
+	scheduler.releaseBackgroundPermit()
+	select {
+	case scheduler.backgroundPermitChanged <- struct{}{}:
+	default:
 	}
+}
+
+func (scheduler *Scheduler) runScheduledBackgroundUnit(task BackgroundTask) (done bool, err error, release func()) {
 	done, err, release = runBackgroundUnit(&scheduler.execution, task)
 	unlock := release
 	return done, err, func() {
 		unlock()
 		scheduler.releaseBackgroundPermit()
-	}
-}
-
-// RunBackground admits one externally owned Background safe unit. The owner
-// retains its own worker loop and calls this method once per unit.
-func (scheduler *Scheduler) runBackground(ctx context.Context, run func(context.Context) error) error {
-	if ctx == nil {
-		return errors.New("background context is required")
-	}
-	if run == nil {
-		return errors.New("background operation is required")
-	}
-	if scheduler.Phase() != LifecycleReady {
-		return nil
-	}
-	if err := scheduler.acquireBackgroundPermit(ctx); err != nil {
-		return err
-	}
-	defer scheduler.releaseBackgroundPermit()
-	if scheduler.Phase() != LifecycleReady {
-		return nil
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return run(ctx)
-}
-
-func runInitializationUnit(lock *sync.Mutex, task InitializationTask) (done bool, err error, release func()) {
-	lock.Lock()
-	release = lock.Unlock
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			done = true
-			err = fmt.Errorf("initialization unit panicked: %v", recovered)
-		}
-	}()
-	done, err = task.Next(context.Background())
-	return done, err, release
-}
-
-func runBackgroundUnit(lock *sync.Mutex, task BackgroundTask) (done bool, err error, release func()) {
-	lock.Lock()
-	release = lock.Unlock
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			done = true
-			err = fmt.Errorf("background unit panicked: %v", recovered)
-		}
-	}()
-	done, err = task.Next(context.Background())
-	return done, err, release
-}
-
-func runExclusiveUnit(lock *sync.Mutex, ctx context.Context, task ExclusiveTask) (done bool, err error, release func()) {
-	lock.Lock()
-	release = lock.Unlock
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			done = true
-			err = fmt.Errorf("exclusive unit panicked: %v", recovered)
-		}
-	}()
-	if err := ctx.Err(); err != nil {
-		return true, err, release
-	}
-	done, err = task.Next(ctx)
-	return done, err, release
-}
-
-func inputIsInitializationCompletion(input LifecycleInput) bool {
-	switch input.(type) {
-	case InitializationUnitCompleted, InitializationFailed:
-		return true
-	default:
-		return false
-	}
-}

@@ -213,8 +213,13 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - Management は Lifecycle / Scheduler による受付可否・優先順位・drain を調停する。通常のファイルシステム操作を一つのグローバル実行ロックで直列化しない。Management の `stateMu` は初期化済みレイヤー参照・状態フラグの公開と短時間の Snapshot に限り、下位レイヤー API の実行中は保持しない。論理状態の競合は Orchestration が所有する Object ロックグループで保護し、FUSE callback 自身は排他ロックを取得しない。Exclusive / Stop 等は新規操作の受付を止め、実行中の操作が Object ロックグループを解放して完了するのを待つ。
 - Management 自身の操作メトリクスは Management が所有・集計する。監視 API の応答を構成するときは、Orchestration・Distribution・I/O がそれぞれ所有するメトリクス snapshot を各層の公開取得 API から直接取得する。下位層のメトリクスを別の下位層へ渡して再集計させない。Management は表示・集約の窓口であり、各層の統計の所有者にはならない。
 - Cleanup は Orchestration が所有する Background worker 系統で実行し、旧 Version の削除・異常 Version の保全・論理削除 Object の物理削除を同じ候補管理と実行判断の下で扱う。Management はこの worker の起動・停止、および Drive ごとの Cleanup 許可情報更新を行う。Distribution に独立した Cleanup worker を設けず、Distribution は Orchestration から指定された物理 Version の処理 API を提供する。Orchestration worker は Management の公開 Cleanup 経路を通じて実行し、Object ロックグループの規則を迂回しない。Cleanup の進捗は永続化せず、起動時・再開時に Orchestration が現在状態から候補を再構築する。
-- Management が Scheduler / MaintenanceExecutor を通じて実行する Background 作業は、Ready 中に Foreground との優先順位を Scheduler の admission / 実行枠で調停する。通常のファイルシステム操作をグローバルロックで直列化せず、論理 Object の競合は Orchestration の Object ロックグループで保護する。
-- [ExecutionSchedulerContract] FUSE の Foreground 要求はすべて Management で受付・調停する。Management は Foreground の実行中数と待機数を原子的に登録し、Foreground が実行中または待機中なら Background の新しい処理単位を開始させない。実行中の Background 処理単位は安全な境界まで完了させ、Foreground はその完了を待つ。Orchestration Cleanup の安全単位は一つの ObjectID に属する物理 Version 候補群、または一つの論理削除 Object とし、worker は単位ごとに実行許可を解放・再取得する。Management の Scheduler ロックを下位レイヤー処理中に保持しない。Foreground 同士の通常操作はグローバル直列化しない。
+- Management が Scheduler を通じて調停する Background は、Orchestration Cleanup worker と Management の MaintenanceExecutor を含む。どちらも Ready 中に Foreground と同じ admission gate を使い、安全単位ごとに実行許可を取得する。通常のファイルシステム操作をグローバルロックで直列化せず、論理 Object の競合は Orchestration の Object ロックグループで保護する。
+- [ExecutionSchedulerState] Scheduler の共有状態は active / waiting Foreground 数、active Background safe unit 数、Exclusive admission closure、queued / active Exclusive、Stop 要求を保持する。Background safe unit は全 worker を通じて最大一つとし、Background と Foreground の実行中は重ならない。Exclusive 実行中に Bookkeeping が待機する状態は許容する。
+- [ExecutionAdmission] 新規通常 Foreground は Exclusive / Stop による admission closure 後は拒否する。Bookkeeping は closure 後も受け付ける。既に受付済みの Foreground は closure 後も開始・完了できる。Background は active / waiting Foreground がなく、Exclusive admission が開いている場合に限り次の safe unit を開始できる。
+- [ExclusiveAdmission] Exclusive / Stop は新規 admission を閉じた後、受付済み Foreground と active Background safe unit がすべて drain され、Exclusive が実行中でない場合に限り次の Exclusive safe unit を開始する。Bookkeeping は Exclusive safe unit の間に処理し、完了後の次の Exclusive unit は Bookkeeping の完了を待つ。
+- [ExecutionSchedulerContract] FUSE callback 全体を一つの Foreground 受付単位とする。callback が一つの Management API のみを呼ぶ場合はその API entry で受付し、複数 API を呼ぶ場合は `Management.RunForeground` で一度だけ受付して同じ Context を各 API に伝播する。入れ子の Management API は Foreground 数を重複計上しない。Foreground の待機登録と Background の実行許可取得は同じ admission gate 上で原子的に競合し、Foreground が実行中または待機中なら Background の新しい処理単位を開始させない。Foreground 同士は並行実行する。実行中の Background 処理単位は安全な境界まで完了させ、Foreground はその完了を待つ。
+- Exclusive / Stop の要求は新規 Foreground / Background の admission を閉じてから queue に登録する。閉鎖前に受付済みの Foreground は実行・完了まで drain し、実行中の Background は現在の安全単位を完了する。両方が drain されるまで Exclusive / Stop の処理単位を開始しない。閉鎖後の新規通常 Foreground は EBUSY とし、Bookkeeping のみは既存 handle の解放に必要なため受け付け、Exclusive の安全単位間で処理する。Stop は admission を再開しない。Exclusive 完了後に Ready へ戻り、後続 Exclusive が残っていない場合に限り通常 admission を再開する。
+- Orchestration Cleanup の安全単位は、一つの ObjectID に属する物理 Version 候補群、または一つの論理削除 Object とする。Management の MaintenanceExecutor は Provider が定義する最小安全単位を使用する。各 worker は単位ごとに実行許可を解放・再取得する。Management の Scheduler mutex を下位レイヤー処理中に保持しない。
 
 #### Maintenance Policy / Executor
 
@@ -223,7 +228,7 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - `MaintenanceWorkProvider` は自レイヤーが所有する状態から、作業候補と計画・実行に必要な情報を読み取り専用 Snapshot として提供する。Management は候補の所有者にならず、候補一覧やレイヤー内部状態を独立した正として複製しない。候補情報と下位レイヤーの物理情報からメトリクスを集計するのは Management の責務とし、実行時には所有レイヤーの公開 API を使用する。
 - `MaintenancePlan` は順序付きの `MaintenanceBatch` と `MaintenanceWorkItem` で構成する。Batch は Policy が決めた作業のグルーピングであり、ロック範囲ではない。WorkItem は Provider ID、Provider が識別する Work ID、および Policy が判断に使った Disk ID 情報を保持する。
 - `MaintenanceExecutor` は Plan の Batch / WorkItem の順序を変更せず、各 WorkItem について Provider の最小安全単位を一度ずつ実行する。Provider はその WorkItem が完了したかを返し、未完了なら次回も同じ WorkItem を続ける。Executor は計画外の作業を追加せず、Disk ID に対応するドライブ状態を再取得・再判定せず、SpinUp / SpinDown もしない。
-- MaintenanceExecutor は Plan の Batch / WorkItem の順序を維持し、Provider の最小安全単位を実行する。Scheduler は Foreground / Exclusive / Stop との受付・優先順位を調停するが、通常ファイル操作の Object ロックを代替するグローバル排他ロックを設けない。Provider が Object の論理状態を参照・変更する場合は Orchestration の Object ロックグループ規則に従う。
+- MaintenanceExecutor は Plan の Batch / WorkItem の順序を維持し、Provider の最小安全単位を実行する。各単位の前後で Scheduler の Background admission permit を取得・解放する。Scheduler は Foreground / Exclusive / Stop との受付・優先順位を調停するが、通常ファイル操作の Object ロックを代替するグローバル排他ロックを設けない。Provider が Object の論理状態を参照・変更する場合は Orchestration の Object ロックグループ規則に従う。
 - MaintenancePolicy / Executor が扱う Management 所有の保守作業では、停止中ドライブの扱いを Policy が判断する。Cleanup の対象 Drive 選択・許可判定は Orchestration が Drive 単位の Cleanup 許可レベルに従って行い、Distribution は指定された処理を実行する。
 - ドライブ状態の観測と SpinUp / SpinDown の OS 固有操作は I/O が提供する。Management はドライブ単位の Cleanup 許可レベルを所有し、設定ファイルで初期値を受け取り、公開 API で実行中に変更する。許可情報は Orchestration に公開し、Orchestration が不要 Version 等の物理 Cleanup と論理削除 Object の物理削除の双方について対象 Drive・削除単位・処理方法を判断する。Management は許可情報を更新するだけで、削除対象や削除単位を選択しない。許可情報の変更自体は削除処理を開始しない。
 - [DriveObservationState] 物理ドライブの個別観測値は unknown / supported / unsupported / unavailable を区別し、未観測・非対応・観測失敗を正常値や故障値として扱わない。
@@ -397,7 +402,7 @@ I/O -> Platform
 
 ### 現行実装からの移行
 
-- FUSE callback は Management の公開 API を呼び出すアダプターであり、Object ロックを取得しない。Management のファイルシステム API は Lifecycle admission とレイヤー参照を調停した後、対応する Orchestration の公開 API へ委譲する。Object ロックグループの取得・対象列挙・再検証は Orchestration が各 API の操作範囲に応じて行う。複数の Management API を呼ぶ FUSE callback は `Management.RunForeground` で callback 全体を一つの Foreground 要求として登録し、渡された Context を各 API へ伝播する。入れ子の Management API は同じ Foreground admission を再利用するが、Object ロックグループは API 間で共有せず、各 API は独立した Orchestration 操作として実行する。
+- FUSE callback は Management の公開 API を呼び出すアダプターであり、Object ロックを取得しない。Management のファイルシステム API は Lifecycle admission とレイヤー参照を調停した後、対応する Orchestration の公開 API へ委譲する。Object ロックグループの取得・対象列挙・再検証は Orchestration が各 API の操作範囲に応じて行う。一つの Management API を呼ぶ FUSE callback はその API entry で Foreground admission を一度取得する。複数の Management API を呼ぶ FUSE callback は `Management.RunForeground` で callback 全体を一つの Foreground 要求として登録し、渡された Context を各 API へ伝播する。入れ子の Management API は同じ Foreground admission を再利用するが、Object ロックグループは API 間で共有せず、各 API は独立した Orchestration 操作として実行する。
 - Orchestration の論理状態保護は Object ロックグループへ統一する。旧来の Orchestration グローバル mutex や FUSE 単位ロックを残したまま重ねて使用せず、Object ロックグループへ移行する際は保護対象・操作境界を確認してから置き換える。
 - Distribution の Stripe ロックは Distribution 自身が所有する。Management / Orchestration が Distribution の内部ロックを直接操作しない。
 
@@ -432,7 +437,7 @@ I/O -> Platform
 - Lock 中に新たな Object が必要と判明した場合、取得済みグループへ追加取得せず、状態変更前であればグループ全体を解放して対象の列挙からやり直す。最初の状態変更を開始した後に新たな Object が必要と判明した操作は、その場でロックを追加せず、操作固有の失敗処理・ロールバックが可能な場合を除き、設計上の不備として扱う。操作に必要な Object の列挙と検証を完了してから書き込みを開始する。
 - Object ロックグループを Unlock または再取得する場合は、その Object ロック配下で保持している Stripe / Version ロックをすべて先に解放する。再取得後は Object → Stripe → Version の順で下位ロックを取得する。
 - Orchestration 内で一つの論理操作を構成する処理は、その操作の Object ロックグループを共有し、下位処理が独立して同じ Object ロックを再取得しない。Object ロックを保持したまま別経路から Object ロックを直接取得したり、逆順で取得したりしない。Management API の呼び出し境界を越えてロックグループを共有しない。
-- Management は Lifecycle admission、Foreground / Background の優先順位、Exclusive / Stop の drain を担当するが、通常操作の Object ロックを所有・代替しない。Exclusive / Stop は新規操作の受付を止め、受付済み操作がロックグループを解放して終了するのを待つ。
+- Management は Lifecycle admission、Foreground / Background の優先順位、Exclusive / Stop の drain を担当するが、通常操作の Object ロックを所有・代替しない。Exclusive / Stop は新規 Foreground / Background admission を閉じ、受付済み Foreground と実行中 Background 安全単位の完了を待つ。Bookkeeping は既存 handle の解放のため Exclusive の安全単位間で受け付ける。Stop は admission を再開せず、通常 Exclusive は queue が空になり Ready に戻った場合だけ admission を再開する。受付済み操作は Object ロックグループを解放して終了する。
 - Release / Releasedir / Forget / Interrupt 等の kernel bookkeeping と handle teardown は、FUSE mount 後の停止・Draining・Maintenance・Failed 状態でも実行可能にする。Initializing 中は FUSE を mount しないため、Bookkeeping は受け付けない。Release は通常、handle / runtime-file mutex で handle と openCount を更新する。最後の open handle を閉じた結果、論理削除済み Object を deletion queue に登録する場合だけ、その Object の排他ロックを取得して queue への反映を保護する。Flush は通常操作として扱い、Release の代替にしない。
 - FUSE callback は Management の公開 API を呼び出すだけであり、Object ロック機構・順序制御・再検証を実装しない。Management は各ファイルシステム API を対応する Orchestration の公開 API へ委譲し、ObjectID の列挙、ロック取得、ロック取得後の再検証、および Snapshot が不整合だった場合のグループ再取得は Orchestration が行う。複数の Management API を連続して呼ぶ callback でも、API ごとに Orchestration が独立してロックを管理する。
 
@@ -495,7 +500,8 @@ CUE で定義された条件は Go 実装も満たさなければならず、CUE
 - [PublicAPILockContract] inventory に登録された各 API のロック・依存・並行性・失敗条件を監査し、詳細が確定した API を `#PublicAPIOperation` として CUE に登録する。ロックが不要な API は `locks: []` と明示する。必要な Object / Stripe / Version ロック、shared / exclusive、取得責務（API 自身 / 呼び出し元）、保持境界を明示し、呼び出し元所有のロックは API の事前条件として扱う。inventory 登録だけで詳細監査済みとはみなさない。
 - [PublicAPITestCoverage] すべての公開 API に公開契約テストを用意する。下位層依存がある API はモックで呼び出し順序・引数・戻り値・失敗伝播を独立して検証し、ロック要件がある API は取得責務と保持境界を検証する。呼び出し元所有ロックがある場合は、その事前条件を呼び出し側も含めて検証する。並行実行可能な API の排他性・整合性は実ロックを使う並行テストで検証し、モックだけで代替しない。宣言した失敗モードは依存先の失敗注入で検証する。
 - モックは下位層の振る舞いを制御し、API の責務・順序・エラー処理を独立検証するために使う。モックによるロック要求の観測はロックプロトコルの検証に使えるが、実ロックの排他性・待機・競合解消を証明するものではない。
-- Go テストは `go test ./...` で実行できる状態を維持する。
+- Go テストは `go test ./...` で実行できる状態を維持する。Scheduler の調停タイミングを検証する Gizmo 専用テストは `//go:build gizmo` で分離し、`GOFLAGS=-tags=gizmo go tool gizmo ./pkg/management` で実行する。通常の Go テストから Gizmo 生成コードへの依存を漏らさない。
+- Scheduler の並行性テストは、Foreground の active / waiting、Background の safe unit、Exclusive / Stop の admission closure、Bookkeeping の境界実行を組み合わせて検証する。タイミング依存のテストでは sleep で順序を推測せず、チャネルと Gizmo の receiver-scoped method mock を使って実際の内部境界を同期する。モックは対象メソッドの Original を呼び出して観測・同期する用途に限定し、実際の排他性を代替しない。並行性・競合の保証は実 Scheduler と race detector でも検証する。
 - Go ソースを変更・生成したら `gofmt -w` を実行し、続けて `gofmt -l` の出力が空であることを確認する。フォーマット確認はコミット前の必須条件とする。
 - POSIX 互換性の回帰確認には、リポジトリで固定した pjdfstest revision と FlexRAID 専用 skiplist を使用する。
 - pjdfstest の SKIP は v1 でサポートしない機能に限る。実装済み機能の不具合や単に未実装なだけの機能を隠す目的で追加しない。
@@ -518,7 +524,7 @@ CUE で定義された条件は Go 実装も満たさなければならず、CUE
 - レポートには各条件の生値に加え、`off` を基準とした `on-idle` / `on-active` の差分と変化率を出力する。読み書き性能とレイテンシを主指標とし、CPU / メモリ等は補助指標として扱う。
 - 性能試験用のデバイス領域・設定・マウントポイントは専用の一時領域に隔離し、通常利用中のデータや実デバイスを意図せず変更しない。異常終了時にも Worker、マウント、ソケット、一時領域を可能な範囲で後始末する。
 - PR ごとの CI では短時間・少反復の代表ワークロードを実行し、長時間・高負荷の反復試験は手動実行または専用環境で行う。CI の実行時間・CPU・メモリ・一時ストレージ消費を制御し、長時間 soak test を通常の PR 必須ゲートにしない。
-- Management の公開操作が使用する共有 Mutex の競合・キャンセル後の実行抑止・gRPC 監視との競合は、物理ドライブや FUSE マウントを必要としない統合テストで検証できる。GitHub Actions では `go test -race` による反復並行テストと、監視 RPC なし / ありのベンチマークを実行し、結果を artifact として保存する。
+- Scheduler の Foreground / Background admission、複数 Foreground の並行実行、Background safe unit の引き渡し、Exclusive / Stop の admission closure と drain は、物理ドライブや FUSE マウントを必要としない統合テストで検証する。GitHub Actions では `go test -race ./pkg/management -run '^TestScheduler' -count=10` を実行し、Gizmo runner では receiver-scoped method mock を使った境界同期テストを含む Management テストを実行する。
 - 上記の Management 単体の並行テストは補助検証であり、FUSE と gRPC の共存性・ファイル I/O 性能を検証したことにはならない。PR CI では実 Worker プロセスを起動し、4 台の loopback block device 上の実ストレージ層、実 FUSE mount、Worker gRPC server を通る A/B/C 統合ワークロードを実行する。4 台の loopback device は一時ファイルから作成し、WWN の `/dev/disk/by-id/wwn-*` 解決も実経路を使う。
 - Scheduler 単体のキャンセル試験は FUSE カーネルからの Interrupt / FORGET / Release の動作を検証したことにはならない。FUSE callback と kernel interrupt の実動作は、別途 FUSE が利用可能な Linux 環境で統合テストする。物理デバイスの電源制御・実ディスク性能試験とも区別する。
 - 比較モードに加え、単独調査用に gRPC `off` / `on-idle` / `on-active` の各条件だけを指定して実行できるようにする。比較機能は試験基盤の共通機能とし、個別ワークロードごとに独立実装しない。

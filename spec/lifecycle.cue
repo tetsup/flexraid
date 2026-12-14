@@ -17,51 +17,100 @@ import "list"
 #ExecutionResponse: "Synchronous" | "Task"
 
 // [ExecutionSchedulerState]
-// Management owns the shared admission state for FUSE Foreground requests and
-// Background work. Foreground requests may run concurrently with each other;
-// Background work is admitted only while no Foreground request is active or waiting.
+// The scheduler accounts for every active safe unit, including externally owned
+// Background workers such as Orchestration Cleanup.
 #ExecutionSchedulerState: close({
-	activeForeground:      int & >=0
-	waitingForeground:     int & >=0
-	activeBackgroundUnits: int & >=0 & <=1
+	activeForeground:          int & >=0
+	waitingForeground:         int & >=0
+	activeBackgroundUnits:     int & >=0 & <=1
+	exclusiveAdmissionClosed:  bool
+	queuedExclusiveRequests:   int & >=0
+	activeExclusive:           bool
+	stopRequested:             bool
+
 	if activeBackgroundUnits > 0 {activeForeground: 0}
+	if activeExclusive {
+		exclusiveAdmissionClosed: true
+		activeForeground:         0
+		activeBackgroundUnits:    0
+	}
+	if queuedExclusiveRequests > 0 {exclusiveAdmissionClosed: true}
+	if stopRequested {exclusiveAdmissionClosed: true}
 })
 
 // [ExecutionAdmission]
-// A Foreground request waits for the current Background unit to finish. A
-// Background unit starts only when both active and waiting Foreground counts
-// are zero; an already-running unit is not preempted.
+// New Foreground requests are rejected after Exclusive / Stop closes admission,
+// except Bookkeeping operations. Already accepted Foreground requests still drain
+// before Exclusive starts. Background starts only when all Foreground demand and
+// Exclusive / Stop admission are absent.
 #ExecutionAdmission: close({
-	state:    #ExecutionSchedulerState
-	mode:     #ExecutionMode
-	canStart: bool
+	state:              #ExecutionSchedulerState
+	mode:               #ExecutionMode
+	bookkeeping:        *false | bool
+	canAccept:          bool
+	canStart:           bool
+	canRunAccepted:     bool
 	if mode == "Foreground" {
-		canStart: state.activeBackgroundUnits == 0
+		canAccept:      !state.exclusiveAdmissionClosed || bookkeeping
+		canStart:       canAccept && state.activeBackgroundUnits == 0 && !state.activeExclusive
+		canRunAccepted: state.activeBackgroundUnits == 0 && !state.activeExclusive
 	}
 	if mode == "Background" {
-		canStart: state.activeForeground == 0 && state.waitingForeground == 0 && state.activeBackgroundUnits == 0
+		canAccept:      !state.exclusiveAdmissionClosed
+		canStart:       canAccept && !state.activeExclusive && state.activeForeground == 0 && state.waitingForeground == 0 && state.activeBackgroundUnits == 0
+		canRunAccepted: canStart
 	}
 })
 
+// [ExclusiveAdmission]
+// Exclusive / Stop begins only after all accepted Foreground requests and the
+// currently running Background safe unit have drained.
+#ExclusiveAdmission: close({
+	state:    #ExecutionSchedulerState
+	canStart: bool
+	canStart: (state.queuedExclusiveRequests > 0 || state.stopRequested) &&
+		state.exclusiveAdmissionClosed && !state.activeExclusive &&
+		state.activeForeground == 0 && state.waitingForeground == 0 &&
+		state.activeBackgroundUnits == 0
+})
+
 // [ExecutionSchedulerContract]
-// Management atomically registers Foreground waiters and grants execution units.
-// It does not hold its scheduler mutex while a granted operation executes. Each
-// Background worker releases its permit after one minimum safe processing unit
-// and must reacquire it before the next unit. Continuous Foreground demand may
-// therefore postpone Background work indefinitely; Background work is not
-// allowed to delay a waiting Foreground request beyond its current unit.
+// Management owns one admission gate shared by FUSE callbacks and all Background
+// workers. A callback containing multiple Management API calls registers once;
+// nested calls reuse its Context. A callback containing one API call registers
+// at that Management API entry. Foreground requests may run concurrently.
+// Background workers reserve exactly one safe unit at a time. Exclusive / Stop
+// closes new Foreground and Background admission, lets already accepted
+// Foreground requests drain, and waits for the active Background unit to finish.
+// Bookkeeping requests remain admissible while normal admission is closed and
+// are drained between Exclusive safe units. The Scheduler mutex is never held
+// while a granted operation executes. Continuous Foreground demand may postpone
+// Background work indefinitely; Background never delays a waiting Foreground
+// request beyond its current safe unit.
 #ExecutionSchedulerContract: close({
 	owner:                                   "Management"
 	foregroundEntry:                         "FUSE -> Management"
+	foregroundAdmissionUnit:                 "CompleteFUSECallback"
+	singleAPICallbackAdmission:               "ManagementAPIEntry"
+	nestedManagementAPIs:                    "ReuseForegroundContext"
 	backgroundAdmission:                     "ManagementPermitPerUnit"
 	foregroundRegistration:                  "AtomicBeforeWaiting"
 	backgroundBoundary:                      "MinimumSafeUnit"
+	orchestrationCleanupUnit:                "ObjectIDPhysicalVersionCandidatesOrLogicalDeletedObject"
+	maintenanceWorkUnit:                     "ProviderMinimumSafeUnit"
 	preemption:                              "BetweenUnitsOnly"
+	exclusiveAdmission:                     "CloseBeforeEnqueue"
+	exclusiveDrain:                          "AcceptedForegroundAndActiveBackgroundUnits"
+	bookkeepingDuringExclusiveDrain:          true
+	stopAdmission:                           "CloseAndDrain"
 	concurrentForeground:                    true
 	schedulerMutexHeldDuringExecution:       false
 	backgroundMayStartWithForegroundWaiting: false
 	backgroundMayStartWithForegroundActive:  false
+	backgroundMayStartAfterExclusiveClosure: false
 	foregroundWaitsForActiveBackgroundUnit:  true
+	exclusiveWaitsForActiveForeground:      true
+	exclusiveWaitsForActiveBackgroundUnit: true
 })
 
 // [ExecutionProfile]

@@ -10,8 +10,8 @@ permissions:
   contents: read
 
 jobs:
-  management-lock:
-    name: Management lock and cancellation
+  management-scheduler:
+    name: Management Foreground / Background arbitration
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -26,27 +26,8 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Run concurrent cancellation tests with race detector
-        run: go test -race ./pkg/management -run '^TestWorkerGRPCMonitoringConcurrentWithCancelledForegroundOperations$' -count=10
-
-      - name: Benchmark scheduler with and without monitoring RPCs
-        shell: bash
-        run: |
-          mkdir -p benchmark-results
-          go test ./pkg/management \
-            -run '^$' \
-            -bench '^BenchmarkManagementMutexWithGRPCMonitoring$' \
-            -benchmem \
-            -benchtime=3s \
-            -count=3 | tee benchmark-results/scheduler-grpc-overhead.txt
-
-      - name: Upload scheduler benchmark
-        uses: actions/upload-artifact@v6
-        with:
-          name: benchmark-concurrency-scheduler
-          path: benchmark-results/scheduler-grpc-overhead.txt
-          if-no-files-found: error
-          retention-days: 30
+      - name: Run scheduler arbitration tests repeatedly with the race detector
+        run: go test -race ./pkg/management -run '^TestScheduler' -count=10
 
   fuse-grpc-integration:
     name: Real Worker FUSE and concurrent gRPC

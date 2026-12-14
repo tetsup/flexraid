@@ -78,7 +78,12 @@ type createCallbackResult struct {
 	flags  uint32
 }
 
-func withForeground[T any](layer *management.Management, ctx context.Context, run func(context.Context) (T, syscall.Errno)) (T, syscall.Errno) {
+type foregroundRunner interface {
+	RunForeground(context.Context, management.ForegroundOperation) error
+}
+
+// [ExecutionSchedulerContract]
+func withForeground[T any](layer foregroundRunner, ctx context.Context, run func(context.Context) (T, syscall.Errno)) (T, syscall.Errno) {
 	var result T
 	err := layer.RunForeground(ctx, func(operationContext context.Context) error {
 		var errno syscall.Errno

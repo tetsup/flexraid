@@ -203,6 +203,7 @@ func TestManagementOrchestrationCleanupWorkerLifecycle(t *testing.T) {
 	}
 }
 
+// [ExecutionSchedulerContract]
 func TestRunForegroundGroupsNestedManagementAPICalls(t *testing.T) {
 	ctx := context.Background()
 	ios := make([]*physicalio.IO, 4)

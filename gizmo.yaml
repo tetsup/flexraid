@@ -1,0 +1,11 @@
+targets:
+  - package: github.com/tetsup/flexraid/pkg/management
+    methods:
+      - receiver: "*Scheduler"
+        names:
+          - registerForegroundWaiter
+          - tryAcquireBackgroundPermit
+          - runScheduledBackgroundUnit
+          - closeForegroundAdmission
+          - backgroundPermitActive
+          - backgroundPermitBlocked

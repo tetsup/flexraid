@@ -62,6 +62,10 @@ Management が提供する外部 API は次の領域を想定します。
   - **Task** — Task ID を返し、進捗・完了・キャンセルを個別に管理する方式です。Recovery / Scrub は現時点で Maintenance 専用の Foreground Task とし、Ready からの要求で自動的に Maintenance へ移行しません。ここでいう Recovery は明示的な全体 Workflow であり、通常 Read 中の Stripe 再構築・repair とは区別します。Scrub は走査・修復と通常 I/O の排他要件が確定するまで保守的に Maintenance 専用とします。
   - Task の進捗照会は Observation、キャンセル要求は TaskControl として扱います。キャンセルは Worker Stop とは別で、安全な実行境界で反映します。
 
+Scheduler は Foreground の実行中数・待機数と Background の安全単位を一つの admission gate で調停します。Foreground 同士は並行実行し、Foreground が実行中または待機中なら次の Background 単位を開始しません。実行中の Background 単位は中断せず安全境界まで完了させます。FUSE callback が一つの Management API を呼ぶ場合はその API entry で受付し、複数 API を呼ぶ場合は `Management.RunForeground` で callback 全体を一度だけ受付して Context を伝播します。入れ子の Management API は同じ受付を再利用します。
+
+Exclusive / Stop は新規 Foreground / Background の受付を閉じ、受付済み Foreground と実行中 Background 単位の完了を待ってから開始します。Bookkeeping は既存 handle の解放に必要なため受付し、Exclusive の安全単位間で処理します。Stop は受付を再開しません。Exclusive 完了後に Ready へ戻り、後続要求がなければ通常受付を再開します。Orchestration Cleanup の安全単位は一つの ObjectID に属する物理 Version 候補群、または一つの論理削除 Object です。Management MaintenanceExecutor は Provider の最小安全単位を使用し、いずれも単位ごとに Background permit を取得・解放します。
+
 Maintenance 専用 Task は、利用者が先に MaintenanceRequest を行い、Draining → Maintenance の遷移完了後に開始します。Task 完了後も Maintenance に留まり、Ready へ戻す場合は Reinitialize を明示的に要求します。Cleanup は Orchestration の単一 Background worker が実行主体であり、`cleanup run` は Ready 中にその worker へ同期的に cycle を要求します。Ready 依存 worker が停止する Maintenance 中は要求できません。`cleanup status` はその worker の状態観測です。Cleanup を Recovery / Scrub と同じ Task として二重管理しません。`MaintenancePolicy` / `MaintenanceExecutor` は Management が所有する Background work の仕組みであり、Lifecycle の Maintenance Phase を意味しません。
 
 通常のファイル操作は結果・エラーを同期的に返します。Foreground Task は呼び出し元を長時間拘束せず、有限単位の処理と進捗を扱える API とします。
@@ -82,7 +86,7 @@ Runtime Object Cache は Object 単位の論理状態と Stripe データを保�
 
 削除は論理削除と物理削除を分離します。Orchestration は旧 Version・異常 Version・論理削除 Object の全 Cleanup 候補を判断し、削除待ちキューを所有します。物理 Version の Cleanup では、対象 Object の Object ロックを取得してキャッシュされた Stripe 0 の Watermark と最新 Header を安定させ、Stripe の有効性・論理範囲・ドライブ別許可から対象 Version と処理方法を決定します。Object ロックは Distribution の物理処理完了まで保持します。Distribution は Orchestration が指定した Object / Stripe / Version / 処理方法に従って Version ロックを取得し、Chunk / FileKey の削除または保全領域への退避と Distribution 内部 index の更新を行います。Distribution は Cleanup 候補の選定、Watermark に基づく分類、削除可否の判断を行いません。論理削除 Object の物理削除も同じ Orchestration worker が Object ごとに実行し、Stripe 0 / Header を最後に処理します。Management は Orchestration Cleanup worker の起動・停止とドライブ別許可情報の更新を担い、削除候補やキューを複製しません。
 
-Management と I/O を含む構成は今後の目標アーキテクチャです。現行実装では FUSE が Orchestration を直接呼び出し、Orchestration が mutex と削除待ちキューを所有しており、システム状態による受付制御も Management には集約されていません。また、物理ファイル操作と OS 固有の環境情報取得は I/O に集約し、OS 差異は I/O パッケージ内の非公開実装で吸収します。Management 導入時は、操作受付判断・システム状態・初期化ライフサイクルを段階的に移行します。Orchestration のロックと削除待ちキューは引き続き Orchestration が所有し、永続 Header の Deleted 状態から Orchestration 内のキューを再構築できるようにします。
+現行実装では FUSE callback は Management の公開 API を呼び出し、Management が Lifecycle admission と Foreground / Background / Exclusive の調停を行った後、通常のファイル操作を Orchestration へ委譲します。Management は通常ファイル操作をグローバル Mutex で直列化せず、Object ロックグループと Stripe Cache ロックは Orchestration、Stripe / Version ロックは Distribution がそれぞれ所有します。Cleanup の候補・削除待ちキュー・論理判断も Orchestration が所有し、Management は worker の起動停止と Drive ごとの許可情報を管理します。物理ファイル操作と OS 固有の環境情報取得は I/O に集約し、OS 差異は I/O パッケージ内の非公開実装で吸収します。
 
 ## 初期実装のデータ配置
 
@@ -200,11 +204,16 @@ fusermount3 -u /mnt/flexraid
 
 ## 開発者向けテスト
 
-Go のテストは次のコマンドで実行します。
+Go のテストと仕様 fixture は次のコマンドで実行します。
 
 ```sh
 go test ./...
+bash spec/test.sh
+go test -race ./pkg/management -run '^TestScheduler' -count=10
+GOFLAGS=-tags=gizmo go tool gizmo ./pkg/management
 ```
+
+Gizmo runner は Scheduler の内部メソッド境界を receiver-scoped mock で同期する追加テストも実行します。通常の `go test ./...` は Gizmo 専用テストを含みません。
 
 POSIX の基本操作は pjdfstest を用いて検証します。FlexRAID v1 でサポートしない特殊ファイルなどを前提とする一部ケースは、リポジトリ内の `tools/pjdfstest-flexraid-skiplist.tsv` に理由を記録したうえで SKIP とします。実装済み機能の不具合を SKIP で隠すことは認めません。
 

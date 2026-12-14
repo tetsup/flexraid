@@ -8,6 +8,7 @@ import (
 
 	gofs "github.com/hanwen/go-fuse/v2/fs"
 	gofuse "github.com/hanwen/go-fuse/v2/fuse"
+	"github.com/tetsup/flexraid/pkg/management"
 	"github.com/tetsup/flexraid/pkg/orchestration"
 	"github.com/tetsup/flexraid/pkg/shared"
 )
@@ -239,5 +240,46 @@ func TestToErrnoMapsCanceledRequestsToInterrupted(t *testing.T) {
 	}
 	if got := toErrno(context.DeadlineExceeded); got != syscall.ETIMEDOUT {
 		t.Fatalf("toErrno(context.DeadlineExceeded) = %v, want ETIMEDOUT", got)
+	}
+}
+
+type foregroundRunnerStub struct {
+	calls int
+}
+
+func (stub *foregroundRunnerStub) RunForeground(ctx context.Context, run management.ForegroundOperation) error {
+	stub.calls++
+	return run(ctx)
+}
+
+// [ExecutionSchedulerContract]
+func TestWithForegroundUsesOneCallbackAdmissionScope(t *testing.T) {
+	ctx := context.WithValue(context.Background(), struct{}{}, "callback-context")
+	runner := &foregroundRunnerStub{}
+	result, errno := withForeground[int](runner, ctx, func(operationContext context.Context) (int, syscall.Errno) {
+		if operationContext != ctx {
+			t.Fatal("callback Context was not propagated unchanged")
+		}
+		return 42, 0
+	})
+	if errno != 0 || result != 42 {
+		t.Fatalf("withForeground = (%d, %v), want (42, 0)", result, errno)
+	}
+	if runner.calls != 1 {
+		t.Fatalf("RunForeground calls = %d, want exactly one callback admission", runner.calls)
+	}
+}
+
+// [ExecutionSchedulerContract]
+func TestWithForegroundMapsCallbackError(t *testing.T) {
+	runner := &foregroundRunnerStub{}
+	result, errno := withForeground[int](runner, context.Background(), func(context.Context) (int, syscall.Errno) {
+		return 0, syscall.EIO
+	})
+	if result != 0 || errno != syscall.EIO {
+		t.Fatalf("withForeground error = (%d, %v), want (0, EIO)", result, errno)
+	}
+	if runner.calls != 1 {
+		t.Fatalf("RunForeground calls = %d, want exactly one callback admission", runner.calls)
 	}
 }

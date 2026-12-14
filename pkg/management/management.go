@@ -3,6 +3,7 @@ package management
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -106,6 +107,7 @@ func New(request NewRequest) (*Management, error) {
 	return layer, nil
 }
 
+// [ExecutionSchedulerContract]
 // RunForeground admits one complete Foreground callback. Nested Management APIs
 // reuse the derived context and do not register another request.
 func (layer *Management) RunForeground(ctx context.Context, run ForegroundOperation) error {
@@ -203,6 +205,9 @@ func (layer *Management) runOrchestrationCleanup(ctx context.Context) (err error
 			cleanupErr = cleanup(ctx)
 		} else {
 			cleanupErr = layer.scheduler.runBackground(ctx, cleanup)
+		}
+		if errors.Is(cleanupErr, ErrSchedulerStopping) || errors.Is(cleanupErr, context.Canceled) {
+			return nil
 		}
 		if cleanupErr != nil || !response.MoreWork || layer.Phase() != LifecycleReady {
 			return cleanupErr
