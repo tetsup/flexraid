@@ -286,8 +286,18 @@ func (n *node) Flush(ctx context.Context, fh fs.FileHandle) syscall.Errno {
 	if errno := n.layer.LifecycleErrno(); errno != 0 {
 		return errno
 	}
-	_, err := n.layer.Flush(orchestration.FlushRequest{Context: ctx, Handle: handle.handle})
-	return toErrno(err)
+	// FUSE Flush is the close(2) path for dirty cache publication. The kernel
+	// ignores Release errors, so an interrupted Flush could otherwise abandon
+	// the only remaining opportunity to commit pending writes before the handle
+	// is forgotten. Keep Foreground admission, but detach request cancellation.
+	if ctx != nil {
+		ctx = context.WithoutCancel(ctx)
+	}
+	_, errno := withForeground(n.layer, ctx, func(operationContext context.Context) (struct{}, syscall.Errno) {
+		_, err := n.layer.Flush(orchestration.FlushRequest{Context: operationContext, Handle: handle.handle})
+		return struct{}{}, toErrno(err)
+	})
+	return errno
 }
 
 func (n *node) Fsync(ctx context.Context, fh fs.FileHandle, _ uint32) syscall.Errno {

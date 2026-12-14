@@ -758,7 +758,10 @@ unit have drained. Bookkeeping operations remain
 admissible while normal admission is closed so existing handles can be released;
 they run between Exclusive safe units. Handle-release Bookkeeping preserves
 request context values but ignores request cancellation after admission, so a
-cancelled FUSE request cannot abandon handle teardown. Stop closes admission
+cancelled FUSE request cannot abandon handle teardown. The FUSE close-triggered
+Flush also detaches request cancellation after Foreground admission because its
+error is returned by `close(2)` and Release cannot report a persistence failure.
+Stop closes admission
 permanently.
 After an Exclusive queue drains and Lifecycle returns to Ready, normal admission
 reopens.

@@ -125,6 +125,26 @@ func TestReadWriteRejectInvalidHandleAndOffset(t *testing.T) {
 	}
 }
 
+func TestFlushCompletesDirtyCacheAfterRequestContextCancellation(t *testing.T) {
+	adapter, ctx := newCallbackTestFilesystem(t)
+	inode, handle, _, errno := adapter.root.Create(ctx, "flush-after-cancel", uint32(syscall.O_RDWR), 0600, &gofuse.EntryOut{})
+	if errno != 0 {
+		t.Fatalf("Create: %v", errno)
+	}
+	file := inode.Operations().(*node)
+	if _, errno := file.Write(ctx, handle, []byte("pending data"), 0); errno != 0 {
+		t.Fatalf("Write: %v", errno)
+	}
+	cancelledContext, cancel := context.WithCancel(ctx)
+	cancel()
+	if errno := file.Flush(cancelledContext, handle); errno != 0 {
+		t.Fatalf("Flush after request cancellation: %v", errno)
+	}
+	if errno := file.Release(context.Background(), handle); errno != 0 {
+		t.Fatalf("Release after Flush: %v", errno)
+	}
+}
+
 func TestHandleOperationsRejectInvalidHandle(t *testing.T) {
 	n := &node{}
 	if errno := n.Flush(nil, nil); errno != syscall.EBADF {

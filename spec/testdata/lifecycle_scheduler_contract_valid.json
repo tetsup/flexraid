@@ -24,6 +24,7 @@
     "maintenanceWorkUnit": "ProviderMinimumSafeUnit",
     "exclusiveWaitsForActiveForeground": true,
     "acceptedForegroundAfterClosure": "DrainBeforeExclusiveUnit",
-    "bookkeepingRequestCancellation": "IgnoredAfterAdmission"
+    "bookkeepingRequestCancellation": "IgnoredAfterAdmission",
+    "fuseCloseFlushCancellation": "IgnoredAfterAdmission"
   }
 }
