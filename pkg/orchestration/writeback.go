@@ -2,10 +2,8 @@ package orchestration
 
 import (
 	"context"
-	"fmt"
 	"time"
 
-	"github.com/tetsup/flexraid/pkg/distribution"
 	"github.com/tetsup/flexraid/pkg/shared"
 )
 
@@ -81,15 +79,6 @@ func (layer *Orchestration) WritebackNext(request WritebackNextRequest) (respons
 	}
 	stripeUnlocks := lockStripeCacheIDs(file, dirtyStripeCacheIDs(file), true)
 	defer unlockStripeCacheIDs(stripeUnlocks)
-	// Synchronize the currently committed Version before publishing a new
-	// watermark. Dirty stripes are then written with Sync enabled and Stripe 0
-	// remains the final commit point. A Sync failure therefore cannot happen
-	// after this operation has already made the cache Clean and advanced the
-	// watermark.
-	if _, syncErr := layer.distribution.SyncObject(distribution.SyncObjectRequest{Context: ctx, ObjectID: objectID}); syncErr != nil {
-		layer.requeueWriteback(objectID)
-		return response, fmt.Errorf("sync committed Object %s before Writeback: %w", objectID.String(), syncErr)
-	}
 	persisted, persistErr := layer.persistDirtyStripesLocked(ctx, file, true)
 	if persistErr != nil {
 		layer.requeueWriteback(objectID)

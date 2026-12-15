@@ -10,7 +10,6 @@
     "commitSucceeded": true,
     "watermarkAfter": 8,
     "dirtyAfter": false,
-    "previouslyCommittedStripesSynced": true,
     "dirtyStripesSynced": true
   }
 }

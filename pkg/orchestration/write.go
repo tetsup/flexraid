@@ -206,12 +206,6 @@ func (layer *Orchestration) writeLocked(request WriteRequest) (response WriteRes
 	}
 
 	if handle.syncMode != SyncModeNone {
-		// Make the previously committed Version durable before committing the
-		// staged update. The dirty commit path syncs its own chunks and publishes
-		// Stripe 0 last, leaving no fallible Sync step after watermark advance.
-		if _, err = layer.distribution.SyncObject(distribution.SyncObjectRequest{Context: ctx, ObjectID: file.objectID}); err != nil {
-			return response, fmt.Errorf("sync committed Object %s before Write: %w", file.objectID.String(), err)
-		}
 		if _, err = layer.persistDirtyStripesLocked(ctx, staged, true); err != nil {
 			return response, err
 		}

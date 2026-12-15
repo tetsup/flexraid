@@ -30,15 +30,12 @@ package spec
 })
 
 // [BackgroundWritebackCommit]
-// Writeback synchronizes the currently committed Version before attempting a
-// new commit. It then synchronizes every Dirty Stripe as it is written, with
-// Stripe 0 last. Thus a preflight Sync or Stripe write failure cannot happen
-// after the new watermark has been published.
+// Writeback synchronizes every Dirty Stripe as it is written, with Stripe 0
+// last. Unchanged committed Stripes are not synchronized again.
 #BackgroundWritebackCommit: close({
 	watermark:                        int & >=0 & <=18446744073709551614
 	targetVersion:                    watermark + 1
 	dirtyBefore:                      true
-	previouslyCommittedStripesSynced: true
 	dataStripesSucceeded:              true
 	dirtyStripesSynced:                true
 	stripe0WrittenLast:                true
