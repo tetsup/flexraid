@@ -216,6 +216,7 @@ func (layer *Orchestration) writeLocked(request WriteRequest) (response WriteRes
 	file.header = staged.header
 	file.stripeCache = staged.stripeCache
 	file.zeroStripeRanges = staged.zeroStripeRanges
+	layer.enqueueDirtyWritebackLocked(file)
 	response.Written = uint32(len(request.Data))
 	return response, nil
 }

@@ -487,3 +487,143 @@ func TestWriteDoesNotReloadStripeZeroWhenCacheIsMissing(t *testing.T) {
 		t.Fatalf("Write without Stripe 0 cache = %v, want ErrDataCorrupted", err)
 	}
 }
+
+// [BackgroundWritebackQueue] [BackgroundWritebackDequeue] [BackgroundWritebackCommit]
+func TestWritebackQueuePersistsDirtyObjectOneUnitAtATime(t *testing.T) {
+	fixture := newWriteFixture(t)
+	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
+	for _, value := range []string{"first", "second"} {
+		if _, err := fixture.layer.Write(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Offset: 12, Data: []byte(value)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := fixture.layer.writebackQueueLength(); got != 2 {
+		t.Fatalf("writeback queue length = %d, want 2 duplicate notifications", got)
+	}
+
+	first, err := fixture.layer.WritebackNext(WritebackNextRequest{Context: context.Background()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !first.Processed || first.ObjectID != fixture.fileID || first.PersistedStripes == 0 {
+		t.Fatalf("first writeback result = %+v, want one persisted Object", first)
+	}
+	file := fixture.layer.objects[fixture.fileID].file
+	if hasDirtyStripeCacheLocked(file) {
+		t.Fatal("writeback left dirty cache after successful commit")
+	}
+	if got := fixture.layer.writebackQueueLength(); got != 1 {
+		t.Fatalf("writeback queue length after first unit = %d, want stale duplicate", got)
+	}
+
+	second, err := fixture.layer.WritebackNext(WritebackNextRequest{Context: context.Background()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !second.Processed || second.PersistedStripes != 0 {
+		t.Fatalf("stale candidate result = %+v, want successful no-op", second)
+	}
+	if got := fixture.layer.writebackQueueLength(); got != 0 {
+		t.Fatalf("writeback queue length after stale candidate = %d, want 0", got)
+	}
+}
+
+// [BackgroundWritebackFsync]
+func TestFsyncLeavesStaleWritebackCandidateAsNoop(t *testing.T) {
+	fixture := newWriteFixture(t)
+	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
+	if _, err := fixture.layer.Write(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Offset: 0, Data: []byte("fsync-first")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.layer.Fsync(FsyncRequest{Context: context.Background(), Handle: writer}); err != nil {
+		t.Fatal(err)
+	}
+	if got := fixture.layer.writebackQueueLength(); got != 1 {
+		t.Fatalf("Fsync changed writeback queue length = %d, want 1", got)
+	}
+	result, err := fixture.layer.WritebackNext(WritebackNextRequest{Context: context.Background()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Processed || result.PersistedStripes != 0 {
+		t.Fatalf("stale candidate result = %+v, want no-op", result)
+	}
+}
+
+type cancelAfterFirstErrContext struct {
+	context.Context
+	calls int
+}
+
+func (ctx *cancelAfterFirstErrContext) Err() error {
+	ctx.calls++
+	if ctx.calls > 1 {
+		return context.Canceled
+	}
+	return nil
+}
+
+// [BackgroundWritebackFailure]
+func TestWritebackFailurePreservesDirtyAndRequeuesAtTail(t *testing.T) {
+	fixture := newWriteFixture(t)
+	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
+	if _, err := fixture.layer.Write(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Offset: 0, Data: []byte("retry-me")}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := &cancelAfterFirstErrContext{Context: context.Background()}
+	if _, err := fixture.layer.WritebackNext(WritebackNextRequest{Context: ctx}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("WritebackNext error = %v, want context.Canceled", err)
+	}
+	if got := fixture.layer.writebackQueueLength(); got != 1 {
+		t.Fatalf("writeback queue length after failure = %d, want requeued candidate", got)
+	}
+	file := fixture.layer.objects[fixture.fileID].file
+	if !hasDirtyStripeCacheLocked(file) {
+		t.Fatal("failed writeback cleared Dirty state")
+	}
+
+	result, err := fixture.layer.WritebackNext(WritebackNextRequest{Context: context.Background()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Processed || result.PersistedStripes == 0 {
+		t.Fatalf("retry result = %+v, want successful persistence", result)
+	}
+}
+
+// [BackgroundWritebackQueue]
+func TestTruncateAndSetAttrEnqueueDirtyBackingFile(t *testing.T) {
+	fixture := newWriteFixture(t)
+	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
+	if _, err := fixture.layer.Truncate(TruncateRequest{Context: context.Background(), Handle: writer, ObjectID: fixture.fileID, Size: uint64(len(fixture.payload) - 7)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := fixture.layer.writebackQueueLength(); got != 1 {
+		t.Fatalf("queue length after Truncate = %d, want 1", got)
+	}
+	if _, err := fixture.layer.SetAttr(SetAttrRequest{Context: context.Background(), ObjectID: fixture.fileID, Handle: writer, MtimeNow: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := fixture.layer.writebackQueueLength(); got != 2 {
+		t.Fatalf("queue length after SetAttr = %d, want 2", got)
+	}
+}
+
+// [BackgroundWritebackQueue] [BackgroundWritebackDequeue]
+func TestWritebackQueuePreservesFIFOOrder(t *testing.T) {
+	fixture := newWriteFixture(t)
+	first := testID("52345678-9abc-4def-8abc-1234567890ab")
+	second := testID("62345678-9abc-4def-8abc-1234567890ab")
+	fixture.layer.requeueWriteback(first)
+	fixture.layer.requeueWriteback(second)
+	for _, want := range []shared.ObjectID{first, second} {
+		got, ok := fixture.layer.dequeueWriteback()
+		if !ok || got != want {
+			t.Fatalf("dequeued candidate = %s, %v; want %s", got, ok, want)
+		}
+	}
+	if _, ok := fixture.layer.dequeueWriteback(); ok {
+		t.Fatal("dequeue from empty writeback queue succeeded")
+	}
+}

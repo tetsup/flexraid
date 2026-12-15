@@ -1771,6 +1771,35 @@
         "note": "Write itself owns Object and Cache locks only. prepareFileWriteLocked delegates stale persisted-Version cleanup to Distribution.PrepareWriteStart, which acquires candidate Version locks one at a time. O_SYNC / O_DSYNC additionally invokes the Distribution persistence and Sync APIs with their own lock contracts."
       },
       {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.WritebackNext",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "dequeued backing File ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Stripe",
+            "objectSelector": "dequeued backing File ObjectID",
+            "stripeSelector": "all Dirty StripeIDs, including Stripe 0",
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "RuntimeStripeCache",
+            "condition": "only after Dirty is rechecked under the Object lock; held through physical persistence and Commit"
+          }
+        ],
+        "note": "Dequeues one FIFO notification, rechecks Dirty state after acquiring the existing Object lock, and commits through the existing Sync path. A stale clean candidate is a no-op; a failed attempt is appended to the queue tail.",
+        "delegatesTo": null
+      },
+      {
         "package": "pkg/platform",
         "name": "GetCapacity",
         "locks": [],

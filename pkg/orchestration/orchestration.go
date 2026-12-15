@@ -54,6 +54,8 @@ type Orchestration struct {
 	cleanupCandidateMu     sync.Mutex
 	cleanupCandidates      map[cleanupCandidateKey]struct{}
 	cleanupWorkerMu        sync.Mutex
+	writebackQueueMu       sync.Mutex
+	writebackQueue         []shared.ObjectID
 	cleanupWorkerCancel    context.CancelCauseFunc
 	cleanupWorkerDone      chan struct{}
 	warnings               []initializationWarning
