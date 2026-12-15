@@ -9,6 +9,8 @@
     "stripe0Recoverable": true,
     "commitSucceeded": true,
     "watermarkAfter": 8,
-    "dirtyAfter": false
+    "dirtyAfter": false,
+    "previouslyCommittedStripesSynced": true,
+    "dirtyStripesSynced": true
   }
 }

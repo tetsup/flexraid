@@ -66,6 +66,7 @@ type RuntimeMemoryMetrics struct {
 	SymlinkTargetBytes     uint64
 	DeletionQueueEntries   uint64
 	CleanupCandidateCount  uint64
+	WritebackQueueEntries  uint64
 	ProtectedObjectEntries uint64
 	InitializationWarnings uint64
 }
@@ -130,7 +131,7 @@ func newMetricsCollector() *metricsCollector {
 		"Create", "Mkdir", "Symlink", "Link", "Unlink", "Rmdir", "Rename",
 		"Lookup", "GetAttr", "ReadDir", "Open", "Release", "Read", "Write",
 		"Truncate", "SetAttr", "ReadLink", "Flush", "Fsync", "StatFs", "Cleanup",
-		"InspectNamespace", "GetMetrics", "StartCleanupWorker", "StopCleanupWorker", "SetCleanupPermissionStore",
+		"InspectNamespace", "GetMetrics", "StartCleanupWorker", "StopCleanupWorker", "SetCleanupPermissionStore", "WritebackNext",
 	} {
 		collector.operations[name] = &operationMetricState{}
 	}
@@ -310,6 +311,7 @@ func (layer *Orchestration) GetMetrics(request GetMetricsRequest) (response GetM
 		layer.cleanupCandidateMu.Lock()
 		response.RuntimeMemory.CleanupCandidateCount = uint64(len(layer.cleanupCandidates))
 		layer.cleanupCandidateMu.Unlock()
+		response.RuntimeMemory.WritebackQueueEntries = layer.writebackQueueLength()
 		response.RuntimeMemory.ProtectedObjectEntries = uint64(layer.protectedCount())
 		response.RuntimeMemory.InitializationWarnings = uint64(layer.initializationWarningCount())
 		for _, object := range layer.snapshotObjects() {

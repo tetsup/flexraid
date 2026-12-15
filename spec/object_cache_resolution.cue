@@ -135,13 +135,16 @@ import "list"
 
 // [ObjectCacheSync]
 // Sync holds the Object lock and the required Stripe Cache locks through the
-// physical Commit. This serializes Write, Fsync, and Background Writeback for
-// one Object using existing locks; no separate Commit gate or concurrent cache
-// generation handoff is required. Stripe 0 publishes the watermark last.
+// physical Commit. It first synchronizes the previously committed Version,
+// then synchronizes each Dirty Stripe as it is written, with Stripe 0 last.
+// This serializes Write, Fsync, and Background Writeback using existing locks;
+// no separate Commit gate or concurrent cache generation handoff is required.
 #ObjectCacheSync: close({
 	watermark:                             int & >=0 & <=18446744073709551614
 	targetVersion:                         watermark + 1
 	dirtyBefore:                           true
+	previouslyCommittedStripesSynced:      true
+	dirtyStripeWritesSynced:               true
 	objectLockHeldThroughCommit:           true
 	stripeCacheLocksHeldThroughPhysicalIO: true
 	concurrentWriteDuringCommit:           false

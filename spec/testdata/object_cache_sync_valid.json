@@ -36,6 +36,8 @@
     ],
     "objectLockHeldThroughCommit": true,
     "stripeCacheLocksHeldThroughPhysicalIO": true,
-    "concurrentWriteDuringCommit": false
+    "concurrentWriteDuringCommit": false,
+    "previouslyCommittedStripesSynced": true,
+    "dirtyStripeWritesSynced": true
   }
 }

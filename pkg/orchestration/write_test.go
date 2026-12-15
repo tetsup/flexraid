@@ -18,6 +18,7 @@ import (
 
 type writeFixture struct {
 	ios        []*physicalio.IO
+	roots      []string
 	layer      *Orchestration
 	fileID     shared.ObjectID
 	linkID     shared.ObjectID
@@ -69,7 +70,7 @@ func newWriteFixture(t *testing.T) writeFixture {
 			linkID: {header: testHeader(objectKindHardLink, linkID, &parentID, &fileID, "alias"), file: file},
 		},
 	}
-	return writeFixture{ios: ios, layer: layer, fileID: fileID, linkID: linkID, payload: payload, headerData: append([]byte(nil), headerData...)}
+	return writeFixture{ios: ios, roots: roots, layer: layer, fileID: fileID, linkID: linkID, payload: payload, headerData: append([]byte(nil), headerData...)}
 }
 
 func openWriteHandle(t *testing.T, layer *Orchestration, id shared.ObjectID, flags uint32) *FileHandle {
@@ -625,5 +626,402 @@ func TestWritebackQueuePreservesFIFOOrder(t *testing.T) {
 	}
 	if _, ok := fixture.layer.dequeueWriteback(); ok {
 		t.Fatal("dequeue from empty writeback queue succeeded")
+	}
+}
+
+// [BackgroundWritebackQueue] PrepareWriteStart can re-dirty an existing cache
+// before a later validation error aborts the foreground mutation.
+func TestPrepareWriteStartQueuesRedirtiedCacheOnLaterWriteFailure(t *testing.T) {
+	fixture := newWriteFixture(t)
+	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
+	file := fixture.layer.objects[fixture.fileID].file
+	file.stripeCache[0].version++ // Simulate a cache entry backed by a watermark-above Version.
+
+	_, err := fixture.layer.Write(WriteRequest{
+		Context: context.Background(), Handle: writer, ObjectID: fixture.fileID,
+		Offset: ^uint64(0), Data: []byte("x"),
+	})
+	if !errors.Is(err, os.ErrInvalid) {
+		t.Fatalf("Write error = %v, want os.ErrInvalid", err)
+	}
+	if !hasDirtyStripeCacheLocked(file) {
+		t.Fatal("PrepareWriteStart did not retain the re-dirtied cache")
+	}
+	if got := fixture.layer.writebackQueueLength(); got != 1 {
+		t.Fatalf("writeback queue length = %d, want one candidate after aborted Write", got)
+	}
+}
+
+// [BackgroundWritebackQueue]
+func TestWritebackQueueLengthIsIncludedInRuntimeMetrics(t *testing.T) {
+	fixture := newWriteFixture(t)
+	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
+	if _, err := fixture.layer.Write(WriteRequest{
+		Context: context.Background(), Handle: writer, ObjectID: fixture.fileID,
+		Offset: 0, Data: []byte("metrics"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	metrics, err := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if metrics.RuntimeMemory.WritebackQueueEntries != 1 {
+		t.Fatalf("writeback queue entries = %d, want 1", metrics.RuntimeMemory.WritebackQueueEntries)
+	}
+}
+
+// [BackgroundWritebackFailure]
+func TestWritebackPhysicalFailurePreservesDirtyAndMovesCandidateToTail(t *testing.T) {
+	fixture := newWriteFixture(t)
+	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
+	if _, err := fixture.layer.Write(WriteRequest{
+		Context: context.Background(), Handle: writer, ObjectID: fixture.fileID,
+		Offset: 0, Data: []byte("physical-retry"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	otherID := testID("72345678-9abc-4def-8abc-1234567890ab")
+	fixture.layer.requeueWriteback(otherID)
+
+	// Replace both mirror roots with regular files so physical directory
+	// creation fails deterministically even when tests run as root.
+	for _, root := range fixture.roots[:2] {
+		if err := os.Rename(root, root+".backup"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(root, []byte("not a directory"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := fixture.layer.WritebackNext(WritebackNextRequest{Context: context.Background()}); err == nil {
+		t.Fatal("WritebackNext succeeded despite all mirror destinations being unavailable")
+	}
+	file := fixture.layer.objects[fixture.fileID].file
+	if !hasDirtyStripeCacheLocked(file) {
+		t.Fatal("physical write failure cleared Dirty state")
+	}
+	if got := fixture.layer.writebackQueueLength(); got != 2 {
+		t.Fatalf("writeback queue length after failure = %d, want 2", got)
+	}
+	for _, want := range []shared.ObjectID{otherID, fixture.fileID} {
+		got, ok := fixture.layer.dequeueWriteback()
+		if !ok || got != want {
+			t.Fatalf("queued candidate = %s, %v; want %s", got, ok, want)
+		}
+	}
+}
+
+// [BackgroundWritebackDequeue] Concurrent consumers of duplicate notifications
+// must serialize through the existing Object lock and commit only once.
+func TestConcurrentWritebackConsumersCommitDuplicateObjectOnce(t *testing.T) {
+	fixture := newWriteFixture(t)
+	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
+	if _, err := fixture.layer.Write(WriteRequest{
+		Context: context.Background(), Handle: writer, ObjectID: fixture.fileID,
+		Offset: 0, Data: []byte("concurrent-writeback"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fixture.layer.requeueWriteback(fixture.fileID)
+
+	start := make(chan struct{})
+	type result struct {
+		response WritebackNextResponse
+		err      error
+	}
+	results := make(chan result, 2)
+	for range 2 {
+		go func() {
+			<-start
+			response, err := fixture.layer.WritebackNext(WritebackNextRequest{Context: context.Background()})
+			results <- result{response: response, err: err}
+		}()
+	}
+	close(start)
+
+	var persisted uint32
+	for range 2 {
+		got := <-results
+		if got.err != nil {
+			t.Fatalf("concurrent WritebackNext failed: %v", got.err)
+		}
+		persisted += got.response.PersistedStripes
+	}
+	if persisted == 0 {
+		t.Fatal("concurrent consumers did not persist the dirty Object")
+	}
+	if hasDirtyStripeCacheLocked(fixture.layer.objects[fixture.fileID].file) {
+		t.Fatal("concurrent consumers left the Object dirty")
+	}
+	if got := fixture.layer.writebackQueueLength(); got != 0 {
+		t.Fatalf("writeback queue length = %d, want 0", got)
+	}
+}
+
+// [BackgroundWritebackCommit] [BackgroundWritebackFailure] Writeback synchronizes the committed Version
+// before publishing the next one, so a preflight Sync failure cannot advance
+// the watermark or clear Dirty state.
+func TestWritebackSyncFailureOccursBeforeCommit(t *testing.T) {
+	fixture, _ := newMultiStripeWriteFixture(t, 16*1024, 3, 777)
+	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
+	firstCapacity := uint64(cfg.MinimumChunkSize)*3 - cfg.HeaderReservedSize
+	if _, err := fixture.layer.Write(WriteRequest{
+		Context: context.Background(), Handle: writer, ObjectID: fixture.fileID,
+		Offset: firstCapacity + 17, Data: []byte("sync-preflight"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	file := fixture.layer.objects[fixture.fileID].file
+	if file.stripeCache[0] == nil || file.stripeCache[1] == nil {
+		t.Fatal("expected Stripe 0 and Stripe 1 to be dirty before Writeback")
+	}
+	watermark, err := fixture.layer.distribution.ObjectWatermark(distribution.ObjectWatermarkRequest{
+		Context: context.Background(), ObjectID: fixture.fileID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stripeInfo, err := fixture.layer.distribution.GetStripeInfo(distribution.GetStripeInfoRequest{
+		Context: context.Background(), ObjectID: fixture.fileID, StripeID: 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deleted := false
+	for _, ioLayer := range fixture.ios {
+		_, err := ioLayer.ListChunks(physicalio.ListChunksRequest{
+			Context: context.Background(),
+			Callback: func(entry physicalio.ScanEntry) error {
+				if entry.Error == nil && entry.Key.ObjectID == fixture.fileID &&
+					entry.Key.StripeID == 2 && entry.Key.StripeVersion == stripeInfo.Version {
+					_, deleteErr := ioLayer.Delete(physicalio.DeleteRequest{Context: context.Background(), Key: entry.Key})
+					if deleteErr != nil {
+						return deleteErr
+					}
+					deleted = true
+				}
+				return nil
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !deleted {
+		t.Fatal("did not find a physical chunk in unchanged Stripe 2 to trigger Sync failure")
+	}
+
+	if _, err := fixture.layer.WritebackNext(WritebackNextRequest{Context: context.Background()}); err == nil {
+		t.Fatal("WritebackNext succeeded despite a missing committed physical chunk")
+	}
+	watermarkAfter, err := fixture.layer.distribution.ObjectWatermark(distribution.ObjectWatermarkRequest{
+		Context: context.Background(), ObjectID: fixture.fileID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if watermarkAfter.Version != watermark.Version {
+		t.Fatalf("watermark after preflight Sync failure = %d, want unchanged %d", watermarkAfter.Version, watermark.Version)
+	}
+	if !hasDirtyStripeCacheLocked(file) {
+		t.Fatal("preflight Sync failure cleared Dirty state")
+	}
+	if got := fixture.layer.writebackQueueLength(); got != 1 {
+		t.Fatalf("writeback queue length after preflight Sync failure = %d, want 1", got)
+	}
+}
+
+// [BackgroundWritebackCommit] A write touching a regular data Stripe commits
+// that Stripe and Stripe 0 together as one Object Version.
+func TestWritebackCommitsDataStripeAndStripeZeroTogether(t *testing.T) {
+	fixture, payload := newMultiStripeWriteFixture(t, 16*1024, 3, 777)
+	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
+	firstCapacity := uint64(cfg.MinimumChunkSize)*3 - cfg.HeaderReservedSize
+	patch := []byte("multi-stripe-writeback")
+	if _, err := fixture.layer.Write(WriteRequest{
+		Context: context.Background(), Handle: writer, ObjectID: fixture.fileID,
+		Offset: firstCapacity + 17, Data: patch,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	file := fixture.layer.objects[fixture.fileID].file
+	if file.stripeCache[0] == nil || file.stripeCache[1] == nil ||
+		file.stripeCache[0].state != stripeCacheDirty || file.stripeCache[1].state != stripeCacheDirty {
+		t.Fatal("expected Stripe 0 and data Stripe 1 to be Dirty")
+	}
+	result, err := fixture.layer.WritebackNext(WritebackNextRequest{Context: context.Background()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.PersistedStripes != 2 {
+		t.Fatalf("Writeback persisted %d stripes, want Stripe 0 and Stripe 1", result.PersistedStripes)
+	}
+	if hasDirtyStripeCacheLocked(file) {
+		t.Fatal("successful multi-stripe Writeback left Dirty state")
+	}
+	watermark, err := fixture.layer.distribution.ObjectWatermark(distribution.ObjectWatermarkRequest{
+		Context: context.Background(), ObjectID: fixture.fileID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stripeID := range []storage.StripeID{0, 1} {
+		info, infoErr := fixture.layer.distribution.GetStripeInfo(distribution.GetStripeInfoRequest{
+			Context: context.Background(), ObjectID: fixture.fileID, StripeID: stripeID,
+		})
+		if infoErr != nil || info.Version != watermark.Version {
+			t.Fatalf("Stripe %d Version = %+v, %v; watermark=%d", stripeID, info, infoErr, watermark.Version)
+		}
+	}
+	reader := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDONLY))
+	read, err := fixture.layer.Read(ReadRequest{
+		Context: context.Background(), Handle: reader, ObjectID: fixture.fileID,
+		Offset: firstCapacity + 17, Size: uint32(len(patch)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := append([]byte(nil), payload[firstCapacity+17:firstCapacity+17+uint64(len(patch))]...)
+	copy(want, patch)
+	if !bytes.Equal(read.Data, want) {
+		t.Fatalf("data after multi-stripe Writeback = %q, want %q", read.Data, want)
+	}
+}
+
+// [BackgroundWritebackDequeue] A non-syncing Flush may commit a queued Dirty
+// Object before the worker sees it; the old notification must then be a no-op.
+func TestFlushLeavesStaleWritebackCandidateAsNoop(t *testing.T) {
+	fixture := newWriteFixture(t)
+	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
+	if _, err := fixture.layer.Write(WriteRequest{
+		Context: context.Background(), Handle: writer, ObjectID: fixture.fileID,
+		Offset: 0, Data: []byte("flush-first"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.layer.Flush(FlushRequest{Context: context.Background(), Handle: writer}); err != nil {
+		t.Fatal(err)
+	}
+	if hasDirtyStripeCacheLocked(fixture.layer.objects[fixture.fileID].file) {
+		t.Fatal("Flush left the cache Dirty")
+	}
+	result, err := fixture.layer.WritebackNext(WritebackNextRequest{Context: context.Background()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Processed || result.PersistedStripes != 0 {
+		t.Fatalf("stale candidate result = %+v, want a successful no-op", result)
+	}
+}
+
+func removeCommittedStripeChunk(t *testing.T, fixture writeFixture, stripeID storage.StripeID) {
+	t.Helper()
+	info, err := fixture.layer.distribution.GetStripeInfo(distribution.GetStripeInfoRequest{
+		Context: context.Background(), ObjectID: fixture.fileID, StripeID: stripeID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deleted := false
+	for _, ioLayer := range fixture.ios {
+		_, err := ioLayer.ListChunks(physicalio.ListChunksRequest{
+			Context: context.Background(),
+			Callback: func(entry physicalio.ScanEntry) error {
+				if deleted || entry.Error != nil || entry.Key.ObjectID != fixture.fileID ||
+					entry.Key.StripeID != stripeID || entry.Key.StripeVersion != info.Version {
+					return nil
+				}
+				if _, deleteErr := ioLayer.Delete(physicalio.DeleteRequest{Context: context.Background(), Key: entry.Key}); deleteErr != nil {
+					return deleteErr
+				}
+				deleted = true
+				return nil
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if deleted {
+			break
+		}
+	}
+	if !deleted {
+		t.Fatalf("did not find a physical chunk in Stripe %d Version %d", stripeID, info.Version)
+	}
+}
+
+// [ObjectCacheSync] A failure while synchronizing the previously committed
+// Version must happen before the Dirty Version is committed.
+func TestFsyncPreflightSyncFailurePreservesDirtyStateAndWatermark(t *testing.T) {
+	fixture, _ := newMultiStripeWriteFixture(t, 16*1024, 3, 777)
+	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
+	firstCapacity := uint64(cfg.MinimumChunkSize)*3 - cfg.HeaderReservedSize
+	if _, err := fixture.layer.Write(WriteRequest{
+		Context: context.Background(), Handle: writer, ObjectID: fixture.fileID,
+		Offset: firstCapacity + 17, Data: []byte("fsync-preflight"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	file := fixture.layer.objects[fixture.fileID].file
+	watermark, err := fixture.layer.distribution.ObjectWatermark(distribution.ObjectWatermarkRequest{
+		Context: context.Background(), ObjectID: fixture.fileID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	removeCommittedStripeChunk(t, fixture, 2)
+
+	if _, err := fixture.layer.Fsync(FsyncRequest{Context: context.Background(), Handle: writer}); err == nil {
+		t.Fatal("Fsync succeeded despite a missing chunk in the previously committed Version")
+	}
+	watermarkAfter, err := fixture.layer.distribution.ObjectWatermark(distribution.ObjectWatermarkRequest{
+		Context: context.Background(), ObjectID: fixture.fileID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if watermarkAfter.Version != watermark.Version {
+		t.Fatalf("watermark after failed Fsync = %d, want unchanged %d", watermarkAfter.Version, watermark.Version)
+	}
+	if !hasDirtyStripeCacheLocked(file) {
+		t.Fatal("failed Fsync cleared Dirty state before synchronization completed")
+	}
+}
+
+// [ObjectCacheSync] Synchronous Write must not publish its staged cache when
+// synchronization of the previously committed Version fails.
+func TestSynchronousWritePreflightSyncFailureDoesNotPublishStagedCache(t *testing.T) {
+	fixture, _ := newMultiStripeWriteFixture(t, 16*1024, 3, 777)
+	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR|syscall.O_SYNC))
+	firstCapacity := uint64(cfg.MinimumChunkSize)*3 - cfg.HeaderReservedSize
+	file := fixture.layer.objects[fixture.fileID].file
+	originalHeader := file.header
+	watermark, err := fixture.layer.distribution.ObjectWatermark(distribution.ObjectWatermarkRequest{
+		Context: context.Background(), ObjectID: fixture.fileID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	removeCommittedStripeChunk(t, fixture, 2)
+
+	if _, err := fixture.layer.Write(WriteRequest{
+		Context: context.Background(), Handle: writer, ObjectID: fixture.fileID,
+		Offset: firstCapacity + 17, Data: []byte("sync-write-preflight"),
+	}); err == nil {
+		t.Fatal("synchronous Write succeeded despite a missing committed chunk")
+	}
+	watermarkAfter, err := fixture.layer.distribution.ObjectWatermark(distribution.ObjectWatermarkRequest{
+		Context: context.Background(), ObjectID: fixture.fileID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if watermarkAfter.Version != watermark.Version {
+		t.Fatalf("watermark after failed synchronous Write = %d, want unchanged %d", watermarkAfter.Version, watermark.Version)
+	}
+	if file.header != originalHeader || len(file.stripeCache) != 1 || file.stripeCache[0].state != stripeCacheClean {
+		t.Fatal("failed synchronous Write published its staged Header or Dirty Stripe Cache")
 	}
 }

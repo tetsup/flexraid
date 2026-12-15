@@ -5,6 +5,7 @@
     "dirtyBefore": true,
     "commitSucceeded": false,
     "watermarkAfter": 7,
-    "dirtyAfter": true
+    "dirtyAfter": true,
+    "failureBeforeCommit": true
   }
 }

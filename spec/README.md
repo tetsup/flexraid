@@ -13,7 +13,7 @@ produce, recover, and maintain those states.
 - `distribution.cue`: Distribution Stripe / Chunk structure, Version validity, recoverability, watermark selection, and identity ownership.
 - `write.cue`: Write-start eligibility derived from the Object lock observation, watermark, and all recognized physical Versions; commit ordering and the incremental in-memory selected-Version transition for only the updated Stripes.
 - `durability.cue`: Fsync durability required to reconstruct the same logical file state through ordinary Read after cache loss.
-- `writeback.cue`: Dirty-triggered FIFO writeback candidates (duplicates allowed), Dirty-State-only truth, dequeue-time Dirty recheck, Fsync queue independence, shared Object / Stripe lock serialization, independent Writeback and Cleanup workers, and Management-owned initial Writeback-before-Cleanup priority.
+- `writeback.cue`: Dirty-triggered FIFO writeback candidates (duplicates allowed), Dirty-State-only truth, dequeue-time Dirty recheck, pre-commit synchronization of the committed Version, Stripe 0-last durable commit, Fsync queue independence, shared Object / Stripe lock serialization, independent Writeback and Cleanup workers, and Management-owned initial Writeback-before-Cleanup priority.
 - `object_cache_resolution.cue`: distinct cache contracts for Initialize, Read, Write, and Sync; the paired Object watermark / per-Stripe DirtyState transition; shared read-through behavior for requested Stripes.
 - `cache_lifecycle.cue`: Runtime Object Cache eviction eligibility and the implementation-independent memory bound.
 - `concurrency.cue`: lock-dependency forests, Object lock groups, Orchestration map synchronization, acquisition / release order, mutation overlap, concurrent mutation safety, and the complete lock scope for a multi-Stripe commit.
@@ -379,11 +379,14 @@ Write changes
 DirtyState but does not advance the watermark. `#ObjectCacheSync` persists the
 accumulated Dirty data Stripes at that target Version while retaining the Object
 and required Stripe Cache locks through physical I/O and composes
-`#WriteCommitOrder`; only successful Stripe 0 commit advances the watermark
-exactly once and clears the persisted DirtyState. A failed Sync preserves both
-the prior watermark and DirtyState. The Stripe lock serializes Sync with Writes
-to the same Stripe. Synchronous write modes such as O_SYNC / O_DSYNC follow
-their own completion requirements.
+`#WriteCommitOrder`. It synchronizes the previously committed Version before
+starting the next Commit, then synchronizes each Dirty Stripe as it is written;
+Stripe 0 is the final durable publication point. Only successful Stripe 0
+commit advances the watermark exactly once and clears the persisted DirtyState.
+A preflight Sync or pre-commit write failure preserves both the prior watermark
+and DirtyState. The Stripe lock serializes Sync with Writes to the same Stripe.
+Synchronous write modes such as O_SYNC / O_DSYNC use the same preflight and
+commit ordering.
 
 ### Background Writeback and Cleanup
 

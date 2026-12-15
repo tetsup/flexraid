@@ -1135,7 +1135,7 @@
             "condition": "only actual Dirty StripeIDs including Stripe 0; held through physical persistence and Commit"
           }
         ],
-        "note": "Object and Dirty Stripe Cache locks remain held through physical persistence and Commit. These existing locks serialize Writeback with Fsync / Flush for the same Object; Distribution separately protects target physical Stripe / Version data.",
+        "note": "Object and Dirty Stripe Cache locks remain held through preflight synchronization of the previously committed Version and physical Commit. Dirty Stripe writes are synchronized before Stripe 0 publishes the new watermark; a preflight Sync failure cannot follow a successful Commit. These existing locks serialize Writeback with Fsync / Flush for the same Object; Distribution separately protects target physical Stripe / Version data.",
         "delegatesTo": null
       },
       {
@@ -1165,7 +1165,7 @@
             "condition": "only actual Dirty StripeIDs including Stripe 0; held through physical persistence and Commit"
           }
         ],
-        "note": "Object and Dirty Stripe Cache locks remain held through physical persistence and Commit. These existing locks serialize Writeback with Fsync / Flush for the same Object; Distribution separately protects target physical Stripe / Version data.",
+        "note": "Object and Dirty Stripe Cache locks remain held through preflight synchronization of the previously committed Version and physical Commit. Dirty Stripe writes are synchronized before Stripe 0 publishes the new watermark; a preflight Sync failure cannot follow a successful Commit. These existing locks serialize Writeback with Fsync / Flush for the same Object; Distribution separately protects target physical Stripe / Version data.",
         "delegatesTo": null
       },
       {
@@ -1768,7 +1768,7 @@
           }
         ],
         "delegatesTo": null,
-        "note": "Write itself owns Object and Cache locks only. prepareFileWriteLocked delegates stale persisted-Version cleanup to Distribution.PrepareWriteStart, which acquires candidate Version locks one at a time. O_SYNC / O_DSYNC additionally invokes the Distribution persistence and Sync APIs with their own lock contracts."
+        "note": "Write itself owns Object and Cache locks only. prepareFileWriteLocked delegates stale persisted-Version cleanup to Distribution.PrepareWriteStart, which acquires candidate Version locks one at a time. O_SYNC / O_DSYNC first synchronizes the previously committed Version, then synchronizes Dirty Stripe writes and commits Stripe 0 last."
       },
       {
         "package": "pkg/orchestration",
@@ -1796,7 +1796,7 @@
             "condition": "only after Dirty is rechecked under the Object lock; held through physical persistence and Commit"
           }
         ],
-        "note": "Dequeues one FIFO notification, rechecks Dirty state after acquiring the existing Object lock, and commits through the existing Sync path. A stale clean candidate is a no-op; a failed attempt is appended to the queue tail.",
+        "note": "Dequeues one FIFO notification, rechecks Dirty state after acquiring the existing Object lock, synchronizes the currently committed Object Version, then commits Dirty stripes through the existing Stripe / Version locks with Stripe 0 last. A stale clean candidate is a no-op; a pre-commit failure preserves Dirty state and appends the candidate to the queue tail.",
         "delegatesTo": null
       },
       {

@@ -30,29 +30,33 @@ package spec
 })
 
 // [BackgroundWritebackCommit]
-// Writeback uses the same Object / Stripe synchronization and commit procedure
-// as an explicit Sync. Data Stripes become recoverable before Stripe 0 publishes
-// the new watermark. Dirty State is cleared only after successful publication.
+// Writeback synchronizes the currently committed Version before attempting a
+// new commit. It then synchronizes every Dirty Stripe as it is written, with
+// Stripe 0 last. Thus a preflight Sync or Stripe write failure cannot happen
+// after the new watermark has been published.
 #BackgroundWritebackCommit: close({
-	watermark:            int & >=0 & <=18446744073709551614
-	targetVersion:        watermark + 1
-	dirtyBefore:          true
-	dataStripesSucceeded: true
-	stripe0WrittenLast:   true
-	stripe0Succeeded:     true
-	stripe0Recoverable:   true
-	commitSucceeded:      true
-	watermarkAfter:       targetVersion
-	dirtyAfter:           false
+	watermark:                        int & >=0 & <=18446744073709551614
+	targetVersion:                    watermark + 1
+	dirtyBefore:                      true
+	previouslyCommittedStripesSynced: true
+	dataStripesSucceeded:              true
+	dirtyStripesSynced:                true
+	stripe0WrittenLast:                true
+	stripe0Succeeded:                  true
+	stripe0Recoverable:                true
+	commitSucceeded:                   true
+	watermarkAfter:                    targetVersion
+	dirtyAfter:                        false
 })
 
 // [BackgroundWritebackFailure]
 // A failed writeback never publishes a new watermark or clears Dirty State.
 #BackgroundWritebackFailure: close({
-	watermark:       int & >=0 & <=18446744073709551614
-	targetVersion:   watermark + 1
-	dirtyBefore:     true
-	commitSucceeded: false
+	watermark:            int & >=0 & <=18446744073709551614
+	targetVersion:        watermark + 1
+	dirtyBefore:          true
+	failureBeforeCommit:  true
+	commitSucceeded:      false
 	watermarkAfter:  watermark
 	dirtyAfter:      true
 })

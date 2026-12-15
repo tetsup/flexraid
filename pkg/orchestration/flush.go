@@ -115,16 +115,18 @@ func (o *Orchestration) flushLocked(r FlushRequest) (FlushResponse, error) {
 	dirtyStripeIDs := dirtyStripeCacheIDs(f)
 	stripeUnlocks := lockStripeCacheIDs(f, dirtyStripeIDs, true)
 	defer unlockStripeCacheIDs(stripeUnlocks)
+	if r.Sync {
+		// Synchronize the currently committed Version before publishing a new
+		// watermark. Dirty stripes are individually synced by the commit path.
+		if _, err := o.distribution.SyncObject(distribution.SyncObjectRequest{Context: ctx, ObjectID: f.objectID}); err != nil {
+			return out, fmt.Errorf("sync committed Object %s before Flush: %w", f.objectID.String(), err)
+		}
+	}
 	persisted, err := o.persistDirtyStripesLocked(ctx, f, r.Sync)
 	if err != nil {
 		return out, err
 	}
 	out.PersistedStripes = persisted
-	if r.Sync {
-		if _, err := o.distribution.SyncObject(distribution.SyncObjectRequest{Context: ctx, ObjectID: f.objectID}); err != nil {
-			return out, fmt.Errorf("sync object %s: %w", f.objectID.String(), err)
-		}
-	}
 	return out, nil
 }
 

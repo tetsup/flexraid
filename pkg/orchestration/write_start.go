@@ -24,11 +24,18 @@ func (layer *Orchestration) prepareFileWriteLocked(ctx context.Context, file *ru
 	if err != nil {
 		return err
 	}
+	redirtied := false
 	for _, entry := range file.stripeCache {
 		if entry != nil && entry.version > watermarkResponse.Version {
 			entry.version = watermarkResponse.Version
 			entry.state = stripeCacheDirty
+			redirtied = true
 		}
+	}
+	if redirtied {
+		// PrepareWriteStart can make previously clean cache entries dirty even
+		// when the caller later exits before applying its own mutation.
+		layer.enqueueDirtyWritebackLocked(file)
 	}
 	return nil
 }

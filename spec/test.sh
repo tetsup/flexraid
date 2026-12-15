@@ -506,6 +506,32 @@ run_case \
   "spec/layout.cue"
 
 run_case \
+  "object-cache-sync-committed-version-not-synced-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_sync_committed_version_not_synced_invalid.json" \
+  "sync: #ObjectCacheSync" \
+  "reject" \
+  "spec/logical_object.cue" \
+  "spec/distribution.cue" \
+  "spec/physical_layout.cue" \
+  "spec/object_namespace.cue" \
+  "spec/write.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "object-cache-sync-dirty-stripes-not-synced-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_sync_dirty_stripes_not_synced_invalid.json" \
+  "sync: #ObjectCacheSync" \
+  "reject" \
+  "spec/logical_object.cue" \
+  "spec/distribution.cue" \
+  "spec/physical_layout.cue" \
+  "spec/object_namespace.cue" \
+  "spec/write.cue" \
+  "spec/layout.cue"
+
+run_case \
   "object-cache-sync-before-data-ready-invalid" \
   "spec/object_cache_resolution.cue" \
   "spec/testdata/object_cache_sync_before_data_ready_invalid.json" \
