@@ -13,7 +13,7 @@ import (
 const managementPackagePath = "github.com/tetsup/flexraid/pkg/management"
 
 // [ExecutionAdmission]
-func TestSchedulerForegroundWaiterBlocksNextBackgroundUnitWithGizmo(t *testing.T) {
+func TestSchedulerForegroundStartsDuringBackgroundUnitWithGizmo(t *testing.T) {
 	backgroundStarted := make(chan struct{})
 	releaseBackground := make(chan struct{})
 	secondBackgroundStarted := make(chan struct{})
@@ -77,8 +77,7 @@ func TestSchedulerForegroundWaiterBlocksNextBackgroundUnitWithGizmo(t *testing.T
 		t.Fatal(result.err)
 	}
 
-	close(releaseBackground)
-	waitSignal(t, foregroundStarted, "Foreground operation after the Background safe boundary")
+	waitSignal(t, foregroundStarted, "Foreground operation while Background unit is active")
 	scope.AssertCalledCount(t, managementPackagePath, "runScheduledBackgroundUnit", 1)
 	select {
 	case <-secondBackgroundStarted:
@@ -86,6 +85,7 @@ func TestSchedulerForegroundWaiterBlocksNextBackgroundUnitWithGizmo(t *testing.T
 	default:
 	}
 
+	close(releaseBackground)
 	close(releaseForeground)
 	if err := result.handle.Wait(context.Background()); err != nil {
 		t.Fatal(err)

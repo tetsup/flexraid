@@ -148,7 +148,7 @@ type stopCompleted struct {
 
 // [ExecutionSchedulerState]
 // Scheduler admits concurrent Foreground operations while ensuring that
-// Background units yield whenever Foreground work is active or waiting.
+// Background units yield between safe units whenever Foreground work is active or waiting.
 type Scheduler struct {
 	initialization          InitializationTask
 	background              BackgroundTask
@@ -587,10 +587,6 @@ func (scheduler *Scheduler) run() {
 			return
 		}
 
-		if backgroundActive {
-			return
-		}
-
 		if len(foregroundQueue) > 0 {
 			queued := foregroundQueue
 			foregroundQueue = nil
@@ -943,33 +939,11 @@ func (scheduler *Scheduler) tryAcquireBackgroundPermit(allowDuringDrain bool) bo
 }
 
 func (scheduler *Scheduler) runForegroundOperation(ctx context.Context, run ForegroundOperation) (err error) {
-	wakeOnCancel := make(chan struct{})
-	go func() {
-		select {
-		case <-ctx.Done():
-			scheduler.admissionMu.Lock()
-			scheduler.admissionChanged.Broadcast()
-			scheduler.admissionMu.Unlock()
-		case <-wakeOnCancel:
-		}
-	}()
-
 	scheduler.admissionMu.Lock()
-	for scheduler.backgroundActive && ctx.Err() == nil {
-		scheduler.admissionChanged.Wait()
-	}
-	if ctx.Err() != nil {
-		scheduler.foregroundWaiting--
-		scheduler.admissionChanged.Broadcast()
-		scheduler.admissionMu.Unlock()
-		close(wakeOnCancel)
-		return ctx.Err()
-	}
 	scheduler.foregroundWaiting--
 	scheduler.foregroundActive++
 	scheduler.admissionChanged.Broadcast()
 	scheduler.admissionMu.Unlock()
-	close(wakeOnCancel)
 
 	defer func() {
 		scheduler.admissionMu.Lock()

@@ -18,7 +18,7 @@
     "backgroundMayStartWithForegroundWaiting": false,
     "backgroundMayStartWithForegroundActive": false,
     "backgroundMayStartAfterExclusiveClosure": false,
-    "foregroundWaitsForActiveBackgroundUnit": true,
+    "foregroundStartsDuringBackgroundUnit": true,
     "exclusiveWaitsForActiveBackgroundUnit": true,
     "orchestrationCleanupUnit": "ObjectIDPhysicalVersionCandidatesOrLogicalDeletedObject",
     "maintenanceWorkUnit": "ProviderMinimumSafeUnit",

@@ -29,7 +29,6 @@ import "list"
 	stopRequested:            bool
 	backgroundQueuesEmpty:    *true | bool
 
-	if activeBackgroundUnits > 0 {activeForeground: 0}
 	if activeExclusive {
 		exclusiveAdmissionClosed: true
 		activeForeground:         0
@@ -59,10 +58,9 @@ import "list"
 	if mode == "Foreground" {
 		canAccept: phase == "Ready" && (!state.exclusiveAdmissionClosed || bookkeeping) ||
 				bookkeeping && phase != "Initializing"
-		canStart:       canAccept && state.activeBackgroundUnits == 0 && !state.activeExclusive
+		canStart:       canAccept && !state.activeExclusive
 		canRunAccepted: (canAccept || acceptedBeforeClosure &&
-			(phase == "Draining" || phase == "Maintenance")) &&
-			state.activeBackgroundUnits == 0 && !state.activeExclusive
+			(phase == "Draining" || phase == "Maintenance")) && !state.activeExclusive
 	}
 	if mode == "Background" {
 		canAccept: phase == "Ready" && !state.exclusiveAdmissionClosed
@@ -144,7 +142,7 @@ import "list"
 	backgroundMayStartWithForegroundWaiting: false
 	backgroundMayStartWithForegroundActive:  false
 	backgroundMayStartAfterExclusiveClosure: false
-	foregroundWaitsForActiveBackgroundUnit:  true
+	foregroundStartsDuringBackgroundUnit:   true
 	exclusiveWaitsForActiveForeground:       true
 	exclusiveWaitsForActiveBackgroundUnit:   true
 })

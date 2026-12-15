@@ -155,7 +155,7 @@ func TestSchedulerInitializationFailureEntersFailedAndAllowsStop(t *testing.T) {
 
 // [ExecutionSchedulerState]
 // [ExecutionAdmission]
-func TestSchedulerForegroundWaitsForBackgroundSafeBoundary(t *testing.T) {
+func TestSchedulerForegroundStartsDuringBackgroundSafeUnit(t *testing.T) {
 	backgroundStarted := make(chan struct{})
 	releaseBackground := make(chan struct{})
 	foregroundStarted := make(chan struct{})
@@ -190,14 +190,14 @@ func TestSchedulerForegroundWaitsForBackgroundSafeBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("foreground request was not admitted during background work: %v", err)
 	}
+	waitSignal(t, foregroundStarted, "foreground operation during Background unit")
 	select {
-	case <-foregroundStarted:
-		t.Fatal("foreground operation started before the background safe boundary")
+	case <-secondBackgroundStarted:
+		t.Fatal("background started another unit while the first unit was still running")
 	default:
 	}
 
 	close(releaseBackground)
-	waitSignal(t, foregroundStarted, "foreground operation")
 	select {
 	case <-secondBackgroundStarted:
 		t.Fatal("background started another unit while foreground work was active")
@@ -645,8 +645,10 @@ func TestSchedulerBackgroundPermitYieldsToForeground(t *testing.T) {
 	waitSignal(t, backgroundStarted, "external background unit")
 
 	foregroundStarted := make(chan struct{})
+	releaseForeground := make(chan struct{})
 	foreground, err := scheduler.SubmitForeground(context.Background(), "foreground-after-background", func(context.Context) error {
 		close(foregroundStarted)
+		<-releaseForeground
 		return nil
 	})
 	if err != nil {
@@ -655,20 +657,19 @@ func TestSchedulerBackgroundPermitYieldsToForeground(t *testing.T) {
 	scheduler.admissionMu.Lock()
 	waiting, backgroundActive := scheduler.foregroundWaiting, scheduler.backgroundActive
 	scheduler.admissionMu.Unlock()
-	if waiting != 1 || !backgroundActive {
-		t.Fatalf("Foreground / Background admission state = waiting:%d background:%t; want waiting:1 background:true", waiting, backgroundActive)
-	}
-	select {
-	case <-foregroundStarted:
-		t.Fatal("foreground started before the external background unit completed")
-	default:
+	waitSignal(t, foregroundStarted, "foreground while external background unit is active")
+	scheduler.admissionMu.Lock()
+	active, waiting, backgroundActive := scheduler.foregroundActive, scheduler.foregroundWaiting, scheduler.backgroundActive
+	scheduler.admissionMu.Unlock()
+	if active != 1 || waiting != 0 || !backgroundActive {
+		t.Fatalf("Foreground / Background admission state = active:%d waiting:%d background:%t; want active:1 waiting:0 background:true", active, waiting, backgroundActive)
 	}
 
 	close(releaseBackground)
 	if err := <-backgroundDone; err != nil {
 		t.Fatalf("background unit failed: %v", err)
 	}
-	waitSignal(t, foregroundStarted, "foreground after background")
+	close(releaseForeground)
 	if err := foreground.Wait(context.Background()); err != nil {
 		t.Fatal(err)
 	}

@@ -1210,18 +1210,18 @@ run_case \
   "pass"
 
 run_case \
-  "lifecycle-scheduler-background-unit-blocks-foreground" \
+  "lifecycle-scheduler-background-unit-allows-foreground" \
   "spec/lifecycle.cue" \
-  "spec/testdata/lifecycle_scheduler_background_unit_blocks_foreground_valid.json" \
+  "spec/testdata/lifecycle_scheduler_background_unit_allows_foreground_valid.json" \
   "admission: #ExecutionAdmission" \
   "pass"
 
 run_case \
-  "lifecycle-scheduler-background-mutual-exclusion" \
+  "lifecycle-scheduler-background-yields-to-foreground" \
   "spec/lifecycle.cue" \
-  "spec/testdata/lifecycle_scheduler_background_mutual_exclusion_invalid.json" \
+  "spec/testdata/lifecycle_scheduler_background_yields_to_foreground_valid.json" \
   "admission: #ExecutionAdmission" \
-  "reject"
+  "pass"
 
 run_case \
   "lifecycle-scheduler-exclusive-closes-foreground" \

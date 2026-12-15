@@ -767,8 +767,9 @@ Management dispatcher's Cleanup worker status.
 Scheduler counts active and waiting Foreground requests and admits at most one
 Background safe unit. A Background unit can start only when there is no active
 or waiting Foreground request and no Exclusive / Stop admission closure. A unit
-already in progress is not preempted; it completes its owner-defined safe
-boundary before a waiting Foreground request or Exclusive task can proceed.
+already in progress is not preempted. Foreground requests start immediately
+while that unit runs; data conflicts are resolved by lower-layer locks. Active
+or waiting Foreground work prevents the next Background unit from starting.
 
 The Foreground admission unit is one complete FUSE callback. A callback that
 calls one Management API is admitted at that API entry; a callback that calls
