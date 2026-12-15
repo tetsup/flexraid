@@ -1189,6 +1189,13 @@ run_case \
   "pass"
 
 run_case \
+  "lifecycle-scheduler-foreground-active-claims-background-start" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_foreground_active_claims_background_start_invalid.json" \
+  "admission: #ExecutionAdmission" \
+  "reject"
+
+run_case \
   "lifecycle-scheduler-foreground-active-blocks-background" \
   "spec/lifecycle.cue" \
   "spec/testdata/lifecycle_scheduler_foreground_active_blocks_background_valid.json" \
@@ -1263,6 +1270,20 @@ run_case \
   "spec/lifecycle.cue" \
   "spec/testdata/lifecycle_scheduler_exclusive_starts_after_drain_valid.json" \
   "exclusive: #ExclusiveAdmission" \
+  "pass"
+
+run_case \
+  "lifecycle-scheduler-exclusive-waits-for-background-queues" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_exclusive_waits_background_queues_invalid.json" \
+  "exclusive: #ExclusiveAdmission" \
+  "reject"
+
+run_case \
+  "lifecycle-scheduler-background-drains-existing-queue" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_background_drain_existing_queue_valid.json" \
+  "admission: #ExecutionAdmission" \
   "pass"
 
 run_case \
@@ -1453,6 +1474,30 @@ run_case \
   "spec/testdata/background_arbitration_none_valid.json" \
   "state: #BackgroundWorkArbitration" \
   "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "background-worker-failure-defers-retry-valid" \
+  "spec/writeback.cue" \
+  "spec/testdata/background_worker_failure_defers_retry_valid.json" \
+  "state: #BackgroundWorkerFailure" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "background-worker-failure-retries-when-alone-valid" \
+  "spec/writeback.cue" \
+  "spec/testdata/background_worker_failure_retries_when_alone_valid.json" \
+  "state: #BackgroundWorkerFailure" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "background-worker-failure-retries-immediately-invalid" \
+  "spec/writeback.cue" \
+  "spec/testdata/background_worker_failure_retries_immediately_invalid.json" \
+  "state: #BackgroundWorkerFailure" \
+  "reject" \
   "spec/object_namespace.cue"
 
 run_case \

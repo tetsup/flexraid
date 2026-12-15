@@ -40,6 +40,7 @@ type LifecycleState struct {
 	RunningExclusive      *ExclusiveRequest
 	StopRequested         bool
 	BackgroundUnit        string
+	BackgroundQueuesEmpty bool
 	InitializationStarted bool
 }
 
@@ -75,11 +76,13 @@ type BackgroundUnitRequested struct {
 	TaskID string
 }
 type BackgroundUnitCompleted struct {
-	TaskID string
+	TaskID     string
+	QueueEmpty bool
 }
 
 type ExclusiveRequested struct {
-	Request ExclusiveRequest
+	Request               ExclusiveRequest
+	BackgroundQueuesEmpty bool
 }
 type ExclusiveUnitCompleted struct {
 	RequestID string
@@ -180,6 +183,7 @@ func (LifecycleMachine) Transition(state LifecycleState, input LifecycleInput) (
 		}
 		if state.StopRequested {
 			next.InitializationStarted = false
+			next.BackgroundQueuesEmpty = true
 			next.Phase = LifecycleMaintenance
 			outputs = append(outputs, LifecycleChanged{From: state.Phase, To: next.Phase})
 			outputs = append(outputs, startNextExclusive(&next)...)
@@ -227,6 +231,9 @@ func (LifecycleMachine) Transition(state LifecycleState, input LifecycleInput) (
 			return cloneLifecycleState(state), nil, fmt.Errorf("normal operation %q is already active", event.ID)
 		}
 		next.ActiveOperations = append(next.ActiveOperations, event.ID)
+		if state.Phase == LifecycleDraining {
+			next.BackgroundQueuesEmpty = false
+		}
 		outputs = append(outputs, AdmitNormalOperation{ID: event.ID})
 
 	case NormalOperationCompleted:
@@ -241,10 +248,12 @@ func (LifecycleMachine) Transition(state LifecycleState, input LifecycleInput) (
 		if event.TaskID == "" {
 			return cloneLifecycleState(state), nil, fmt.Errorf("background task ID is required")
 		}
-		if state.Phase != LifecycleReady || len(state.ActiveOperations) != 0 || state.BackgroundUnit != "" {
+		canRunWhileDraining := state.Phase == LifecycleDraining && len(state.ExclusiveQueue) > 0 && !state.BackgroundQueuesEmpty
+		if (state.Phase != LifecycleReady && !canRunWhileDraining) || len(state.ActiveOperations) != 0 || state.BackgroundUnit != "" {
 			break
 		}
 		next.BackgroundUnit = event.TaskID
+		next.BackgroundQueuesEmpty = false
 		outputs = append(outputs, RunBackgroundUnit{TaskID: event.TaskID})
 
 	case BackgroundUnitCompleted:
@@ -252,6 +261,7 @@ func (LifecycleMachine) Transition(state LifecycleState, input LifecycleInput) (
 			return cloneLifecycleState(state), nil, fmt.Errorf("background task %q is not running", event.TaskID)
 		}
 		next.BackgroundUnit = ""
+		next.BackgroundQueuesEmpty = event.QueueEmpty
 		outputs = append(outputs, startNextExclusive(&next)...)
 
 	case ExclusiveRequested:
@@ -268,6 +278,11 @@ func (LifecycleMachine) Transition(state LifecycleState, input LifecycleInput) (
 		if containsRequest(next.ExclusiveQueue, request.ID) ||
 			(next.RunningExclusive != nil && next.RunningExclusive.ID == request.ID) {
 			return cloneLifecycleState(state), nil, fmt.Errorf("exclusive request %q already exists", request.ID)
+		}
+		if state.Phase == LifecycleInitializing {
+			next.BackgroundQueuesEmpty = true
+		} else if state.Phase == LifecycleReady || state.Phase == LifecycleDraining {
+			next.BackgroundQueuesEmpty = event.BackgroundQueuesEmpty
 		}
 		if request.Kind == ExclusiveStop {
 			next.StopRequested = true
@@ -354,7 +369,7 @@ func (LifecycleMachine) Transition(state LifecycleState, input LifecycleInput) (
 func startNextExclusive(state *LifecycleState) []LifecycleOutput {
 	if state.Phase == LifecycleInitializing ||
 		state.RunningExclusive != nil || len(state.ActiveOperations) != 0 ||
-		state.BackgroundUnit != "" || len(state.ExclusiveQueue) == 0 {
+		state.BackgroundUnit != "" || !state.BackgroundQueuesEmpty || len(state.ExclusiveQueue) == 0 {
 		return nil
 	}
 	if state.Phase == LifecycleFailed && state.ExclusiveQueue[0].Kind != ExclusiveStop {

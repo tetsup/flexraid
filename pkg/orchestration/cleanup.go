@@ -12,28 +12,56 @@ import (
 )
 
 // MaxUnits bounds Object-scoped safe units; zero processes all available work.
-// SkipCandidateRebuild lets a worker continue draining the candidate snapshot
-// built by its first unit without rescanning every Object between units.
 type CleanupRequest struct {
-	Context              context.Context
-	MaxUnits             int
-	SkipCandidateRebuild bool
+	Context  context.Context
+	MaxUnits int
 }
 
 type CleanupResponse struct {
 	DeletedObjects int
 	DeletedFiles   int
 	SkippedObjects int
+	ProcessedUnits int
 	MoreWork       bool
 }
 
 func (layer *Orchestration) Cleanup(request CleanupRequest) (response CleanupResponse, err error) {
-	started := time.Now()
-	defer func() { layer.recordOperation("Cleanup", started, err) }()
-	return layer.cleanupLocked(request)
+	return layer.cleanup(request, false)
 }
 
-func (layer *Orchestration) cleanupLocked(request CleanupRequest) (response CleanupResponse, err error) {
+// CleanupBackgroundUnit executes one Orchestration-owned Cleanup safe unit.
+// Candidate continuation state stays in Orchestration; Management only dispatches it.
+func (layer *Orchestration) CleanupBackgroundUnit(ctx context.Context) (CleanupResponse, error) {
+	if layer == nil {
+		return CleanupResponse{}, fmt.Errorf("Orchestration layer is required")
+	}
+	if ctx == nil {
+		return CleanupResponse{}, fmt.Errorf("Cleanup background context is required")
+	}
+	layer.cleanupWorkerMu.Lock()
+	defer layer.cleanupWorkerMu.Unlock()
+	if layer.cleanupSkipProbeOnce {
+		layer.cleanupSkipProbeOnce = false
+		return CleanupResponse{}, nil
+	}
+	response, err := layer.cleanup(CleanupRequest{Context: ctx, MaxUnits: 1}, layer.cleanupSkipCandidateRebuild)
+	if err != nil {
+		layer.cleanupSkipCandidateRebuild = false
+		layer.cleanupSkipProbeOnce = false
+		return response, err
+	}
+	layer.cleanupSkipCandidateRebuild = response.MoreWork
+	layer.cleanupSkipProbeOnce = response.ProcessedUnits > 0 && !response.MoreWork
+	return response, nil
+}
+
+func (layer *Orchestration) cleanup(request CleanupRequest, skipCandidateRebuild bool) (response CleanupResponse, err error) {
+	started := time.Now()
+	defer func() { layer.recordOperation("Cleanup", started, err) }()
+	return layer.cleanupLocked(request, skipCandidateRebuild)
+}
+
+func (layer *Orchestration) cleanupLocked(request CleanupRequest, skipCandidateRebuild bool) (response CleanupResponse, err error) {
 	started := time.Now()
 	ctx := request.Context
 	if ctx == nil {
@@ -44,7 +72,8 @@ func (layer *Orchestration) cleanupLocked(request CleanupRequest) (response Clea
 	if request.MaxUnits < 0 {
 		return response, fmt.Errorf("cleanup MaxUnits must not be negative")
 	}
-	processedUnits, more, cleanupErr := layer.cleanupPhysicalVersions(ctx, &response, request.MaxUnits, request.SkipCandidateRebuild)
+	processedUnits, more, cleanupErr := layer.cleanupPhysicalVersions(ctx, &response, request.MaxUnits, skipCandidateRebuild)
+	response.ProcessedUnits = processedUnits
 	if cleanupErr != nil {
 		return response, cleanupErr
 	}
@@ -76,8 +105,16 @@ func (layer *Orchestration) cleanupLocked(request CleanupRequest) (response Clea
 			return response, err
 		}
 		result, skipped, deleteErr := layer.deleteObjectForCleanup(ctx, objectID)
+		response.ProcessedUnits++
+		if remainingUnits > 0 {
+			remainingUnits--
+		}
 		if skipped {
 			response.SkippedObjects++
+			if request.MaxUnits > 0 && index+1 < len(ids) && remainingUnits == 0 {
+				response.MoreWork = true
+				break
+			}
 			continue
 		}
 		if deleteErr != nil {
@@ -85,9 +122,6 @@ func (layer *Orchestration) cleanupLocked(request CleanupRequest) (response Clea
 		}
 		response.DeletedFiles += result.DeletedFiles
 		response.DeletedObjects++
-		if remainingUnits > 0 {
-			remainingUnits--
-		}
 		if request.MaxUnits > 0 && index+1 < len(ids) && remainingUnits == 0 {
 			response.MoreWork = true
 			break

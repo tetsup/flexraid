@@ -3,6 +3,9 @@
     "writebackPending": false,
     "cleanupPending": true,
     "selected": "Cleanup",
-    "policy": "WritebackBeforeCleanup"
+    "policy": "ManagementMetrics",
+    "priorityEvaluatedPerUnit": true,
+    "metricsSnapshotProvided": true,
+    "initialPriorityOrder": "WritebackBeforeCleanup"
   }
 }

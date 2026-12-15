@@ -33,29 +33,33 @@ package spec
 // Writeback synchronizes every Dirty Stripe as it is written, with Stripe 0
 // last. Unchanged committed Stripes are not synchronized again.
 #BackgroundWritebackCommit: close({
-	watermark:                        int & >=0 & <=18446744073709551614
-	targetVersion:                    watermark + 1
-	dirtyBefore:                      true
-	dataStripesSucceeded:              true
-	dirtyStripesSynced:                true
-	stripe0WrittenLast:                true
-	stripe0Succeeded:                  true
-	stripe0Recoverable:                true
-	commitSucceeded:                   true
-	watermarkAfter:                    targetVersion
-	dirtyAfter:                        false
+	watermark:            int & >=0 & <=18446744073709551614
+	targetVersion:        watermark + 1
+	dirtyBefore:          true
+	dataStripesSucceeded:             true
+	dirtyStripesSynced:               true
+	stripe0WrittenLast:               true
+	stripe0Succeeded:     true
+	stripe0Recoverable:   true
+	commitSucceeded:      true
+	watermarkAfter:       targetVersion
+	dirtyAfter:           false
 })
 
 // [BackgroundWritebackFailure]
 // A failed writeback never publishes a new watermark or clears Dirty State.
+// Management records the failure and moves that worker behind other workers
+// for the next selection; abnormal fallback is a separate policy.
 #BackgroundWritebackFailure: close({
 	watermark:            int & >=0 & <=18446744073709551614
 	targetVersion:        watermark + 1
 	dirtyBefore:          true
 	failureBeforeCommit:  true
 	commitSucceeded:      false
-	watermarkAfter:  watermark
-	dirtyAfter:      true
+	watermarkAfter:       watermark
+	dirtyAfter:           true
+	workerDeferredToTail: true
+	abnormalFallback:     false
 })
 
 // [BackgroundWritebackFsync]
@@ -88,16 +92,34 @@ package spec
 })
 
 // [BackgroundWorkArbitration]
-// Initial policy prefers Writeback over Cleanup. The policy is intentionally
-// fixed here; metric inputs and adaptive thresholds are a separate decision.
+// Management evaluates the current worker metrics before every safe unit.
+// The initial policy prefers Writeback over Cleanup; policy thresholds remain
+// implementation policy and are not fixed by this contract.
 #BackgroundWorkArbitration: close({
-	writebackPending:    bool
-	cleanupPending:      bool
-	selected:            "Writeback" | "Cleanup" | "None"
-	policy:              "WritebackBeforeCleanup"
-	preemption:          "BetweenSafeUnits"
-	activeUnitPreempted: false
+	writebackPending:         bool
+	cleanupPending:           bool
+	selected:                 "Writeback" | "Cleanup" | "None"
+	policy:                   "ManagementMetrics"
+	priorityEvaluatedPerUnit: true
+	metricsSnapshotProvided:  true
+	initialPriorityOrder:     "WritebackBeforeCleanup"
+	preemption:               "BetweenSafeUnits"
+	activeUnitPreempted:      false
 	if writebackPending {selected: "Writeback"}
 	if !writebackPending && cleanupPending {selected: "Cleanup"}
 	if !writebackPending && !cleanupPending {selected: "None"}
+})
+
+// [BackgroundWorkerFailure]
+// A worker error does not block other independent workers. The failed worker
+// moves to the tail and is retried only after other eligible workers have been
+// considered. Abnormal fallback is deliberately outside this scheduling rule.
+#BackgroundWorkerFailure: close({
+	failedWorker:       string & !=""
+	otherWorkerPending: bool
+	selectedNext:       "OtherWorker" | "RetryFailedWorker"
+	workerMovedToTail:  true
+	abnormalFallback:   false
+	if otherWorkerPending {selectedNext: "OtherWorker"}
+	if !otherWorkerPending {selectedNext: "RetryFailedWorker"}
 })

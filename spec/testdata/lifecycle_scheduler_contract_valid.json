@@ -10,7 +10,7 @@
     "backgroundBoundary": "MinimumSafeUnit",
     "preemption": "BetweenUnitsOnly",
     "exclusiveAdmission": "CloseBeforeEnqueue",
-    "exclusiveDrain": "AcceptedForegroundAndActiveBackgroundUnits",
+    "exclusiveDrain": "AcceptedForegroundAndAllBackgroundQueues",
     "bookkeepingDuringExclusiveDrain": true,
     "stopAdmission": "CloseAndDrain",
     "concurrentForeground": true,

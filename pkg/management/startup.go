@@ -93,6 +93,16 @@ func (layer *Management) SetOrchestration(orchestrationLayer *orchestration.Orch
 		return fmt.Errorf("Orchestration layer is already set")
 	}
 	layer.orchestration = orchestrationLayer
+	if err := layer.registerOrchestrationWritebackWorker(); err != nil {
+		layer.orchestration = nil
+		return err
+	}
+	if !layer.disableCleanupWorker {
+		if err := layer.registerOrchestrationCleanupWorker(); err != nil {
+			layer.orchestration = nil
+			return err
+		}
+	}
 	return nil
 }
 
@@ -102,10 +112,9 @@ func (layer *Management) LifecycleErrno() syscall.Errno {
 	return admissionErrno(layer.Phase(), operationNaturePOSIX)
 }
 
-// StartBackgroundProcesses starts the autonomous processes owned by the
-// initialized layers. It must be called after WaitReady and before accepting
-// external filesystem requests. Publishing a layer during initialization must
-// not start its worker before the remaining layers have been initialized.
+// StartBackgroundProcesses starts drive monitoring and the standalone
+// Background dispatcher fallback used when no lifecycle Scheduler is configured.
+// Lifecycle-managed instances run the dispatcher from Scheduler after Ready.
 func (layer *Management) StartBackgroundProcesses(ctx context.Context) error {
 	if err := layer.admit(operationNatureManagementBackground); err != nil {
 		return err
@@ -132,22 +141,25 @@ func (layer *Management) startBackgroundProcesses(ctx context.Context) error {
 	if distributionLayer == nil {
 		return fmt.Errorf("Distribution layer is not initialized")
 	}
-	if orchestrationLayer != nil && !layer.disableCleanupWorker {
-		if err := orchestrationLayer.StartCleanupWorker(ctx, layer.runOrchestrationCleanup); err != nil {
-			return fmt.Errorf("start Orchestration cleanup worker: %w", err)
-		}
+	if layer.scheduler == nil && orchestrationLayer != nil {
+		workerContext, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		layer.backgroundRunCancel = cancel
+		layer.backgroundRunDone = done
+		go layer.runBackgroundDispatcher(workerContext, done)
 	}
 	for index, device := range ios {
 		if err := device.StartMonitoring(); err != nil {
+			if layer.backgroundRunCancel != nil {
+				layer.backgroundRunCancel()
+				<-layer.backgroundRunDone
+				layer.backgroundRunCancel = nil
+				layer.backgroundRunDone = nil
+			}
 			for stopped := index - 1; stopped >= 0; stopped-- {
 				stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				_ = ios[stopped].StopMonitoring(stopCtx)
 				cancel()
-			}
-			stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			if orchestrationLayer != nil {
-				_ = orchestrationLayer.StopCleanupWorker(stopCtx)
 			}
 			return fmt.Errorf("start device monitoring for drive %d: %w", index+1, err)
 		}
@@ -158,7 +170,7 @@ func (layer *Management) startBackgroundProcesses(ctx context.Context) error {
 	return nil
 }
 
-// StopBackgroundProcesses stops the Orchestration-owned Cleanup worker.
+// StopBackgroundProcesses stops the standalone dispatcher fallback and drive monitoring.
 // The lifecycle mutex serializes complete start/stop transitions. The state
 // mutex is used only to snapshot pointers and flags, never while waiting for workers.
 func (layer *Management) StopBackgroundProcesses(ctx context.Context) error {
@@ -167,12 +179,19 @@ func (layer *Management) StopBackgroundProcesses(ctx context.Context) error {
 	if ctx == nil {
 		return fmt.Errorf("background process stop context is required")
 	}
-	orchestrationLayer, _, ios, _ := layer.stateSnapshot()
+	_, _, ios, _ := layer.stateSnapshot()
 
 	var stopErr error
-	if orchestrationLayer != nil {
-		if err := orchestrationLayer.StopCleanupWorker(ctx); err != nil {
-			stopErr = errors.Join(stopErr, fmt.Errorf("stop Orchestration cleanup worker: %w", err))
+	backgroundStopped := true
+	if layer.backgroundRunCancel != nil {
+		layer.backgroundRunCancel()
+		select {
+		case <-layer.backgroundRunDone:
+			layer.backgroundRunCancel = nil
+			layer.backgroundRunDone = nil
+		case <-ctx.Done():
+			backgroundStopped = false
+			stopErr = errors.Join(stopErr, ctx.Err())
 		}
 	}
 	for index, device := range ios {
@@ -180,9 +199,11 @@ func (layer *Management) StopBackgroundProcesses(ctx context.Context) error {
 			stopErr = errors.Join(stopErr, fmt.Errorf("stop device monitoring for drive %d: %w", index+1, err))
 		}
 	}
-	layer.stateMu.Lock()
-	layer.backgroundProcessesStarted = false
-	layer.stateMu.Unlock()
+	if backgroundStopped {
+		layer.stateMu.Lock()
+		layer.backgroundProcessesStarted = false
+		layer.stateMu.Unlock()
+	}
 	return stopErr
 }
 
@@ -203,4 +224,38 @@ func (layer *Management) lifecycleHooks() StateHookRegistry {
 			},
 		},
 	}
+}
+
+func (layer *Management) runBackgroundDispatcher(ctx context.Context, done chan struct{}) {
+	defer close(done)
+	for {
+		if err := ctx.Err(); err != nil {
+			return
+		}
+		noWork, err := layer.nextBackgroundUnit(ctx)
+		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+			return
+		}
+		if !noWork {
+			continue
+		}
+		timer := time.NewTimer(time.Second)
+		select {
+		case <-ctx.Done():
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+func (layer *Management) nextBackgroundUnit(ctx context.Context) (done bool, err error) {
+	started := time.Now()
+	defer func() { layer.recordOperation("BackgroundDispatch", started, err) }()
+	return layer.backgroundDispatcher.Next(ctx)
 }

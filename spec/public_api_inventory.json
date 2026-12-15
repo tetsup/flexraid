@@ -155,11 +155,31 @@
       },
       {
         "package": "pkg/management",
+        "name": "BackgroundDispatcher.Metrics"
+      },
+      {
+        "package": "pkg/management",
+        "name": "BackgroundDispatcher.Next"
+      },
+      {
+        "package": "pkg/management",
+        "name": "BackgroundDispatcher.Register"
+      },
+      {
+        "package": "pkg/management",
         "name": "BackgroundTask.Next"
       },
       {
         "package": "pkg/management",
         "name": "BackgroundTaskFunc.Next"
+      },
+      {
+        "package": "pkg/management",
+        "name": "BackgroundWorker.RunUnit"
+      },
+      {
+        "package": "pkg/management",
+        "name": "BackgroundWorkerFunc.RunUnit"
       },
       {
         "package": "pkg/management",
@@ -204,6 +224,10 @@
       {
         "package": "pkg/management",
         "name": "MaintenanceExecutor.Next"
+      },
+      {
+        "package": "pkg/management",
+        "name": "MaintenanceExecutor.RunUnit"
       },
       {
         "package": "pkg/management",
@@ -299,6 +323,10 @@
       },
       {
         "package": "pkg/management",
+        "name": "Management.RegisterBackgroundWorker"
+      },
+      {
+        "package": "pkg/management",
         "name": "Management.Release"
       },
       {
@@ -324,6 +352,10 @@
       {
         "package": "pkg/management",
         "name": "Management.SetAttr"
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.SetBackgroundPriorityPolicy"
       },
       {
         "package": "pkg/management",
@@ -411,6 +443,10 @@
       },
       {
         "package": "pkg/management",
+        "name": "NewBackgroundDispatcher"
+      },
+      {
+        "package": "pkg/management",
         "name": "NewMaintenanceExecutor"
       },
       {
@@ -476,6 +512,10 @@
       {
         "package": "pkg/orchestration",
         "name": "Orchestration.Cleanup"
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.CleanupBackgroundUnit"
       },
       {
         "package": "pkg/orchestration",
@@ -559,15 +599,7 @@
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.StartCleanupWorker"
-      },
-      {
-        "package": "pkg/orchestration",
         "name": "Orchestration.StatFs"
-      },
-      {
-        "package": "pkg/orchestration",
-        "name": "Orchestration.StopCleanupWorker"
       },
       {
         "package": "pkg/orchestration",

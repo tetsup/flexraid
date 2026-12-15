@@ -3,7 +3,6 @@ package management
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -42,6 +41,9 @@ type Management struct {
 	grpcServer                    grpcServer
 	grpcSocketPath                string
 	disableCleanupWorker          bool
+	backgroundDispatcher          *BackgroundDispatcher
+	backgroundRunCancel           context.CancelFunc
+	backgroundRunDone             chan struct{}
 }
 
 func New(request NewRequest) (*Management, error) {
@@ -66,6 +68,7 @@ func New(request NewRequest) (*Management, error) {
 	} else if len(permissionStore.Snapshot().Drives) != len(driveOrder) {
 		return nil, fmt.Errorf("cleanup permission store drive count does not match Management configuration")
 	}
+	dispatcher := NewBackgroundDispatcher()
 	layer := &Management{
 		orchestration:                 request.Orchestration,
 		distribution:                  request.Distribution,
@@ -81,6 +84,7 @@ func New(request NewRequest) (*Management, error) {
 		trace:                         newTraceRecorder(),
 		grpcSocketPath:                request.Config.GRPCSocketPath,
 		disableCleanupWorker:          request.Config.DisableCleanupWorker,
+		backgroundDispatcher:          dispatcher,
 	}
 	if request.Distribution != nil {
 		request.Distribution.SetTraceRecorder(layer.trace)
@@ -100,8 +104,22 @@ func New(request NewRequest) (*Management, error) {
 	if initialization == nil && request.Config.GRPCSocketPath != "" {
 		initialization = InitializationTaskFunc(func(context.Context) (bool, error) { return true, nil })
 	}
+	if request.Orchestration != nil {
+		if err := layer.registerOrchestrationWritebackWorker(); err != nil {
+			return nil, err
+		}
+		if !layer.disableCleanupWorker {
+			if err := layer.registerOrchestrationCleanupWorker(); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if initialization != nil {
-		layer.scheduler = NewSchedulerWithLifecycleHooks(initialization, nil, layer.lifecycleHooks())
+		layer.scheduler = NewSchedulerWithLifecycleHooks(
+			initialization,
+			BackgroundTaskFunc(layer.nextBackgroundUnit),
+			layer.lifecycleHooks(),
+		)
 	}
 
 	return layer, nil
@@ -177,48 +195,6 @@ func (layer *Management) Cleanup(request orchestration.CleanupRequest) (response
 		return err
 	})
 	return response, err
-}
-
-func (layer *Management) runOrchestrationCleanup(ctx context.Context) (err error) {
-	started := time.Now()
-	defer func() { layer.recordOperation("OrchestrationCleanup", started, err) }()
-	if layer.Phase() != LifecycleReady {
-		return nil
-	}
-	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNatureOrchestrationCleanup)
-	if admissionErr != nil {
-		if layer.Phase() != LifecycleReady {
-			return nil
-		}
-		return admissionErr
-	}
-	skipCandidateRebuild := false
-	for {
-		var response orchestration.CleanupResponse
-		cleanup := func(unitContext context.Context) error {
-			if layer.Phase() != LifecycleReady {
-				return nil
-			}
-			var cleanupErr error
-			response, cleanupErr = orchestrationLayer.Cleanup(orchestration.CleanupRequest{
-				Context: unitContext, MaxUnits: 1, SkipCandidateRebuild: skipCandidateRebuild,
-			})
-			return cleanupErr
-		}
-		var cleanupErr error
-		if layer.scheduler == nil {
-			cleanupErr = cleanup(ctx)
-		} else {
-			cleanupErr = layer.scheduler.runBackground(ctx, cleanup)
-		}
-		if errors.Is(cleanupErr, ErrSchedulerStopping) || errors.Is(cleanupErr, context.Canceled) {
-			return nil
-		}
-		if cleanupErr != nil || !response.MoreWork || layer.Phase() != LifecycleReady {
-			return cleanupErr
-		}
-		skipCandidateRebuild = true
-	}
 }
 
 func (layer *Management) Create(request orchestration.CreateRequest) (response orchestration.CreateResponse, err error) {

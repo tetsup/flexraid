@@ -17,8 +17,8 @@ import "list"
 #ExecutionResponse: "Synchronous" | "Task"
 
 // [ExecutionSchedulerState]
-// The scheduler accounts for every active safe unit, including the independent
-// Orchestration Writeback and Cleanup workers.
+// The scheduler accounts for every active safe unit, including independent
+// Writeback and Cleanup queues.
 #ExecutionSchedulerState: close({
 	activeForeground:         int & >=0
 	waitingForeground:        int & >=0
@@ -27,6 +27,7 @@ import "list"
 	queuedExclusiveRequests:  int & >=0
 	activeExclusive:          bool
 	stopRequested:            bool
+	backgroundQueuesEmpty:    *true | bool
 
 	if activeBackgroundUnits > 0 {activeForeground: 0}
 	if activeExclusive {
@@ -42,8 +43,10 @@ import "list"
 // New Foreground requests are rejected after Exclusive / Stop closes admission,
 // except Bookkeeping operations. Requests registered before closure remain
 // admissible even if their queue publication races behind the Exclusive request.
-// Background starts only when all Foreground demand and Exclusive / Stop
-// admission are absent.
+// In Ready, each Background unit checks Foreground demand immediately before
+// dispatch. If Foreground is active or waiting, retry the check after one second;
+// otherwise dispatch without an idle delay. During Draining, only existing
+// Background queues may run until they report empty.
 #ExecutionAdmission: close({
 	state:                 #ExecutionSchedulerState
 	mode:                  #ExecutionMode
@@ -62,32 +65,44 @@ import "list"
 			state.activeBackgroundUnits == 0 && !state.activeExclusive
 	}
 	if mode == "Background" {
-		canAccept:      phase == "Ready" && !state.exclusiveAdmissionClosed
-		canStart:       canAccept && !state.activeExclusive && state.activeForeground == 0 && state.waitingForeground == 0 && state.activeBackgroundUnits == 0
+		canAccept: phase == "Ready" && !state.exclusiveAdmissionClosed
+		canStart:  (canAccept ||
+			phase == "Draining" && state.exclusiveAdmissionClosed &&
+			(state.queuedExclusiveRequests > 0 || state.stopRequested) && !state.backgroundQueuesEmpty) &&
+			!state.activeExclusive && state.activeForeground == 0 &&
+				state.waitingForeground == 0 && state.activeBackgroundUnits == 0
 		canRunAccepted: canStart
 	}
 })
 
 // [ExclusiveAdmission]
-// Exclusive / Stop begins only after all accepted Foreground requests and the
-// currently running Background safe unit have drained.
+// Exclusive / Stop begins only after all accepted Foreground requests have
+// drained, the active Background safe unit has completed, and all Background
+// worker queues report empty. During Draining, existing Background queues may
+// continue one safe unit at a time until empty.
 #ExclusiveAdmission: close({
 	state:    #ExecutionSchedulerState
 	canStart: bool
 	canStart: (state.queuedExclusiveRequests > 0 || state.stopRequested) &&
 		state.exclusiveAdmissionClosed && !state.activeExclusive &&
 		state.activeForeground == 0 && state.waitingForeground == 0 &&
-		state.activeBackgroundUnits == 0
+		state.activeBackgroundUnits == 0 && state.backgroundQueuesEmpty
 })
 
 // [ExecutionSchedulerContract]
-// Management owns one admission gate shared by FUSE callbacks and all Background
-// workers. A callback containing multiple Management API calls registers once;
+// Management owns one admission gate and the Background dispatcher shared by
+// all independent worker queues. A callback containing multiple Management API calls registers once;
 // nested calls reuse its Context. A callback containing one API call registers
 // at that Management API entry. Foreground requests may run concurrently.
-// Background workers reserve exactly one safe unit at a time. Exclusive / Stop
-// closes new Foreground and Background admission, lets already accepted
-// Foreground requests drain, and waits for the active Background unit to finish.
+// Management selects a worker by priority for each safe unit. Worker queues and
+// candidate state remain owned by their source layers. Writeback precedes Cleanup.
+// Before each Background unit, Management checks for active / waiting Foreground
+// work. If present it retries after one second; otherwise it dispatches immediately.
+// Units run consecutively while no Foreground request arrives. Once all workers
+// report no work, the dispatcher rechecks their queues once per second.
+// Exclusive / Stop closes new Foreground admission, lets accepted Foreground
+// requests drain, and continues already queued Background work at safe-unit
+// boundaries until all worker queues are empty before starting Exclusive work.
 // Bookkeeping requests remain admissible while normal admission is closed and
 // are drained between Exclusive safe units. Handle-release Bookkeeping ignores
 // request cancellation after admission. FUSE close Flush also ignores request
@@ -97,19 +112,28 @@ import "list"
 // Background work indefinitely; Background never delays a waiting Foreground
 // request beyond its current safe unit.
 #ExecutionSchedulerContract: close({
-	owner:                                   "Management"
-	foregroundEntry:                         "FUSE -> Management"
-	foregroundAdmissionUnit:                 "CompleteFUSECallback"
-	singleAPICallbackAdmission:              "ManagementAPIEntry"
-	nestedManagementAPIs:                    "ReuseForegroundContext"
-	backgroundAdmission:                     "ManagementPermitPerUnit"
+	owner:                      "Management"
+	foregroundEntry:            "FUSE -> Management"
+	foregroundAdmissionUnit:    "CompleteFUSECallback"
+	singleAPICallbackAdmission: "ManagementAPIEntry"
+	nestedManagementAPIs:       "ReuseForegroundContext"
+	backgroundAdmission:        "ManagementPermitPerUnit"
+	backgroundDispatchOwner:    "Management"
+	backgroundSelection:        "PriorityPerSafeUnit"
+	backgroundInitialPriority: ["OrchestrationWriteback", "OrchestrationCleanup"]
+	backgroundForegroundRetryIntervalMs: 1000
+	backgroundInterUnitDelayMs:              0
+	backgroundIdleRecheckIntervalMs:         1000
+	backgroundQueuesIndependent:             true
+	backgroundWorkerOwnsCandidateState:      true
+	backgroundQueuesDrainBeforeExclusive:    true
 	foregroundRegistration:                  "AtomicBeforeWaiting"
 	backgroundBoundary:                      "MinimumSafeUnit"
 	orchestrationCleanupUnit:                "ObjectIDPhysicalVersionCandidatesOrLogicalDeletedObject"
 	maintenanceWorkUnit:                     "ProviderMinimumSafeUnit"
 	preemption:                              "BetweenUnitsOnly"
 	exclusiveAdmission:                      "CloseBeforeEnqueue"
-	exclusiveDrain:                          "AcceptedForegroundAndActiveBackgroundUnits"
+	exclusiveDrain:                          "AcceptedForegroundAndAllBackgroundQueues"
 	acceptedForegroundAfterClosure:          "DrainBeforeExclusiveUnit"
 	bookkeepingDuringExclusiveDrain:         true
 	bookkeepingRequestCancellation:          "IgnoredAfterAdmission"
@@ -412,13 +436,14 @@ transitions: #TransitionSet & [
 // Stop: request Worker shutdown at a safe boundary; Foreground / Synchronous in every phase.
 // During Initializing, only Status and Stop are admitted; the FUSE mount is deferred until Ready.
 // TaskControl: cancel a foreground Task at a safe boundary; task progress queries are Observation.
-// CleanupExecution: synchronous request to the owning Cleanup loop; it does not select candidates,
-// bypass loop ownership, or become a Management Task.
+// CleanupExecution: synchronous Foreground request to Cleanup; it does not select Background candidates,
+// bypass Object lock ownership, or become a Management Task.
 // CleanupPolicyMutation: update permission flags only; it does not invoke Cleanup. Policy reads are Observation.
 // OrchestrationWriteback / OrchestrationCleanup / ManagementBackgroundWork: Background mode in Ready.
-// Writeback and Cleanup have independent queues and workers. Management arbitrates the shared
-// Background Scheduler; the initial priority is Writeback before Cleanup. Metric-driven
-// arbitration criteria are not specified here. Orchestration owns each worker and its candidates.
+// Writeback and Cleanup have independent queues and worker state. Management owns the shared
+// Background dispatcher and selects one worker for each safe unit; the initial priority is
+// Writeback before Cleanup. Metric-driven arbitration criteria are not specified here.
+// Orchestration owns Writeback / Cleanup queues and candidate state, not the execution loop.
 // Recovery: explicit full workflow, not on-demand Stripe reconstruction / same-Version repair in Read.
 // Recovery is Foreground / Task and Maintenance-only.
 // Scrub is currently Foreground / Task and conservatively Maintenance-only until its scan / repair

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 	"syscall"
+	"time"
 )
 
 var (
@@ -444,7 +445,7 @@ func (scheduler *Scheduler) setBackgroundError(err error) {
 // [ExecutionSchedulerContract]
 func (scheduler *Scheduler) run() {
 	machine := LifecycleMachine{}
-	state := LifecycleState{Phase: LifecycleInitializing}
+	state := LifecycleState{Phase: LifecycleInitializing, BackgroundQueuesEmpty: true}
 	foregroundQueue := make([]*foregroundRequest, 0)
 	activeForeground := make(map[string]*foregroundRequest)
 	exclusiveTasks := make(map[string]*exclusiveRequest)
@@ -455,7 +456,8 @@ func (scheduler *Scheduler) run() {
 	exclusiveActive := false
 	stopping := false
 	finished := false
-
+	backgroundPoll := time.NewTicker(time.Second)
+	defer backgroundPoll.Stop()
 	publishPhase := func() {
 		scheduler.phaseMu.Lock()
 		scheduler.phase = state.Phase
@@ -496,7 +498,6 @@ func (scheduler *Scheduler) run() {
 			return
 		}
 		request.handle.err = err
-		close(request.handle.done)
 		delete(exclusiveTasks, request.request.ID)
 		if len(exclusiveTasks) == 0 && state.Phase == LifecycleReady && state.RunningExclusive == nil && !stopping {
 			scheduler.mu.Lock()
@@ -505,6 +506,7 @@ func (scheduler *Scheduler) run() {
 			}
 			scheduler.mu.Unlock()
 		}
+		close(request.handle.done)
 	}
 
 	var dispatch func()
@@ -602,10 +604,11 @@ func (scheduler *Scheduler) run() {
 			return
 		}
 
-		if !stopping && backgroundMore && !backgroundActive && len(activeForeground) == 0 &&
-			state.Phase == LifecycleReady && state.BackgroundUnit == "" &&
+		canDrainBackground := state.Phase == LifecycleDraining && len(state.ExclusiveQueue) > 0 && !state.BackgroundQueuesEmpty
+		if (!stopping || canDrainBackground) && backgroundMore && !backgroundActive && len(activeForeground) == 0 &&
+			(state.Phase == LifecycleReady || canDrainBackground) && state.BackgroundUnit == "" &&
 			scheduler.pendingForeground() == 0 && scheduler.pendingExclusive() == 0 && len(scheduler.commands) == 0 {
-			if !scheduler.tryAcquireBackgroundPermit() {
+			if !scheduler.tryAcquireBackgroundPermit(state.Phase == LifecycleDraining) {
 				return
 			}
 			if _, err := transition(BackgroundUnitRequested{TaskID: "background"}); err != nil {
@@ -636,6 +639,14 @@ func (scheduler *Scheduler) run() {
 		select {
 		case command = <-scheduler.commands:
 		case <-scheduler.backgroundPermitChanged:
+			if scheduler.background != nil {
+				state.BackgroundQueuesEmpty = false
+				backgroundMore = true
+			}
+		case <-backgroundPoll.C:
+			if scheduler.background != nil && (state.Phase == LifecycleReady || (state.Phase == LifecycleDraining && !state.BackgroundQueuesEmpty)) && !backgroundMore {
+				backgroundMore = true
+			}
 		}
 		if command == nil {
 			dispatch()
@@ -681,7 +692,12 @@ func (scheduler *Scheduler) run() {
 				event.accepted <- ErrSchedulerStopping
 				continue
 			}
-			_, err := transition(ExclusiveRequested{Request: event.request})
+			_, err := transition(ExclusiveRequested{
+				Request: event.request, BackgroundQueuesEmpty: state.BackgroundQueuesEmpty,
+			})
+			if err == nil && state.Phase == LifecycleDraining && scheduler.background != nil {
+				backgroundMore = true
+			}
 			if err != nil {
 				scheduler.mu.Lock()
 				scheduler.exclusivePending--
@@ -724,14 +740,18 @@ func (scheduler *Scheduler) run() {
 				event.err = errors.Join(event.err, err)
 			}
 			finishForeground(event.handle, event.err)
+			if state.Phase == LifecycleReady || (state.Phase == LifecycleDraining && !state.BackgroundQueuesEmpty) {
+				backgroundMore = true
+			}
 
 		case backgroundCompleted:
 			backgroundActive = false
-			_, err := transition(BackgroundUnitCompleted{TaskID: "background"})
+			queueEmpty := event.done && event.err == nil
+			_, err := transition(BackgroundUnitCompleted{TaskID: "background", QueueEmpty: queueEmpty})
 			if err != nil {
 				event.err = errors.Join(event.err, err)
 			}
-			backgroundMore = !event.done && event.err == nil
+			backgroundMore = !event.done
 			if event.err != nil {
 				scheduler.setBackgroundError(event.err)
 			}
@@ -740,6 +760,10 @@ func (scheduler *Scheduler) run() {
 		case exclusiveCompleted:
 			exclusiveActive = false
 			request := exclusiveTasks[event.id]
+			stopPending := scheduler.stopRequestedSnapshot()
+			if stopPending {
+				event.done = true
+			}
 			var completionErr error
 			complete := false
 			if event.err != nil {
@@ -755,7 +779,7 @@ func (scheduler *Scheduler) run() {
 					completionErr = err
 					complete = true
 				} else if containsCompleteExclusive(outputs, event.id) {
-					if stopping {
+					if stopping || stopPending {
 						completionErr = ErrSchedulerStopping
 					}
 					complete = true
@@ -781,7 +805,13 @@ func (scheduler *Scheduler) run() {
 					finishExclusive(request, ErrSchedulerStopping)
 				}
 			}
-			_, err := transition(ExclusiveRequested{Request: ExclusiveRequest{ID: "scheduler-stop", Kind: ExclusiveStop}})
+			_, err := transition(ExclusiveRequested{
+				Request:               ExclusiveRequest{ID: "scheduler-stop", Kind: ExclusiveStop},
+				BackgroundQueuesEmpty: state.BackgroundQueuesEmpty,
+			})
+			if err == nil && state.Phase == LifecycleDraining && scheduler.background != nil {
+				backgroundMore = true
+			}
 			event.accepted <- err
 
 		case stopCompleted:
@@ -808,6 +838,12 @@ func (scheduler *Scheduler) pendingExclusive() int {
 	scheduler.mu.Lock()
 	defer scheduler.mu.Unlock()
 	return scheduler.exclusivePending
+}
+
+func (scheduler *Scheduler) stopRequestedSnapshot() bool {
+	scheduler.mu.Lock()
+	defer scheduler.mu.Unlock()
+	return scheduler.stopRequested
 }
 
 func (scheduler *Scheduler) decrementForegroundPending() {
@@ -895,10 +931,10 @@ func (scheduler *Scheduler) backgroundPermitActive() bool {
 }
 
 // [ExecutionAdmission]
-func (scheduler *Scheduler) tryAcquireBackgroundPermit() bool {
+func (scheduler *Scheduler) tryAcquireBackgroundPermit(allowDuringDrain bool) bool {
 	scheduler.admissionMu.Lock()
 	defer scheduler.admissionMu.Unlock()
-	if scheduler.exclusiveAdmissionClosed || scheduler.admissionStopping || scheduler.backgroundActive ||
+	if ((scheduler.exclusiveAdmissionClosed || scheduler.admissionStopping) && !allowDuringDrain) || scheduler.backgroundActive ||
 		scheduler.foregroundActive > 0 || scheduler.foregroundWaiting > 0 {
 		return false
 	}
@@ -1000,6 +1036,16 @@ func (scheduler *Scheduler) releaseBackgroundPermit() {
 	scheduler.backgroundActive = false
 	scheduler.admissionChanged.Broadcast()
 	scheduler.admissionMu.Unlock()
+}
+
+func (scheduler *Scheduler) notifyBackgroundWork() {
+	if scheduler == nil || scheduler.background == nil {
+		return
+	}
+	select {
+	case scheduler.backgroundPermitChanged <- struct{}{}:
+	default:
+	}
 }
 
 func (scheduler *Scheduler) releaseBackgroundPermitAndNotify() {

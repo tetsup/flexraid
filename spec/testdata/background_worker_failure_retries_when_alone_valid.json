@@ -1,0 +1,9 @@
+{
+  "state": {
+    "failedWorker": "cleanup",
+    "otherWorkerPending": false,
+    "selectedNext": "RetryFailedWorker",
+    "workerMovedToTail": true,
+    "abnormalFallback": false
+  }
+}

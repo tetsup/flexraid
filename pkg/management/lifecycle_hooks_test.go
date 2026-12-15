@@ -42,7 +42,7 @@ func TestLifecycleTransitionExecutorRunsHooksOnlyForPhaseChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state, _, err = executor.Transition(context.Background(), machine, state, BackgroundUnitCompleted{TaskID: "cleanup"})
+	state, _, err = executor.Transition(context.Background(), machine, state, BackgroundUnitCompleted{TaskID: "cleanup", QueueEmpty: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestLifecycleTransitionExecutorRunsHooksOnlyForPhaseChanges(t *testing.T) {
 	}
 
 	state, _, err = executor.Transition(context.Background(), machine, state,
-		ExclusiveRequested{Request: ExclusiveRequest{ID: "maintenance", Kind: ExclusiveMaintenance}})
+		ExclusiveRequested{Request: ExclusiveRequest{ID: "maintenance", Kind: ExclusiveMaintenance}, BackgroundQueuesEmpty: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestLifecycleTransitionExecutorDoesNotEnterTargetAfterFailedOnExit(t *testi
 	}}
 	state := LifecycleState{Phase: LifecycleReady}
 	next, _, err := executor.Transition(context.Background(), LifecycleMachine{}, state,
-		ExclusiveRequested{Request: ExclusiveRequest{ID: "maintenance", Kind: ExclusiveMaintenance}})
+		ExclusiveRequested{Request: ExclusiveRequest{ID: "maintenance", Kind: ExclusiveMaintenance}, BackgroundQueuesEmpty: true})
 	if !errors.Is(err, exitErr) {
 		t.Fatalf("error = %v, want wrapped %v", err, exitErr)
 	}

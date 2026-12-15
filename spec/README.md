@@ -379,14 +379,11 @@ Write changes
 DirtyState but does not advance the watermark. `#ObjectCacheSync` persists the
 accumulated Dirty data Stripes at that target Version while retaining the Object
 and required Stripe Cache locks through physical I/O and composes
-`#WriteCommitOrder`. It synchronizes the previously committed Version before
-starting the next Commit, then synchronizes each Dirty Stripe as it is written;
-Stripe 0 is the final durable publication point. Only successful Stripe 0
-commit advances the watermark exactly once and clears the persisted DirtyState.
-A preflight Sync or pre-commit write failure preserves both the prior watermark
-and DirtyState. The Stripe lock serializes Sync with Writes to the same Stripe.
-Synchronous write modes such as O_SYNC / O_DSYNC use the same preflight and
-commit ordering.
+`#WriteCommitOrder`; only successful Stripe 0 commit advances the watermark
+exactly once and clears the persisted DirtyState. A failed Sync preserves both
+the prior watermark and DirtyState. The Stripe lock serializes Sync with Writes
+to the same Stripe. Synchronous write modes such as O_SYNC / O_DSYNC follow
+their own completion requirements.
 
 ### Background Writeback and Cleanup
 
@@ -399,16 +396,18 @@ Clean (for example, because Fsync persisted it after queue insertion), the
 candidate is discarded without a Commit. Otherwise the worker uses the same
 Sync / Commit path as Fsync. Existing Object and Stripe locks serialize Worker,
 Fsync, and Write operations; no additional per-Object Commit gate is defined.
-Fsync never reads from or mutates the Writeback queue. A failed Commit leaves the Watermark and Dirty State unchanged; retry scheduling is not defined by this contract.
+Fsync never reads from or mutates the Writeback queue. A failed Commit leaves the Watermark and Dirty State unchanged. Management records the worker failure and moves that worker to the tail of the dispatch order; other eligible workers are considered before retry. Abnormal fallback is a separate policy and is not implied by this retry rule.
 
-Writeback and Cleanup have independent queues and workers. They are not chained
-into one operation, and neither worker retains locks while the other performs
-its work. Management arbitrates their access to the shared Background Scheduler.
-The initial priority is Writeback before Cleanup. Metric-driven priority
-selection and its thresholds are intentionally unspecified here and will be
-defined separately. Both workers request the shared Management Background
-admission independently and release their locks at the end of each safe unit. The shared Scheduler still yields between safe units to
-Foreground work and drains Background work for Exclusive / Stop.
+Writeback and Cleanup have independent queues and worker state. They are not
+chained into one operation, and neither worker retains locks while the other
+performs its work. Management owns the shared Background dispatcher and
+reevaluates worker priority from the latest metrics before every safe unit. The
+initial priority is Writeback before Cleanup; metric inputs and thresholds are
+not fixed here. The dispatcher admits one safe unit at a time. Before each safe unit it checks for active or waiting Foreground work. If
+Foreground work exists, it retries the check after one second; otherwise it
+starts immediately. It continues between safe units without a delay while no
+Foreground request is active or waiting. If all queues report no work, idle queues are rechecked once per
+second. Exclusive / Stop drains the active Background unit.
 
 `#ObjectStripeRead` is the shared read-through rule: use a Stripe's cache
 entry when present, otherwise read it from persistent storage, and retain the
@@ -749,17 +748,17 @@ implicitly perform the Draining → Maintenance transition and do not automatica
 Reinitialize when they complete.
 
 Orchestration Writeback, Orchestration Cleanup, and Management-owned background work are Background
-operations that run while the Worker is Ready. Writeback and Cleanup use independent queues and workers; Management selects the next Background class. Orchestration owns the Cleanup worker, candidate queue, Watermark-based
+operations that run while the Worker is Ready. Writeback and Cleanup use independent queues and worker state; Management selects the next safe unit by priority. Orchestration owns the Cleanup candidate queue and Watermark-based
 classification, drive-permission checks, and logical eligibility decisions for
 both physical Version cleanup and logical Object deletion. It holds the target Object lock from the cached Stripe 0
 Watermark read through completion of the delegated physical operation. Distribution
 does not run an autonomous Cleanup worker or classify candidates; it executes the
 explicit Object / Stripe / Version / Method selected by Orchestration under its
 internal Version lock. `CleanupExecution` represents the synchronous request to
-the Orchestration Cleanup worker while Ready. It is not admitted in Maintenance
+the Management Background dispatcher while Ready. The dispatcher selects one Cleanup safe unit at a time. It is not admitted in Maintenance
 because Ready-dependent workers have stopped, and it does not create a second
 Management Task or bypass worker ownership. Cleanup progress is observed from the
-Orchestration worker's status.
+Management dispatcher's Cleanup worker status.
 
 ### Foreground / Background / Exclusive admission
 

@@ -6,6 +6,8 @@
     "commitSucceeded": false,
     "watermarkAfter": 7,
     "dirtyAfter": true,
+    "workerDeferredToTail": true,
+    "abnormalFallback": false,
     "failureBeforeCommit": true
   }
 }
