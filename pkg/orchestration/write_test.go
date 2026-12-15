@@ -316,7 +316,7 @@ func TestTruncateReplansAndZeroFillsGrowth(t *testing.T) {
 	}
 }
 
-func TestFsyncSynchronizesAlreadyCleanStripes(t *testing.T) {
+func TestFsyncDoesNotResyncAlreadyCommittedStripes(t *testing.T) {
 	fixture := newWriteFixture(t)
 	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
 	if _, err := fixture.layer.Write(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Data: []byte("sync")}); err != nil {
@@ -353,10 +353,10 @@ func TestFsyncSynchronizesAlreadyCleanStripes(t *testing.T) {
 		t.Fatal("did not find a physical chunk for the flushed stripe")
 	}
 	if _, err := ioLayer.Delete(physicalio.DeleteRequest{Context: context.Background(), Key: chunkKey}); err != nil {
-		t.Fatalf("delete chunk to make Fsync fail: %v", err)
+		t.Fatalf("delete committed chunk: %v", err)
 	}
-	if _, err := fixture.layer.Fsync(FsyncRequest{Handle: writer}); err == nil {
-		t.Error("Fsync succeeded after a latest physical chunk was removed; want synchronization error")
+	if result, err := fixture.layer.Fsync(FsyncRequest{Handle: writer}); err != nil || result.PersistedStripes != 0 {
+		t.Errorf("Fsync of clean cache = %+v, %v; want no-op without re-reading committed data", result, err)
 	}
 }
 
