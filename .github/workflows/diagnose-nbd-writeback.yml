@@ -32,7 +32,7 @@ permissions:
 
 jobs:
   diagnose:
-    name: RAM NBD / ${{ inputs.io_size }} / Cleanup ${{ inputs.cleanup_mode }}
+    name: RAM NBD / ${{ inputs.io_size || '6MiB+11KiB' }} / Cleanup ${{ inputs.cleanup_mode || 'enabled' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -134,8 +134,8 @@ jobs:
       - name: Run FlexRAID benchmark and collect failure diagnostics
         shell: bash
         env:
-          IO_SIZE: ${{ inputs.io_size }}
-          CLEANUP_MODE: ${{ inputs.cleanup_mode }}
+          IO_SIZE: ${{ inputs.io_size || '6MiB+11KiB' }}
+          CLEANUP_MODE: ${{ inputs.cleanup_mode || 'enabled' }}
         run: |
           set -euo pipefail
           config="$RUNNER_TEMP/flexraid-diag.yaml"
@@ -226,7 +226,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: diagnose-nbd-writeback-${{ inputs.io_size }}-${{ inputs.cleanup_mode }}
+          name: diagnose-nbd-writeback-${{ inputs.io_size || '6MiB+11KiB' }}-${{ inputs.cleanup_mode || 'enabled' }}
           path: benchmark-results/
           if-no-files-found: warn
           retention-days: 30
