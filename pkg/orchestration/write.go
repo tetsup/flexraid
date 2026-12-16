@@ -286,21 +286,7 @@ func mustGeometry(h header, id storage.StripeID) stripeGeometry {
 }
 
 func (layer *Orchestration) loadStripeForWriteLocked(ctx context.Context, file *runtimeFile, g stripeGeometry) (*stripeCacheEntry, error) {
-	if cached := file.stripeCache[uint64(g.StripeID)]; cached != nil {
-		return &stripeCacheEntry{data: append([]byte(nil), cached.data...), version: cached.version, state: cached.state}, nil
-	}
-	if g.StripeID == 0 {
-		return nil, fmt.Errorf("Stripe 0 cache is missing for Object %s: %w", file.objectID.String(), distribution.ErrDataCorrupted)
-	}
-	if containsStripeRange(file.zeroStripeRanges, uint64(g.StripeID)) {
-		file.zeroStripeRanges = removeStripeFromRanges(file.zeroStripeRanges, uint64(g.StripeID))
-		return &stripeCacheEntry{data: make([]byte, int(g.Capacity)), state: stripeCacheDirty}, nil
-	}
-	data, version, err := layer.readStripeValidatedWithVersion(ctx, file.objectID, file.header, g)
-	if err != nil {
-		return nil, err
-	}
-	return &stripeCacheEntry{data: append([]byte(nil), data...), version: version, state: stripeCacheClean}, nil
+	return layer.readStripeCacheEntryLocked(ctx, file, g, file.header, true, true)
 }
 
 // [PlacementResizeTransition]
@@ -440,19 +426,11 @@ func (layer *Orchestration) readLogicalRangeLocked(
 		if err != nil {
 			return nil, err
 		}
-		entry := file.stripeCache[uint64(geometry.StripeID)]
-		var data []byte
-		if entry != nil {
-			data = entry.data
-		} else if containsStripeRange(file.zeroStripeRanges, uint64(geometry.StripeID)) {
-			data = make([]byte, int(geometry.Capacity))
-		} else {
-			readData, readErr := layer.readStripeValidated(ctx, file.objectID, h, geometry)
-			if readErr != nil {
-				return nil, readErr
-			}
-			data = readData
+		entry, readErr := layer.readStripeCacheEntryLocked(ctx, file, geometry, h, true, false)
+		if readErr != nil {
+			return nil, readErr
 		}
+		data := entry.data
 		if local >= uint64(len(data)) {
 			return nil, distribution.ErrDataCorrupted
 		}

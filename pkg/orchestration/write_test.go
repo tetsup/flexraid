@@ -82,6 +82,35 @@ func openWriteHandle(t *testing.T, layer *Orchestration, id shared.ObjectID, fla
 	return opened.Handle
 }
 
+// [ObjectWriteStripeCache]
+func TestRepeatedWriteReadsDirtyStripeCacheWithoutDistributionReload(t *testing.T) {
+	fixture := newWriteFixture(t)
+	handle := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
+	ctx := context.Background()
+	if _, err := fixture.layer.Write(WriteRequest{Context: ctx, Handle: handle, ObjectID: fixture.fileID, Offset: 10, Data: []byte("first")}); err != nil {
+		t.Fatalf("first Write: %v", err)
+	}
+	metricsAfterFirstWrite, err := fixture.layer.distribution.GetMetrics(distribution.GetMetricsRequest{Context: ctx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	readCount := metricsAfterFirstWrite.Operations["ReadStripe"].SuccessCount
+	if readCount == 0 {
+		t.Fatal("initial partial write did not load the existing Stripe")
+	}
+
+	if _, err := fixture.layer.Write(WriteRequest{Context: ctx, Handle: handle, ObjectID: fixture.fileID, Offset: 11, Data: []byte("second")}); err != nil {
+		t.Fatalf("second Write: %v", err)
+	}
+	metricsAfterSecondWrite, err := fixture.layer.distribution.GetMetrics(distribution.GetMetricsRequest{Context: ctx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := metricsAfterSecondWrite.Operations["ReadStripe"].SuccessCount; got != readCount {
+		t.Fatalf("Distribution ReadStripe count increased while updating a valid dirty cache: got %d, want %d", got, readCount)
+	}
+}
+
 func TestWriteUpdatesSharedCacheVisibleToOtherHandle(t *testing.T) {
 	fixture := newWriteFixture(t)
 	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))

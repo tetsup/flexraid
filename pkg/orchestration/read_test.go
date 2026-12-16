@@ -98,6 +98,48 @@ func TestReadReturnsLogicalRangeAcrossStripesAndHardLinks(t *testing.T) {
 	}
 }
 
+// [ObjectStripeRead]
+// [ObjectReadStripeCache]
+func TestStripeCacheReadUsesDistributionOnlyOnCacheMiss(t *testing.T) {
+	fixture, _ := newMultiStripeWriteFixture(t, 16*1024, 3, 777)
+	file := fixture.layer.objects[fixture.fileID].file
+	geometry, err := geometryFor(file.header, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	first, err := fixture.layer.getStripeData(context.Background(), file, geometry)
+	if err != nil {
+		t.Fatalf("first cache miss read: %v", err)
+	}
+	if len(first) != int(geometry.Capacity) {
+		t.Fatalf("first read returned %d bytes, want %d", len(first), geometry.Capacity)
+	}
+	metricsAfterMiss, err := fixture.layer.distribution.GetMetrics(distribution.GetMetricsRequest{Context: context.Background()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	readCount := metricsAfterMiss.Operations["ReadStripe"].SuccessCount
+	if readCount == 0 {
+		t.Fatal("cache miss did not read the Stripe from Distribution")
+	}
+
+	second, err := fixture.layer.getStripeData(context.Background(), file, geometry)
+	if err != nil {
+		t.Fatalf("cache hit read: %v", err)
+	}
+	if !bytes.Equal(second, first) {
+		t.Fatal("cache hit returned different Stripe data")
+	}
+	metricsAfterHit, err := fixture.layer.distribution.GetMetrics(distribution.GetMetricsRequest{Context: context.Background()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := metricsAfterHit.Operations["ReadStripe"].SuccessCount; got != readCount {
+		t.Fatalf("Distribution ReadStripe count increased on cache hit: got %d, want %d", got, readCount)
+	}
+}
+
 func TestReadValidatesObjectAndContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
