@@ -1,0 +1,9 @@
+{
+  "minimumDirtyAgeNanos": 1000000000,
+  "elapsedDirtyAgeNanos": 250000000,
+  "eligible": false,
+  "deferred": true,
+  "candidateRequeued": true,
+  "dirtyStateRetained": true,
+  "fsyncBypassesQuietPeriod": true
+}

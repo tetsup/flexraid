@@ -7,7 +7,10 @@ import (
 	"github.com/tetsup/flexraid/pkg/shared"
 )
 
-type WritebackNextRequest struct{ Context context.Context }
+type WritebackNextRequest struct {
+	Context         context.Context
+	MinimumDirtyAge time.Duration
+}
 type WritebackNextResponse struct {
 	Processed        bool
 	ObjectID         shared.ObjectID
@@ -20,6 +23,7 @@ func (layer *Orchestration) enqueueDirtyWritebackLocked(file *runtimeFile) {
 	if file == nil || !hasDirtyStripeCacheLocked(file) {
 		return
 	}
+	file.lastDirtyAt = time.Now()
 	layer.writebackQueueMu.Lock()
 	layer.writebackQueue = append(layer.writebackQueue, file.objectID)
 	layer.writebackQueueMu.Unlock()
@@ -39,8 +43,10 @@ func (layer *Orchestration) dequeueWriteback() (shared.ObjectID, bool) {
 }
 
 // WritebackNext processes at most one FIFO candidate. Dirty state is rechecked
-// only after acquiring the existing Object and Stripe Cache locks. Failures
-// preserve Dirty state and move the candidate to the queue tail.
+// only after acquiring the existing Object and Stripe Cache locks. When a
+// minimum dirty age is requested, recent candidates return to the queue tail
+// until the Object has remained unchanged for that interval. Failures preserve
+// Dirty state and move the candidate to the queue tail.
 func (layer *Orchestration) WritebackNext(request WritebackNextRequest) (response WritebackNextResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("WritebackNext", started, err) }()
@@ -55,8 +61,6 @@ func (layer *Orchestration) WritebackNext(request WritebackNextRequest) (respons
 	if !ok {
 		return response, nil
 	}
-	response.Processed, response.ObjectID = true, objectID
-
 	group, lockErr := layer.lockFileObjects(objectID, objectLockExclusive)
 	if lockErr != nil {
 		layer.requeueWriteback(objectID)
@@ -71,8 +75,14 @@ func (layer *Orchestration) WritebackNext(request WritebackNextRequest) (respons
 	file.mu.Lock()
 	defer file.mu.Unlock()
 	if !hasDirtyStripeCacheLocked(file) {
+		response.Processed, response.ObjectID = true, objectID
 		return response, nil
 	}
+	if request.MinimumDirtyAge > 0 && !file.lastDirtyAt.IsZero() && time.Since(file.lastDirtyAt) < request.MinimumDirtyAge {
+		layer.requeueWriteback(objectID)
+		return response, nil
+	}
+	response.Processed, response.ObjectID = true, objectID
 	if err = layer.prepareFileWriteLocked(ctx, file); err != nil {
 		layer.requeueWriteback(objectID)
 		return response, err

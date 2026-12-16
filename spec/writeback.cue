@@ -29,6 +29,32 @@ package spec
 	cleanCandidateStartsCommit: false
 })
 
+// [BackgroundWritebackCoalescing]
+// Background Writeback waits until an Object has remained Dirty for the
+// configured quiet period. A new Dirty mark restarts the period; deferral
+// retains the candidate and Dirty cache. Fsync does not use this delay.
+#BackgroundWritebackCoalescing: close({
+	minimumDirtyAgeNanos: 1_000_000_000
+	elapsedDirtyAgeNanos: int & >=0
+	eligible:             bool
+	deferred:             bool
+	candidateRequeued:    bool
+	dirtyStateRetained:   bool
+	fsyncBypassesQuietPeriod: true
+	if elapsedDirtyAgeNanos < minimumDirtyAgeNanos {
+		eligible:           false
+		deferred:           true
+		candidateRequeued:  true
+		dirtyStateRetained: true
+	}
+	if elapsedDirtyAgeNanos >= minimumDirtyAgeNanos {
+		eligible:           true
+		deferred:           false
+		candidateRequeued:  false
+		dirtyStateRetained: false
+	}
+})
+
 // [BackgroundWritebackCommit]
 // Writeback synchronizes every Dirty Stripe as it is written, with Stripe 0
 // last. Unchanged committed Stripes are not synchronized again.

@@ -8,7 +8,10 @@ import (
 	"github.com/tetsup/flexraid/pkg/orchestration"
 )
 
-const orchestrationWritebackWorkerID BackgroundWorkerID = "orchestration-writeback"
+const (
+	orchestrationWritebackWorkerID        BackgroundWorkerID = "orchestration-writeback"
+	orchestrationWritebackMinimumDirtyAge                    = time.Second
+)
 
 type orchestrationWritebackWorker struct {
 	management *Management
@@ -41,7 +44,7 @@ func (worker *orchestrationWritebackWorker) RunUnit(ctx context.Context) (worked
 	}
 	started := time.Now()
 	defer func() { layer.recordOperation("OrchestrationWriteback", started, err) }()
-	response, writebackErr := orchestrationLayer.WritebackNext(orchestration.WritebackNextRequest{Context: ctx})
+	response, writebackErr := orchestrationLayer.WritebackNext(orchestration.WritebackNextRequest{Context: ctx, MinimumDirtyAge: orchestrationWritebackMinimumDirtyAge})
 	if writebackErr != nil {
 		return false, writebackErr
 	}

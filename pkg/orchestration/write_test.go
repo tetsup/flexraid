@@ -8,6 +8,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/tetsup/flexraid/pkg/distribution"
 	physicalio "github.com/tetsup/flexraid/pkg/io"
@@ -526,6 +527,63 @@ func TestWritebackQueuePersistsDirtyObjectOneUnitAtATime(t *testing.T) {
 	}
 	if got := fixture.layer.writebackQueueLength(); got != 0 {
 		t.Fatalf("writeback queue length after stale candidate = %d, want 0", got)
+	}
+}
+
+// [BackgroundWritebackCoalescing]
+func TestWritebackDefersRecentlyDirtiedObjectUntilQuietPeriod(t *testing.T) {
+	fixture := newWriteFixture(t)
+	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
+	if _, err := fixture.layer.Write(WriteRequest{
+		Context: context.Background(), Handle: writer, ObjectID: fixture.fileID,
+		Offset: 0, Data: []byte("coalesce-writeback"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	file := fixture.layer.objects[fixture.fileID].file
+	file.mu.Lock()
+	file.lastDirtyAt = time.Now().Add(-time.Hour)
+	file.mu.Unlock()
+	if _, err := fixture.layer.Write(WriteRequest{
+		Context: context.Background(), Handle: writer, ObjectID: fixture.fileID,
+		Offset: uint64(len("coalesce-writeback")), Data: []byte("continued"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	file.mu.Lock()
+	lastDirtyAt := file.lastDirtyAt
+	file.mu.Unlock()
+	if time.Since(lastDirtyAt) >= time.Hour {
+		t.Fatal("a later Dirty mark did not restart the quiet period")
+	}
+
+	deferred, err := fixture.layer.WritebackNext(WritebackNextRequest{
+		Context: context.Background(), MinimumDirtyAge: time.Hour,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deferred.Processed || deferred.PersistedStripes != 0 {
+		t.Fatalf("recent Writeback result = %+v, want deferred without persistence", deferred)
+	}
+	if got := fixture.layer.writebackQueueLength(); got != 2 {
+		t.Fatalf("queue length after deferral = %d, want 2 duplicate notifications", got)
+	}
+	file.mu.Lock()
+	file.lastDirtyAt = time.Now().Add(-2 * time.Hour)
+	file.mu.Unlock()
+
+	ready, err := fixture.layer.WritebackNext(WritebackNextRequest{
+		Context: context.Background(), MinimumDirtyAge: time.Hour,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ready.Processed || ready.PersistedStripes == 0 {
+		t.Fatalf("eligible Writeback result = %+v, want committed Object", ready)
+	}
+	if hasDirtyStripeCacheLocked(file) {
+		t.Fatal("eligible Writeback left Dirty cache")
 	}
 }
 

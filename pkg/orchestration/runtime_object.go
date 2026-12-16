@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"sync"
+	"time"
 
 	"github.com/tetsup/flexraid/pkg/shared"
 	"github.com/tetsup/flexraid/pkg/storage"
@@ -39,6 +40,7 @@ type runtimeFile struct {
 	objectID         shared.ObjectID
 	header           header
 	openCount        uint64
+	lastDirtyAt      time.Time
 	linkCount        uint32 // protected by runtimeFile.mu; counts reachable direct File and HardLink names
 	stripeCache      map[uint64]*stripeCacheEntry
 	zeroStripeRanges []stripeRange
