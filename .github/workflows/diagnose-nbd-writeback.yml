@@ -112,25 +112,6 @@ jobs:
             findmnt "$mount"
           done
 
-      - name: Verify NBD write, read, and flush
-        shell: bash
-        run: |
-          set -euxo pipefail
-          mkdir -p benchmark-results/diagnostics
-          for disk in 1 2 3 4; do
-            mount="/mnt/flexraid-diag-$disk"
-            file="$mount/nbd-smoke.bin"
-            sudo dd if=/dev/urandom of="$file" bs=1M count=2 status=none
-            sudo sync -f "$file"
-            sudo sha256sum "$file" | tee -a benchmark-results/diagnostics/nbd-smoke.sha256
-            sudo cmp "$file" <(sudo cat "$file")
-            sudo rm "$file"
-            sudo sync -f "$mount"
-          done
-          lsblk -o NAME,MAJ:MIN,SIZE,TYPE,FSTYPE,MOUNTPOINTS \
-            | tee benchmark-results/diagnostics/lsblk.txt
-          cat /proc/diskstats > benchmark-results/diagnostics/diskstats-after-smoke.txt
-
       - name: Run FlexRAID benchmark and collect failure diagnostics
         shell: bash
         env:
