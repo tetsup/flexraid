@@ -120,12 +120,12 @@ jobs:
           for disk in 1 2 3 4; do
             mount="/mnt/flexraid-diag-$disk"
             file="$mount/nbd-smoke.bin"
-            dd if=/dev/urandom of="$file" bs=1M count=2 status=none
-            sync -f "$file"
-            sha256sum "$file" | tee -a benchmark-results/diagnostics/nbd-smoke.sha256
-            cmp "$file" <(cat "$file")
-            rm "$file"
-            sync -f "$mount"
+            sudo dd if=/dev/urandom of="$file" bs=1M count=2 status=none
+            sudo sync -f "$file"
+            sudo sha256sum "$file" | tee -a benchmark-results/diagnostics/nbd-smoke.sha256
+            sudo cmp "$file" <(sudo cat "$file")
+            sudo rm "$file"
+            sudo sync -f "$mount"
           done
           lsblk -o NAME,MAJ:MIN,SIZE,TYPE,FSTYPE,MOUNTPOINTS \
             | tee benchmark-results/diagnostics/lsblk.txt
