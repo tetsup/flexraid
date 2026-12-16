@@ -1,0 +1,244 @@
+name: Diagnose / RAM-backed NBD and Writeback
+
+on:
+  workflow_dispatch:
+    inputs:
+      io_size:
+        description: I/O size to reproduce
+        type: choice
+        required: true
+        default: 6MiB+11KiB
+        options: [6MiB+11KiB, 6MiB+11KiB+1B, 64MiB]
+      cleanup_mode:
+        description: Background Cleanup mode
+        type: choice
+        required: true
+        default: enabled
+        options: [enabled, disabled]
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    name: RAM NBD / ${{ inputs.io_size }} / Cleanup ${{ inputs.cleanup_mode }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install NBD and filesystem tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fuse3 e2fsprogs nbdkit nbd-client
+
+      - name: Record runner capabilities
+        shell: bash
+        run: |
+          set -euxo pipefail
+          mkdir -p benchmark-results/diagnostics
+          {
+            date --iso-8601=ns
+            uname -a
+            id
+            free -h
+            ls -l /dev/fuse /dev/nbd* 2>&1 || true
+            cat /proc/meminfo
+            sudo modprobe -n -v nbd || true
+            sudo modprobe -n -v fuse || true
+          } 2>&1 | tee benchmark-results/diagnostics/runner.txt
+
+      - name: Build Worker
+        run: |
+          mkdir -p bin benchmark-results
+          go build -o bin/flexraid ./cmd/flexraid
+      - name: Create four sparse RAM-backed NBD ext4 drives
+        shell: bash
+        run: |
+          set -euxo pipefail
+          sudo modprobe fuse
+          sudo modprobe nbd nbds_max=4 max_part=0
+          sudo mkdir -p /dev/disk/by-id
+          : > "$RUNNER_TEMP/nbd-devices"
+          : > "$RUNNER_TEMP/nbd-pids"
+          : > "$RUNNER_TEMP/nbd-sockets"
+          : > "$RUNNER_TEMP/nbd-mounts"
+          : > "$RUNNER_TEMP/nbd-links"
+          for index in 0 1 2 3; do
+            disk=$((index + 1))
+            socket="$RUNNER_TEMP/flexraid-diag-$disk.sock"
+            pidfile="$RUNNER_TEMP/flexraid-diag-$disk.pid"
+            device="/dev/nbd$index"
+            mount="/mnt/flexraid-diag-$disk"
+            link="/dev/disk/by-id/wwn-flexraid-diag-$disk"
+            [[ "$disk" == 1 ]] && size=5G || size=4G
+            sudo nbdkit --filter=rate --filter=delay --unix "$socket" \
+              --pidfile "$pidfile" memory "$size" allocator=sparse \
+              rate=800M rdelay=10ms wdelay=10ms
+            echo "$pidfile" >> "$RUNNER_TEMP/nbd-pids"
+            echo "$socket" >> "$RUNNER_TEMP/nbd-sockets"
+            for attempt in {1..100}; do
+              [[ -S "$socket" ]] && break
+              sleep 0.1
+            done
+            test -S "$socket"
+            sudo nbd-client -unix "$socket" "$device"
+            echo "$device" >> "$RUNNER_TEMP/nbd-devices"
+            sudo mkfs.ext4 -F -q "$device"
+            sudo mkdir -p "$mount"
+            sudo mount "$device" "$mount"
+            echo "$mount" >> "$RUNNER_TEMP/nbd-mounts"
+            sudo ln -s "$device" "$link"
+            echo "$link" >> "$RUNNER_TEMP/nbd-links"
+            sudo mkdir -p "$mount/flexraid-data"
+            sudo blockdev --getsize64 "$device"
+            findmnt "$mount"
+          done
+
+      - name: Verify NBD write, read, and flush
+        shell: bash
+        run: |
+          set -euxo pipefail
+          mkdir -p benchmark-results/diagnostics
+          for disk in 1 2 3 4; do
+            mount="/mnt/flexraid-diag-$disk"
+            file="$mount/nbd-smoke.bin"
+            dd if=/dev/urandom of="$file" bs=1M count=2 status=none
+            sync -f "$file"
+            sha256sum "$file" | tee -a benchmark-results/diagnostics/nbd-smoke.sha256
+            cmp "$file" <(cat "$file")
+            rm "$file"
+            sync -f "$mount"
+          done
+          lsblk -o NAME,MAJ:MIN,SIZE,TYPE,FSTYPE,MOUNTPOINTS \
+            | tee benchmark-results/diagnostics/lsblk.txt
+          cat /proc/diskstats > benchmark-results/diagnostics/diskstats-after-smoke.txt
+
+      - name: Run FlexRAID benchmark and collect failure diagnostics
+        shell: bash
+        env:
+          IO_SIZE: ${{ inputs.io_size }}
+          CLEANUP_MODE: ${{ inputs.cleanup_mode }}
+        run: |
+          set -euo pipefail
+          config="$RUNNER_TEMP/flexraid-diag.yaml"
+          cat > "$config" <<YAML
+          disks:
+            - {root: /mnt/flexraid-diag-1/flexraid-data, mountpoint: /mnt/flexraid-diag-1, wwn: flexraid-diag-1}
+            - {root: /mnt/flexraid-diag-2/flexraid-data, mountpoint: /mnt/flexraid-diag-2, wwn: flexraid-diag-2}
+            - {root: /mnt/flexraid-diag-3/flexraid-data, mountpoint: /mnt/flexraid-diag-3, wwn: flexraid-diag-3}
+            - {root: /mnt/flexraid-diag-4/flexraid-data, mountpoint: /mnt/flexraid-diag-4, wwn: flexraid-diag-4}
+          mountpoint: $RUNNER_TEMP/flexraid-diag-mountpoint
+          grpc_socket_path: $RUNNER_TEMP/flexraid-diag.sock
+          grpc_enabled: true
+          YAML
+          output="$GITHUB_WORKSPACE/benchmark-results/flexraid"
+          mkdir -p "$output" benchmark-results/diagnostics
+          args=()
+          cleanup_enabled=true
+          if [[ "$CLEANUP_MODE" == disabled ]]; then
+            args+=(--disable-cleanup)
+            cleanup_enabled=false
+          fi
+          printf '{"cleanup_enabled":%s,"io_size":"%s"}\n' "$cleanup_enabled" "$IO_SIZE" > "$output/run-metadata.json"
+          python3 pkg/benchmark/ci_resource_monitor.py \
+            "$output/system.jsonl" "$output/worker.pid" "$output/benchmark.pid" \
+            > "$output/resource-monitor.log" 2>&1 &
+          monitor_pid=$!
+          set +e
+          timeout --signal=TERM --kill-after=30s 40m sudo ./bin/flexraid benchmark \
+            --config "$config" --io-size "$IO_SIZE" \
+            --reference-bytes 805306368 --max-files 256 \
+            --output "$output" "${args[@]}"
+          result=$?
+          set -e
+          kill "$monitor_pid" 2>/dev/null || true
+          wait "$monitor_pid" 2>/dev/null || true
+
+          if [[ "$result" -ne 0 ]]; then
+            echo "benchmark_exit_status=$result" | tee benchmark-results/diagnostics/failure.txt
+            if [[ -s "$output/benchmark.pid" ]]; then
+              pid=$(cat "$output/benchmark.pid")
+              echo "benchmark_pid=$pid" >> benchmark-results/diagnostics/failure.txt
+              sudo kill -QUIT "$pid" 2>/dev/null || true
+            fi
+            if [[ -s "$output/worker.pid" ]]; then
+              pid=$(cat "$output/worker.pid")
+              echo "worker_pid=$pid" >> benchmark-results/diagnostics/failure.txt
+              sudo kill -QUIT "$pid" 2>/dev/null || true
+              sleep 3
+            fi
+            {
+              date --iso-8601=ns
+              free -h
+              cat /proc/meminfo
+              cat /proc/diskstats
+              cat /proc/mounts
+              lsblk -o NAME,MAJ:MIN,SIZE,TYPE,FSTYPE,MOUNTPOINTS
+              ps -eLf
+              sudo dmesg --ctime | tail -n 500
+            } > benchmark-results/diagnostics/host-after-failure.txt 2>&1
+            find /tmp "$RUNNER_TEMP" -maxdepth 4 -type f -name worker.log \
+              -print -exec cp --parents {} benchmark-results/diagnostics/ \; 2>/dev/null || true
+            sudo chown -R "$USER:$USER" benchmark-results
+            exit "$result"
+          fi
+          for disk in 1 2 3 4; do sudo fstrim -v "/mnt/flexraid-diag-$disk"; done
+          sudo chown -R "$USER:$USER" benchmark-results
+
+      - name: Capture final NBD and runner state
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          mkdir -p benchmark-results/diagnostics
+          {
+            date --iso-8601=ns
+            free -h
+            lsblk -o NAME,MAJ:MIN,SIZE,TYPE,FSTYPE,MOUNTPOINTS
+            cat /proc/diskstats
+            ps -ef | grep -E 'nbdkit|nbd-client|flexraid' | grep -v grep
+            sudo dmesg --ctime | tail -n 300
+          } > benchmark-results/diagnostics/final-state.txt 2>&1
+          for file in "$RUNNER_TEMP"/flexraid-diag-*.pid; do
+            [[ -f "$file" ]] && cp "$file" benchmark-results/diagnostics/ 2>/dev/null || true
+          done
+          sudo chown -R "$USER:$USER" benchmark-results 2>/dev/null || true
+
+      - name: Upload diagnostic logs and benchmark data
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: diagnose-nbd-writeback-${{ inputs.io_size }}-${{ inputs.cleanup_mode }}
+          path: benchmark-results/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Clean up NBD devices
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          if [[ -f "$RUNNER_TEMP/nbd-mounts" ]]; then
+            while IFS= read -r mount; do sudo umount "$mount"; done < "$RUNNER_TEMP/nbd-mounts"
+          fi
+          if [[ -f "$RUNNER_TEMP/nbd-links" ]]; then
+            while IFS= read -r link; do sudo rm -f "$link"; done < "$RUNNER_TEMP/nbd-links"
+          fi
+          if [[ -f "$RUNNER_TEMP/nbd-devices" ]]; then
+            while IFS= read -r device; do sudo nbd-client -d "$device"; done < "$RUNNER_TEMP/nbd-devices"
+          fi
+          if [[ -f "$RUNNER_TEMP/nbd-pids" ]]; then
+            while IFS= read -r pidfile; do
+              [[ -s "$pidfile" ]] && sudo kill "$(cat "$pidfile")"
+            done < "$RUNNER_TEMP/nbd-pids"
+          fi
+          if [[ -f "$RUNNER_TEMP/nbd-sockets" ]]; then
+            while IFS= read -r socket; do sudo rm -f "$socket"; done < "$RUNNER_TEMP/nbd-sockets"
+          fi
