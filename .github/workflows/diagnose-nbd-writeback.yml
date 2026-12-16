@@ -1,6 +1,17 @@
 name: Diagnose / RAM-backed NBD and Writeback
 
 on:
+  push:
+    branches:
+      - debug/nbd-writeback-ci
+    paths:
+      - ".github/workflows/diagnose-nbd-writeback.yml"
+      - "pkg/benchmark/**"
+      - "cmd/flexraid/**"
+      - "pkg/management/**"
+      - "pkg/distribution/**"
+      - "pkg/orchestration/**"
+      - "pkg/io/**"
   workflow_dispatch:
     inputs:
       io_size:
