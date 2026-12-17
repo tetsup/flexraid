@@ -1346,7 +1346,7 @@ run_case \
   "operation-flow-flush-dirty-valid" \
   "spec/operation_flows.cue" \
   "spec/testdata/operation_flow_flush_dirty_valid.json" \
-  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Flush" && trace.fuseCallback == "Flush" && trace.managementAPI == "Flush" && trace.orchestrationAPI == "Flush" && trace.dirtyStripeCount > 0 && trace.dirtyStripeIDs[0] == 0 && trace.distributionWriteStripeSetCalls == 1 && trace.ioWriteCalls > 0 && trace.ioWriteSyncCalls == 0 && trace.persistedDirtyStripeIDs == trace.dirtyStripeIDs && !trace.dirtyAfter && trace.commitSucceeded && trace.watermarkAdvanced)' \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Flush" && trace.fuseCallback == "Flush" && trace.managementAPI == "Flush" && trace.orchestrationAPI == "Flush" && trace.dirtyStripeCount > 0 && trace.dirtyStripeIDs[0] == 0 && trace.distributionWriteStripeSetCalls == 1 && trace.ioWriteCalls > 0 && trace.ioWriteSyncCalls == trace.ioWriteCalls && trace.persistedDirtyStripeIDs == trace.dirtyStripeIDs && !trace.dirtyAfter && trace.commitSucceeded && trace.watermarkAdvanced)' \
   "pass"
 run_case \
   "operation-flow-fsync-clean-valid" \

@@ -45,10 +45,10 @@ import "list"
 // HardLinks keep their namespace Header cache separate from their shared
 // backing File data cache.
 #ObjectHeaderCache: close({
-	objectKind: "File" | "Directory" | "Symlink" | "HardLink"
-	stripe0Cached: true
+	objectKind:                 "File" | "Directory" | "Symlink" | "HardLink"
+	stripe0Cached:              true
 	cachedHeaderMatchesRuntime: true
-	cacheState: "Clean" | "Dirty"
+	cacheState:                 "Clean" | "Dirty"
 })
 
 #ObjectHeaderCacheSet: close({
@@ -59,10 +59,10 @@ import "list"
 // A newly created File is published only after its initial Version is
 // committed, and its Runtime Cache already contains that committed Stripe 0.
 #ObjectCreateCache: close({
-	filePublished:                    true
-	stripe0Cached:                    true
-	stripe0Version:                   int & >=1
-	stripe0State:                     "Clean"
+	filePublished:                      true
+	stripe0Cached:                      true
+	stripe0Version:                     int & >=1
+	stripe0State:                       "Clean"
 	cachedStripe0ContainsRuntimeHeader: true
 })
 
@@ -134,8 +134,10 @@ import "list"
 })
 
 // [ObjectCacheSync]
-// Sync persists one immutable Dirty-generation snapshot as a new Version at
-// watermark+1. Stripe 0 is part of the snapshot because its Header carries the
+// Commit, Sync, and persistence are the same operation: persist one immutable
+// Dirty-generation snapshot as a new Version at watermark+1. A successful
+// operation makes the cache Clean; a Clean cache is already persisted and is
+// not synchronized again. Stripe 0 is part of the snapshot because its Header carries the
 // commit watermark. The watermark advances exactly once after Stripe 0 makes
 // the new Version recoverable. A failed Sync leaves the watermark and Dirty
 // state unchanged. Cache locks protect snapshot capture, not physical I/O;
@@ -158,8 +160,8 @@ import "list"
 	let persistedDataStripeIDs = [for _, stripe in dataStripes {stripe.stripeID}]
 	let persistedDataStripeIDSet = {for _, id in persistedDataStripeIDs {"\(id)": true}}
 	if len(dataStripes) > 0 || len(dirtyStripeIDs) > 0 {
-		_hasStripe0Dirty: true & list.Contains(dirtyStripeIDs, 0)
-		_uniqueDirtyStripeIDs: true & (len(dirtyStripeIDSet) == len(dirtyStripeIDs))
+		_hasStripe0Dirty:              true & list.Contains(dirtyStripeIDs, 0)
+		_uniqueDirtyStripeIDs:         true & (len(dirtyStripeIDSet) == len(dirtyStripeIDs))
 		_allDirtyDataStripesPersisted: true & (len(dirtyDataStripeIDSet) == len(persistedDataStripeIDSet) && len(persistedDataStripeIDSet) == len(dataStripes))
 		for _, id in dirtyDataStripeIDs {
 			_dirtyStripeIncluded: true & list.Contains(persistedDataStripeIDs, id)
@@ -177,7 +179,7 @@ import "list"
 			recoverable:    stripe.recoverable
 		}]
 	}
-	dirtyAfter: false
+	dirtyAfter:     false
 	watermarkAfter: targetVersion
 })
 
@@ -189,24 +191,24 @@ import "list"
 // after snapshot capture remain Dirty for the next commit. Failed Sync
 // preserves the old watermark and all uncommitted Dirty generations.
 #ObjectCacheWatermarkDirtyState: close({
-	watermark: int & >=0 & <=18446744073709551614
-	dirtyBefore: bool
-	action: "Write" | "SyncSuccess" | "SyncFailure"
-	dirtyAfter: bool
+	watermark:      int & >=0 & <=18446744073709551614
+	dirtyBefore:    bool
+	action:         "Write" | "SyncSuccess" | "SyncFailure"
+	dirtyAfter:     bool
 	watermarkAfter: int & >=0 & <=18446744073709551615
 	pendingVersion: watermarkAfter + 1
 	if action == "Write" {
-		dirtyAfter: true
+		dirtyAfter:     true
 		watermarkAfter: watermark
 	}
 	if action == "SyncSuccess" {
-		dirtyBefore: true
-		dirtyAfter: false
+		dirtyBefore:    true
+		dirtyAfter:     false
 		watermarkAfter: watermark + 1
 	}
 	if action == "SyncFailure" {
-		dirtyBefore: true
-		dirtyAfter: true
+		dirtyBefore:    true
+		dirtyAfter:     true
 		watermarkAfter: watermark
 	}
 })

@@ -275,6 +275,22 @@ func TestWriteSyncModesPersistBeforeReturning(t *testing.T) {
 			if got, err := fixture.layer.Write(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Data: []byte("x")}); err != nil || got.Written != 1 {
 				t.Fatalf("synchronous Write = %+v, %v; want one byte, success", got, err)
 			}
+			distributionMetrics, err := fixture.layer.distribution.GetMetrics(distribution.GetMetricsRequest{Context: context.Background()})
+			if err != nil {
+				t.Fatalf("Distribution.GetMetrics: %v", err)
+			}
+			if calls := distributionMetrics.Operations["SyncObject"]; calls.SuccessCount+calls.FailureCount != 0 {
+				t.Errorf("synchronous Write called SyncObject %d times; Commit already synchronizes its writes", calls.SuccessCount+calls.FailureCount)
+			}
+			for index, ioLayer := range fixture.ios {
+				ioMetrics, metricsErr := ioLayer.GetMetrics(physicalio.GetMetricsRequest{Context: context.Background()})
+				if metricsErr != nil {
+					t.Fatalf("IO[%d].GetMetrics: %v", index, metricsErr)
+				}
+				if calls := ioMetrics.Operations[physicalio.OperationSync]; calls.SuccessCount+calls.FailureCount != 0 {
+					t.Errorf("synchronous Write called IO.Sync on drive %d %d times", index, calls.SuccessCount+calls.FailureCount)
+				}
+			}
 			persisted, err := fixture.layer.distribution.ReadStripe(distribution.ReadStripeRequest{
 				Context: context.Background(), ObjectID: fixture.fileID, StripeID: 0, ChunkSize: 4096,
 			})
@@ -344,7 +360,7 @@ func TestTruncateReplansAndZeroFillsGrowth(t *testing.T) {
 	}
 }
 
-func TestFsyncSynchronizesAlreadyCleanStripes(t *testing.T) {
+func TestFsyncDoesNotResynchronizeAlreadyCleanStripes(t *testing.T) {
 	fixture := newWriteFixture(t)
 	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
 	if _, err := fixture.layer.Write(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Data: []byte("sync")}); err != nil {
@@ -383,8 +399,24 @@ func TestFsyncSynchronizesAlreadyCleanStripes(t *testing.T) {
 	if _, err := ioLayer.Delete(physicalio.DeleteRequest{Context: context.Background(), Key: chunkKey}); err != nil {
 		t.Fatalf("delete chunk to make Fsync fail: %v", err)
 	}
-	if _, err := fixture.layer.Fsync(FsyncRequest{Handle: writer}); err == nil {
-		t.Error("Fsync succeeded after a latest physical chunk was removed; want synchronization error")
+	if result, err := fixture.layer.Fsync(FsyncRequest{Handle: writer}); err != nil || result.PersistedStripes != 0 {
+		t.Errorf("Fsync of clean cache = %+v, %v; want no-op without inspecting persisted chunks", result, err)
+	}
+	distributionMetrics, err := fixture.layer.distribution.GetMetrics(distribution.GetMetricsRequest{Context: context.Background()})
+	if err != nil {
+		t.Fatalf("Distribution.GetMetrics: %v", err)
+	}
+	if calls := distributionMetrics.Operations["SyncObject"]; calls.SuccessCount+calls.FailureCount != 0 {
+		t.Errorf("Fsync of clean cache called SyncObject %d times", calls.SuccessCount+calls.FailureCount)
+	}
+	for index, ioLayer := range fixture.ios {
+		ioMetrics, metricsErr := ioLayer.GetMetrics(physicalio.GetMetricsRequest{Context: context.Background()})
+		if metricsErr != nil {
+			t.Fatalf("IO[%d].GetMetrics: %v", index, metricsErr)
+		}
+		if calls := ioMetrics.Operations[physicalio.OperationSync]; calls.SuccessCount+calls.FailureCount != 0 {
+			t.Errorf("Fsync of clean cache called IO.Sync on drive %d %d times", index, calls.SuccessCount+calls.FailureCount)
+		}
 	}
 }
 

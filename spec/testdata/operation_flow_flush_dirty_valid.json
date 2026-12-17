@@ -16,7 +16,7 @@
     "distributionSyncObjectCalls": 0,
     "ioReadCalls": 0,
     "ioWriteCalls": 3,
-    "ioWriteSyncCalls": 0,
+    "ioWriteSyncCalls": 3,
     "ioSyncCalls": 0,
     "duplicateSyncTargets": 0,
     "cleanSyncTargets": 0,
