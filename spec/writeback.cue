@@ -34,26 +34,30 @@ package spec
 // configured quiet period. A new Dirty mark restarts the period; deferral
 // retains the candidate and Dirty cache. Fsync does not use this delay.
 #BackgroundWritebackCoalescing: close({
-	minimumDirtyAgeNanos: 1_000_000_000
-	elapsedDirtyAgeNanos: int & >=0
-	eligible:             bool
-	deferred:             bool
-	candidateRequeued:    bool
-	dirtyStateRetained:   bool
+	minimumDirtyAgeNanos:     1_000_000_000
+	elapsedDirtyAgeNanos:     int & >=0
 	fsyncBypassesQuietPeriod: true
-	if elapsedDirtyAgeNanos < minimumDirtyAgeNanos {
-		eligible:           false
-		deferred:           true
-		candidateRequeued:  true
-		dirtyStateRetained: true
-	}
-	if elapsedDirtyAgeNanos >= minimumDirtyAgeNanos {
-		eligible:           true
-		deferred:           false
-		candidateRequeued:  false
-		dirtyStateRetained: false
-	}
+	eligible:                 bool
+	deferred:                 bool
+	candidateRequeued:        bool
+	dirtyStateRetained:       bool
 })
+
+#BackgroundWritebackCoalescingDeferred: #BackgroundWritebackCoalescing & {
+	elapsedDirtyAgeNanos: int & <1_000_000_000
+	eligible:             false
+	deferred:             true
+	candidateRequeued:    true
+	dirtyStateRetained:   true
+}
+
+#BackgroundWritebackCoalescingEligible: #BackgroundWritebackCoalescing & {
+	elapsedDirtyAgeNanos: int & >=1_000_000_000
+	eligible:             true
+	deferred:             false
+	candidateRequeued:    false
+	dirtyStateRetained:   false
+}
 
 // [BackgroundWritebackCommit]
 // Writeback synchronizes every Dirty Stripe as it is written, with Stripe 0
@@ -62,9 +66,9 @@ package spec
 	watermark:            int & >=0 & <=18446744073709551614
 	targetVersion:        watermark + 1
 	dirtyBefore:          true
-	dataStripesSucceeded:             true
-	dirtyStripesSynced:               true
-	stripe0WrittenLast:               true
+	dataStripesSucceeded: true
+	dirtyStripesSynced:   true
+	stripe0WrittenLast:   true
 	stripe0Succeeded:     true
 	stripe0Recoverable:   true
 	commitSucceeded:      true

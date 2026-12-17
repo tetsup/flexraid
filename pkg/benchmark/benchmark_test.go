@@ -108,9 +108,20 @@ func TestSelectBenchmarkDisksPreservesConfiguredOrderForEqualCapacity(t *testing
 	if len(selected) != 4 {
 		t.Fatalf("selected %d drives, want 4", len(selected))
 	}
+}
+
+func TestSelectTopBenchmarkDisksPreservesConfiguredOrderForEqualCapacity(t *testing.T) {
+	candidates := make([]benchmarkDiskCandidate, 5)
+	for index := range candidates {
+		candidates[index] = benchmarkDiskCandidate{
+			drive: management.DriveConfig{WWN: fmt.Sprintf("drive-%d", index)},
+			free:  1024,
+		}
+	}
+	selected := selectTopBenchmarkDisks(candidates)
 	for index := range selected {
-		if selected[index].WWN != disks[index].WWN {
-			t.Fatalf("selected drive %d = %s, want %s", index, selected[index].WWN, disks[index].WWN)
+		if selected[index].WWN != fmt.Sprintf("drive-%d", index) {
+			t.Fatalf("selected drive %d = %s, want drive-%d", index, selected[index].WWN, index)
 		}
 	}
 }

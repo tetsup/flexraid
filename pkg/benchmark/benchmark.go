@@ -67,6 +67,11 @@ type phaseEvent struct {
 	Error            string `json:"error,omitempty"`
 }
 
+type benchmarkDiskCandidate struct {
+	drive management.DriveConfig
+	free  uint64
+}
+
 type sample struct {
 	Filesystem string
 	IOSize     int64
@@ -478,11 +483,7 @@ func driveCapacityPath(disk management.DriveConfig) (string, error) {
 }
 
 func selectBenchmarkDisks(disks []management.DriveConfig) ([]management.DriveConfig, error) {
-	type candidate struct {
-		drive management.DriveConfig
-		free  uint64
-	}
-	candidates := make([]candidate, 0, len(disks))
+	candidates := make([]benchmarkDiskCandidate, 0, len(disks))
 	for index, disk := range disks {
 		path, err := driveCapacityPath(disk)
 		if err != nil {
@@ -492,11 +493,15 @@ func selectBenchmarkDisks(disks []management.DriveConfig) ([]management.DriveCon
 		if err := syscall.Statfs(path, &stats); err != nil {
 			return nil, fmt.Errorf("get available capacity for disk %d (%s): %w", index+1, disk.WWN, err)
 		}
-		candidates = append(candidates, candidate{
+		candidates = append(candidates, benchmarkDiskCandidate{
 			drive: disk,
 			free:  uint64(stats.Bavail) * uint64(stats.Bsize),
 		})
 	}
+	return selectTopBenchmarkDisks(candidates), nil
+}
+
+func selectTopBenchmarkDisks(candidates []benchmarkDiskCandidate) []management.DriveConfig {
 	sort.SliceStable(candidates, func(i, j int) bool {
 		return candidates[i].free > candidates[j].free
 	})
@@ -504,7 +509,7 @@ func selectBenchmarkDisks(disks []management.DriveConfig) ([]management.DriveCon
 	for index := range selected {
 		selected[index] = candidates[index].drive
 	}
-	return selected, nil
+	return selected
 }
 
 func validateBenchmarkCapacity(disks []management.DriveConfig, perDiskRequired int64) error {

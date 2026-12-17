@@ -1432,22 +1432,25 @@ run_case \
   "writeback-coalescing-deferred-valid" \
   "spec/writeback.cue" \
   "spec/testdata/writeback_coalescing_deferred_valid.json" \
-  "writeback: #BackgroundWritebackCoalescing" \
-  "pass"
+  "writeback: #BackgroundWritebackCoalescingDeferred" \
+  "pass" \
+  "spec/object_namespace.cue"
 
 run_case \
   "writeback-coalescing-deferred-invalid" \
   "spec/writeback.cue" \
   "spec/testdata/writeback_coalescing_deferred_invalid.json" \
-  "writeback: #BackgroundWritebackCoalescing" \
-  "reject"
+  "writeback: #BackgroundWritebackCoalescingDeferred" \
+  "reject" \
+  "spec/object_namespace.cue"
 
 run_case \
   "writeback-coalescing-eligible-valid" \
   "spec/writeback.cue" \
   "spec/testdata/writeback_coalescing_eligible_valid.json" \
-  "writeback: #BackgroundWritebackCoalescing" \
-  "pass"
+  "writeback: #BackgroundWritebackCoalescingEligible" \
+  "pass" \
+  "spec/object_namespace.cue"
 
 run_case \
   "writeback-commit-success-valid" \
