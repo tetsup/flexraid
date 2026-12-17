@@ -1,0 +1,32 @@
+{
+  "trace": {
+    "fuseCallbackCalls": 1,
+    "managementCalls": 1,
+    "orchestrationCalls": 1,
+    "syncMode": "None",
+    "fullOverwrite": false,
+    "dirtyStripeIDs": [],
+    "cacheHitCount": 0,
+    "cacheMissCount": 0,
+    "distributionReadStripeCalls": 0,
+    "distributionWriteStripeSetCalls": 0,
+    "distributionSyncObjectCalls": 1,
+    "ioReadCalls": 0,
+    "ioWriteCalls": 0,
+    "ioWriteSyncCalls": 0,
+    "ioSyncCalls": 4,
+    "duplicateSyncTargets": 0,
+    "cleanSyncTargets": 4,
+    "persistedDirtyStripeIDs": [],
+    "dirtyAfter": false,
+    "commitSucceeded": false,
+    "watermarkAdvanced": false,
+    "operation": "Fsync",
+    "fuseCallback": "Fsync",
+    "managementAPI": "Fsync",
+    "orchestrationAPI": "Fsync",
+    "dirtyStripeCount": 0,
+    "openSyncFlag": "None",
+    "fsyncDataOnly": false
+  }
+}
