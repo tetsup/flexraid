@@ -1538,6 +1538,136 @@ run_case \
   "admission: #ExecutionAdmission" \
   "pass"
 
+run_case \
+  "operation-flow-read-cache-hit-valid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_read_cache_hit_valid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Read" && trace.fuseCallback == "Read" && trace.managementAPI == "Read" && trace.orchestrationAPI == "Read" && trace.syncMode == "None" && trace.distributionReadStripeCalls == trace.cacheMissCount && trace.ioReadCalls >= trace.cacheMissCount && (trace.cacheMissCount > 0 || trace.ioReadCalls == 0) && trace.distributionWriteStripeSetCalls == 0 && trace.ioWriteCalls == 0 && trace.persistedDirtyStripeIDs == [] && !trace.dirtyAfter && !trace.commitSucceeded && !trace.watermarkAdvanced)' \
+  "pass"
+run_case \
+  "operation-flow-read-cache-hit-distribution-read-invalid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_read_cache_hit_distribution_read_invalid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Read" && trace.cacheMissCount == 0 && trace.distributionReadStripeCalls == trace.cacheMissCount && (trace.cacheMissCount > 0 || trace.ioReadCalls == 0))' \
+  "reject"
+run_case \
+  "operation-flow-write-buffered-valid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_write_buffered_valid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Write" && trace.fuseCallback == "Write" && trace.managementAPI == "Write" && trace.orchestrationAPI == "Write" && trace.syncMode == "None" && trace.distributionReadStripeCalls == trace.cacheMissCount && (!trace.fullOverwrite || trace.cacheMissCount == 0) && trace.distributionWriteStripeSetCalls == 0 && trace.ioWriteCalls == 0 && trace.ioWriteSyncCalls == 0 && trace.dirtyStripeCount > 0 && trace.dirtyAfter && !trace.commitSucceeded && !trace.watermarkAdvanced)' \
+  "pass"
+run_case \
+  "operation-flow-write-buffered-commits-invalid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_write_buffered_commits_invalid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Write" && trace.fuseCallback == "Write" && trace.managementAPI == "Write" && trace.orchestrationAPI == "Write" && trace.syncMode == "None" && trace.distributionWriteStripeSetCalls == 0 && trace.ioWriteCalls == 0 && trace.dirtyAfter && !trace.watermarkAdvanced)' \
+  "reject"
+run_case \
+  "operation-flow-write-sync-valid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_write_sync_valid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Write" && trace.fuseCallback == "Write" && trace.managementAPI == "Write" && trace.orchestrationAPI == "Write" && (trace.syncMode == "Full" || trace.syncMode == "Data") && trace.distributionWriteStripeSetCalls == 1 && trace.ioWriteCalls > 0 && trace.ioWriteSyncCalls == trace.ioWriteCalls && trace.persistedDirtyStripeIDs == trace.dirtyStripeIDs && trace.dirtyStripeCount > 0 && !trace.dirtyAfter && trace.commitSucceeded && trace.watermarkAdvanced)' \
+  "pass"
+run_case \
+  "operation-flow-write-sync-double-sync-invalid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_write_sync_double_sync_invalid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Write" && trace.fuseCallback == "Write" && trace.managementAPI == "Write" && trace.orchestrationAPI == "Write" && trace.distributionWriteStripeSetCalls == 1 && trace.ioWriteSyncCalls == trace.ioWriteCalls && trace.distributionSyncObjectCalls == 0 && trace.ioSyncCalls == 0)' \
+  "reject"
+run_case \
+  "operation-flow-flush-clean-valid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_flush_clean_valid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Flush" && trace.fuseCallback == "Flush" && trace.managementAPI == "Flush" && trace.orchestrationAPI == "Flush" && trace.dirtyStripeCount == 0 && trace.distributionWriteStripeSetCalls == 0 && trace.ioWriteCalls == 0 && trace.ioWriteSyncCalls == 0 && !trace.dirtyAfter && !trace.watermarkAdvanced)' \
+  "pass"
+run_case \
+  "operation-flow-flush-dirty-valid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_flush_dirty_valid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Flush" && trace.fuseCallback == "Flush" && trace.managementAPI == "Flush" && trace.orchestrationAPI == "Flush" && trace.dirtyStripeCount > 0 && trace.dirtyStripeIDs[0] == 0 && trace.distributionWriteStripeSetCalls == 1 && trace.ioWriteCalls > 0 && trace.ioWriteSyncCalls == trace.ioWriteCalls && trace.persistedDirtyStripeIDs == trace.dirtyStripeIDs && !trace.dirtyAfter && trace.commitSucceeded && trace.watermarkAdvanced)' \
+  "pass"
+run_case \
+  "operation-flow-fsync-clean-valid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_fsync_clean_valid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Fsync" && trace.fuseCallback == "Fsync" && trace.managementAPI == "Fsync" && trace.orchestrationAPI == "Fsync" && trace.dirtyStripeCount == 0 && trace.distributionWriteStripeSetCalls == 0 && trace.ioWriteCalls == 0 && trace.ioWriteSyncCalls == 0 && trace.distributionSyncObjectCalls == 0 && trace.ioSyncCalls == 0 && !trace.dirtyAfter && !trace.watermarkAdvanced)' \
+  "pass"
+run_case \
+  "operation-flow-fsync-clean-sync-invalid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_fsync_clean_sync_invalid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Fsync" && trace.fuseCallback == "Fsync" && trace.managementAPI == "Fsync" && trace.orchestrationAPI == "Fsync" && trace.dirtyStripeCount == 0 && trace.distributionWriteStripeSetCalls == 0 && trace.ioSyncCalls == 0 && trace.distributionSyncObjectCalls == 0)' \
+  "reject"
+run_case \
+  "operation-flow-fsync-dirty-valid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_fsync_dirty_valid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Fsync" && trace.fuseCallback == "Fsync" && trace.managementAPI == "Fsync" && trace.orchestrationAPI == "Fsync" && trace.dirtyStripeCount > 0 && trace.dirtyStripeIDs[0] == 0 && trace.distributionWriteStripeSetCalls == 1 && trace.ioWriteCalls > 0 && trace.ioWriteSyncCalls == trace.ioWriteCalls && trace.persistedDirtyStripeIDs == trace.dirtyStripeIDs && !trace.dirtyAfter && trace.commitSucceeded && trace.watermarkAdvanced)' \
+  "pass"
+run_case \
+  "operation-flow-fsync-dirty-syncobject-invalid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_fsync_dirty_syncobject_invalid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Fsync" && trace.fuseCallback == "Fsync" && trace.managementAPI == "Fsync" && trace.orchestrationAPI == "Fsync" && trace.dirtyStripeCount > 0 && trace.dirtyStripeIDs[0] == 0 && trace.distributionWriteStripeSetCalls == 1 && trace.ioWriteSyncCalls == trace.ioWriteCalls && trace.distributionSyncObjectCalls == 0 && trace.ioSyncCalls == 0)' \
+  "reject"
+run_case \
+  "operation-flow-fsync-dirty-missing-stripe-invalid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_fsync_dirty_missing_stripe_invalid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Fsync" && trace.fuseCallback == "Fsync" && trace.managementAPI == "Fsync" && trace.orchestrationAPI == "Fsync" && trace.dirtyStripeCount > 0 && trace.persistedDirtyStripeIDs == trace.dirtyStripeIDs)' \
+  "reject"
+run_case \
+  "operation-flow-open-valid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_open_valid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Open" && trace.openSyncFlag == "O_DSYNC" && trace.syncMode == "Data" && trace.fuseCallback == "Open" && trace.managementAPI == "Open" && trace.orchestrationAPI == "Open" && trace.distributionReadStripeCalls == 0 && trace.distributionWriteStripeSetCalls == 0 && trace.ioReadCalls == 0 && trace.ioWriteCalls == 0)' \
+  "pass"
+run_case \
+  "operation-flow-release-valid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_release_valid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Release" && trace.fuseCallback == "Release" && trace.managementAPI == "Release" && trace.orchestrationAPI == "Release" && trace.distributionReadStripeCalls == 0 && trace.distributionWriteStripeSetCalls == 0 && trace.ioReadCalls == 0 && trace.ioWriteCalls == 0 && trace.dirtyStripeCount == 0)' \
+  "pass"
+
+run_case \
+  "operation-flow-write-partial-cache-miss-valid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_write_partial_cache_miss_valid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Write" && trace.syncMode == "None" && trace.cacheMissCount == 1 && trace.distributionReadStripeCalls == 1 && trace.ioReadCalls >= 1 && trace.distributionWriteStripeSetCalls == 0 && trace.dirtyAfter)' \
+  "pass"
+run_case \
+  "operation-flow-write-full-overwrite-read-invalid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_write_full_overwrite_read_invalid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (!trace.fullOverwrite || trace.cacheMissCount == 0)' \
+  "reject"
+run_case \
+  "operation-flow-write-dsync-valid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_write_dsync_valid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Write" && trace.openSyncFlag == "O_DSYNC" && trace.syncMode == "Data" && trace.distributionWriteStripeSetCalls == 1 && trace.ioWriteSyncCalls == trace.ioWriteCalls && trace.distributionSyncObjectCalls == 0 && trace.ioSyncCalls == 0)' \
+  "pass"
+
+run_case \
+  "operation-flow-open-sync-full-valid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_open_sync_full_valid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Open" && trace.openSyncFlag == "O_SYNC" && trace.syncMode == "Full" && trace.distributionWriteStripeSetCalls == 0 && trace.ioWriteCalls == 0)' \
+  "pass"
+run_case \
+  "operation-flow-open-normal-valid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_open_normal_valid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Open" && trace.openSyncFlag == "None" && trace.syncMode == "None" && trace.distributionWriteStripeSetCalls == 0 && trace.ioWriteCalls == 0)' \
+  "pass"
+run_case \
+  "operation-flow-fsync-data-only-valid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_fsync_data_only_valid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Fsync" && trace.fsyncDataOnly && trace.dirtyStripeCount > 0 && trace.distributionWriteStripeSetCalls == 1 && trace.ioWriteSyncCalls == trace.ioWriteCalls && trace.distributionSyncObjectCalls == 0 && trace.ioSyncCalls == 0 && trace.persistedDirtyStripeIDs == trace.dirtyStripeIDs)' \
+  "pass"
+
+
 # Validate the exported API lock catalog against the public API inventory.
 python3 - "$repo_root/spec/public_api_inventory.json" "$repo_root/spec/api_lock_contracts.json" "$tmp_dir/api_lock_catalog.json" <<'PY'
 import json
@@ -1562,7 +1692,7 @@ else
   ((failed += 1))
 fi
 
-echo "CUE validation: $passed passed, $failed failed"
-if ((failed > 0)); then
+echo "CUE validation: ${passed} passed, ${failed} failed"
+if (( failed > 0 )); then
   exit 1
 fi

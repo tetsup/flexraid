@@ -84,6 +84,35 @@ func openWriteHandle(t *testing.T, layer *Orchestration, id shared.ObjectID, fla
 	return opened.Handle
 }
 
+// [ObjectWriteStripeCache]
+func TestRepeatedWriteReadsDirtyStripeCacheWithoutDistributionReload(t *testing.T) {
+	fixture := newWriteFixture(t)
+	handle := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
+	ctx := context.Background()
+	if _, err := fixture.layer.Write(WriteRequest{Context: ctx, Handle: handle, ObjectID: fixture.fileID, Offset: 10, Data: []byte("first")}); err != nil {
+		t.Fatalf("first Write: %v", err)
+	}
+	metricsAfterFirstWrite, err := fixture.layer.distribution.GetMetrics(distribution.GetMetricsRequest{Context: ctx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	readCount := metricsAfterFirstWrite.Operations["ReadStripe"].SuccessCount
+	if readCount == 0 {
+		t.Fatal("initial partial write did not load the existing Stripe")
+	}
+
+	if _, err := fixture.layer.Write(WriteRequest{Context: ctx, Handle: handle, ObjectID: fixture.fileID, Offset: 11, Data: []byte("second")}); err != nil {
+		t.Fatalf("second Write: %v", err)
+	}
+	metricsAfterSecondWrite, err := fixture.layer.distribution.GetMetrics(distribution.GetMetricsRequest{Context: ctx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := metricsAfterSecondWrite.Operations["ReadStripe"].SuccessCount; got != readCount {
+		t.Fatalf("Distribution ReadStripe count increased while updating a valid dirty cache: got %d, want %d", got, readCount)
+	}
+}
+
 func TestWriteUpdatesSharedCacheVisibleToOtherHandle(t *testing.T) {
 	fixture := newWriteFixture(t)
 	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
@@ -248,6 +277,22 @@ func TestWriteSyncModesPersistBeforeReturning(t *testing.T) {
 			if got, err := fixture.layer.Write(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Data: []byte("x")}); err != nil || got.Written != 1 {
 				t.Fatalf("synchronous Write = %+v, %v; want one byte, success", got, err)
 			}
+			distributionMetrics, err := fixture.layer.distribution.GetMetrics(distribution.GetMetricsRequest{Context: context.Background()})
+			if err != nil {
+				t.Fatalf("Distribution.GetMetrics: %v", err)
+			}
+			if calls := distributionMetrics.Operations["SyncObject"]; calls.SuccessCount+calls.FailureCount != 0 {
+				t.Errorf("synchronous Write called SyncObject %d times; Commit already synchronizes its writes", calls.SuccessCount+calls.FailureCount)
+			}
+			for index, ioLayer := range fixture.ios {
+				ioMetrics, metricsErr := ioLayer.GetMetrics(physicalio.GetMetricsRequest{Context: context.Background()})
+				if metricsErr != nil {
+					t.Fatalf("IO[%d].GetMetrics: %v", index, metricsErr)
+				}
+				if calls := ioMetrics.Operations[physicalio.OperationSync]; calls.SuccessCount+calls.FailureCount != 0 {
+					t.Errorf("synchronous Write called IO.Sync on drive %d %d times", index, calls.SuccessCount+calls.FailureCount)
+				}
+			}
 			persisted, err := fixture.layer.distribution.ReadStripe(distribution.ReadStripeRequest{
 				Context: context.Background(), ObjectID: fixture.fileID, StripeID: 0, ChunkSize: 4096,
 			})
@@ -317,7 +362,41 @@ func TestTruncateReplansAndZeroFillsGrowth(t *testing.T) {
 	}
 }
 
-func TestFsyncDoesNotResyncAlreadyCommittedStripes(t *testing.T) {
+func TestFsyncCommitsDirtyCacheWithoutResynchronizing(t *testing.T) {
+	fixture := newWriteFixture(t)
+	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
+	if _, err := fixture.layer.Write(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Data: []byte("sync")}); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	result, err := fixture.layer.Fsync(FsyncRequest{Handle: writer})
+	if err != nil || result.PersistedStripes == 0 {
+		t.Fatalf("Fsync dirty cache = %+v, %v; want committed stripes", result, err)
+	}
+	file := fixture.layer.objects[fixture.fileID].file
+	for stripeID, entry := range file.stripeCache {
+		if entry != nil && entry.state != stripeCacheClean {
+			t.Errorf("Stripe %d state after Fsync = %v, want Clean", stripeID, entry.state)
+		}
+	}
+	distributionMetrics, err := fixture.layer.distribution.GetMetrics(distribution.GetMetricsRequest{Context: context.Background()})
+	if err != nil {
+		t.Fatalf("Distribution.GetMetrics: %v", err)
+	}
+	if calls := distributionMetrics.Operations["SyncObject"]; calls.SuccessCount+calls.FailureCount != 0 {
+		t.Errorf("Fsync called SyncObject %d times after Commit", calls.SuccessCount+calls.FailureCount)
+	}
+	for index, ioLayer := range fixture.ios {
+		ioMetrics, metricsErr := ioLayer.GetMetrics(physicalio.GetMetricsRequest{Context: context.Background()})
+		if metricsErr != nil {
+			t.Fatalf("IO[%d].GetMetrics: %v", index, metricsErr)
+		}
+		if calls := ioMetrics.Operations[physicalio.OperationSync]; calls.SuccessCount+calls.FailureCount != 0 {
+			t.Errorf("Fsync called IO.Sync on drive %d %d times after Commit", index, calls.SuccessCount+calls.FailureCount)
+		}
+	}
+}
+
+func TestFsyncDoesNotResynchronizeAlreadyCleanStripes(t *testing.T) {
 	fixture := newWriteFixture(t)
 	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
 	if _, err := fixture.layer.Write(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Data: []byte("sync")}); err != nil {
@@ -357,7 +436,23 @@ func TestFsyncDoesNotResyncAlreadyCommittedStripes(t *testing.T) {
 		t.Fatalf("delete committed chunk: %v", err)
 	}
 	if result, err := fixture.layer.Fsync(FsyncRequest{Handle: writer}); err != nil || result.PersistedStripes != 0 {
-		t.Errorf("Fsync of clean cache = %+v, %v; want no-op without re-reading committed data", result, err)
+		t.Errorf("Fsync of clean cache = %+v, %v; want no-op without inspecting persisted chunks", result, err)
+	}
+	distributionMetrics, err := fixture.layer.distribution.GetMetrics(distribution.GetMetricsRequest{Context: context.Background()})
+	if err != nil {
+		t.Fatalf("Distribution.GetMetrics: %v", err)
+	}
+	if calls := distributionMetrics.Operations["SyncObject"]; calls.SuccessCount+calls.FailureCount != 0 {
+		t.Errorf("Fsync of clean cache called SyncObject %d times", calls.SuccessCount+calls.FailureCount)
+	}
+	for index, ioLayer := range fixture.ios {
+		ioMetrics, metricsErr := ioLayer.GetMetrics(physicalio.GetMetricsRequest{Context: context.Background()})
+		if metricsErr != nil {
+			t.Fatalf("IO[%d].GetMetrics: %v", index, metricsErr)
+		}
+		if calls := ioMetrics.Operations[physicalio.OperationSync]; calls.SuccessCount+calls.FailureCount != 0 {
+			t.Errorf("Fsync of clean cache called IO.Sync on drive %d %d times", index, calls.SuccessCount+calls.FailureCount)
+		}
 	}
 }
 

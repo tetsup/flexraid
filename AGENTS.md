@@ -371,6 +371,7 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - Dirty stripe cache は FileHandle ごとではなく Runtime file 実体ごとに共有し、HardLink 間でも同じ cache を参照する。キャッシュの所有者は論理ファイル状態を管理する Orchestration とし、Management / FUSE が独自の複製を持たない。
 - Flush は複数回呼ばれ得るため反復可能とし、handle を解放しない。Write ごとに Flush / Fsync が必ず続くとは限らないため、Write は永続化要求の有無にかかわらず Cache を更新し、未永続化の変更を dirty Cache として保持する。
 - Fsync は明示的な永続化要求であり、成功後は Orchestration のキャッシュがすべて失われても、特別な復旧操作を介さず通常の Read だけで Fsync 完了時点と同じ論理ファイル状態を復元できなければならない。その復元に必要なデータをすべて永続化し、復元に不要なデータまで永続化することは要件としない。
+- [OperationFlowIntegrity] Read / Write / Flush / Fsync / Open / Release は FUSE → Management → Orchestration の対応 API を一度ずつ通る。Read は Cache miss の Stripe だけを Distribution から取得し、通常 Write は Cache 更新だけを行う。Flush / Fsync / O_SYNC / O_DSYNC Write は Dirty Stripe がある場合だけ一度 Commit し、IO.Write(Sync=true) で書き込んだ Chunk と親 Directory の同期までを完了する。これらの経路で Commit 後に SyncObject / IO.Sync による再同期を行わず、Clean Stripe を Commit 目的で同期しない。Commit・Sync・永続化は同じ処理を指し、成功した Dirty Cache は Clean となる。Clean Cache は既に永続化済みであり、Flush / Fsync で追加の物理同期を行わない。
 - O_SYNC / O_DSYNC で開かれた handle の Write は、それぞれの同期書き込み契約に従い、Write の完了前に必要な永続化を行う。通常の非同期 Write にこの条件を拡張しない。
 - Release は最終的な handle cleanup とし、失敗し得る永続化を Release だけに依存させない。
 - FUSE の `default_permissions` に OS の権限判定を委ねる。FlexRAID 独自の permission 判定を重複実装しない。
