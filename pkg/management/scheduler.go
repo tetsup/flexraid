@@ -495,16 +495,18 @@ func (scheduler *Scheduler) run() {
 		if request == nil {
 			return
 		}
-		request.handle.err = err
-		close(request.handle.done)
 		delete(exclusiveTasks, request.request.ID)
 		if len(exclusiveTasks) == 0 && state.Phase == LifecycleReady && state.RunningExclusive == nil && !stopping {
 			scheduler.mu.Lock()
 			if scheduler.exclusivePending == 0 && !scheduler.stopRequested {
+				// Completing the handle also promises that Foreground admission
+				// has reopened; publish the gate before waking Wait callers.
 				scheduler.openForegroundAdmission()
 			}
 			scheduler.mu.Unlock()
 		}
+		request.handle.err = err
+		close(request.handle.done)
 	}
 
 	var dispatch func()
