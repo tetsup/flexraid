@@ -155,7 +155,7 @@ func TestSchedulerInitializationFailureEntersFailedAndAllowsStop(t *testing.T) {
 
 // [ExecutionSchedulerState]
 // [ExecutionAdmission]
-func TestSchedulerForegroundWaitsForBackgroundSafeBoundary(t *testing.T) {
+func TestSchedulerForegroundStartsDuringBackgroundSafeUnit(t *testing.T) {
 	backgroundStarted := make(chan struct{})
 	releaseBackground := make(chan struct{})
 	foregroundStarted := make(chan struct{})
@@ -190,14 +190,14 @@ func TestSchedulerForegroundWaitsForBackgroundSafeBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("foreground request was not admitted during background work: %v", err)
 	}
+	waitSignal(t, foregroundStarted, "foreground operation during Background unit")
 	select {
-	case <-foregroundStarted:
-		t.Fatal("foreground operation started before the background safe boundary")
+	case <-secondBackgroundStarted:
+		t.Fatal("background started another unit while the first unit was still running")
 	default:
 	}
 
 	close(releaseBackground)
-	waitSignal(t, foregroundStarted, "foreground operation")
 	select {
 	case <-secondBackgroundStarted:
 		t.Fatal("background started another unit while foreground work was active")
@@ -308,6 +308,62 @@ func TestSchedulerExclusiveDrainsForegroundAndBlocksNewRequests(t *testing.T) {
 }
 
 // [ExclusiveAdmission]
+
+func TestSchedulerDrainsBackgroundQueuesBeforeMaintenance(t *testing.T) {
+	var backgroundUnits atomic.Int32
+	background := BackgroundTaskFunc(func(context.Context) (bool, error) {
+		return backgroundUnits.Add(1) >= 3, nil
+	})
+	scheduler := NewScheduler(background)
+	if err := scheduler.Start(); err != nil {
+		t.Fatal(err)
+	}
+	readyContext, cancelReady := context.WithTimeout(context.Background(), time.Second)
+	defer cancelReady()
+	if err := scheduler.WaitReady(readyContext); err != nil {
+		t.Fatal(err)
+	}
+	exclusiveStarted := make(chan struct{})
+	exclusive, err := scheduler.SubmitExclusive(context.Background(), "maintenance-after-background-drain", ExclusiveTaskFunc(func(context.Context) (bool, error) {
+		if backgroundUnits.Load() != 3 {
+			t.Errorf("Maintenance started after %d Background units; want 3", backgroundUnits.Load())
+		}
+		close(exclusiveStarted)
+		return true, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSignal(t, exclusiveStarted, "Maintenance after Background queues drained")
+	if err := exclusive.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := backgroundUnits.Load(); got != 3 {
+		t.Fatalf("Background units = %d; want 3 before Maintenance", got)
+	}
+	stopAndWaitScheduler(t, scheduler)
+}
+
+func TestSchedulerStopDrainsBackgroundQueues(t *testing.T) {
+	var backgroundUnits atomic.Int32
+	scheduler := NewScheduler(BackgroundTaskFunc(func(context.Context) (bool, error) {
+		n := backgroundUnits.Add(1)
+		return n >= 3, nil
+	}))
+	if err := scheduler.Start(); err != nil {
+		t.Fatal(err)
+	}
+	readyContext, cancelReady := context.WithTimeout(context.Background(), time.Second)
+	defer cancelReady()
+	if err := scheduler.WaitReady(readyContext); err != nil {
+		t.Fatal(err)
+	}
+	stopAndWaitScheduler(t, scheduler)
+	if got := backgroundUnits.Load(); got != 3 {
+		t.Fatalf("Scheduler.Stop returned after %d Background units; want all 3 queued units drained", got)
+	}
+}
+
 func TestSchedulerStopWaitsForBackgroundAndAcceptedForeground(t *testing.T) {
 	backgroundStarted := make(chan struct{})
 	releaseBackground := make(chan struct{})
@@ -531,6 +587,39 @@ func TestNewSchedulerWithLifecycleHooks(t *testing.T) {
 	}
 }
 
+func TestSchedulerStartsBackgroundImmediatelyWhenForegroundIsIdle(t *testing.T) {
+	backgroundStarted := make(chan struct{}, 2)
+	var units int
+	scheduler := NewScheduler(BackgroundTaskFunc(func(context.Context) (bool, error) {
+		units++
+		backgroundStarted <- struct{}{}
+		return units >= 2, nil
+	}))
+	if err := scheduler.Start(); err != nil {
+		t.Fatal(err)
+	}
+	readyContext, cancelReady := context.WithTimeout(context.Background(), time.Second)
+	defer cancelReady()
+	if err := scheduler.WaitReady(readyContext); err != nil {
+		t.Fatal(err)
+	}
+
+	foreground, err := scheduler.SubmitForeground(context.Background(), "foreground-before-background", func(context.Context) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := foreground.Wait(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	waitSignal(t, backgroundStarted, "Background immediately after Foreground completion")
+	select {
+	case <-backgroundStarted:
+	case <-time.After(200 * time.Millisecond):
+		t.Fatal("Background inserted an inter-unit delay while work remained")
+	}
+	stopAndWaitScheduler(t, scheduler)
+}
+
 // [ExecutionAdmission]
 func TestSchedulerBackgroundPermitYieldsToForeground(t *testing.T) {
 	scheduler := NewScheduler(nil)
@@ -556,8 +645,10 @@ func TestSchedulerBackgroundPermitYieldsToForeground(t *testing.T) {
 	waitSignal(t, backgroundStarted, "external background unit")
 
 	foregroundStarted := make(chan struct{})
+	releaseForeground := make(chan struct{})
 	foreground, err := scheduler.SubmitForeground(context.Background(), "foreground-after-background", func(context.Context) error {
 		close(foregroundStarted)
+		<-releaseForeground
 		return nil
 	})
 	if err != nil {
@@ -566,20 +657,19 @@ func TestSchedulerBackgroundPermitYieldsToForeground(t *testing.T) {
 	scheduler.admissionMu.Lock()
 	waiting, backgroundActive := scheduler.foregroundWaiting, scheduler.backgroundActive
 	scheduler.admissionMu.Unlock()
-	if waiting != 1 || !backgroundActive {
-		t.Fatalf("Foreground / Background admission state = waiting:%d background:%t; want waiting:1 background:true", waiting, backgroundActive)
-	}
-	select {
-	case <-foregroundStarted:
-		t.Fatal("foreground started before the external background unit completed")
-	default:
+	waitSignal(t, foregroundStarted, "foreground while external background unit is active")
+	scheduler.admissionMu.Lock()
+	active, waiting, backgroundActive := scheduler.foregroundActive, scheduler.foregroundWaiting, scheduler.backgroundActive
+	scheduler.admissionMu.Unlock()
+	if active != 1 || waiting != 0 || !backgroundActive {
+		t.Fatalf("Foreground / Background admission state = active:%d waiting:%d background:%t; want active:1 waiting:0 background:true", active, waiting, backgroundActive)
 	}
 
 	close(releaseBackground)
 	if err := <-backgroundDone; err != nil {
 		t.Fatalf("background unit failed: %v", err)
 	}
-	waitSignal(t, foregroundStarted, "foreground after background")
+	close(releaseForeground)
 	if err := foreground.Wait(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -908,5 +998,81 @@ func TestBookkeepingForegroundIgnoresRequestCancellation(t *testing.T) {
 	}
 	if got := operationContext.Value(contextKey{}); got != "retained" {
 		t.Fatalf("bookkeeping context value = %v, want retained request value", got)
+	}
+}
+
+// [ExecutionSchedulerContract]
+func TestSchedulerDoesNotDelayBackgroundAfterForegroundCompletion(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	backgroundStarted := make(chan time.Time, 1)
+	scheduler := NewScheduler(BackgroundTaskFunc(func(context.Context) (bool, error) {
+		select {
+		case backgroundStarted <- time.Now():
+		default:
+		}
+		return true, nil
+	}))
+	if err := scheduler.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := scheduler.WaitReady(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	foregroundStarted := make(chan struct{})
+	releaseForeground := make(chan struct{})
+	handle, err := scheduler.submitForeground(ctx, "foreground-idle-window", func(context.Context) error {
+		close(foregroundStarted)
+		<-releaseForeground
+		return nil
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSignal(t, foregroundStarted, "Foreground operation start")
+	close(releaseForeground)
+	if err := handle.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	foregroundFinished := time.Now()
+
+	select {
+	case started := <-backgroundStarted:
+		if elapsed := started.Sub(foregroundFinished); elapsed > 500*time.Millisecond {
+			t.Fatalf("Background started after %s; want immediate dispatch", elapsed)
+		}
+	case <-ctx.Done():
+		t.Fatal("Background did not start after Foreground completion")
+	}
+	if err := scheduler.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// [ExecutionSchedulerContract]
+func TestSchedulerRunsConsecutiveBackgroundUnitsWithoutInterUnitDelay(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	started := make(chan time.Time, 3)
+	var units atomic.Int32
+	scheduler := NewScheduler(BackgroundTaskFunc(func(context.Context) (bool, error) {
+		started <- time.Now()
+		return units.Add(1) >= 3, nil
+	}))
+	if err := scheduler.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := scheduler.WaitReady(ctx); err != nil {
+		t.Fatal(err)
+	}
+	times := []time.Time{<-started, <-started, <-started}
+	for index := 1; index < len(times); index++ {
+		if elapsed := times[index].Sub(times[index-1]); elapsed > 500*time.Millisecond {
+			t.Fatalf("Background unit %d started after %s; want immediate continuation", index+1, elapsed)
+		}
+	}
+	if err := scheduler.Stop(ctx); err != nil {
+		t.Fatal(err)
 	}
 }

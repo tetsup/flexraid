@@ -129,42 +129,20 @@ func (layer *Orchestration) getStripeData(ctx context.Context, file *runtimeFile
 	key := uint64(geometry.StripeID)
 	lock := stripeCacheLock(file, key)
 	lock.RLock()
-	file.stripeCacheMu.Lock()
-	entry := file.stripeCache[key]
-	if entry != nil {
-		data := append([]byte(nil), entry.data...)
-		file.stripeCacheMu.Unlock()
-		lock.RUnlock()
-		return data, nil
-	}
-	file.stripeCacheMu.Unlock()
+	entry, err := layer.readStripeCacheEntryLocked(ctx, file, geometry, file.header, false, false)
 	lock.RUnlock()
-
-	if key == 0 {
-		return nil, fmt.Errorf("Stripe 0 cache is missing for Object %s: %w", file.objectID.String(), distribution.ErrDataCorrupted)
-	}
-	lock.Lock()
-	defer lock.Unlock()
-	file.stripeCacheMu.Lock()
-	if entry := file.stripeCache[key]; entry != nil {
-		data := append([]byte(nil), entry.data...)
-		file.stripeCacheMu.Unlock()
-		return data, nil
-	}
-	file.stripeCacheMu.Unlock()
-	if containsStripeRange(file.zeroStripeRanges, key) {
-		return make([]byte, int(geometry.Capacity)), nil
-	}
-	data, version, err := layer.readStripeValidatedWithVersion(ctx, file.objectID, file.header, geometry)
 	if err != nil {
 		return nil, err
 	}
-
-	file.stripeCacheMu.Lock()
-	defer file.stripeCacheMu.Unlock()
-	if file.stripeCache == nil {
-		file.stripeCache = make(map[uint64]*stripeCacheEntry)
+	if entry != nil {
+		return entry.data, nil
 	}
-	file.stripeCache[key] = &stripeCacheEntry{data: append([]byte(nil), data...), version: version, state: stripeCacheClean}
-	return append([]byte(nil), data...), nil
+
+	lock.Lock()
+	defer lock.Unlock()
+	entry, err = layer.readStripeCacheEntryLocked(ctx, file, geometry, file.header, true, false)
+	if err != nil {
+		return nil, err
+	}
+	return entry.data, nil
 }

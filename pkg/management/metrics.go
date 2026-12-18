@@ -29,7 +29,8 @@ type GetMetricsRequest struct {
 }
 
 type GetMetricsResponse struct {
-	Operations map[string]OperationMetrics
+	Operations        map[string]OperationMetrics
+	BackgroundWorkers []BackgroundWorkerMetrics
 }
 
 type operationSample struct {
@@ -128,5 +129,8 @@ func (layer *Management) GetMetrics(request GetMetricsRequest) (GetMetricsRespon
 	if err := request.Context.Err(); err != nil {
 		return GetMetricsResponse{}, err
 	}
-	return GetMetricsResponse{Operations: layer.metrics.snapshot()}, nil
+	return GetMetricsResponse{
+		Operations:        layer.metrics.snapshot(),
+		BackgroundWorkers: layer.backgroundDispatcher.Metrics(),
+	}, nil
 }

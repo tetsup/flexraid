@@ -1,0 +1,9 @@
+{
+  "state": {
+    "failedWorker": "writeback",
+    "otherWorkerPending": true,
+    "selectedNext": "OtherWorker",
+    "workerMovedToTail": true,
+    "abnormalFallback": false
+  }
+}

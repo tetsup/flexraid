@@ -159,6 +159,7 @@ func (layer *Orchestration) setAttrLocked(request SetAttrRequest) (response SetA
 		file.header = staged.header
 		file.stripeCache = staged.stripeCache
 		file.zeroStripeRanges = staged.zeroStripeRanges
+		layer.enqueueDirtyWritebackLocked(file)
 		layer.putHeader(file.objectID, staged.header)
 		return response, nil
 	}

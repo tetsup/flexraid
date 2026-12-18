@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/tetsup/flexraid/pkg/shared"
 )
 
 func TestTraceRecorderIsDisabledByDefaultAndCanBeToggled(t *testing.T) {
@@ -61,6 +63,24 @@ func TestManagementTraceControlValidatesContext(t *testing.T) {
 	}
 	if got := layer.trace.snapshot(); !got.Enabled {
 		t.Fatal("canceled StopTrace disabled tracing")
+	}
+}
+
+func TestTraceRecorderPreservesLogicalFileAndStripeMetadata(t *testing.T) {
+	recorder := newTraceRecorder()
+	recorder.start()
+	started := time.Now()
+	recorder.RecordWithMetadata("Distribution.WriteStripeSetWriteStripe", started, nil, shared.TraceMetadata{
+		ObjectID: "12345678-1234-4234-8234-123456789abc",
+		StripeID: "7",
+	})
+	snapshot := recorder.snapshot()
+	if len(snapshot.Spans) != 1 {
+		t.Fatalf("recorded spans = %d, want 1", len(snapshot.Spans))
+	}
+	span := snapshot.Spans[0]
+	if span.ObjectID != "12345678-1234-4234-8234-123456789abc" || span.StripeID != "7" {
+		t.Fatalf("trace metadata = ObjectID %q, StripeID %q", span.ObjectID, span.StripeID)
 	}
 }
 

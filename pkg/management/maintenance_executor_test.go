@@ -189,6 +189,30 @@ func TestMaintenanceExecutorHonorsCanceledContextBeforeUnit(t *testing.T) {
 	}
 }
 
+func TestMaintenanceExecutorRunsOneManagementBackgroundUnit(t *testing.T) {
+	var calls int
+	executor, err := NewMaintenanceExecutor(MaintenanceExecutorRequest{
+		Plan: MaintenancePlan{Batches: []MaintenanceBatch{{Items: []MaintenanceWorkItem{{ProviderID: "p", WorkID: "w"}}}}},
+		Providers: map[MaintenanceProviderID]MaintenanceWorkProvider{
+			"p": maintenanceProviderFunc(func(context.Context, MaintenanceWorkID) (MaintenanceWorkResult, error) {
+				calls++
+				return MaintenanceWorkResult{Completed: true}, nil
+			}),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worked, err := executor.RunUnit(context.Background())
+	if err != nil || !worked || calls != 1 {
+		t.Fatalf("first RunUnit = (%t, %v), calls = %d", worked, err, calls)
+	}
+	worked, err = executor.RunUnit(context.Background())
+	if err != nil || worked || calls != 1 {
+		t.Fatalf("completed RunUnit = (%t, %v), calls = %d", worked, err, calls)
+	}
+}
+
 func TestMaintenanceExecutorRunsAsSchedulerBackgroundTask(t *testing.T) {
 	called := make(chan struct{}, 1)
 	executor, err := NewMaintenanceExecutor(MaintenanceExecutorRequest{

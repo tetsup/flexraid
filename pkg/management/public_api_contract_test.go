@@ -14,6 +14,10 @@ import (
 )
 
 func newPublicAPIContractManagement(t *testing.T) (*Management, shared.ObjectID) {
+	return newPublicAPIContractManagementWithConfig(t, Config{})
+}
+
+func newPublicAPIContractManagementWithConfig(t *testing.T, config Config) (*Management, shared.ObjectID) {
 	t.Helper()
 	ctx := context.Background()
 	ios := make([]*physicalio.IO, 4)
@@ -33,11 +37,12 @@ func newPublicAPIContractManagement(t *testing.T) (*Management, shared.ObjectID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	config.Disks = disks
 	layer, err := New(NewRequest{
 		Orchestration: root.Layer,
 		Distribution:  distributed.Layer,
 		IOs:           ios,
-		Config:        Config{Disks: disks},
+		Config:        config,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -183,10 +188,57 @@ func TestManagementPublicFilesystemAPIsDelegateWithConsistentState(t *testing.T)
 	}
 }
 
+func TestManagementRegistersBackgroundWorkersBeforeSchedulerStart(t *testing.T) {
+	layer := &Management{
+		backgroundDispatcher: NewBackgroundDispatcher(),
+		scheduler:            NewScheduler(nil),
+	}
+	worker := BackgroundWorkerFunc(func(context.Context) (bool, error) { return false, nil })
+	if err := layer.RegisterBackgroundWorker("writeback", BackgroundPriorityWriteback, worker); err != nil {
+		t.Fatalf("RegisterBackgroundWorker before Scheduler.Start: %v", err)
+	}
+	if len(layer.backgroundDispatcher.workers) != 1 || layer.backgroundDispatcher.workers[0].id != "writeback" {
+		t.Fatalf("registered workers = %+v", layer.backgroundDispatcher.workers)
+	}
+}
+
+func TestManagementRejectsBackgroundWorkerRegistrationAfterSchedulerStart(t *testing.T) {
+	scheduler := NewScheduler(nil)
+	layer := &Management{
+		scheduler:            scheduler,
+		backgroundDispatcher: NewBackgroundDispatcher(),
+	}
+	if err := scheduler.Start(); err != nil {
+		t.Fatal(err)
+	}
+	readyContext, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := scheduler.WaitReady(readyContext); err != nil {
+		t.Fatal(err)
+	}
+	worker := BackgroundWorkerFunc(func(context.Context) (bool, error) { return false, nil })
+	if err := layer.RegisterBackgroundWorker("late", BackgroundPriorityCleanup, worker); err == nil {
+		t.Fatal("RegisterBackgroundWorker accepted registration after Lifecycle Ready")
+	}
+	stopAndWaitScheduler(t, scheduler)
+}
+
+func TestManagementSetsBackgroundPriorityPolicy(t *testing.T) {
+	layer := &Management{backgroundDispatcher: NewBackgroundDispatcher()}
+	policy := func(metrics []BackgroundWorkerMetrics) map[BackgroundWorkerID]int {
+		return map[BackgroundWorkerID]int{"cleanup": 1}
+	}
+	if err := layer.SetBackgroundPriorityPolicy(policy); err != nil {
+		t.Fatalf("SetBackgroundPriorityPolicy: %v", err)
+	}
+	if err := layer.SetBackgroundPriorityPolicy(nil); err != nil {
+		t.Fatalf("SetBackgroundPriorityPolicy(nil): %v", err)
+	}
+}
+
 func TestManagementCanDisableOrchestrationCleanupWorker(t *testing.T) {
 	ctx := context.Background()
-	layer, _ := newPublicAPIContractManagement(t)
-	layer.disableCleanupWorker = true
+	layer, _ := newPublicAPIContractManagementWithConfig(t, Config{DisableCleanupWorker: true})
 	if err := layer.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -205,12 +257,57 @@ func TestManagementCanDisableOrchestrationCleanupWorker(t *testing.T) {
 	if status.CleanupWorkersStarted {
 		t.Fatal("CleanupWorkersStarted = true while Cleanup worker is disabled")
 	}
+	if len(layer.backgroundDispatcher.workers) != 1 || layer.backgroundDispatcher.workers[0].id != orchestrationWritebackWorkerID ||
+		layer.backgroundDispatcher.workers[0].priority != BackgroundPriorityWriteback {
+		t.Fatalf("registered Background workers = %+v while Cleanup is disabled; want Writeback only", layer.backgroundDispatcher.workers)
+	}
 	if status.Level != StatusHealthy {
 		t.Fatalf("status level = %q while Cleanup worker is intentionally disabled; want healthy", status.Level)
 	}
 	if err := layer.Stop(ctx); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
+}
+
+func TestManagementBackgroundDispatcherCommitsDirtyObjectsBeforeCleanup(t *testing.T) {
+	ctx := context.Background()
+	layer, rootID := newPublicAPIContractManagement(t)
+	created, err := layer.Create(orchestration.CreateRequest{Context: ctx, ParentID: rootID, Name: "background-writeback", Mode: 0600})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	opened, err := layer.Open(orchestration.OpenRequest{Context: ctx, ObjectID: created.ObjectID, Flags: syscall.O_RDWR})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if _, err := layer.Write(orchestration.WriteRequest{Context: ctx, Handle: opened.Handle, ObjectID: created.ObjectID, Data: []byte("dirty")}); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	if err := layer.StartBackgroundProcesses(ctx); err != nil {
+		t.Fatalf("StartBackgroundProcesses: %v", err)
+	}
+	defer func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := layer.StopBackgroundProcesses(stopCtx); err != nil {
+			t.Errorf("StopBackgroundProcesses: %v", err)
+		}
+	}()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		metrics, err := layer.GetMetrics(GetMetricsRequest{Context: ctx})
+		if err != nil {
+			t.Fatalf("GetMetrics: %v", err)
+		}
+		for _, worker := range metrics.BackgroundWorkers {
+			if worker.ID == orchestrationWritebackWorkerID && worker.CompletedUnits > 0 {
+				return
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("Background dispatcher did not commit the Dirty Object")
 }
 
 func TestManagementOrchestrationCleanupWorkerLifecycle(t *testing.T) {
@@ -226,6 +323,13 @@ func TestManagementOrchestrationCleanupWorkerLifecycle(t *testing.T) {
 	}
 	if err := layer.StartBackgroundProcesses(ctx); err != nil {
 		t.Fatalf("StartBackgroundProcesses: %v", err)
+	}
+	if len(layer.backgroundDispatcher.workers) != 2 ||
+		layer.backgroundDispatcher.workers[0].id != orchestrationWritebackWorkerID ||
+		layer.backgroundDispatcher.workers[0].priority != BackgroundPriorityWriteback ||
+		layer.backgroundDispatcher.workers[1].id != orchestrationCleanupWorkerID ||
+		layer.backgroundDispatcher.workers[1].priority != BackgroundPriorityCleanup {
+		t.Fatalf("registered Background workers = %+v; want Writeback followed by Orchestration Cleanup", layer.backgroundDispatcher.workers)
 	}
 	if err := layer.StopBackgroundProcesses(ctx); err != nil {
 		t.Fatalf("StopBackgroundProcesses: %v", err)

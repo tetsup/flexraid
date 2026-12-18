@@ -1,0 +1,11 @@
+{
+  "state": {
+    "writebackPending": false,
+    "cleanupPending": false,
+    "selected": "None",
+    "policy": "ManagementMetrics",
+    "priorityEvaluatedPerUnit": true,
+    "metricsSnapshotProvided": true,
+    "initialPriorityOrder": "WritebackBeforeCleanup"
+  }
+}

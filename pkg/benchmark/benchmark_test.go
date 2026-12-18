@@ -43,7 +43,7 @@ func TestCreateBenchmarkFilesCreatesDistinctRandomFiles(t *testing.T) {
 	}
 }
 
-func TestOverwriteAndColdReadProcessEachGeneratedFileOnce(t *testing.T) {
+func TestOverwriteAndReadProcessEachGeneratedFileOnce(t *testing.T) {
 	root := t.TempDir()
 	files, _, _, _, err := createBenchmarkFiles([]string{root}, 4096, 4)
 	if err != nil {
@@ -56,7 +56,7 @@ func TestOverwriteAndColdReadProcessEachGeneratedFileOnce(t *testing.T) {
 	if writes != int64(len(files)) || bytesWritten != writes*4096 || elapsed <= 0 {
 		t.Fatalf("overwrite bytes=%d operations=%d elapsed=%s", bytesWritten, writes, elapsed)
 	}
-	bytesRead, reads, readElapsed, err := measureColdRead(files, 4096)
+	bytesRead, reads, readElapsed, err := measureRead(files, 4096)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,9 +108,20 @@ func TestSelectBenchmarkDisksPreservesConfiguredOrderForEqualCapacity(t *testing
 	if len(selected) != 4 {
 		t.Fatalf("selected %d drives, want 4", len(selected))
 	}
+}
+
+func TestSelectTopBenchmarkDisksPreservesConfiguredOrderForEqualCapacity(t *testing.T) {
+	candidates := make([]benchmarkDiskCandidate, 5)
+	for index := range candidates {
+		candidates[index] = benchmarkDiskCandidate{
+			drive: management.DriveConfig{WWN: fmt.Sprintf("drive-%d", index)},
+			free:  1024,
+		}
+	}
+	selected := selectTopBenchmarkDisks(candidates)
 	for index := range selected {
-		if selected[index].WWN != disks[index].WWN {
-			t.Fatalf("selected drive %d = %s, want %s", index, selected[index].WWN, disks[index].WWN)
+		if selected[index].WWN != fmt.Sprintf("drive-%d", index) {
+			t.Fatalf("selected drive %d = %s, want drive-%d", index, selected[index].WWN, index)
 		}
 	}
 }
@@ -196,15 +207,20 @@ func TestBenchmarkFileCountUsesReferenceAndMaximum(t *testing.T) {
 		want      int
 	}{
 		{"4KiB capped", 4 << 10, 256},
+		{"4KiB+1B capped", (4 << 10) + 1, 256},
 		{"64KiB capped", 64 << 10, 256},
-		{"6MiB+11KiB", (6 << 20) + (11 << 10), 128},
-		{"stripe boundary +1B", (6 << 20) + (11 << 10) + 1, 128},
-		{"64MiB reference", 64 << 20, 12},
+		{"6MiB+11KiB", (6 << 20) + (11 << 10), 85},
+		{"stripe boundary +1B", (6 << 20) + (11 << 10) + 1, 85},
+		{"64MiB reference", 64 << 20, 8},
 	}
 	for _, test := range tests {
 		t.Run(test.label, func(t *testing.T) {
-			if got := benchmarkFileCount(test.blockSize, 768<<20, 256); got != test.want {
+			got := benchmarkFileCount(test.blockSize, 512<<20, 256)
+			if got != test.want {
 				t.Fatalf("benchmarkFileCount() = %d, want %d", got, test.want)
+			}
+			if bytes := int64(got) * test.blockSize; bytes > 512<<20 {
+				t.Fatalf("benchmark workload = %d bytes, exceeds 512 MiB", bytes)
 			}
 		})
 	}

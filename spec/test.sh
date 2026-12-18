@@ -493,6 +493,182 @@ run_case \
   "reject"
 
 run_case \
+  "object-cache-sync-valid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_sync_valid.json" \
+  "sync: #ObjectCacheSync" \
+  "pass" \
+  "spec/logical_object.cue" \
+  "spec/distribution.cue" \
+  "spec/physical_layout.cue" \
+  "spec/object_namespace.cue" \
+  "spec/write.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "object-cache-sync-dirty-stripes-not-synced-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_sync_dirty_stripes_not_synced_invalid.json" \
+  "sync: #ObjectCacheSync" \
+  "reject" \
+  "spec/logical_object.cue" \
+  "spec/distribution.cue" \
+  "spec/physical_layout.cue" \
+  "spec/object_namespace.cue" \
+  "spec/write.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "object-cache-sync-before-data-ready-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_sync_before_data_ready_invalid.json" \
+  "sync: #ObjectCacheSync" \
+  "reject" \
+  "spec/logical_object.cue" \
+  "spec/distribution.cue" \
+  "spec/physical_layout.cue" \
+  "spec/object_namespace.cue" \
+  "spec/write.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "object-cache-sync-data-unrecoverable-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_sync_data_unrecoverable_invalid.json" \
+  "sync: #ObjectCacheSync" \
+  "reject" \
+  "spec/logical_object.cue" \
+  "spec/distribution.cue" \
+  "spec/physical_layout.cue" \
+  "spec/object_namespace.cue" \
+  "spec/write.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "object-cache-sync-data-write-failed-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_sync_data_write_failed_invalid.json" \
+  "sync: #ObjectCacheSync" \
+  "reject" \
+  "spec/logical_object.cue" \
+  "spec/distribution.cue" \
+  "spec/physical_layout.cue" \
+  "spec/object_namespace.cue" \
+  "spec/write.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "object-cache-sync-duplicate-data-stripe-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_sync_duplicate_data_stripe_invalid.json" \
+  "sync: #ObjectCacheSync" \
+  "reject" \
+  "spec/logical_object.cue" \
+  "spec/distribution.cue" \
+  "spec/physical_layout.cue" \
+  "spec/object_namespace.cue" \
+  "spec/write.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "object-cache-sync-missing-dirty-stripe-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_sync_missing_dirty_stripe_invalid.json" \
+  "sync: #ObjectCacheSync" \
+  "reject" \
+  "spec/logical_object.cue" \
+  "spec/distribution.cue" \
+  "spec/physical_layout.cue" \
+  "spec/object_namespace.cue" \
+  "spec/write.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "object-cache-sync-uncached-data-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_sync_uncached_data_invalid.json" \
+  "sync: #ObjectCacheSync" \
+  "reject" \
+  "spec/logical_object.cue" \
+  "spec/distribution.cue" \
+  "spec/physical_layout.cue" \
+  "spec/object_namespace.cue" \
+  "spec/write.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "object-cache-sync-wrong-data-version-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_sync_wrong_data_version_invalid.json" \
+  "sync: #ObjectCacheSync" \
+  "reject" \
+  "spec/logical_object.cue" \
+  "spec/distribution.cue" \
+  "spec/physical_layout.cue" \
+  "spec/object_namespace.cue" \
+  "spec/write.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "object-cache-sync-wrong-stripe0-version-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_sync_wrong_stripe0_version_invalid.json" \
+  "sync: #ObjectCacheSync" \
+  "reject" \
+  "spec/logical_object.cue" \
+  "spec/distribution.cue" \
+  "spec/physical_layout.cue" \
+  "spec/object_namespace.cue" \
+  "spec/write.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "object-cache-sync-object-lock-released-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_sync_object_lock_released_invalid.json" \
+  "sync: #ObjectCacheSync" \
+  "reject" \
+  "spec/logical_object.cue" \
+  "spec/distribution.cue" \
+  "spec/physical_layout.cue" \
+  "spec/object_namespace.cue" \
+  "spec/write.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "object-cache-sync-stripe-cache-released-before-io-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_sync_stripe_cache_released_before_io_invalid.json" \
+  "sync: #ObjectCacheSync" \
+  "reject" \
+  "spec/logical_object.cue" \
+  "spec/distribution.cue" \
+  "spec/physical_layout.cue" \
+  "spec/object_namespace.cue" \
+  "spec/write.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "object-cache-sync-concurrent-write-during-commit-invalid" \
+  "spec/object_cache_resolution.cue" \
+  "spec/testdata/object_cache_sync_concurrent_write_during_commit_invalid.json" \
+  "sync: #ObjectCacheSync" \
+  "reject" \
+  "spec/logical_object.cue" \
+  "spec/distribution.cue" \
+  "spec/physical_layout.cue" \
+  "spec/object_namespace.cue" \
+  "spec/write.cue" \
+  "spec/layout.cue"
+
+run_case \
+  "lifecycle-operation-background-writeback-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_operation_background_writeback_valid.json" \
+  "definition: #OperationDefinition" \
+  "pass"
+
+run_case \
   "lifecycle-operation-background-cleanup-valid" \
   "spec/lifecycle.cue" \
   "spec/testdata/lifecycle_operation_background_cleanup_valid.json" \
@@ -1013,6 +1189,13 @@ run_case \
   "pass"
 
 run_case \
+  "lifecycle-scheduler-foreground-active-claims-background-start" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_foreground_active_claims_background_start_invalid.json" \
+  "admission: #ExecutionAdmission" \
+  "reject"
+
+run_case \
   "lifecycle-scheduler-foreground-active-blocks-background" \
   "spec/lifecycle.cue" \
   "spec/testdata/lifecycle_scheduler_foreground_active_blocks_background_valid.json" \
@@ -1027,18 +1210,18 @@ run_case \
   "pass"
 
 run_case \
-  "lifecycle-scheduler-background-unit-blocks-foreground" \
+  "lifecycle-scheduler-background-unit-allows-foreground" \
   "spec/lifecycle.cue" \
-  "spec/testdata/lifecycle_scheduler_background_unit_blocks_foreground_valid.json" \
+  "spec/testdata/lifecycle_scheduler_background_unit_allows_foreground_valid.json" \
   "admission: #ExecutionAdmission" \
   "pass"
 
 run_case \
-  "lifecycle-scheduler-background-mutual-exclusion" \
+  "lifecycle-scheduler-background-yields-to-foreground" \
   "spec/lifecycle.cue" \
-  "spec/testdata/lifecycle_scheduler_background_mutual_exclusion_invalid.json" \
+  "spec/testdata/lifecycle_scheduler_background_yields_to_foreground_valid.json" \
   "admission: #ExecutionAdmission" \
-  "reject"
+  "pass"
 
 run_case \
   "lifecycle-scheduler-exclusive-closes-foreground" \
@@ -1087,6 +1270,20 @@ run_case \
   "spec/lifecycle.cue" \
   "spec/testdata/lifecycle_scheduler_exclusive_starts_after_drain_valid.json" \
   "exclusive: #ExclusiveAdmission" \
+  "pass"
+
+run_case \
+  "lifecycle-scheduler-exclusive-waits-for-background-queues" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_exclusive_waits_background_queues_invalid.json" \
+  "exclusive: #ExclusiveAdmission" \
+  "reject"
+
+run_case \
+  "lifecycle-scheduler-background-drains-existing-queue" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_scheduler_background_drain_existing_queue_valid.json" \
+  "admission: #ExecutionAdmission" \
   "pass"
 
 run_case \
@@ -1176,19 +1373,51 @@ run_case \
   "spec/physical_layout.cue"
 
 run_case \
-  "writeback-concurrent-write-valid" \
+  "writeback-queue-duplicates-valid" \
   "spec/writeback.cue" \
-  "spec/testdata/writeback_concurrent_write_valid.json" \
-  "state: #BackgroundWritebackConcurrentWrite" \
+  "spec/testdata/writeback_queue_duplicates_valid.json" \
+  "state: #BackgroundWritebackQueue" \
   "pass" \
   "spec/object_namespace.cue"
 
 run_case \
-  "writeback-clean-newer-generation-invalid" \
+  "writeback-dequeue-dirty-valid" \
   "spec/writeback.cue" \
-  "spec/testdata/writeback_clean_newer_generation_invalid.json" \
-  "state: #BackgroundWritebackConcurrentWrite" \
+  "spec/testdata/writeback_dequeue_dirty_valid.json" \
+  "state: #BackgroundWritebackDequeue" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "writeback-dequeue-clean-noop-valid" \
+  "spec/writeback.cue" \
+  "spec/testdata/writeback_dequeue_clean_noop_valid.json" \
+  "state: #BackgroundWritebackDequeue" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "writeback-dequeue-non-fifo-invalid" \
+  "spec/writeback.cue" \
+  "spec/testdata/writeback_dequeue_non_fifo_invalid.json" \
+  "state: #BackgroundWritebackDequeue" \
   "reject" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "writeback-fsync-ignores-queue-valid" \
+  "spec/writeback.cue" \
+  "spec/testdata/writeback_fsync_ignores_queue_valid.json" \
+  "state: #BackgroundWritebackFsync" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "writeback-fsync-clean-valid" \
+  "spec/writeback.cue" \
+  "spec/testdata/writeback_fsync_clean_valid.json" \
+  "state: #BackgroundWritebackFsync" \
+  "pass" \
   "spec/object_namespace.cue"
 
 run_case \
@@ -1200,18 +1429,34 @@ run_case \
   "spec/object_namespace.cue"
 
 run_case \
-  "writeback-same-object-double-commit-invalid" \
+  "writeback-coalescing-deferred-valid" \
   "spec/writeback.cue" \
-  "spec/testdata/writeback_same_object_double_commit_invalid.json" \
-  "state: #ObjectCommitSerialization" \
+  "spec/testdata/writeback_coalescing_deferred_valid.json" \
+  "writeback: #BackgroundWritebackCoalescingDeferred" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "writeback-coalescing-deferred-invalid" \
+  "spec/writeback.cue" \
+  "spec/testdata/writeback_coalescing_deferred_invalid.json" \
+  "writeback: #BackgroundWritebackCoalescingDeferred" \
   "reject" \
   "spec/object_namespace.cue"
 
 run_case \
-  "writeback-distinct-object-commits-valid" \
+  "writeback-coalescing-eligible-valid" \
   "spec/writeback.cue" \
-  "spec/testdata/writeback_distinct_object_commits_valid.json" \
-  "state: #ObjectCommitSerialization" \
+  "spec/testdata/writeback_coalescing_eligible_valid.json" \
+  "writeback: #BackgroundWritebackCoalescingEligible" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "writeback-commit-success-valid" \
+  "spec/writeback.cue" \
+  "spec/testdata/writeback_commit_success_valid.json" \
+  "state: #BackgroundWritebackCommit" \
   "pass" \
   "spec/object_namespace.cue"
 
@@ -1224,68 +1469,61 @@ run_case \
   "spec/object_namespace.cue"
 
 run_case \
-  "writeback-queue-distinct-objects-valid" \
+  "writeback-independent-workers-valid" \
   "spec/writeback.cue" \
-  "spec/testdata/writeback_queue_distinct_objects_valid.json" \
-  "state: #BackgroundWritebackQueue" \
+  "spec/testdata/writeback_independent_workers_valid.json" \
+  "state: #BackgroundWorkIndependence" \
   "pass" \
   "spec/object_namespace.cue"
 
 run_case \
-  "writeback-queue-duplicate-object-invalid" \
+  "background-arbitration-writeback-first-valid" \
   "spec/writeback.cue" \
-  "spec/testdata/writeback_queue_duplicate_object_invalid.json" \
-  "state: #BackgroundWritebackQueue" \
-  "reject" \
-  "spec/object_namespace.cue"
-
-run_case \
-  "writeback-fsync-waits-for-worker-valid" \
-  "spec/writeback.cue" \
-  "spec/testdata/writeback_fsync_waits_for_worker_valid.json" \
-  "state: #FsyncWaitsForWorker" \
+  "spec/testdata/background_arbitration_writeback_first_valid.json" \
+  "state: #BackgroundWorkArbitration" \
   "pass" \
   "spec/object_namespace.cue"
 
 run_case \
-  "writeback-fsync-misses-request-generation-invalid" \
+  "background-arbitration-cleanup-when-no-writeback-valid" \
   "spec/writeback.cue" \
-  "spec/testdata/writeback_fsync_misses_request_generation_invalid.json" \
-  "state: #FsyncWaitsForWorker" \
-  "reject" \
-  "spec/object_namespace.cue"
-
-run_case \
-  "writeback-publication-preserves-concurrent-header-valid" \
-  "spec/writeback.cue" \
-  "spec/testdata/writeback_publication_preserves_concurrent_header_valid.json" \
-  "state: #BackgroundWritebackPublication" \
+  "spec/testdata/background_arbitration_cleanup_when_no_writeback_valid.json" \
+  "state: #BackgroundWorkArbitration" \
   "pass" \
   "spec/object_namespace.cue"
 
 run_case \
-  "writeback-publication-cache-lock-inversion-invalid" \
+  "background-arbitration-none-valid" \
   "spec/writeback.cue" \
-  "spec/testdata/writeback_publication_cache_lock_inversion_invalid.json" \
-  "state: #BackgroundWritebackPublication" \
-  "reject" \
-  "spec/object_namespace.cue"
-
-run_case \
-  "writeback-write-start-deferred-valid" \
-  "spec/writeback.cue" \
-  "spec/testdata/writeback_write_start_deferred_valid.json" \
-  "state: #WriteStartAfterCommit" \
+  "spec/testdata/background_arbitration_none_valid.json" \
+  "state: #BackgroundWorkArbitration" \
   "pass" \
   "spec/object_namespace.cue"
 
 run_case \
-  "writeback-write-start-runs-during-commit-invalid" \
+  "background-worker-failure-defers-retry-valid" \
   "spec/writeback.cue" \
-  "spec/testdata/writeback_write_start_runs_during_commit_invalid.json" \
-  "state: #WriteStartAfterCommit" \
+  "spec/testdata/background_worker_failure_defers_retry_valid.json" \
+  "state: #BackgroundWorkerFailure" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "background-worker-failure-retries-when-alone-valid" \
+  "spec/writeback.cue" \
+  "spec/testdata/background_worker_failure_retries_when_alone_valid.json" \
+  "state: #BackgroundWorkerFailure" \
+  "pass" \
+  "spec/object_namespace.cue"
+
+run_case \
+  "background-worker-failure-retries-immediately-invalid" \
+  "spec/writeback.cue" \
+  "spec/testdata/background_worker_failure_retries_immediately_invalid.json" \
+  "state: #BackgroundWorkerFailure" \
   "reject" \
   "spec/object_namespace.cue"
+
 run_case \
   "lifecycle-scheduler-accepted-foreground-after-closure" \
   "spec/lifecycle.cue" \
@@ -1299,3 +1537,162 @@ run_case \
   "spec/testdata/lifecycle_scheduler_failed_rejects_accepted_foreground_valid.json" \
   "admission: #ExecutionAdmission" \
   "pass"
+
+run_case \
+  "operation-flow-read-cache-hit-valid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_read_cache_hit_valid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Read" && trace.fuseCallback == "Read" && trace.managementAPI == "Read" && trace.orchestrationAPI == "Read" && trace.syncMode == "None" && trace.distributionReadStripeCalls == trace.cacheMissCount && trace.ioReadCalls >= trace.cacheMissCount && (trace.cacheMissCount > 0 || trace.ioReadCalls == 0) && trace.distributionWriteStripeSetCalls == 0 && trace.ioWriteCalls == 0 && trace.persistedDirtyStripeIDs == [] && !trace.dirtyAfter && !trace.commitSucceeded && !trace.watermarkAdvanced)' \
+  "pass"
+run_case \
+  "operation-flow-read-cache-hit-distribution-read-invalid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_read_cache_hit_distribution_read_invalid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Read" && trace.cacheMissCount == 0 && trace.distributionReadStripeCalls == trace.cacheMissCount && (trace.cacheMissCount > 0 || trace.ioReadCalls == 0))' \
+  "reject"
+run_case \
+  "operation-flow-write-buffered-valid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_write_buffered_valid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Write" && trace.fuseCallback == "Write" && trace.managementAPI == "Write" && trace.orchestrationAPI == "Write" && trace.syncMode == "None" && trace.distributionReadStripeCalls == trace.cacheMissCount && (!trace.fullOverwrite || trace.cacheMissCount == 0) && trace.distributionWriteStripeSetCalls == 0 && trace.ioWriteCalls == 0 && trace.ioWriteSyncCalls == 0 && trace.dirtyStripeCount > 0 && trace.dirtyAfter && !trace.commitSucceeded && !trace.watermarkAdvanced)' \
+  "pass"
+run_case \
+  "operation-flow-write-buffered-commits-invalid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_write_buffered_commits_invalid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Write" && trace.fuseCallback == "Write" && trace.managementAPI == "Write" && trace.orchestrationAPI == "Write" && trace.syncMode == "None" && trace.distributionWriteStripeSetCalls == 0 && trace.ioWriteCalls == 0 && trace.dirtyAfter && !trace.watermarkAdvanced)' \
+  "reject"
+run_case \
+  "operation-flow-write-sync-valid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_write_sync_valid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Write" && trace.fuseCallback == "Write" && trace.managementAPI == "Write" && trace.orchestrationAPI == "Write" && (trace.syncMode == "Full" || trace.syncMode == "Data") && trace.distributionWriteStripeSetCalls == 1 && trace.ioWriteCalls > 0 && trace.ioWriteSyncCalls == trace.ioWriteCalls && trace.persistedDirtyStripeIDs == trace.dirtyStripeIDs && trace.dirtyStripeCount > 0 && !trace.dirtyAfter && trace.commitSucceeded && trace.watermarkAdvanced)' \
+  "pass"
+run_case \
+  "operation-flow-write-sync-double-sync-invalid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_write_sync_double_sync_invalid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Write" && trace.fuseCallback == "Write" && trace.managementAPI == "Write" && trace.orchestrationAPI == "Write" && trace.distributionWriteStripeSetCalls == 1 && trace.ioWriteSyncCalls == trace.ioWriteCalls && trace.distributionSyncObjectCalls == 0 && trace.ioSyncCalls == 0)' \
+  "reject"
+run_case \
+  "operation-flow-flush-clean-valid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_flush_clean_valid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Flush" && trace.fuseCallback == "Flush" && trace.managementAPI == "Flush" && trace.orchestrationAPI == "Flush" && trace.dirtyStripeCount == 0 && trace.distributionWriteStripeSetCalls == 0 && trace.ioWriteCalls == 0 && trace.ioWriteSyncCalls == 0 && !trace.dirtyAfter && !trace.watermarkAdvanced)' \
+  "pass"
+run_case \
+  "operation-flow-flush-dirty-valid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_flush_dirty_valid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Flush" && trace.fuseCallback == "Flush" && trace.managementAPI == "Flush" && trace.orchestrationAPI == "Flush" && trace.dirtyStripeCount > 0 && trace.dirtyStripeIDs[0] == 0 && trace.distributionWriteStripeSetCalls == 1 && trace.ioWriteCalls > 0 && trace.ioWriteSyncCalls == trace.ioWriteCalls && trace.persistedDirtyStripeIDs == trace.dirtyStripeIDs && !trace.dirtyAfter && trace.commitSucceeded && trace.watermarkAdvanced)' \
+  "pass"
+run_case \
+  "operation-flow-fsync-clean-valid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_fsync_clean_valid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Fsync" && trace.fuseCallback == "Fsync" && trace.managementAPI == "Fsync" && trace.orchestrationAPI == "Fsync" && trace.dirtyStripeCount == 0 && trace.distributionWriteStripeSetCalls == 0 && trace.ioWriteCalls == 0 && trace.ioWriteSyncCalls == 0 && trace.distributionSyncObjectCalls == 0 && trace.ioSyncCalls == 0 && !trace.dirtyAfter && !trace.watermarkAdvanced)' \
+  "pass"
+run_case \
+  "operation-flow-fsync-clean-sync-invalid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_fsync_clean_sync_invalid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Fsync" && trace.fuseCallback == "Fsync" && trace.managementAPI == "Fsync" && trace.orchestrationAPI == "Fsync" && trace.dirtyStripeCount == 0 && trace.distributionWriteStripeSetCalls == 0 && trace.ioSyncCalls == 0 && trace.distributionSyncObjectCalls == 0)' \
+  "reject"
+run_case \
+  "operation-flow-fsync-dirty-valid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_fsync_dirty_valid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Fsync" && trace.fuseCallback == "Fsync" && trace.managementAPI == "Fsync" && trace.orchestrationAPI == "Fsync" && trace.dirtyStripeCount > 0 && trace.dirtyStripeIDs[0] == 0 && trace.distributionWriteStripeSetCalls == 1 && trace.ioWriteCalls > 0 && trace.ioWriteSyncCalls == trace.ioWriteCalls && trace.persistedDirtyStripeIDs == trace.dirtyStripeIDs && !trace.dirtyAfter && trace.commitSucceeded && trace.watermarkAdvanced)' \
+  "pass"
+run_case \
+  "operation-flow-fsync-dirty-syncobject-invalid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_fsync_dirty_syncobject_invalid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Fsync" && trace.fuseCallback == "Fsync" && trace.managementAPI == "Fsync" && trace.orchestrationAPI == "Fsync" && trace.dirtyStripeCount > 0 && trace.dirtyStripeIDs[0] == 0 && trace.distributionWriteStripeSetCalls == 1 && trace.ioWriteSyncCalls == trace.ioWriteCalls && trace.distributionSyncObjectCalls == 0 && trace.ioSyncCalls == 0)' \
+  "reject"
+run_case \
+  "operation-flow-fsync-dirty-missing-stripe-invalid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_fsync_dirty_missing_stripe_invalid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Fsync" && trace.fuseCallback == "Fsync" && trace.managementAPI == "Fsync" && trace.orchestrationAPI == "Fsync" && trace.dirtyStripeCount > 0 && trace.persistedDirtyStripeIDs == trace.dirtyStripeIDs)' \
+  "reject"
+run_case \
+  "operation-flow-open-valid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_open_valid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Open" && trace.openSyncFlag == "O_DSYNC" && trace.syncMode == "Data" && trace.fuseCallback == "Open" && trace.managementAPI == "Open" && trace.orchestrationAPI == "Open" && trace.distributionReadStripeCalls == 0 && trace.distributionWriteStripeSetCalls == 0 && trace.ioReadCalls == 0 && trace.ioWriteCalls == 0)' \
+  "pass"
+run_case \
+  "operation-flow-release-valid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_release_valid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Release" && trace.fuseCallback == "Release" && trace.managementAPI == "Release" && trace.orchestrationAPI == "Release" && trace.distributionReadStripeCalls == 0 && trace.distributionWriteStripeSetCalls == 0 && trace.ioReadCalls == 0 && trace.ioWriteCalls == 0 && trace.dirtyStripeCount == 0)' \
+  "pass"
+
+run_case \
+  "operation-flow-write-partial-cache-miss-valid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_write_partial_cache_miss_valid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Write" && trace.syncMode == "None" && trace.cacheMissCount == 1 && trace.distributionReadStripeCalls == 1 && trace.ioReadCalls >= 1 && trace.distributionWriteStripeSetCalls == 0 && trace.dirtyAfter)' \
+  "pass"
+run_case \
+  "operation-flow-write-full-overwrite-read-invalid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_write_full_overwrite_read_invalid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (!trace.fullOverwrite || trace.cacheMissCount == 0)' \
+  "reject"
+run_case \
+  "operation-flow-write-dsync-valid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_write_dsync_valid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Write" && trace.openSyncFlag == "O_DSYNC" && trace.syncMode == "Data" && trace.distributionWriteStripeSetCalls == 1 && trace.ioWriteSyncCalls == trace.ioWriteCalls && trace.distributionSyncObjectCalls == 0 && trace.ioSyncCalls == 0)' \
+  "pass"
+
+run_case \
+  "operation-flow-open-sync-full-valid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_open_sync_full_valid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Open" && trace.openSyncFlag == "O_SYNC" && trace.syncMode == "Full" && trace.distributionWriteStripeSetCalls == 0 && trace.ioWriteCalls == 0)' \
+  "pass"
+run_case \
+  "operation-flow-open-normal-valid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_open_normal_valid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Open" && trace.openSyncFlag == "None" && trace.syncMode == "None" && trace.distributionWriteStripeSetCalls == 0 && trace.ioWriteCalls == 0)' \
+  "pass"
+run_case \
+  "operation-flow-fsync-data-only-valid" \
+  "spec/operation_flows.cue" \
+  "spec/testdata/operation_flow_fsync_data_only_valid.json" \
+  $'trace: #OperationFlowTrace\ncheck: true & (trace.operation == "Fsync" && trace.fsyncDataOnly && trace.dirtyStripeCount > 0 && trace.distributionWriteStripeSetCalls == 1 && trace.ioWriteSyncCalls == trace.ioWriteCalls && trace.distributionSyncObjectCalls == 0 && trace.ioSyncCalls == 0 && trace.persistedDirtyStripeIDs == trace.dirtyStripeIDs)' \
+  "pass"
+
+
+# Validate the exported API lock catalog against the public API inventory.
+python3 - "$repo_root/spec/public_api_inventory.json" "$repo_root/spec/api_lock_contracts.json" "$tmp_dir/api_lock_catalog.json" <<'PY'
+import json
+import sys
+
+inventory_path, contracts_path, output_path = sys.argv[1:]
+inventory = json.load(open(inventory_path, encoding="utf-8"))["catalog"]["inventory"]
+contracts = json.load(open(contracts_path, encoding="utf-8"))["lockCatalog"]["contracts"]
+with open(output_path, "w", encoding="utf-8") as output:
+    json.dump({"inventory": inventory, "contracts": contracts}, output)
+PY
+
+if "$cue_bin" vet \
+  "$repo_root/spec/api_lock_contracts.cue" \
+  "$repo_root/spec/public_api_inventory.cue" \
+  "$tmp_dir/api_lock_catalog.json" \
+  -d '#APILockCatalog'; then
+  echo "PASS: api-lock-catalog"
+  ((passed += 1))
+else
+  echo "FAIL: api-lock-catalog" >&2
+  ((failed += 1))
+fi
+
+echo "CUE validation: ${passed} passed, ${failed} failed"
+if (( failed > 0 )); then
+  exit 1
+fi

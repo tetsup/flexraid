@@ -185,3 +185,12 @@ func cloneMaintenanceWorkItem(item MaintenanceWorkItem) MaintenanceWorkItem {
 	item.DiskIDs = append([]MaintenanceDiskID(nil), item.DiskIDs...)
 	return item
 }
+
+// RunUnit adapts one MaintenanceExecutor step to the Management Background dispatcher.
+func (executor *MaintenanceExecutor) RunUnit(ctx context.Context) (bool, error) {
+	result, err := executor.ExecuteNext(ctx)
+	if err != nil {
+		return false, err
+	}
+	return result.BatchIndex >= 0, nil
+}

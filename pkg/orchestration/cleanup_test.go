@@ -379,6 +379,31 @@ func TestCleanupRetainsObjectLockThroughPhysicalOperation(t *testing.T) {
 	}
 }
 
+func TestCleanupBackgroundUnitKeepsContinuationStateInOrchestration(t *testing.T) {
+	layer, _, _ := newPhysicalCleanupFixture(t)
+	first, err := layer.CleanupBackgroundUnit(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ProcessedUnits != 1 || first.MoreWork {
+		t.Fatalf("first Background Cleanup unit = %+v; want one completed Object unit", first)
+	}
+	second, err := layer.CleanupBackgroundUnit(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.ProcessedUnits != 0 || second.MoreWork {
+		t.Fatalf("post-drain probe = %+v; want no additional work", second)
+	}
+	third, err := layer.CleanupBackgroundUnit(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if third.ProcessedUnits != 0 || third.MoreWork {
+		t.Fatalf("empty candidate rebuild = %+v; want no work", third)
+	}
+}
+
 func TestOrchestrationMetricsOwnCleanupCandidateInventory(t *testing.T) {
 	layer, _, _ := newPhysicalCleanupFixture(t)
 	metrics, err := layer.GetMetrics(GetMetricsRequest{Context: context.Background()})
@@ -517,14 +542,14 @@ func TestCleanupHonorsMaximumSafeObjectUnits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.DeletedObjects != 1 || !first.MoreWork {
-		t.Fatalf("first bounded cleanup = %+v; want one deleted Object and more work", first)
+	if first.DeletedObjects != 1 || first.ProcessedUnits != 1 || !first.MoreWork {
+		t.Fatalf("first bounded cleanup = %+v; want one processed/deleted Object and more work", first)
 	}
 	second, err := started.Layer.Cleanup(CleanupRequest{Context: ctx, MaxUnits: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second.DeletedObjects != 1 || second.MoreWork {
-		t.Fatalf("second bounded cleanup = %+v; want one deleted Object and no more work", second)
+	if second.DeletedObjects != 1 || second.ProcessedUnits != 1 || second.MoreWork {
+		t.Fatalf("second bounded cleanup = %+v; want one processed/deleted Object and no more work", second)
 	}
 }

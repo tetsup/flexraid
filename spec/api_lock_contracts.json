@@ -484,6 +484,24 @@
       },
       {
         "package": "pkg/management",
+        "name": "BackgroundDispatcher.Metrics",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "BackgroundDispatcher.Next",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "BackgroundDispatcher.Register",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
         "name": "BackgroundTask.Next",
         "locks": [],
         "delegatesTo": null
@@ -491,6 +509,18 @@
       {
         "package": "pkg/management",
         "name": "BackgroundTaskFunc.Next",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "BackgroundWorker.RunUnit",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "BackgroundWorkerFunc.RunUnit",
         "locks": [],
         "delegatesTo": null
       },
@@ -557,6 +587,12 @@
       {
         "package": "pkg/management",
         "name": "MaintenanceExecutor.Next",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
+        "name": "MaintenanceExecutor.RunUnit",
         "locks": [],
         "delegatesTo": null
       },
@@ -761,6 +797,12 @@
       },
       {
         "package": "pkg/management",
+        "name": "Management.RegisterBackgroundWorker",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
         "name": "Management.Release",
         "locks": [],
         "delegatesTo": {
@@ -817,6 +859,12 @@
           "name": "Orchestration.SetAttr"
         },
         "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
+      },
+      {
+        "package": "pkg/management",
+        "name": "Management.SetBackgroundPriorityPolicy",
+        "locks": [],
+        "delegatesTo": null
       },
       {
         "package": "pkg/management",
@@ -966,6 +1014,12 @@
       },
       {
         "package": "pkg/management",
+        "name": "NewBackgroundDispatcher",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/management",
         "name": "NewMaintenanceExecutor",
         "locks": [],
         "delegatesTo": null
@@ -1092,6 +1146,16 @@
       },
       {
         "package": "pkg/orchestration",
+        "name": "Orchestration.CleanupBackgroundUnit",
+        "locks": [],
+        "delegatesTo": {
+          "package": "pkg/orchestration",
+          "name": "Orchestration.Cleanup"
+        },
+        "note": "Uses the Orchestration-owned Cleanup continuation state and the same Object lock / candidate processing path."
+      },
+      {
+        "package": "pkg/orchestration",
         "name": "Orchestration.Create",
         "locks": [
           {
@@ -1113,24 +1177,16 @@
         "name": "Orchestration.Flush",
         "locks": [
           {
-            "scope": "Stripe",
+            "scope": "Object",
             "objectSelector": "Handle backing File ObjectID",
-            "stripeSelector": "all Dirty StripeIDs, including Stripe 0",
+            "stripeSelector": null,
             "versionSelector": null,
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
-            "lifetime": "Snapshot",
-            "protectedData": "RuntimeStripeCache",
-            "condition": "only actual Dirty StripeIDs including Stripe 0; held only while copying the immutable generation snapshot"
-          }
-        ],
-        "note": "The per-Object Commit gate serializes Worker and Fsync publication but is not a data lock. Stripe Cache locks are released before physical I/O; Distribution separately protects target Versions through Stripe 0 commit.",
-        "delegatesTo": null
-      },
-      {
-        "package": "pkg/orchestration",
-        "name": "Orchestration.Fsync",
-        "locks": [
+            "lifetime": "CommitBoundary",
+            "protectedData": "HeaderAndNamespace",
+            "condition": "only when Sync is requested or Dirty cache is present"
+          },
           {
             "scope": "Stripe",
             "objectSelector": "Handle backing File ObjectID",
@@ -1138,12 +1194,42 @@
             "versionSelector": null,
             "mode": "exclusive",
             "acquiredBy": "Orchestration",
-            "lifetime": "Snapshot",
+            "lifetime": "CommitBoundary",
             "protectedData": "RuntimeStripeCache",
-            "condition": "only actual Dirty StripeIDs including Stripe 0; held only while copying the immutable generation snapshot"
+            "condition": "only actual Dirty StripeIDs including Stripe 0; held through physical persistence and Commit"
           }
         ],
-        "note": "The per-Object Commit gate serializes Worker and Fsync publication but is not a data lock. Stripe Cache locks are released before physical I/O; Distribution separately protects target Versions through Stripe 0 commit.",
+        "note": "Object and Dirty Stripe Cache locks remain held through physical persistence and Commit. As part of the new Commit, only Dirty Stripe writes are synchronized; unchanged committed Stripes remain selected from their existing Versions. Stripe 0 publishes the new watermark after Dirty data Stripes are recoverable. These existing locks serialize Writeback with Fsync / Flush for the same Object; Distribution separately protects target physical Stripe / Version data.",
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.Fsync",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "Handle backing File ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "HeaderAndNamespace",
+            "condition": "always for Fsync"
+          },
+          {
+            "scope": "Stripe",
+            "objectSelector": "Handle backing File ObjectID",
+            "stripeSelector": "all Dirty StripeIDs, including Stripe 0",
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "RuntimeStripeCache",
+            "condition": "only actual Dirty StripeIDs including Stripe 0; held through physical persistence and Commit"
+          }
+        ],
+        "note": "Object and Dirty Stripe Cache locks remain held through physical persistence and Commit. As part of the new Commit, only Dirty Stripe writes are synchronized; unchanged committed Stripes remain selected from their existing Versions. Stripe 0 publishes the new watermark after Dirty data Stripes are recoverable. These existing locks serialize Writeback with Fsync / Flush for the same Object; Distribution separately protects target physical Stripe / Version data.",
         "delegatesTo": null
       },
       {
@@ -1333,6 +1419,45 @@
       },
       {
         "package": "pkg/orchestration",
+        "name": "Orchestration.Read",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "request.ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Orchestration",
+            "lifetime": "Call",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Object",
+            "objectSelector": "backing File ObjectID when request Object is HardLink",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "shared",
+            "acquiredBy": "Orchestration",
+            "lifetime": "Call",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Stripe",
+            "objectSelector": "backing File ObjectID",
+            "stripeSelector": "data StripeIDs intersecting the requested byte range",
+            "versionSelector": null,
+            "mode": "shared-or-exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CacheAccess",
+            "protectedData": "RuntimeStripeCache",
+            "condition": "shared on Cache hit; exclusive when a Cache miss loads and publishes the requested Stripe"
+          }
+        ],
+        "delegatesTo": null,
+        "note": "The Header is read under the Object shared lock. Stripe Cache locks cover only data Stripes intersecting the requested byte range; Read does not lock Stripe 0 merely to read Header fields. A Cache miss requires exclusive access only while publishing the loaded entry."
+      },
+      {
+        "package": "pkg/orchestration",
         "name": "Orchestration.ReadDir",
         "locks": [
           {
@@ -1374,45 +1499,6 @@
           }
         ],
         "delegatesTo": null
-      },
-      {
-        "package": "pkg/orchestration",
-        "name": "Orchestration.Read",
-        "locks": [
-          {
-            "scope": "Object",
-            "objectSelector": "request.ObjectID",
-            "stripeSelector": null,
-            "versionSelector": null,
-            "mode": "shared",
-            "acquiredBy": "Orchestration",
-            "lifetime": "Call",
-            "protectedData": "HeaderAndNamespace"
-          },
-          {
-            "scope": "Object",
-            "objectSelector": "backing File ObjectID when request Object is HardLink",
-            "stripeSelector": null,
-            "versionSelector": null,
-            "mode": "shared",
-            "acquiredBy": "Orchestration",
-            "lifetime": "Call",
-            "protectedData": "HeaderAndNamespace"
-          },
-          {
-            "scope": "Stripe",
-            "objectSelector": "backing File ObjectID",
-            "stripeSelector": "data StripeIDs intersecting the requested byte range",
-            "versionSelector": null,
-            "mode": "shared-or-exclusive",
-            "acquiredBy": "Orchestration",
-            "lifetime": "CacheAccess",
-            "protectedData": "RuntimeStripeCache",
-            "condition": "shared on Cache hit; exclusive when a Cache miss loads and publishes the requested Stripe"
-          }
-        ],
-        "delegatesTo": null,
-        "note": "The Header is read under the Object shared lock. Stripe Cache locks cover only data Stripes intersecting the requested byte range; Read does not lock Stripe 0 merely to read Header fields. A Cache miss requires exclusive access only while publishing the loaded entry."
       },
       {
         "package": "pkg/orchestration",
@@ -1587,12 +1673,6 @@
       },
       {
         "package": "pkg/orchestration",
-        "name": "Orchestration.StartCleanupWorker",
-        "locks": [],
-        "delegatesTo": null
-      },
-      {
-        "package": "pkg/orchestration",
         "name": "Orchestration.StatFs",
         "locks": [
           {
@@ -1606,12 +1686,6 @@
             "protectedData": "HeaderAndNamespace"
           }
         ],
-        "delegatesTo": null
-      },
-      {
-        "package": "pkg/orchestration",
-        "name": "Orchestration.StopCleanupWorker",
-        "locks": [],
         "delegatesTo": null
       },
       {
@@ -1746,7 +1820,36 @@
           }
         ],
         "delegatesTo": null,
-        "note": "Write itself owns Object and Cache locks only. prepareFileWriteLocked delegates stale persisted-Version cleanup to Distribution.PrepareWriteStart, which acquires candidate Version locks one at a time. O_SYNC / O_DSYNC additionally invokes the Distribution persistence and Sync APIs with their own lock contracts."
+        "note": "Write itself owns Object and Cache locks only. prepareFileWriteLocked delegates stale persisted-Version cleanup to Distribution.PrepareWriteStart, which acquires candidate Version locks one at a time. O_SYNC / O_DSYNC synchronizes Dirty Stripe writes and commits Stripe 0 last."
+      },
+      {
+        "package": "pkg/orchestration",
+        "name": "Orchestration.WritebackNext",
+        "locks": [
+          {
+            "scope": "Object",
+            "objectSelector": "dequeued backing File ObjectID",
+            "stripeSelector": null,
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "HeaderAndNamespace"
+          },
+          {
+            "scope": "Stripe",
+            "objectSelector": "dequeued backing File ObjectID",
+            "stripeSelector": "all Dirty StripeIDs, including Stripe 0",
+            "versionSelector": null,
+            "mode": "exclusive",
+            "acquiredBy": "Orchestration",
+            "lifetime": "CommitBoundary",
+            "protectedData": "RuntimeStripeCache",
+            "condition": "only after Dirty is rechecked under the Object lock; held through physical persistence and Commit"
+          }
+        ],
+        "note": "Dequeues one FIFO notification, rechecks Dirty state after acquiring the existing Object lock, commits Dirty stripes through the existing Stripe / Version locks with Stripe 0 last; unchanged committed Stripes are not synchronized again. A stale clean candidate is a no-op; a pre-commit failure preserves Dirty state and appends the candidate to the queue tail.",
+        "delegatesTo": null
       },
       {
         "package": "pkg/platform",

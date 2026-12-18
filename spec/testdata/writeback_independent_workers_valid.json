@@ -1,0 +1,11 @@
+{
+  "state": {
+    "writebackQueue": "IndependentFIFO",
+    "cleanupQueue": "Independent",
+    "sharedWorker": false,
+    "writebackInvokesCleanup": false,
+    "cleanupInvokesWriteback": false,
+    "arbitrationOwner": "Management",
+    "locksHeldAcrossWorkClasses": false
+  }
+}

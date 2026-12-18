@@ -66,6 +66,7 @@ type RuntimeMemoryMetrics struct {
 	SymlinkTargetBytes     uint64
 	DeletionQueueEntries   uint64
 	CleanupCandidateCount  uint64
+	WritebackQueueEntries  uint64
 	ProtectedObjectEntries uint64
 	InitializationWarnings uint64
 }
@@ -130,7 +131,7 @@ func newMetricsCollector() *metricsCollector {
 		"Create", "Mkdir", "Symlink", "Link", "Unlink", "Rmdir", "Rename",
 		"Lookup", "GetAttr", "ReadDir", "Open", "Release", "Read", "Write",
 		"Truncate", "SetAttr", "ReadLink", "Flush", "Fsync", "StatFs", "Cleanup",
-		"InspectNamespace", "GetMetrics", "StartCleanupWorker", "StopCleanupWorker", "SetCleanupPermissionStore",
+		"InspectNamespace", "GetMetrics", "StartCleanupWorker", "StopCleanupWorker", "SetCleanupPermissionStore", "WritebackNext", "EvictCleanStripeCache",
 	} {
 		collector.operations[name] = &operationMetricState{}
 	}
@@ -155,6 +156,31 @@ func (c *metricsCollector) recordOperation(name string, duration time.Duration, 
 	state.next = (state.next + 1) % recentMetricsLimit
 	if state.count < recentMetricsLimit {
 		state.count++
+	}
+}
+
+func (layer *Orchestration) startTraceSpan(operation string) func(error) {
+	if layer.trace == nil {
+		return func(error) {}
+	}
+	state, ok := layer.trace.(interface{ IsEnabled() bool })
+	if !ok || !state.IsEnabled() {
+		return func(error) {}
+	}
+	started := time.Now()
+	return func(err error) { layer.trace.Record("Orchestration."+operation, started, err) }
+}
+
+func (layer *Orchestration) recordOperationWithMetadata(name string, started time.Time, err error, metadata shared.TraceMetadata) {
+	if layer.trace != nil {
+		if recorder, ok := layer.trace.(shared.TraceRecorderWithMetadata); ok {
+			recorder.RecordWithMetadata("Orchestration."+name, started, err, metadata)
+		} else {
+			layer.trace.Record("Orchestration."+name, started, err)
+		}
+	}
+	if layer.metrics != nil {
+		layer.metrics.recordOperation(name, time.Since(started), err)
 	}
 }
 
@@ -310,6 +336,7 @@ func (layer *Orchestration) GetMetrics(request GetMetricsRequest) (response GetM
 		layer.cleanupCandidateMu.Lock()
 		response.RuntimeMemory.CleanupCandidateCount = uint64(len(layer.cleanupCandidates))
 		layer.cleanupCandidateMu.Unlock()
+		response.RuntimeMemory.WritebackQueueEntries = layer.writebackQueueLength()
 		response.RuntimeMemory.ProtectedObjectEntries = uint64(layer.protectedCount())
 		response.RuntimeMemory.InitializationWarnings = uint64(layer.initializationWarningCount())
 		for _, object := range layer.snapshotObjects() {

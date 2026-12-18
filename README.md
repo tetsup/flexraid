@@ -36,7 +36,7 @@ flowchart TD
 ```
 
 - **FUSE** — go-fuse と Management のアダプターです。OS の callback を Management のファイルシステム API に変換し、結果・エラーを FUSE の形式へ写像します。
-- **Management** — ファイルシステム操作、管理操作、監視、制御の公開窓口です。システム全体の実行状態と操作受付可否を所有し、起動・初期化・停止を統括します。各操作の admission、状態遷移、Background worker、Recovery / Scrub 等の Foreground Task、操作メトリクスを担当します。Object / Stripe / Version のデータロックは所有しません。
+- **Management** — ファイルシステム操作、管理操作、監視、制御の公開窓口です。システム全体の実行状態と操作受付可否を所有し、起動・初期化・停止を統括します。各操作の admission、状態遷移、Background worker の優先順位と実行単位の dispatch、Recovery / Scrub 等の Foreground Task、操作メトリクスを担当します。Object / Stripe / Version のデータロックは所有しません。
 - **Orchestration** — Header、論理 Object、Namespace、ファイル offset、ストライプ geometry、配置方針を管理します。Object ロックグループと Stripe Cache ロックを所有し、通常のファイル操作で必要な最小 Object / Stripe 範囲を保護してから Distribution を呼び出します。
 - **Distribution** — 論理ストライプをチャンクへ分割し、ミラー / パリティを生成し、Version・物理配置・復旧を管理します。同一 ObjectID + StripeID の選択済み Stripe 状態を保護する内部 Stripe ロックと、永続化データを Version 単位で保護する Version ロックを所有します。
 - **I/O** — 物理ドライブ操作の唯一の公開窓口です。物理ファイルの読み書き・同期・列挙・削除・保全退避に加え、OS 固有の容量・デバイス識別・能力プローブ・状態監視・電源制御を提供します。OS 差異は I/O パッケージ内の非公開実装で吸収し、独立した Platform パッケージは設けません。
@@ -56,17 +56,17 @@ Management が提供する外部 API は次の領域を想定します。
 
 業務の性質を `OperationNature` として定義し、その性質に対して実行条件と実行形態を並列に定めます。CUE の `#OperationCatalog` が業務と Nature の対応を持ち、Nature ごとの ExecutionProfile が `condition`（実行可能 Lifecycle Phase）と `mode`（Background / Foreground）を定義します。Admission Matrix は同じ `condition` から導出し、受付条件を別途重複定義しません。
 
-- **Background** — Initialize 済みの Ready 中に継続・反復実行する処理です。要求ごとの Task としては管理しません。Orchestration が判断・調整する Cleanup（旧 Version の削除、異常 Version の保全、論理削除 Object の物理削除）と、Management 所有の Background work が該当します。
+- **Background** — Initialize 済みの Ready 中に継続・反復実行する処理です。要求ごとの Task としては管理しません。Orchestration が候補とキューを所有する Cleanup（旧 Version の削除、異常 Version の保全、論理削除 Object の物理削除）や、Writeback 等の独立した Background queue が該当します。実行単位の選択と優先順位は Management が所有します。
 - **Foreground** — 明示要求で開始する一回の処理です。短時間の OneShot と長時間の Workflow は同じ Foreground に属します。
   - **Synchronous** — 一回の要求内で結果を返す方式です。Status、Inspect、設定変更、Cleanup cycle 要求などが該当します。
   - **Task** — Task ID を返し、進捗・完了・キャンセルを個別に管理する方式です。Recovery / Scrub は現時点で Maintenance 専用の Foreground Task とし、Ready からの要求で自動的に Maintenance へ移行しません。ここでいう Recovery は明示的な全体 Workflow であり、通常 Read 中の Stripe 再構築・repair とは区別します。Scrub は走査・修復と通常 I/O の排他要件が確定するまで保守的に Maintenance 専用とします。
   - Task の進捗照会は Observation、キャンセル要求は TaskControl として扱います。キャンセルは Worker Stop とは別で、安全な実行境界で反映します。
 
-Scheduler は Foreground の実行中数・待機数と Background の安全単位を一つの admission gate で調停します。Foreground 同士は並行実行し、Foreground が実行中または待機中なら次の Background 単位を開始しません。実行中の Background 単位は中断せず安全境界まで完了させます。FUSE callback が一つの Management API を呼ぶ場合はその API entry で受付し、複数 API を呼ぶ場合は `Management.RunForeground` で callback 全体を一度だけ受付して Context を伝播します。入れ子の Management API は同じ受付を再利用します。
+Scheduler は Foreground の実行中数・待機数と Background の安全単位を一つの admission gate で調停します。Foreground 同士は並行実行し、Foreground が実行中または待機中なら1秒後に再確認し、存在しなければ待機せず Background を開始します。Management Background dispatcher は各安全単位の実行前に Worker のメトリクスを渡して優先順位を再評価し、独立した Queue / Worker から次の単位を選択します。初期優先順位は Writeback、Cleanup の順です。Worker が失敗した場合は選択順の最後尾へ移し、他 Worker を先に試します。異常時のフォールバックは別の方針として扱います。Foreground が到着した場合は実行中の単位を完了してから譲り、Foreground が来ない間は単位間に待機を挟まず連続実行します。FUSE callback が一つの Management API を呼ぶ場合はその API entry で受付し、複数 API を呼ぶ場合は `Management.RunForeground` で callback 全体を一度だけ受付して Context を伝播します。入れ子の Management API は同じ受付を再利用します。
 
-Exclusive / Stop は新規 Foreground / Background の受付を閉じ、受付済み Foreground と実行中 Background 単位の完了を待ってから開始します。受付登録済み Foreground はキュー投入が Exclusive 要求より後になっても Draining / Maintenance 中は drain 対象として受理します。Failed へ遷移した場合はこの例外を適用しません。Bookkeeping は既存 handle の解放に必要なため受付し、Exclusive の安全単位間で処理します。Stop は受付を再開しません。Exclusive 完了後に Ready へ戻り、後続要求がなければ通常受付を再開します。Orchestration Cleanup の安全単位は一つの ObjectID に属する物理 Version 候補群、または一つの論理削除 Object です。Management MaintenanceExecutor は Provider の最小安全単位を使用し、いずれも単位ごとに Background permit を取得・解放します。
+Exclusive / Stop は新規 Foreground の受付を閉じ、受付済み Foreground を drain した後も、既存 Background queue が空になるまで安全単位ごとの実行を継続します。全 Background queue が空で、実行中の安全単位もないことを確認してから Exclusive / Stop を開始します。受付登録済み Foreground はキュー投入が Exclusive 要求より後になっても Draining / Maintenance 中は drain 対象として受理します。Failed へ遷移した場合はこの例外を適用しません。Bookkeeping は既存 handle の解放に必要なため受付し、Exclusive の安全単位間で処理します。Stop は受付を再開しません。Exclusive 完了後に Ready へ戻り、後続要求がなければ通常受付を再開します。Orchestration Cleanup の安全単位は一つの ObjectID に属する物理 Version 候補群、または一つの論理削除 Object です。Management MaintenanceExecutor は Provider の最小安全単位を使用し、いずれも単位ごとに Background permit を取得・解放します。
 
-Maintenance 専用 Task は、利用者が先に MaintenanceRequest を行い、Draining → Maintenance の遷移完了後に開始します。Task 完了後も Maintenance に留まり、Ready へ戻す場合は Reinitialize を明示的に要求します。Cleanup は Orchestration の単一 Background worker が実行主体であり、`cleanup run` は Ready 中にその worker へ同期的に cycle を要求します。Ready 依存 worker が停止する Maintenance 中は要求できません。`cleanup status` はその worker の状態観測です。Cleanup を Recovery / Scrub と同じ Task として二重管理しません。`MaintenancePolicy` / `MaintenanceExecutor` は Management が所有する Background work の仕組みであり、Lifecycle の Maintenance Phase を意味しません。
+Maintenance 専用 Task は、利用者が先に MaintenanceRequest を行い、Draining → Maintenance の遷移完了後に開始します。Task 完了後も Maintenance に留まり、Ready へ戻す場合は Reinitialize を明示的に要求します。Cleanup の候補管理・分類・処理は Orchestration が所有し、実行単位の選択と起動は Management の Background dispatcher が行います。Writeback と Cleanup は独立した Queue / Worker であり、初期優先順位は Writeback が上です。Foreground が実行中または待機中なら1秒後に再確認し、存在しなければ待機せず Background を開始し、Foreground が到着しない限り安全単位を連続実行します。`cleanup run` は Ready 中に Cleanup を Foreground として同期実行します。Ready 依存 dispatcher が停止する Maintenance 中は要求できません。Cleanup を Recovery / Scrub と同じ Task として二重管理しません。`MaintenancePolicy` / `MaintenanceExecutor` は Management が所有する Background work の仕組みであり、Lifecycle の Maintenance Phase を意味しません。
 
 通常のファイル操作は結果・エラーを同期的に返します。Foreground Task は呼び出し元を長時間拘束せず、有限単位の処理と進捗を扱える API とします。
 
@@ -84,7 +84,7 @@ Runtime Object Cache は Object 単位の論理状態と Stripe データを保�
 
 通常 Read 中に選択済み Version が復元不能と判明しても、Distribution は古い Version へ自動的に再選択しません。データ Stripe の Read は失敗し、Stripe 0 が復元不能なら commit watermark を失った Object 全体を Failed とし、以後の通常 Distribution 操作を拒否します。別 Version の選択・復旧は明示的な Recovery の責務です。
 
-削除は論理削除と物理削除を分離します。Orchestration は旧 Version・異常 Version・論理削除 Object の全 Cleanup 候補を判断し、削除待ちキューを所有します。物理 Version の Cleanup では、対象 Object の Object ロックを取得してキャッシュされた Stripe 0 の Watermark と最新 Header を安定させ、Stripe の有効性・論理範囲・ドライブ別許可から対象 Version と処理方法を決定します。Object ロックは Distribution の物理処理完了まで保持します。Distribution は Orchestration が指定した Object / Stripe / Version / 処理方法に従って Version ロックを取得し、Chunk / FileKey の削除または保全領域への退避と Distribution 内部 index の更新を行います。Distribution は Cleanup 候補の選定、Watermark に基づく分類、削除可否の判断を行いません。論理削除 Object の物理削除も同じ Orchestration worker が Object ごとに実行し、Stripe 0 / Header を最後に処理します。Management は Orchestration Cleanup worker の起動・停止とドライブ別許可情報の更新を担い、削除候補やキューを複製しません。
+削除は論理削除と物理削除を分離します。Orchestration は旧 Version・異常 Version・論理削除 Object の全 Cleanup 候補を判断し、削除待ちキューを所有します。物理 Version の Cleanup では、対象 Object の Object ロックを取得してキャッシュされた Stripe 0 の Watermark と最新 Header を安定させ、Stripe の有効性・論理範囲・ドライブ別許可から対象 Version と処理方法を決定します。Object ロックは Distribution の物理処理完了まで保持します。Distribution は Orchestration が指定した Object / Stripe / Version / 処理方法に従って Version ロックを取得し、Chunk / FileKey の削除または保全領域への退避と Distribution 内部 index の更新を行います。Distribution は Cleanup 候補の選定、Watermark に基づく分類、削除可否の判断を行いません。論理削除 Object の物理削除も同じ Orchestration Cleanup 処理が Object ごとに実行し、Stripe 0 / Header を最後に処理します。Management は Background dispatcher による Cleanup の実行単位選択とドライブ別許可情報の更新を担い、削除候補やキューを複製しません。
 
 現行実装では FUSE callback は Management の公開 API を呼び出し、Management が Lifecycle admission と Foreground / Background / Exclusive の調停を行った後、通常のファイル操作を Orchestration へ委譲します。Management は通常ファイル操作をグローバル Mutex で直列化せず、Object ロックグループと Stripe Cache ロックは Orchestration、Stripe / Version ロックは Distribution がそれぞれ所有します。Cleanup の候補・削除待ちキュー・論理判断も Orchestration が所有し、Management は worker の起動停止と Drive ごとの許可情報を管理します。物理ファイル操作と OS 固有の環境情報取得は I/O に集約し、OS 差異は I/O パッケージ内の非公開実装で吸収します。
 
@@ -361,7 +361,7 @@ frcon
 
 - `system start/stop` は frcon の常駐 RPC / gRPC-Web ゲートウェイを対象とし、Worker 群を一括起動・停止する意味ではありません。
 - `drive start/stop` は指定した論理ドライブの Worker だけを対象とします。
-- Cleanup の policy / run は、指定した論理ドライブの Worker に対する管理操作です。`cleanup run` は Ready 中に Orchestration の Background worker へ cycle を要求して同期応答し、実際の処理を Task として二重管理しません。
+- Cleanup の policy / run は、指定した論理ドライブの Worker に対する管理操作です。`cleanup run` は Ready 中に Cleanup を Foreground として同期実行し、Background Queue や優先順位を変更しません。
 
 実装規約・プロセス分離・RPC 契約の詳細は `AGENTS.md` を参照してください。
 
@@ -418,10 +418,10 @@ Management は用途別に3つの公開 API を提供します。
 
 - `GetStatus`: Lifecycle と Distribution の集約異常数だけを返す簡易確認。物理デバイスや容量の問い合わせは行いません。
 - `GetDetailedStatus`: Distribution の集約統計と、I/O が保持する設定順の各物理ドライブの物理操作統計、WWN 解決結果、ファイルシステム容量を返します。個別取得に失敗した項目は、そのドライブの取得エラーとして返し、他ドライブの情報を隠しません。
-- `Inspect`: 詳細監視に加え、Distribution の Object / Stripe / Version / Chunk の物理配置情報と、Orchestration が保持する論理 Namespace / Object / 初期化時警告、Orchestration Cleanup worker の稼働状態、ドライブ別 Cleanup 許可設定、Orchestration が算出する現在の論理空き容量を返す監査 API です。
+- `Inspect`: 詳細監視に加え、Distribution の Object / Stripe / Version / Chunk の物理配置情報と、Orchestration が保持する論理 Namespace / Object / 初期化時警告、Management Background dispatcher による Orchestration Cleanup の稼働状態、ドライブ別 Cleanup 許可設定、Orchestration が算出する現在の論理空き容量を返す監査 API です。
 
 物理ドライブ情報の取得に失敗した値は補完・推測しません。容量には取得元と取得時刻を付けます。これらの監視 API は standby デバイスを起こすための SpinUp を実行しません。物理操作統計は I/O が保持する Drive 順で返します。 `GetStatus` は Distribution の累積異常カウンターを使うため Stripe map を走査せず、Stripe 数などの inventory は含めません。`GetDetailedStatus` は全体 I/O / 容量集計とドライブ別 Cleanup 許可・現在の論理空き容量を含みます。`Inspect` は Distribution のメモリ上の物理配置 snapshot と Orchestration の Namespace snapshot を返します。Namespace の到達可能性は root からの探索と HardLink 参照を考慮します。Cleanup 候補件数・物理ファイルサイズ・削除による物理解放見込みは Orchestration の分類結果と Distribution の物理配置情報から種別別・ドライブ別に集計します。ファイル長に基づく概算であり、ファイルシステムの実割当ブロック数や論理容量の増加量を保証するものではありません。
 
-簡易 Status は Distribution のメモリ上の異常カウンターと Lifecycle / Orchestration Cleanup worker 状態のみを参照し、Stripe map の全走査を行いません。詳細 Status はドライブ別 Cleanup 許可設定、論理空き容量、物理容量と I/O の全体集計を返します。
+簡易 Status は Distribution のメモリ上の異常カウンターと Lifecycle / Management Background dispatcher 状態のみを参照し、Stripe map の全走査を行いません。詳細 Status はドライブ別 Cleanup 許可設定、論理空き容量、物理容量と I/O の全体集計を返します。
 
 公開 API ごとの Object / Stripe / Version ロック範囲は `spec/api_lock_contracts.json` に全件定義します。

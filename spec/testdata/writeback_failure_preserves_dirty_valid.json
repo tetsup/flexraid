@@ -1,12 +1,13 @@
 {
   "state": {
     "watermark": 7,
-    "snapshotGeneration": 10,
+    "targetVersion": 8,
     "dirtyBefore": true,
-    "stripe0WriteSucceeded": false,
-    "stripe0Recoverable": false,
+    "commitSucceeded": false,
     "watermarkAfter": 7,
-    "clearedThroughGeneration": 0,
-    "dirtyAfter": true
+    "dirtyAfter": true,
+    "workerDeferredToTail": true,
+    "abnormalFallback": false,
+    "failureBeforeCommit": true
   }
 }

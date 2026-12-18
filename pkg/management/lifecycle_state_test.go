@@ -42,7 +42,7 @@ func TestLifecycleSnapshotIntegrity(t *testing.T) {
 		}
 	}
 
-	state := LifecycleState{Phase: LifecycleInitializing}
+	state := LifecycleState{Phase: LifecycleInitializing, BackgroundQueuesEmpty: true}
 	check(state)
 	state, _ = transition(t, state, InitializationStarted{})
 	check(state)
@@ -52,9 +52,9 @@ func TestLifecycleSnapshotIntegrity(t *testing.T) {
 	check(state)
 	state, _ = transition(t, state, NormalOperationRequested{ID: "foreground"})
 	check(state)
-	state, _ = transition(t, state, ExclusiveRequested{Request: ExclusiveRequest{ID: "maintenance", Kind: ExclusiveMaintenance}})
+	state, _ = transition(t, state, ExclusiveRequested{Request: ExclusiveRequest{ID: "maintenance", Kind: ExclusiveMaintenance}, BackgroundQueuesEmpty: true})
 	check(state)
-	state, _ = transition(t, state, BackgroundUnitCompleted{TaskID: "background"})
+	state, _ = transition(t, state, BackgroundUnitCompleted{TaskID: "background", QueueEmpty: true})
 	check(state)
 	state, _ = transition(t, state, NormalOperationCompleted{ID: "foreground"})
 	check(state)
@@ -63,7 +63,7 @@ func TestLifecycleSnapshotIntegrity(t *testing.T) {
 }
 
 func TestLifecycleInitialization(t *testing.T) {
-	state := LifecycleState{Phase: LifecycleInitializing}
+	state := LifecycleState{Phase: LifecycleInitializing, BackgroundQueuesEmpty: true}
 	state, outputs := transition(t, state, InitializationStarted{})
 	if !state.InitializationStarted || !hasOutput[RunInitializationUnit](outputs) {
 		t.Fatalf("initialization did not start: state=%+v outputs=%#v", state, outputs)
@@ -79,12 +79,12 @@ func TestLifecycleInitialization(t *testing.T) {
 }
 
 func TestNormalAdmissionAndDrain(t *testing.T) {
-	state := LifecycleState{Phase: LifecycleReady}
+	state := LifecycleState{Phase: LifecycleReady, BackgroundQueuesEmpty: true}
 	state, outputs := transition(t, state, NormalOperationRequested{ID: "op-1"})
 	if len(state.ActiveOperations) != 1 || !hasOutput[AdmitNormalOperation](outputs) {
 		t.Fatalf("normal operation was not admitted: state=%+v outputs=%#v", state, outputs)
 	}
-	state, outputs = transition(t, state, ExclusiveRequested{Request: ExclusiveRequest{ID: "maintenance", Kind: ExclusiveMaintenance}})
+	state, outputs = transition(t, state, ExclusiveRequested{Request: ExclusiveRequest{ID: "maintenance", Kind: ExclusiveMaintenance}, BackgroundQueuesEmpty: true})
 	if state.Phase != LifecycleDraining || state.RunningExclusive != nil || !hasOutput[PauseBackground](outputs) {
 		t.Fatalf("exclusive request did not drain: state=%+v outputs=%#v", state, outputs)
 	}
@@ -108,10 +108,34 @@ func TestNormalAdmissionAndDrain(t *testing.T) {
 	}
 }
 
+func TestExclusiveWaitsUntilBackgroundQueuesAreEmpty(t *testing.T) {
+	state := LifecycleState{Phase: LifecycleReady, BackgroundQueuesEmpty: true}
+	state, _ = transition(t, state, BackgroundUnitRequested{TaskID: "writeback"})
+	state, outputs := transition(t, state, ExclusiveRequested{
+		Request:               ExclusiveRequest{ID: "maintenance", Kind: ExclusiveMaintenance},
+		BackgroundQueuesEmpty: false,
+	})
+	if state.Phase != LifecycleDraining || state.RunningExclusive != nil || !hasOutput[PauseBackground](outputs) {
+		t.Fatalf("exclusive started before Background queues drained: state=%+v outputs=%#v", state, outputs)
+	}
+	state, outputs = transition(t, state, BackgroundUnitCompleted{TaskID: "writeback", QueueEmpty: false})
+	if state.BackgroundQueuesEmpty || state.RunningExclusive != nil || hasOutput[StartExclusive](outputs) {
+		t.Fatalf("exclusive started while Background work remained: state=%+v outputs=%#v", state, outputs)
+	}
+	state, outputs = transition(t, state, BackgroundUnitRequested{TaskID: "cleanup"})
+	if state.BackgroundUnit != "cleanup" || !hasOutput[RunBackgroundUnit](outputs) {
+		t.Fatalf("Background queue could not drain during Draining: state=%+v outputs=%#v", state, outputs)
+	}
+	state, outputs = transition(t, state, BackgroundUnitCompleted{TaskID: "cleanup", QueueEmpty: true})
+	if !state.BackgroundQueuesEmpty || state.RunningExclusive == nil || !hasOutput[StartExclusive](outputs) {
+		t.Fatalf("exclusive did not start after Background queues emptied: state=%+v outputs=%#v", state, outputs)
+	}
+}
+
 func TestExclusiveQueueStaysClosedUntilEmpty(t *testing.T) {
-	state := LifecycleState{Phase: LifecycleReady}
-	state, _ = transition(t, state, ExclusiveRequested{Request: ExclusiveRequest{ID: "one", Kind: ExclusiveMaintenance}})
-	state, _ = transition(t, state, ExclusiveRequested{Request: ExclusiveRequest{ID: "two", Kind: ExclusiveMaintenance}})
+	state := LifecycleState{Phase: LifecycleReady, BackgroundQueuesEmpty: true}
+	state, _ = transition(t, state, ExclusiveRequested{Request: ExclusiveRequest{ID: "one", Kind: ExclusiveMaintenance}, BackgroundQueuesEmpty: true})
+	state, _ = transition(t, state, ExclusiveRequested{Request: ExclusiveRequest{ID: "two", Kind: ExclusiveMaintenance}, BackgroundQueuesEmpty: true})
 	state, outputs := transition(t, state, ExclusiveUnitCompleted{RequestID: "one"})
 	if state.Phase != LifecycleMaintenance || state.RunningExclusive == nil ||
 		state.RunningExclusive.ID != "two" || !hasOutput[StartExclusive](outputs) {
@@ -124,7 +148,7 @@ func TestExclusiveQueueStaysClosedUntilEmpty(t *testing.T) {
 }
 
 func TestBackgroundYieldsToForegroundAndExclusive(t *testing.T) {
-	state := LifecycleState{Phase: LifecycleReady}
+	state := LifecycleState{Phase: LifecycleReady, BackgroundQueuesEmpty: true}
 	state, outputs := transition(t, state, BackgroundUnitRequested{TaskID: "cleanup"})
 	if state.BackgroundUnit != "cleanup" || !hasOutput[RunBackgroundUnit](outputs) {
 		t.Fatalf("background unit did not start: state=%+v outputs=%#v", state, outputs)
@@ -133,8 +157,8 @@ func TestBackgroundYieldsToForegroundAndExclusive(t *testing.T) {
 	if len(state.ActiveOperations) != 1 || !hasOutput[AdmitNormalOperation](outputs) {
 		t.Fatalf("foreground operation was not admitted while background unit runs: state=%+v outputs=%#v", state, outputs)
 	}
-	state, _ = transition(t, state, ExclusiveRequested{Request: ExclusiveRequest{ID: "maintenance", Kind: ExclusiveMaintenance}})
-	state, outputs = transition(t, state, BackgroundUnitCompleted{TaskID: "cleanup"})
+	state, _ = transition(t, state, ExclusiveRequested{Request: ExclusiveRequest{ID: "maintenance", Kind: ExclusiveMaintenance}, BackgroundQueuesEmpty: true})
+	state, outputs = transition(t, state, BackgroundUnitCompleted{TaskID: "cleanup", QueueEmpty: true})
 	if state.RunningExclusive != nil || hasOutput[StartExclusive](outputs) {
 		t.Fatalf("exclusive started before foreground operation completed: state=%+v outputs=%#v", state, outputs)
 	}
@@ -145,8 +169,8 @@ func TestBackgroundYieldsToForegroundAndExclusive(t *testing.T) {
 }
 
 func TestStopInterruptsExclusiveAtSafeBoundary(t *testing.T) {
-	state := LifecycleState{Phase: LifecycleReady}
-	state, _ = transition(t, state, ExclusiveRequested{Request: ExclusiveRequest{ID: "maintenance", Kind: ExclusiveMaintenance}})
+	state := LifecycleState{Phase: LifecycleReady, BackgroundQueuesEmpty: true}
+	state, _ = transition(t, state, ExclusiveRequested{Request: ExclusiveRequest{ID: "maintenance", Kind: ExclusiveMaintenance}, BackgroundQueuesEmpty: true})
 	state, outputs := transition(t, state, ExclusiveRequested{Request: ExclusiveRequest{ID: "stop", Kind: ExclusiveStop}})
 	if !state.StopRequested || !hasOutput[InterruptExclusiveAtBoundary](outputs) {
 		t.Fatalf("stop did not request boundary interruption: state=%+v outputs=%#v", state, outputs)
@@ -163,7 +187,7 @@ func TestStopInterruptsExclusiveAtSafeBoundary(t *testing.T) {
 }
 
 func TestStopDuringInitialization(t *testing.T) {
-	state := LifecycleState{Phase: LifecycleInitializing, InitializationStarted: true}
+	state := LifecycleState{Phase: LifecycleInitializing, InitializationStarted: true, BackgroundQueuesEmpty: true}
 	state, outputs := transition(t, state, ExclusiveRequested{Request: ExclusiveRequest{ID: "stop", Kind: ExclusiveStop}})
 	if !state.StopRequested || state.Phase != LifecycleInitializing || !hasOutput[PauseBackground](outputs) {
 		t.Fatalf("stop changed initialization before safe boundary: state=%+v outputs=%#v", state, outputs)
@@ -176,7 +200,7 @@ func TestStopDuringInitialization(t *testing.T) {
 }
 
 func TestFailedLifecycleAdmissionAndStop(t *testing.T) {
-	state := LifecycleState{Phase: LifecycleFailed}
+	state := LifecycleState{Phase: LifecycleFailed, BackgroundQueuesEmpty: true}
 	state, outputs := transition(t, state, NormalOperationRequested{ID: "op"})
 	foundEIO := false
 	for _, output := range outputs {
@@ -261,7 +285,7 @@ func TestLifecycleOperationAdmissionByPhase(t *testing.T) {
 
 			maintenanceState, maintenanceOutputs, maintenanceErr := (LifecycleMachine{}).Transition(
 				state,
-				ExclusiveRequested{Request: ExclusiveRequest{ID: "maintenance", Kind: ExclusiveMaintenance}},
+				ExclusiveRequested{Request: ExclusiveRequest{ID: "maintenance", Kind: ExclusiveMaintenance}, BackgroundQueuesEmpty: true},
 			)
 			if got := maintenanceErr == nil; got != test.maintenanceOK {
 				t.Fatalf("maintenance request accepted = %v, want %v (state=%+v outputs=%#v err=%v)",
@@ -281,7 +305,7 @@ func TestLifecycleOperationAdmissionByPhase(t *testing.T) {
 }
 
 func TestLifecycleReadyEntryIsOnlyReachedAfterInitializationOrMaintenance(t *testing.T) {
-	state := LifecycleState{Phase: LifecycleInitializing}
+	state := LifecycleState{Phase: LifecycleInitializing, BackgroundQueuesEmpty: true}
 	state, outputs := transition(t, state, InitializationStarted{})
 	state, outputs = transition(t, state, InitializationUnitCompleted{})
 	if state.Phase != LifecycleReady {
@@ -294,7 +318,7 @@ func TestLifecycleReadyEntryIsOnlyReachedAfterInitializationOrMaintenance(t *tes
 		t.Fatalf("Ready entry unexpectedly scheduled another lifecycle unit: %#v", outputs)
 	}
 
-	state, _ = transition(t, state, ExclusiveRequested{Request: ExclusiveRequest{ID: "maintenance", Kind: ExclusiveMaintenance}})
+	state, _ = transition(t, state, ExclusiveRequested{Request: ExclusiveRequest{ID: "maintenance", Kind: ExclusiveMaintenance}, BackgroundQueuesEmpty: true})
 	if state.Phase != LifecycleMaintenance {
 		t.Fatalf("exclusive start phase = %v, want Maintenance", state.Phase)
 	}

@@ -36,29 +36,31 @@ func (layer *Orchestration) SetCleanupPermissionStore(store *shared.CleanupPermi
 }
 
 type Orchestration struct {
-	objectMapMu            sync.RWMutex
-	warningsMu             sync.RWMutex
-	headerMapMu            sync.RWMutex
-	deletionQueueMu        sync.RWMutex
-	protectedObjectsMu     sync.RWMutex
-	distribution           *distribution.Distribution
-	cleanupPhysicalVersion func(distribution.CleanupPhysicalVersionRequest) (distribution.CleanupPhysicalVersionResponse, error)
-	cleanupPermissionStore *shared.CleanupPermissionStore
-	placementReservations  shared.PlacementReservationCoordinator
-	logger                 *slog.Logger
-	headers                map[shared.ObjectID]header
-	objects                map[shared.ObjectID]*runtimeObject
-	root                   *runtimeObject
-	deletionQueue          map[shared.ObjectID]struct{}
-	protectedObjects       map[shared.ObjectID]struct{}
-	cleanupCandidateMu     sync.Mutex
-	cleanupCandidates      map[cleanupCandidateKey]struct{}
-	cleanupWorkerMu        sync.Mutex
-	cleanupWorkerCancel    context.CancelCauseFunc
-	cleanupWorkerDone      chan struct{}
-	warnings               []initializationWarning
-	metrics                *metricsCollector
-	trace                  shared.TraceRecorder
+	objectMapMu                 sync.RWMutex
+	warningsMu                  sync.RWMutex
+	headerMapMu                 sync.RWMutex
+	deletionQueueMu             sync.RWMutex
+	protectedObjectsMu          sync.RWMutex
+	distribution                *distribution.Distribution
+	cleanupPhysicalVersion      func(distribution.CleanupPhysicalVersionRequest) (distribution.CleanupPhysicalVersionResponse, error)
+	cleanupPermissionStore      *shared.CleanupPermissionStore
+	placementReservations       shared.PlacementReservationCoordinator
+	logger                      *slog.Logger
+	headers                     map[shared.ObjectID]header
+	objects                     map[shared.ObjectID]*runtimeObject
+	root                        *runtimeObject
+	deletionQueue               map[shared.ObjectID]struct{}
+	protectedObjects            map[shared.ObjectID]struct{}
+	cleanupCandidateMu          sync.Mutex
+	cleanupCandidates           map[cleanupCandidateKey]struct{}
+	cleanupWorkerMu             sync.Mutex
+	writebackQueueMu            sync.Mutex
+	writebackQueue              []shared.ObjectID
+	cleanupSkipCandidateRebuild bool
+	cleanupSkipProbeOnce        bool
+	warnings                    []initializationWarning
+	metrics                     *metricsCollector
+	trace                       shared.TraceRecorder
 }
 
 func New(request NewRequest) (NewResponse, error) {

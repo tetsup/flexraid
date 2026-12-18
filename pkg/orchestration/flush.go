@@ -2,11 +2,8 @@ package orchestration
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"time"
-
-	"github.com/tetsup/flexraid/pkg/distribution"
 )
 
 type FlushRequest struct {
@@ -115,16 +112,11 @@ func (o *Orchestration) flushLocked(r FlushRequest) (FlushResponse, error) {
 	dirtyStripeIDs := dirtyStripeCacheIDs(f)
 	stripeUnlocks := lockStripeCacheIDs(f, dirtyStripeIDs, true)
 	defer unlockStripeCacheIDs(stripeUnlocks)
-	persisted, err := o.persistDirtyStripesLocked(ctx, f, r.Sync)
+	persisted, err := o.persistDirtyStripesLocked(ctx, f, true)
 	if err != nil {
 		return out, err
 	}
 	out.PersistedStripes = persisted
-	if r.Sync {
-		if _, err := o.distribution.SyncObject(distribution.SyncObjectRequest{Context: ctx, ObjectID: f.objectID}); err != nil {
-			return out, fmt.Errorf("sync object %s: %w", f.objectID.String(), err)
-		}
-	}
 	return out, nil
 }
 
