@@ -1,7 +1,1 @@
-{
-  "eligibility": {
-    "dirty": false,
-    "objectLocked": true,
-    "evictable": true
-  }
-}
+{"cache":{"stripeID":1,"dirty":false,"objectLocked":true,"evictable":true}}

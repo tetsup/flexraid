@@ -460,8 +460,10 @@ I/O -> Platform
 - [BackgroundWritebackFsync] Fsync は Writeback Queue を参照・変更せず、Dirty State と既存の Object / Stripe Lock によって永続化する。Fsync が Dirty State を解除した後に Worker が古い Queue item を取得した場合、Worker はロック取得後の Dirty State 再確認で Clean を検出して何もせず終了する。
 - [BackgroundWorkIndependence] Writeback と Cleanup はそれぞれ独立した Queue / Worker とし、互いの処理を呼び出さず、同一の処理単位として連結しない。一方の Worker が保持する Object / Stripe Lock を他方の処理まで保持しない。Management が共通 Scheduler を通じて実行機会を調停する。
 - [BackgroundWorkArbitration] Writeback と Cleanup の実行優先順位は Management Background dispatcher が各安全単位の実行前に最新メトリクスを用いて決定する。初期方針は Writeback を Cleanup より優先する。メトリクスに基づく優先順位変更の判断ロジックおよび閾値は別途定義し、この仕様では固定しない。
-- [CacheEvictionEligibility] キャッシュは dirty ではなく、かつ対象 Object がロックされていない場合に限り、解放可能とする。解放可否の判定と解放は、Object の利用・ロック取得との競合で使用中のキャッシュを解放しないよう同期する。
-- [CacheMemoryBound] Runtime Object Cache のメモリ使用量は実装で定める上限を超えてはならず、上限を超えないよう解放可能なキャッシュを適宜解放する。解放方式・順序・タイミングの具体的なアルゴリズムは規定しない。
+- [CacheEvictionEligibility] Stripe 0 と Dirty Stripe Cache は解放しない。その他の Clean Stripe Cache は、対象 Object のロックを取得してキャッシュ状態を再確認し、未使用である場合に限り解放する。候補選定時の状態だけで削除可否を決めない。
+- [CacheMemoryBound] Runtime Stripe Cache のメモリ上限は Clean Cache の解放を開始する閾値とする。上限超過時は解放可能な Clean Cache を削除し、使用量が上限以下になるか、解放可能な Clean Cache がなくなるまで続ける。Stripe 0 と Dirty Cache は保持するため、それらの使用量だけで上限を超える状態を許容する。
+- [CacheEvictionOrder] 解放候補は最終アクセス順の LRU とし、最後にアクセスされた順序が古い Clean Stripe Cache から解放する。削除不可の候補はスキップし、候補がなくなった場合は残りの上限超過を許容する。
+- [CacheLockStriping] Stripe Cache の排他制御に使用するロック数は固定数とし、Stripe ID の数に比例して増加させない。Stripe ID は固定ロック集合の一つへ決定的に割り当て、同じロックに割り当てられた Stripe 間の競合は許容する。
 - Cache の Get / Put / Delete を含む各操作は、対象 ObjectID の Object ロックグループを先に取得してから Map ロックを取得する。ロック順序は常に Object ロックグループ → Map RWMutex とし、Map ロックを保持したまま Object ロックグループの取得を待たない。
 - Get は Map の読み取りロックを取得し、存在確認と Object 全体の独立した複製を行ってから Map ロックを解放する。呼び出し元は複製した Object を読み書きし、Map 内に登録された Object を直接変更しない。
 - Put は Map の排他ロックを短時間取得し、Map 内の Object pointer を新しい Object インスタンスの pointer で丸ごと置き換える。取得時の Object と書き戻す Object の pointer 同一性を前提にしない。Object の内部フィールド単位の部分更新ではなく、Object 全体の置き換えを更新単位とする。

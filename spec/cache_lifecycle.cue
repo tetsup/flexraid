@@ -1,20 +1,64 @@
 package spec
 
-// #CacheEvictionEligibility defines when a Runtime Object Cache entry may be
-// released. Dirty entries and entries whose Object is locked are not eligible.
+// #CacheEvictionEligibility defines when a Runtime Stripe Cache entry may be
+// released. Stripe 0 and Dirty entries are never eligible. A candidate must
+// be revalidated while holding the lock that protects its cache entry.
 // [CacheEvictionEligibility]
 #CacheEvictionEligibility: close({
+	stripeID:     uint64
 	dirty:        bool
 	objectLocked: bool
-	evictable:    !dirty && !objectLocked
+	evictable:    stripeID != 0 && !dirty && !objectLocked
 })
 
-// #CacheMemoryBound requires cache management to keep Runtime Object Cache
-// memory usage within its implementation-defined limit. It intentionally
-// does not prescribe an eviction algorithm, ordering, or schedule.
+// #CacheMemoryBound treats the configured limit as an eviction threshold,
+// not a hard allocation limit. Stripe 0 and Dirty entries contribute to
+// nonEvictableMemoryBytes and may keep usage above the threshold.
 // [CacheMemoryBound]
 #CacheMemoryBound: close({
-	memoryUsageBytes: int & >=0
-	memoryLimitBytes: int & >0
-	memoryWithinLimit: true & (memoryUsageBytes <= memoryLimitBytes)
+	memoryUsageBytes:        int & >=0
+	memoryLimitBytes:        int & >0
+	nonEvictableMemoryBytes: int & >=0 & <=memoryUsageBytes
+	evictionRequired:        memoryUsageBytes > memoryLimitBytes
+	targetMemoryBytes:       int & >=nonEvictableMemoryBytes & <=memoryUsageBytes
+	if memoryUsageBytes <= memoryLimitBytes {
+		targetMemoryBytes: memoryUsageBytes
+	}
+	if memoryUsageBytes > memoryLimitBytes && nonEvictableMemoryBytes <= memoryLimitBytes {
+		targetMemoryBytes: memoryLimitBytes
+	}
+	if nonEvictableMemoryBytes > memoryLimitBytes {
+		targetMemoryBytes: nonEvictableMemoryBytes
+	}
+})
+
+// #CacheEvictionCandidate describes an entry considered by the LRU selector.
+#CacheEvictionCandidate: close({
+	stripeID:           uint64 & >0
+	lastAccessSequence: uint64
+	eligible:           bool
+})
+
+// #CacheEvictionOrder requires the selected candidate to be eligible and to
+// have the oldest access sequence among all eligible candidates. Ties are
+// intentionally unspecified.
+// [CacheEvictionOrder]
+#CacheEvictionOrder: close({
+	oldest: #CacheEvictionCandidate & {eligible: true}
+	remainingEligibleCandidates: [...{
+		stripeID:           uint64 & >0
+		lastAccessSequence: uint64 & >=oldest.lastAccessSequence
+		eligible:           true
+	}]
+	selectedStripeID:           oldest.stripeID
+	selectedLastAccessSequence: oldest.lastAccessSequence
+})
+
+// #CacheLockStriping bounds lock metadata independently of the number of
+// Stripe IDs. Every Stripe ID maps deterministically to one reusable lock.
+// [CacheLockStriping]
+#CacheLockStriping: close({
+	stripeID:  uint64
+	lockCount: int & >0
+	lockIndex: int & >=0 & <lockCount
 })

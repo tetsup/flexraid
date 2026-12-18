@@ -1692,6 +1692,74 @@ else
   ((failed += 1))
 fi
 
+run_case \
+  "cache-eviction-stripe0-invalid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_eviction_stripe0_invalid.json" \
+  "cache: #CacheEvictionEligibility" \
+  "reject"
+run_case \
+  "cache-eviction-clean-unlocked-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_eviction_clean_unlocked_valid.json" \
+  "cache: #CacheEvictionEligibility" \
+  "pass"
+run_case \
+  "cache-eviction-dirty-invalid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_eviction_dirty_invalid.json" \
+  "cache: #CacheEvictionEligibility" \
+  "reject"
+run_case \
+  "cache-eviction-locked-invalid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_eviction_locked_invalid.json" \
+  "cache: #CacheEvictionEligibility" \
+  "reject"
+run_case \
+  "cache-memory-within-limit-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_memory_within_limit_valid.json" \
+  "cache: #CacheMemoryBound" \
+  "pass"
+run_case \
+  "cache-memory-clean-eviction-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_memory_clean_eviction_valid.json" \
+  "cache: #CacheMemoryBound" \
+  "pass"
+run_case \
+  "cache-memory-non-evictable-overage-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_memory_non_evictable_overage_valid.json" \
+  "cache: #CacheMemoryBound" \
+  "pass"
+run_case \
+  "cache-lru-oldest-eligible-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_lru_oldest_eligible_valid.json" \
+  "cache: #CacheEvictionOrder" \
+  "pass"
+run_case \
+  "cache-lru-newer-candidate-invalid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_lru_newer_candidate_invalid.json" \
+  "cache: #CacheEvictionOrder" \
+  "reject"
+run_case \
+  "cache-lock-striping-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_lock_striping_valid.json" \
+  "cache: #CacheLockStriping" \
+  "pass"
+run_case \
+  "cache-lock-striping-index-invalid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_lock_striping_index_invalid.json" \
+  "cache: #CacheLockStriping" \
+  "reject"
+
+
 echo "CUE validation: ${passed} passed, ${failed} failed"
 if (( failed > 0 )); then
   exit 1
