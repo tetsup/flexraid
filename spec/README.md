@@ -414,14 +414,9 @@ second. Exclusive / Stop drains the active Background unit.
 entry when present, otherwise read it from persistent storage, and retain the
 resolved Stripe in cache. Every operation-specific contract validates
 selected Versions against the Distribution selection derived from the Stripe
-0 watermark. `#CacheEvictionEligibility` protects Stripe 0, Dirty, and currently used
-entries. `#CacheMemoryBound` makes the configured limit an eviction threshold
-and permits unavoidable overage from non-evictable entries.
-`#CacheEvictionOrder` selects the least-recently-used eligible Stripe, while
-`#CacheStripeLockIdentity` reuses the existing exact `(ObjectID, StripeID)` lock identity; cache locking does not introduce a separate lock pool or alias distinct Stripes.
-The cache lifecycle fixtures cover Stripe 0 / Dirty / locked protection,
-eviction thresholds with unavoidable non-evictable overage, oldest-first LRU
-selection, and the existing per-Stripe lock identity.
+0 watermark. `#CacheEvictionEligibility` and `#CacheMemoryBound` separately
+define when entries may be evicted and the implementation-independent memory
+bound.
 
 The Writeback fixtures cover duplicate FIFO candidates, head-of-queue selection,
 Dirty and Clean dequeue paths, Fsync bypassing the queue, successful and failed
