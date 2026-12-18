@@ -31,7 +31,9 @@ func (layer *Orchestration) Write(request WriteRequest) (response WriteResponse,
 	if len(request.Data) == 0 {
 		return layer.writeLocked(request)
 	}
+	finishLockWait := layer.startTraceSpan("WriteLockWait")
 	group, lockErr := layer.lockFileObjectsWithModes(request.ObjectID, objectLockShared, objectLockExclusive)
+	finishLockWait(lockErr)
 	if lockErr != nil {
 		return response, lockErr
 	}
@@ -77,9 +79,14 @@ func (layer *Orchestration) writeLocked(request WriteRequest) (response WriteRes
 	}
 
 	file := handle.runtimeFile
+	finishFileLockWait := layer.startTraceSpan("WriteFileLockWait")
 	file.mu.Lock()
+	finishFileLockWait(nil)
 	defer file.mu.Unlock()
-	if err = layer.prepareFileWriteLocked(ctx, file); err != nil {
+	finishPrepare := layer.startTraceSpan("WritePrepare")
+	err = layer.prepareFileWriteLocked(ctx, file)
+	finishPrepare(err)
+	if err != nil {
 		return response, err
 	}
 	if err = ctx.Err(); err != nil {
@@ -111,15 +118,21 @@ func (layer *Orchestration) writeLocked(request WriteRequest) (response WriteRes
 			return response, err
 		}
 	}
+	finishStripeSelection := layer.startTraceSpan("WriteStripeSelection")
 	targetStripeIDs, lockErr := layer.writeCacheStripeIDs(oldHeader, newSize, writeOffset, uint64(len(request.Data)))
+	finishStripeSelection(lockErr)
 	if lockErr != nil {
 		return response, lockErr
 	}
+	finishStripeCacheLockWait := layer.startTraceSpan("WriteStripeCacheLockWait")
 	stripeUnlocks := lockStripeCacheIDs(file, targetStripeIDs, true)
+	finishStripeCacheLockWait(nil)
 	defer unlockStripeCacheIDs(stripeUnlocks)
 
 	if newSize == oldHeader.Size {
+		finishCacheClone := layer.startTraceSpan("WriteCacheClone")
 		staged.stripeCache = cloneStripeCache(file.stripeCache)
+		finishCacheClone(nil)
 		staged.zeroStripeRanges = cloneStripeRanges(file.zeroStripeRanges)
 	}
 	if newSize != oldHeader.Size {
@@ -140,11 +153,21 @@ func (layer *Orchestration) writeLocked(request WriteRequest) (response WriteRes
 		// old map until the complete destination cache is ready.
 		staged.stripeCache = file.stripeCache
 		staged.zeroStripeRanges = file.zeroStripeRanges
-		if err = layer.rebuildFileCacheFromStripes(ctx, staged, oldHeader, nextHeader, plan, writeOffset, request.Data); err != nil {
+		finishResizeRebuild := layer.startTraceSpan("WriteResizeRebuild")
+		err = layer.rebuildFileCacheFromStripes(ctx, staged, oldHeader, nextHeader, plan, writeOffset, request.Data)
+		finishResizeRebuild(err)
+		if err != nil {
 			return response, err
 		}
 		staged.header = nextHeader
 	} else {
+		finishCacheUpdate := layer.startTraceSpan("WriteCacheUpdate")
+		cacheUpdateFinished := false
+		defer func() {
+			if !cacheUpdateFinished {
+				finishCacheUpdate(err)
+			}
+		}()
 		nextHeader := oldHeader
 		now := time.Now()
 		nextHeader.Mtime, nextHeader.Ctime = now, now
@@ -181,7 +204,9 @@ func (layer *Orchestration) writeLocked(request WriteRequest) (response WriteRes
 				}
 			}
 		}
+		finishHeaderMarshal := layer.startTraceSpan("WriteHeaderMarshal")
 		headerBytes, marshalErr := nextHeader.MarshalBinary()
+		finishHeaderMarshal(marshalErr)
 		if marshalErr != nil {
 			return response, marshalErr
 		}
@@ -203,18 +228,25 @@ func (layer *Orchestration) writeLocked(request WriteRequest) (response WriteRes
 			staged.stripeCache[id] = entry
 		}
 		staged.header = nextHeader
+		finishCacheUpdate(nil)
+		cacheUpdateFinished = true
 	}
 
 	if handle.syncMode != SyncModeNone {
-		if _, err = layer.persistDirtyStripesLocked(ctx, staged, true); err != nil {
+		finishCommit := layer.startTraceSpan("WriteCommit")
+		_, err = layer.persistDirtyStripesLocked(ctx, staged, true)
+		finishCommit(err)
+		if err != nil {
 			return response, err
 		}
 	}
+	finishPublish := layer.startTraceSpan("WriteCachePublish")
 	file.header = staged.header
 	file.stripeCache = staged.stripeCache
 	file.zeroStripeRanges = staged.zeroStripeRanges
 	layer.enqueueDirtyWritebackLocked(file)
 	response.Written = uint32(len(request.Data))
+	finishPublish(nil)
 	return response, nil
 }
 

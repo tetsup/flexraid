@@ -79,8 +79,10 @@ func (d *Distribution) WriteStripeSet(request WriteStripeSetRequest) (response W
 			stripeUnlocks[index]()
 		}
 	}()
+	finishStripeLocks := d.startTraceSpan("WriteStripeSetLockWait")
 	for _, stripeID := range stripeIDs {
 		if err := ctx.Err(); err != nil {
+			finishStripeLocks(err)
 			return response, err
 		}
 		key := stripeIDKey{objectID: request.ObjectID, stripeID: stripeID}
@@ -88,6 +90,7 @@ func (d *Distribution) WriteStripeSet(request WriteStripeSetRequest) (response W
 		unlockMap()
 		stripeUnlocks = append(stripeUnlocks, unlockStripe)
 	}
+	finishStripeLocks(nil)
 	d.mapMu.RLock()
 	_, objectFailed = d.failedObjects[request.ObjectID]
 	d.mapMu.RUnlock()
@@ -101,13 +104,16 @@ func (d *Distribution) WriteStripeSet(request WriteStripeSetRequest) (response W
 			versionUnlocks[index]()
 		}
 	}()
+	finishVersionLocks := d.startTraceSpan("WriteStripeSetVersionLockWait")
 	for _, stripeID := range stripeIDs {
 		if err := ctx.Err(); err != nil {
+			finishVersionLocks(err)
 			return response, err
 		}
 		key := stripeIDKey{objectID: request.ObjectID, stripeID: stripeID}
 		versionUnlocks = append(versionUnlocks, d.lockVersion(key, request.Version, true))
 	}
+	finishVersionLocks(nil)
 
 	// Data Stripes are written in ascending order. Stripe 0 is always last and
 	// publishes the watermark only after all updated data Versions are ready.
@@ -122,7 +128,9 @@ func (d *Distribution) WriteStripeSet(request WriteStripeSetRequest) (response W
 		if err := ctx.Err(); err != nil {
 			return response, err
 		}
+		finishLoadStripe := d.startTraceSpan("WriteStripeSetLoadStripe")
 		stripeRequest, loadErr := request.LoadStripe(ctx, stripeID)
+		finishLoadStripe(loadErr)
 		if loadErr != nil {
 			return response, fmt.Errorf("load Stripe %d for Version %d: %w", stripeID, request.Version, loadErr)
 		}
@@ -143,7 +151,9 @@ func (d *Distribution) WriteStripeSet(request WriteStripeSetRequest) (response W
 		if stripeID == 0 {
 			commitStripeIDs = stripeIDs
 		}
+		finishWriteStripe := d.startTraceSpan("WriteStripeSetWriteStripe")
 		written, writeErr := d.writeStripeLocked(stripeRequest, request.Version, true, commitStripeIDs)
+		finishWriteStripe(writeErr)
 		response.WrittenChunks += written.WrittenChunks
 		if writeErr != nil {
 			return response, fmt.Errorf("write Stripe %d: %w", stripeID, writeErr)

@@ -159,6 +159,18 @@ func (c *metricsCollector) recordOperation(name string, duration time.Duration, 
 	}
 }
 
+func (layer *Orchestration) startTraceSpan(operation string) func(error) {
+	if layer.trace == nil {
+		return func(error) {}
+	}
+	state, ok := layer.trace.(interface{ IsEnabled() bool })
+	if !ok || !state.IsEnabled() {
+		return func(error) {}
+	}
+	started := time.Now()
+	return func(err error) { layer.trace.Record("Orchestration."+operation, started, err) }
+}
+
 func (layer *Orchestration) recordOperation(name string, started time.Time, err error) {
 	if layer.trace != nil {
 		layer.trace.Record("Orchestration."+name, started, err)

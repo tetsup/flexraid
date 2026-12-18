@@ -19,11 +19,15 @@ func (layer *Orchestration) readStripeCacheEntryLocked(
 	header header,
 	loadOnMiss bool,
 	consumeZeroRange bool,
-) (*stripeCacheEntry, error) {
+) (result *stripeCacheEntry, err error) {
+	finishLookup := layer.startTraceSpan("StripeCacheLookup")
+	defer func() { finishLookup(err) }()
 	key := uint64(geometry.StripeID)
 	file.stripeCacheMu.Lock()
 	if cached := file.stripeCache[key]; cached != nil {
+		finishHit := layer.startTraceSpan("StripeCacheHitClone")
 		entry := cloneStripeCacheEntry(cached)
+		finishHit(nil)
 		file.stripeCacheMu.Unlock()
 		return entry, nil
 	}
@@ -36,15 +40,19 @@ func (layer *Orchestration) readStripeCacheEntryLocked(
 		return nil, fmt.Errorf("Stripe 0 cache is missing for Object %s: %w", file.objectID.String(), distribution.ErrDataCorrupted)
 	}
 	if containsStripeRange(file.zeroStripeRanges, key) {
+		finishZero := layer.startTraceSpan("StripeCacheZeroRange")
 		if consumeZeroRange {
 			file.zeroStripeRanges = removeStripeFromRanges(file.zeroStripeRanges, key)
 		}
 		file.stripeCacheMu.Unlock()
+		finishZero(nil)
 		return &stripeCacheEntry{data: make([]byte, int(geometry.Capacity)), state: stripeCacheClean}, nil
 	}
 	file.stripeCacheMu.Unlock()
 
+	finishMiss := layer.startTraceSpan("StripeCacheMissRead")
 	data, version, err := layer.readStripeValidatedWithVersion(ctx, file.objectID, header, geometry)
+	finishMiss(err)
 	if err != nil {
 		return nil, err
 	}
