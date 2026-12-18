@@ -108,3 +108,54 @@ func TestReadWriteRecordsInternalProcessingSpans(t *testing.T) {
 		}
 	}
 }
+
+func TestEvictChunkPayloadCacheClearsStripeAndVersionPayloads(t *testing.T) {
+	created, err := New(NewRequest{IOs: makeIOs(t, 4)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	objectID := testObjectID()
+	written, err := created.Layer.writeStripe(WriteStripeRequest{
+		Context: context.Background(), ObjectID: objectID, StripeID: 3, ChunkSize: 8,
+		Layout: Layout{Type: LayoutParity, NumChunks: 3}, IOIndexes: []int{0, 1, 2, 3}, Data: []byte("evict me"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := stripeIDKey{objectID: objectID, stripeID: 3}
+	created.Layer.mapMu.Lock()
+	var wantEntries, wantBytes uint64
+	for no, location := range created.Layer.objects[objectID][3].chunks {
+		location.data = []byte("cached-payload")
+		created.Layer.objects[objectID][3].chunks[no] = location
+		wantEntries++
+		wantBytes += uint64(len(location.data))
+	}
+	for no, location := range created.Layer.versions[key][written.Version].chunks {
+		location.data = []byte("cached-payload")
+		created.Layer.versions[key][written.Version].chunks[no] = location
+		wantEntries++
+		wantBytes += uint64(len(location.data))
+	}
+	created.Layer.mapMu.Unlock()
+
+	got, err := created.Layer.EvictChunkPayloadCache(EvictChunkPayloadCacheRequest{Context: context.Background()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.EvictedEntries != wantEntries || got.EvictedBytes != wantBytes {
+		t.Fatalf("eviction = %+v, want entries=%d bytes=%d", got, wantEntries, wantBytes)
+	}
+	created.Layer.mapMu.RLock()
+	defer created.Layer.mapMu.RUnlock()
+	for no, location := range created.Layer.objects[objectID][3].chunks {
+		if location.data != nil {
+			t.Errorf("current Stripe chunk %d payload remains cached", no)
+		}
+	}
+	for no, location := range created.Layer.versions[key][written.Version].chunks {
+		if location.data != nil {
+			t.Errorf("Version chunk %d payload remains cached", no)
+		}
+	}
+}

@@ -34,6 +34,7 @@ type workerServiceServer interface {
 	StopTrace(context.Context, *emptypb.Empty) (*structpb.Struct, error)
 	GetTrace(context.Context, *emptypb.Empty) (*structpb.Struct, error)
 	GetRuntimeMetrics(context.Context, *emptypb.Empty) (*structpb.Struct, error)
+	EvictCleanStripeCache(context.Context, *emptypb.Empty) (*structpb.Struct, error)
 	GetDetailedStatus(context.Context, *emptypb.Empty) (*structpb.Struct, error)
 	Inspect(context.Context, *emptypb.Empty) (*structpb.Struct, error)
 	SpinUp(context.Context, *structpb.Struct) (*structpb.Struct, error)
@@ -66,6 +67,14 @@ func (service *workerService) StopTrace(ctx context.Context, _ *emptypb.Empty) (
 
 func (service *workerService) GetTrace(ctx context.Context, _ *emptypb.Empty) (*structpb.Struct, error) {
 	response, err := service.management.GetTrace(GetTraceRequest{Context: ctx})
+	if err != nil {
+		return nil, managementRPCError(err)
+	}
+	return encodeWorkerResponse(response)
+}
+
+func (service *workerService) EvictCleanStripeCache(ctx context.Context, _ *emptypb.Empty) (*structpb.Struct, error) {
+	response, err := service.management.EvictCleanStripeCache(EvictCleanStripeCacheRequest{Context: ctx})
 	if err != nil {
 		return nil, managementRPCError(err)
 	}
@@ -330,6 +339,12 @@ func workerEmptyHandler(server any, ctx context.Context, decoder func(any) error
 	return interceptor(ctx, in, &grpc.UnaryServerInfo{Server: server, FullMethod: "/flexraid.worker.v1.WorkerService/" + method}, handler)
 }
 
+func workerEvictCleanStripeCacheHandler(server any, ctx context.Context, decoder func(any) error, interceptor grpc.UnaryServerInterceptor) (any, error) {
+	return workerEmptyHandler(server, ctx, decoder, interceptor, "EvictCleanStripeCache", func(ctx context.Context, service workerServiceServer) (any, error) {
+		return service.EvictCleanStripeCache(ctx, &emptypb.Empty{})
+	})
+}
+
 func workerGetRuntimeMetricsHandler(server any, ctx context.Context, decoder func(any) error, interceptor grpc.UnaryServerInterceptor) (any, error) {
 	return workerEmptyHandler(server, ctx, decoder, interceptor, "GetRuntimeMetrics", func(ctx context.Context, service workerServiceServer) (any, error) {
 		return service.GetRuntimeMetrics(ctx, &emptypb.Empty{})
@@ -430,6 +445,7 @@ var workerServiceDescription = grpc.ServiceDesc{
 		{MethodName: "StopTrace", Handler: workerStopTraceHandler},
 		{MethodName: "GetTrace", Handler: workerGetTraceHandler},
 		{MethodName: "GetRuntimeMetrics", Handler: workerGetRuntimeMetricsHandler},
+		{MethodName: "EvictCleanStripeCache", Handler: workerEvictCleanStripeCacheHandler},
 		{MethodName: "GetDetailedStatus", Handler: workerGetDetailedStatusHandler},
 		{MethodName: "Inspect", Handler: workerInspectHandler},
 		{MethodName: "SpinUp", Handler: workerSpinUpHandler},

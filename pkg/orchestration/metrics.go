@@ -131,7 +131,7 @@ func newMetricsCollector() *metricsCollector {
 		"Create", "Mkdir", "Symlink", "Link", "Unlink", "Rmdir", "Rename",
 		"Lookup", "GetAttr", "ReadDir", "Open", "Release", "Read", "Write",
 		"Truncate", "SetAttr", "ReadLink", "Flush", "Fsync", "StatFs", "Cleanup",
-		"InspectNamespace", "GetMetrics", "StartCleanupWorker", "StopCleanupWorker", "SetCleanupPermissionStore", "WritebackNext",
+		"InspectNamespace", "GetMetrics", "StartCleanupWorker", "StopCleanupWorker", "SetCleanupPermissionStore", "WritebackNext", "EvictCleanStripeCache",
 	} {
 		collector.operations[name] = &operationMetricState{}
 	}

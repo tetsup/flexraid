@@ -43,7 +43,7 @@ func TestCreateBenchmarkFilesCreatesDistinctRandomFiles(t *testing.T) {
 	}
 }
 
-func TestOverwriteAndColdReadProcessEachGeneratedFileOnce(t *testing.T) {
+func TestOverwriteAndReadProcessEachGeneratedFileOnce(t *testing.T) {
 	root := t.TempDir()
 	files, _, _, _, err := createBenchmarkFiles([]string{root}, 4096, 4)
 	if err != nil {
@@ -56,7 +56,7 @@ func TestOverwriteAndColdReadProcessEachGeneratedFileOnce(t *testing.T) {
 	if writes != int64(len(files)) || bytesWritten != writes*4096 || elapsed <= 0 {
 		t.Fatalf("overwrite bytes=%d operations=%d elapsed=%s", bytesWritten, writes, elapsed)
 	}
-	bytesRead, reads, readElapsed, err := measureColdRead(files, 4096)
+	bytesRead, reads, readElapsed, err := measureRead(files, 4096)
 	if err != nil {
 		t.Fatal(err)
 	}

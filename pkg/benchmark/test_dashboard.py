@@ -67,12 +67,12 @@ class DashboardGenerationTest(unittest.TestCase):
     def test_dashboard_timeline_ranges_and_large_array_safe_extrema(self):
         template = Path(__file__).with_name("dashboard_template.html").read_text(encoding="utf-8")
         self.assertIn('data-timeline-range="all"', template)
-        self.assertIn('data-timeline-range="write"', template)
-        self.assertIn('data-timeline-range="overwrite"', template)
+        for phase in ('cold-write', 'cached-overwrite', 'cold-overwrite', 'cached-read', 'cold-read'):
+            self.assertIn(f'data-timeline-range="{phase}"', template)
+            self.assertIn(f"'{phase}'", template)
         self.assertIn('id="logicalWriteSelect"', template)
         self.assertIn("s.operation==='Orchestration.Write'", template)
         self.assertIn("logicalWriteSelect.addEventListener('change'", template)
-        self.assertIn('data-timeline-range="read"', template)
         self.assertIn("function minMax(values)", template)
         self.assertNotRegex(template, r"Math\.(?:min|max)\(\.\.\.")
 

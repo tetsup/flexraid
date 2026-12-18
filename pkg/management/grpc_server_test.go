@@ -62,7 +62,7 @@ func TestWorkerGRPCServerRemainsAvailableAcrossLifecyclePhases(t *testing.T) {
 		t.Fatalf("initial GetStatus must expose only Lifecycle: %v", response)
 	}
 
-	for _, method := range []string{"GetDetailedStatus", "Inspect", "GetRuntimeMetrics", "StartTrace", "GetTrace"} {
+	for _, method := range []string{"GetDetailedStatus", "Inspect", "GetRuntimeMetrics", "EvictCleanStripeCache", "StartTrace", "GetTrace"} {
 		if err := connection.Invoke(ctx, "/flexraid.worker.v1.WorkerService/"+method, &emptypb.Empty{}, new(structpb.Struct)); status.Code(err) != codes.FailedPrecondition {
 			t.Errorf("%s during initialization error = %v, want FailedPrecondition", method, err)
 		}
@@ -136,5 +136,27 @@ func TestWorkerGRPCServerRemainsAvailableAcrossLifecyclePhases(t *testing.T) {
 	}
 	if _, err := os.Lstat(socketPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("Worker socket remains after Stop: %v", err)
+	}
+}
+
+func TestWorkerGRPCEvictCleanStripeCache(t *testing.T) {
+	socketPath := filepath.Join(t.TempDir(), "worker.sock")
+	layer, _ := newPublicAPIContractManagementWithConfig(t, Config{GRPCSocketPath: socketPath})
+	startReadyCacheTestManagement(t, layer)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	connection, err := grpc.NewClient("passthrough:///worker", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", socketPath)
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	response := new(structpb.Struct)
+	if err := connection.Invoke(ctx, "/flexraid.worker.v1.WorkerService/EvictCleanStripeCache", &emptypb.Empty{}, response); err != nil {
+		t.Fatalf("EvictCleanStripeCache RPC: %v", err)
+	}
+	if got := response.Fields["EvictedEntries"].GetNumberValue(); got != 0 {
+		t.Fatalf("EvictedEntries = %v, want 0", got)
 	}
 }

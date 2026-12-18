@@ -53,6 +53,7 @@ type options struct {
 	referenceBytes int64
 	ioSize         string
 	disableCleanup bool
+	workerSocket   string
 }
 
 var runtimeMetricsFileMu sync.Mutex
@@ -235,6 +236,7 @@ func Run(args []string) (runErr error) {
 	if err := os.WriteFile(workerConfigPath, []byte(workerConfig), 0600); err != nil {
 		return fmt.Errorf("write temporary Worker configuration: %w", err)
 	}
+	opts.workerSocket = socketPath
 	worker, err = startWorker(workerMountpoint, workerConfigPath, workerLogPath)
 	if err != nil {
 		return err
@@ -290,13 +292,13 @@ func Run(args []string) (runErr error) {
 		fileCount := benchmarkFileCount(block.bytes, opts.referenceBytes, opts.maxFiles)
 		fmt.Printf("Benchmark workload %s: files=%d logical_bytes=%d\n", block.label, fileCount, int64(fileCount)*block.bytes)
 		var files []string
-		for _, direction := range []string{"write", "overwrite", "read"} {
-			fmt.Printf("Running %-10s %-8s %s ...\n", "flexraid", direction, block.label)
+		for _, direction := range []string{"cold-write", "cached-overwrite", "cold-overwrite", "cached-read", "cold-read"} {
+			fmt.Printf("Running %-10s %-16s %s ...\n", "flexraid", direction, block.label)
 			measured, generated, err := runCase(opts, "flexraid", workDirs, block.bytes, block.label, direction, files, fileCount)
 			if err != nil {
 				return fmt.Errorf("flexraid %s %s: %w", direction, block.label, err)
 			}
-			if direction == "write" {
+			if direction == "cold-write" {
 				files = generated
 			}
 			samples = append(samples, measured)
@@ -786,22 +788,31 @@ func removeWorkDirs(paths []string) error {
 }
 
 func runCase(opts options, filesystem string, paths []string, blockSize int64, label, direction string, files []string, fileCount int) (sample, []string, error) {
+	if strings.HasPrefix(direction, "cold-") && filesystem == "flexraid" && direction != "cold-write" {
+		if err := evictRuntimeCaches(opts.workerSocket); err != nil {
+			return sample{}, nil, fmt.Errorf("evict FlexRAID data caches before %s: %w", direction, err)
+		}
+	}
 	if err := dropCaches(); err != nil {
 		return sample{}, nil, fmt.Errorf("drop filesystem caches before %s: %w", direction, err)
 	}
-	fmt.Printf("Cache cleared before %s %s (sync + /proc/sys/vm/drop_caches=3)\n", filesystem, direction)
+	cacheState := "retained"
+	if strings.HasPrefix(direction, "cold-") && filesystem == "flexraid" && direction != "cold-write" {
+		cacheState = "clean nonzero Stripes evicted (Stripe 0 retained)"
+	}
+	fmt.Printf("Kernel caches cleared before %s %s; FlexRAID cache: %s\n", filesystem, direction, cacheState)
 	phaseStarted := time.Now()
 	var bytes, operations int64
 	var elapsed time.Duration
 	var generated []string
 	var err error
 	switch direction {
-	case "write":
+	case "write", "cold-write":
 		generated, bytes, operations, elapsed, err = createBenchmarkFiles(paths, blockSize, fileCount)
-	case "overwrite":
+	case "overwrite", "cached-overwrite", "cold-overwrite":
 		bytes, operations, elapsed, err = measureOverwrite(files, blockSize)
-	case "read":
-		bytes, operations, elapsed, err = measureColdRead(files, blockSize)
+	case "read", "cached-read", "cold-read":
+		bytes, operations, elapsed, err = measureRead(files, blockSize)
 	default:
 		return sample{}, nil, fmt.Errorf("unknown benchmark direction %q", direction)
 	}
@@ -825,7 +836,7 @@ func runCase(opts options, filesystem string, paths []string, blockSize int64, l
 	result.BWBytes = float64(bytes) / elapsed.Seconds()
 	result.IOPS = float64(operations) / elapsed.Seconds()
 	measuredFileCount := len(generated)
-	if direction != "write" {
+	if direction != "write" && direction != "cold-write" {
 		measuredFileCount = len(files)
 	}
 	fmt.Printf("Completed %-8s %-10s %-9s elapsed=%s operations=%d bytes=%d (%.2f MiB) bandwidth=%.2f MiB/s IOPS=%.2f files=%d\n", direction, filesystem, label, elapsed.Round(time.Millisecond), operations, bytes, float64(bytes)/(1024*1024), result.BWBytes/(1024*1024), result.IOPS, measuredFileCount)
@@ -966,7 +977,7 @@ func measureOverwrite(paths []string, blockSize int64) (int64, int64, time.Durat
 	return totalBytes, totalOperations, time.Since(start), nil
 }
 
-func measureColdRead(paths []string, blockSize int64) (int64, int64, time.Duration, error) {
+func measureRead(paths []string, blockSize int64) (int64, int64, time.Duration, error) {
 	if len(paths) == 0 {
 		return 0, 0, 0, errors.New("read phase has no files")
 	}
@@ -1111,6 +1122,33 @@ func collectRuntimeMetrics(socketPath, outputDir, phase string) error {
 	encodeErr := json.NewEncoder(file).Encode(record)
 	closeErr := file.Close()
 	return errors.Join(encodeErr, closeErr)
+}
+
+func evictRuntimeCaches(socketPath string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	connection, err := grpc.NewClient("passthrough:///worker",
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", socketPath)
+		}))
+	if err != nil {
+		return err
+	}
+	defer connection.Close()
+	response := new(structpb.Struct)
+	if err := connection.Invoke(ctx, "/flexraid.worker.v1.WorkerService/EvictCleanStripeCache", &emptypb.Empty{}, response); err != nil {
+		return err
+	}
+	fields := response.AsMap()
+	readCount := func(name string) uint64 {
+		value, _ := fields[name].(float64)
+		return uint64(value)
+	}
+	fmt.Printf("Evicted FlexRAID cache: Orchestration=%d entries/%d bytes, Distribution=%d payloads/%d bytes (Stripe 0 retained)\n",
+		readCount("EvictedEntries"), readCount("EvictedBytes"),
+		readCount("EvictedChunkEntries"), readCount("EvictedChunkPayloadBytes"))
+	return nil
 }
 
 func invokeTraceRPC(socketPath, method string) error {
