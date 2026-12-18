@@ -297,3 +297,19 @@ func TestStripeCacheLockEntryIsRetainedForWaitersAndRemovedAfterLastUnlock(t *te
 		t.Fatal("Stripe lock entry remained after its reference count reached zero")
 	}
 }
+
+func TestStripeCacheLockEntryCount(t *testing.T) {
+	file := &runtimeFile{}
+	if got := stripeCacheLockEntryCount(file); got != 0 {
+		t.Fatalf("empty lock set count = %d, want 0", got)
+	}
+	handle := stripeCacheLock(file, 12)
+	handle.RLock()
+	if got := stripeCacheLockEntryCount(file); got != 1 {
+		t.Fatalf("active lock set count = %d, want 1", got)
+	}
+	handle.RUnlock()
+	if got := stripeCacheLockEntryCount(file); got != 0 {
+		t.Fatalf("released lock set count = %d, want 0", got)
+	}
+}

@@ -1,9 +1,12 @@
 # flexraid benchmark
 
-Two independent benchmarks are provided:
+Three benchmark modes are provided:
 
 - `flexraid benchmark` measures I/O through an isolated temporary FlexRAID Worker and FUSE mount.
-- `flexraid benchmark raw` measures a directory on an arbitrary mounted filesystem. It does not load FlexRAID configuration, resolve device IDs, start a Worker, or mount FUSE. CI runs each request size with the background Cleanup worker both enabled and disabled, producing 12 FlexRAID result sets. The raw ext4 baseline is measured once per request size and is included with the Cleanup-enabled result.
+- `flexraid benchmark raw` measures a directory on an arbitrary mounted filesystem. It does not load FlexRAID configuration, resolve device IDs, start a Worker, or mount FUSE.
+- `flexraid benchmark endurance` maintains a large logical working set, applies randomized read / overwrite / delete-and-recreate operations, and observes Worker memory and cache retention over time.
+
+CI runs the throughput benchmark with the background Cleanup worker both enabled and disabled, producing 12 FlexRAID result sets. The raw ext4 baseline is measured once per request size and is included with the Cleanup-enabled result.
 
 The raw directory benchmark reports Write, Overwrite, and Read. The FlexRAID benchmark reports five separate phases—Cold Write, Cached Overwrite, Cold Overwrite, Cached Read, and Cold Read—for the same I/O request sizes. Every phase processes a fixed number of files; elapsed time is measured, not used as a stopping condition.
 
@@ -51,10 +54,54 @@ The raw benchmark continues to run its three Write / Overwrite / Read phases wit
 
 ## Output
 
-Each command writes `summary.csv`, `summary.md` to its output directory. Both summaries use the same columns, including a filesystem identifier, so CI or other external tooling can combine and compare independent runs. The commands do not launch each other or perform comparisons automatically.
+The throughput and raw benchmark commands write `summary.csv` and `summary.md` to their output directories. The endurance benchmark writes the time-series and operation artifacts described in its section. The throughput and raw summaries use the same columns, including a filesystem identifier, so CI or other external tooling can combine and compare independent runs. The commands do not launch each other or perform comparisons automatically.
 
 CI aggregates all 12 I/O-size / Cleanup-mode matrix artifacts into a separate `benchmark-performance-dashboard` artifact containing one `index.html`. The dashboard labels each dataset with its Cleanup mode; raw ext4 baseline data appears with the Cleanup-enabled dataset for each size. The HTML embeds every size's JSON/JSONL-derived data and its dashboard view; no adjacent files, relative paths, fetch requests, web server, or network access are needed. Open that single HTML file directly, including from Android Chrome. The dataset buttons switch the embedded I/O-size / Cleanup-mode results without reloading the page. Its Overview, Memory, Cache, Operations, Timeline, and System views summarize the CSV and JSONL outputs for the selected size. The Timeline aligns Worker spans, benchmark phase boundaries, Go runtime samples, and Linux process/system samples using Unix timestamps; its Overall and five FlexRAID phase controls switch between the complete wall-clock view and phase-focused views expanded to the full chart width. The Timeline filters logical files by the selected phase, then filters Stripe IDs by the selected logical file. Selecting a Stripe displays its Distribution write and descendants alongside the enclosing `Orchestration.Write` span on the same time axis, making the logical write duration directly comparable with Stripe-level processing. Selecting a time shows the spans and benchmark phase active at that instant. `trace.json` includes the Unix timestamp of the trace origin so monotonic span offsets can be aligned with wall-clock samples. `phase-timeline.jsonl` records the measured start and end of each phase (excluding the preceding cache eviction and kernel page-cache drop).
 
 For FlexRAID runs, `trace.json` contains nested Worker operation spans. Orchestration write spans break down Object/File lock waits, write preparation, Stripe selection and cache-lock waits, cache-index cloning (map entries only), cache hit/miss resolution and copy-on-write cloning of touched Stripe payloads, resize rebuild, cache mutation, Header marshaling, Commit, and cache publication. Distribution write spans expose Stripe/Version lock waits, Stripe loading, and per-Stripe write processing before the existing split/parity/encode/physical-I/O spans. Trace spans carry ObjectID on logical writes and ObjectID / StripeID on committed Stripe writes, allowing the Timeline to group multiple FUSE Write calls into one logical file and filter Stripe processing within that file. Older trace artifacts without identity metadata fall back to per-Write-call selection. Distribution spans include `StripeLockWait` (time waiting to acquire the per-Stripe lock, including the map-lock acquisition path), `StripeLockHold`, `StripeVersionAllocate`, `StripeVersionPublish`, `StripeCacheLoad`, `StripeSplit`, `MirrorChunkCopy`, `ParityGenerate`, `ChunkEncode`, `ChunkDecode`, and `StripeRestore`. Physical `IO.Read` / `IO.Write` spans remain separate, so CPU-side work can be distinguished from physical file operations. Span durations are inclusive; nested spans overlap their parent and must not be summed as independent wall-clock time. The trace retains the first 500,000 spans and reports how many later events were dropped after reaching the cap. Internal spans are recorded only while tracing is enabled.
 
 For FlexRAID runs, the output also includes `go-runtime-metrics.jsonl`, sampled every 10 seconds and after each phase. It records all supported Go `runtime/metrics` values separately for the Worker and benchmark client, including live heap, heap objects, heap idle/released, stacks, GC cycles and GC CPU time, plus explicit Distribution and Orchestration cache counters/retained payload bytes. Cache map/queue entry counts are exact; retained byte counts cover cached payloads and strings, not Go map bucket, pointer, allocator-span, or object-header overhead. Those overheads are included in the process RSS and Go heap totals rather than estimated or double-counted. The CI resource monitor writes `system.jsonl` with host memory/cache categories (`Cached`, `Buffers`, active/inactive anonymous/file pages, reclaimable/unreclaimable slab, dirty/writeback), cgroup memory categories when available, swap and PSI, and per-process `/proc` RSS/PSS/anonymous/file-backed/shared/swap details for the Worker and benchmark client. These values are intentionally reported as separate overlapping views: Go heap is part of Worker RSS, and Linux page cache is not additive to process RSS. `worker.pid` and `benchmark.pid` are transient files removed during normal benchmark cleanup.
+## Endurance benchmark
+
+`flexraid benchmark endurance` creates a large **logical working set** on an isolated temporary Worker, then repeatedly reads, overwrites, and deletes/recreates randomly selected files while recording memory and cache retention. The logical data set is sparse at startup: it is created with `truncate`, not bulk-written or bulk-read. Only ranges touched by the randomized workload can populate the runtime cache. This allows a 12 GiB logical workload to run without first allocating 12 GiB of cache memory.
+
+```sh
+sudo ./bin/flexraid benchmark endurance \
+  --config /etc/flexraid/config.yaml \
+  --target-logical-bytes 12884901888 \
+  --cache-limit-bytes 2147483648 \
+  --file-size 67108864 \
+  --duration 30m \
+  --idle-duration 2m \
+  --sample-interval 5s \
+  --ops-per-second 5 \
+  --seed 1 \
+  --output ./flexraid-endurance-cleanup
+```
+
+The defaults are a 12 GiB logical working set, a 2 GiB cache-payload threshold, 64 MiB sparse files, 30 minutes of randomized load, and 5 operations per second. A separate Worker RSS safety guard defaults to 10 GiB and is automatically reduced to 70% of the detected cgroup memory limit when that is lower; `--max-worker-rss-bytes` can lower it further. If the guard is reached, randomized operations stop, the remaining files are deleted, and the summary records that the run was truncated. This prevents the no-cleanup comparison from intentionally running the Worker into an OOM condition. The randomized workload defaults to 60% range reads (64 KiB–2 MiB), 25% range overwrites (64 KiB–1 MiB, each followed by `Sync`), and 15% delete-and-recreate operations. The active logical working set remains approximately constant while replacement continually introduces new Object IDs. A fixed seed makes operation selection, offsets, and payloads reproducible. `--ops-per-second 0` removes the rate limit. The percentages must sum to 100.
+
+When the sampled cache payload exceeds `--cache-limit-bytes`, the benchmark calls the existing `EvictCleanStripeCache` management API. It records the payload before and after eviction and the number of bytes evicted. Dirty entries are not discarded; all workload overwrites are synced before the next operation. This is a **benchmark-side threshold controller** using the explicit eviction API, not a claim that the production Worker currently has an automatic 2 GiB memory-threshold setting. `--disable-cache-cleanup` disables these benchmark-triggered eviction calls, providing the unbounded-cache comparison. `--disable-background-cleanup` independently disables the existing physical Cleanup worker; it is off by default and should normally remain unchanged between comparison runs.
+
+For a controlled comparison, run the same seed, duration, logical target, operation rate, and config twice, changing only the output directory and `--disable-cache-cleanup`:
+
+```sh
+# Cache eviction enabled (2 GiB target)
+sudo ./bin/flexraid benchmark endurance --config /etc/flexraid/config.yaml --output ./endurance-cleanup-on
+
+# Cache eviction disabled (observe retained growth; use a memory-capped test host)
+sudo ./bin/flexraid benchmark endurance --config /etc/flexraid/config.yaml --disable-cache-cleanup --output ./endurance-cleanup-off
+```
+
+After the randomized phase, the benchmark deletes every remaining file and continues sampling during the post-delete idle period. This separates memory retained by the live working set from memory retained after all test Objects have been deleted. The temporary Worker and storage roots are removed at the end; if unmount fails, storage and workspace are preserved for diagnosis.
+
+The output directory contains:
+
+- `endurance-manifest.json`: workload parameters, cache threshold, cleanup modes, and seed.
+- `operations.jsonl`: timestamped create/truncate, read, overwrite/sync, delete/recreate, and cache-eviction events.
+- `endurance-metrics.jsonl`: time-series Worker Go runtime metrics, cache/index counters and retained payload bytes, Worker `/proc` RSS/HWM/anonymous/file-backed/swap values, operation totals, active file count, and live logical bytes.
+- `endurance-summary.json`: elapsed time, final operation totals, cache-eviction count/bytes, and observed peak cache payload / Worker RSS high-water mark.
+- `endurance-dashboard.html`: offline time-series charts for RSS, Go heap, cache payload, operation progression, and cache-eviction events.
+- `worker.log`: Worker output, including failures.
+
+RSS, Go heap, and cache payload bytes are overlapping views and must not be added. Cache payload bytes exclude map buckets, pointers, allocator overhead, and object headers. The 2 GiB threshold applies to reported cache payload, not RSS; RSS may temporarily exceed it due to runtime overhead, dirty/stripe-zero retention, allocator behavior, and sampling interval. The requested demonstration target is to keep Worker RSS peak below 4 GiB while the cache payload is repeatedly driven back below 2 GiB. The benchmark reports the observed result; it does not assume that target is met. The no-cleanup comparison may stop at the RSS safety guard before reaching the full 12 GiB logical-data footprint in cache; its observed peak and `memory_guard_triggered` field make that limitation explicit. The test requires four available configured drives and enough free space for the logical working set plus parity/overhead; it starts its own Worker and refuses to run when the configured production FUSE mountpoint is already mounted.

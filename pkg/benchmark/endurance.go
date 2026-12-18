@@ -1,0 +1,890 @@
+package benchmark
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"math/rand"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/tetsup/flexraid/pkg/management"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/protobuf/types/known/emptypb"
+	"google.golang.org/protobuf/types/known/structpb"
+)
+
+const (
+	defaultEnduranceTarget       = int64(12 << 30)
+	defaultEnduranceFileSize     = int64(64 << 20)
+	defaultEnduranceDuration     = 30 * time.Minute
+	defaultEnduranceIdleDuration = 2 * time.Minute
+	defaultEnduranceSample       = 5 * time.Second
+	defaultEnduranceOpsPerSecond = 5
+	defaultEnduranceCacheLimit   = int64(2 << 30)
+	defaultEnduranceRSSGuard     = int64(10 << 30)
+	enduranceIOBufferSize        = 1 << 20
+	enduranceReadMax             = 2 << 20
+	enduranceReadMin             = 64 << 10
+	enduranceWriteMax            = 1 << 20
+	enduranceWriteMin            = 64 << 10
+)
+
+var enduranceMetricsFileMu sync.Mutex
+
+type enduranceOptions struct {
+	configPath               string
+	outputDir                string
+	targetBytes              int64
+	cacheLimitBytes          int64
+	maxWorkerRSSBytes        int64
+	fileSize                 int64
+	duration                 time.Duration
+	idleDuration             time.Duration
+	sampleInterval           time.Duration
+	opsPerSecond             int
+	seed                     int64
+	readPercent              int
+	writePercent             int
+	replacePercent           int
+	disableCacheCleanup      bool
+	disableBackgroundCleanup bool
+}
+
+type enduranceFile struct {
+	id   uint64
+	path string
+	size int64
+}
+
+type enduranceCounters struct {
+	created           atomic.Uint64
+	read              atomic.Uint64
+	written           atomic.Uint64
+	deleted           atomic.Uint64
+	failed            atomic.Uint64
+	active            atomic.Int64
+	bytes             atomic.Int64
+	cachePayloadBytes atomic.Int64
+	peakCacheBytes    atomic.Int64
+	peakRSSKiB        atomic.Uint64
+	sampleErrors      atomic.Uint64
+	evictions         atomic.Uint64
+	evictedBytes      atomic.Int64
+	memoryGuardLimit  atomic.Int64
+	memoryGuardHit    atomic.Bool
+}
+
+type enduranceRecorder struct {
+	mu      sync.Mutex
+	file    *os.File
+	encoder *json.Encoder
+}
+
+type enduranceOperation struct {
+	UnixTimeNS       int64  `json:"unix_time_ns"`
+	StartedNS        int64  `json:"started_at_unix_ns"`
+	EndedNS          int64  `json:"finished_at_unix_ns"`
+	Phase            string `json:"phase"`
+	Operation        string `json:"operation"`
+	FileID           uint64 `json:"file_id,omitempty"`
+	Bytes            int64  `json:"bytes,omitempty"`
+	Offset           int64  `json:"offset,omitempty"`
+	DurationNS       int64  `json:"duration_ns"`
+	Status           string `json:"status"`
+	Error            string `json:"error,omitempty"`
+	CacheBytesBefore int64  `json:"cache_bytes_before,omitempty"`
+	CacheBytesAfter  int64  `json:"cache_bytes_after,omitempty"`
+	EvictedBytes     int64  `json:"evicted_bytes,omitempty"`
+}
+
+type enduranceSample struct {
+	UnixTimeNS        int64             `json:"unix_time_ns"`
+	ElapsedNS         int64             `json:"elapsed_ns"`
+	Phase             string            `json:"phase"`
+	ActiveFiles       int64             `json:"active_files"`
+	LiveLogicalBytes  int64             `json:"live_logical_bytes"`
+	Operations        map[string]uint64 `json:"operations"`
+	CachePayloadBytes int64             `json:"cache_payload_bytes"`
+	WorkerMetrics     map[string]any    `json:"worker_metrics"`
+	BenchmarkMetrics  map[string]any    `json:"benchmark_metrics"`
+	ProcessMemory     map[string]any    `json:"process_memory"`
+}
+
+func runEndurance(args []string) (runErr error) {
+	var opts enduranceOptions
+	flags := flag.NewFlagSet("flexraid benchmark endurance", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	flags.StringVar(&opts.configPath, "config", "", "Worker YAML configuration")
+	flags.StringVar(&opts.outputDir, "output", "./flexraid-endurance-results", "result directory")
+	flags.Int64Var(&opts.targetBytes, "target-logical-bytes", defaultEnduranceTarget, "logical working-set size; files are sparse until touched")
+	flags.Int64Var(&opts.cacheLimitBytes, "cache-limit-bytes", defaultEnduranceCacheLimit, "cache payload threshold that triggers cache eviction")
+	flags.Int64Var(&opts.maxWorkerRSSBytes, "max-worker-rss-bytes", defaultEnduranceRSSGuard, "stop workload before Worker RSS reaches this safety limit; automatically capped by the container memory limit")
+	flags.Int64Var(&opts.fileSize, "file-size", defaultEnduranceFileSize, "size of each retained file")
+	flags.DurationVar(&opts.duration, "duration", defaultEnduranceDuration, "duration of the randomized workload")
+	flags.DurationVar(&opts.idleDuration, "idle-duration", defaultEnduranceIdleDuration, "observation time after all workload files are deleted")
+	flags.DurationVar(&opts.sampleInterval, "sample-interval", defaultEnduranceSample, "interval for memory and cache samples")
+	flags.IntVar(&opts.opsPerSecond, "ops-per-second", defaultEnduranceOpsPerSecond, "target randomized operations per second; 0 means as fast as possible")
+	flags.Int64Var(&opts.seed, "seed", 1, "deterministic random seed")
+	flags.IntVar(&opts.readPercent, "read-percent", 60, "percentage of randomized operations that read")
+	flags.IntVar(&opts.writePercent, "write-percent", 25, "percentage of randomized operations that overwrite")
+	flags.IntVar(&opts.replacePercent, "replace-percent", 15, "percentage of randomized operations that delete and recreate a file")
+	flags.BoolVar(&opts.disableCacheCleanup, "disable-cache-cleanup", false, "disable benchmark-triggered cache eviction")
+	flags.BoolVar(&opts.disableBackgroundCleanup, "disable-background-cleanup", false, "disable the Worker background physical Cleanup loop")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return fmt.Errorf("unexpected arguments: %s", strings.Join(flags.Args(), " "))
+	}
+	if opts.configPath == "" {
+		return errors.New("--config is required")
+	}
+	if opts.targetBytes <= 0 || opts.cacheLimitBytes <= 0 || opts.maxWorkerRSSBytes <= 0 || opts.fileSize <= 0 || opts.duration <= 0 || opts.idleDuration < 0 || opts.sampleInterval <= 0 || opts.opsPerSecond < 0 || opts.opsPerSecond > 1000 {
+		return errors.New("target bytes, file size, duration and sample interval must be positive; idle duration and operation rate must not be negative")
+	}
+	if opts.readPercent < 0 || opts.writePercent < 0 || opts.replacePercent < 0 || opts.readPercent+opts.writePercent+opts.replacePercent != 100 {
+		return errors.New("read, write and replace percentages must be non-negative and sum to 100")
+	}
+
+	config, err := management.LoadConfig(opts.configPath)
+	if err != nil {
+		return fmt.Errorf("load Worker configuration: %w", err)
+	}
+	if len(config.Disks) < 4 {
+		return fmt.Errorf("configuration has %d disks; at least 4 are required", len(config.Disks))
+	}
+	if err := management.ValidateDriveMappings(config.Disks); err != nil {
+		return fmt.Errorf("validate configured physical drives: %w", err)
+	}
+	config.Mountpoint, err = filepath.Abs(config.Mountpoint)
+	if err != nil {
+		return fmt.Errorf("resolve configured FUSE mountpoint: %w", err)
+	}
+	for index := range config.Disks {
+		config.Disks[index].Root, err = filepath.Abs(config.Disks[index].Root)
+		if err != nil {
+			return fmt.Errorf("resolve disk %d storage root: %w", index+1, err)
+		}
+		config.Disks[index].Mountpoint, err = filepath.Abs(config.Disks[index].Mountpoint)
+		if err != nil {
+			return fmt.Errorf("resolve disk %d physical mountpoint: %w", index+1, err)
+		}
+	}
+	if mounted, err := isFUSEMountpoint(config.Mountpoint); err != nil {
+		return fmt.Errorf("inspect configured FUSE mountpoint: %w", err)
+	} else if mounted {
+		return fmt.Errorf("configured Worker is already mounted at %s; unmount it before running an isolated endurance test", config.Mountpoint)
+	}
+	if err := validatePhysicalMountpoints(config.Disks); err != nil {
+		return err
+	}
+	if err := validateOutputPath(opts.outputDir, config); err != nil {
+		return err
+	}
+	cgroupLimit := readCgroupMemoryLimit()
+	effectiveRSSLimit := clampEnduranceRSSLimit(opts.maxWorkerRSSBytes, cgroupLimit)
+	selected, err := selectBenchmarkDisks(config.Disks)
+	if err != nil {
+		return err
+	}
+	perDiskRequired := opts.targetBytes/3 + (256 << 20)
+	if err := validateBenchmarkCapacity(selected, perDiskRequired); err != nil {
+		return fmt.Errorf("logical working set does not fit configured drives: %w", err)
+	}
+	if err := os.MkdirAll(opts.outputDir, 0755); err != nil {
+		return fmt.Errorf("create output directory: %w", err)
+	}
+	for _, name := range []string{"endurance-manifest.json", "endurance-metrics.jsonl", "operations.jsonl", "endurance-summary.json", "endurance-dashboard.html", "worker.log"} {
+		if _, err := os.Stat(filepath.Join(opts.outputDir, name)); err == nil {
+			return fmt.Errorf("output file %s already exists; choose a new --output directory", name)
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("inspect output file %s: %w", name, err)
+		}
+	}
+
+	fileCount64 := 1 + (opts.targetBytes-1)/opts.fileSize
+	if fileCount64 > int64(^uint(0)>>1) {
+		return errors.New("target cache size requires too many files")
+	}
+	fileCount := int(fileCount64)
+	fmt.Printf("Endurance workload: logical_bytes=%d (%.2f GiB), cache_limit=%d (%.2f GiB), file_size=%d, files=%d, duration=%s, idle=%s, rate=%d ops/s, cache_cleanup=%t, rss_guard=%.2f GiB, seed=%d\n",
+		opts.targetBytes, float64(opts.targetBytes)/(1<<30), opts.cacheLimitBytes, float64(opts.cacheLimitBytes)/(1<<30), opts.fileSize, fileCount, opts.duration, opts.idleDuration, opts.opsPerSecond, !opts.disableCacheCleanup, float64(effectiveRSSLimit)/(1<<30), opts.seed)
+	for index, disk := range selected {
+		fmt.Printf("Endurance drive %d: WWN=%s mountpoint=%s\n", index+1, disk.WWN, disk.Mountpoint)
+	}
+
+	workspace, err := os.MkdirTemp("", "flexraid-endurance-")
+	if err != nil {
+		return fmt.Errorf("create endurance workspace: %w", err)
+	}
+	var storageRoots, workDirs []string
+	var worker *workerProcess
+	workerLogPath := filepath.Join(workspace, "worker.log")
+	defer func() {
+		if cleanupErr := removeWorkDirs(workDirs); cleanupErr != nil {
+			runErr = errors.Join(runErr, cleanupErr)
+		}
+		mountStillActive := false
+		if worker != nil {
+			if stopErr := worker.stop(); stopErr != nil {
+				runErr = errors.Join(runErr, stopErr)
+			}
+			if logData, readErr := os.ReadFile(workerLogPath); readErr == nil {
+				if writeErr := os.WriteFile(filepath.Join(opts.outputDir, "worker.log"), logData, 0644); writeErr != nil {
+					runErr = errors.Join(runErr, fmt.Errorf("save Worker log: %w", writeErr))
+				}
+			} else {
+				runErr = errors.Join(runErr, fmt.Errorf("read Worker log: %w", readErr))
+			}
+			mounted, mountErr := isFUSEMountpoint(worker.mountpoint)
+			if mountErr != nil || mounted {
+				mountStillActive = true
+				runErr = errors.Join(runErr, fmt.Errorf("temporary Worker mount may still be active; preserving storage roots %v and workspace %s (mount check error: %v)", storageRoots, workspace, mountErr))
+			}
+		}
+		if !mountStillActive {
+			if cleanupErr := removeWorkDirs(storageRoots); cleanupErr != nil {
+				runErr = errors.Join(runErr, cleanupErr)
+			}
+			if cleanupErr := os.RemoveAll(workspace); cleanupErr != nil {
+				runErr = errors.Join(runErr, fmt.Errorf("remove endurance workspace %s: %w", workspace, cleanupErr))
+			}
+		}
+	}()
+
+	storageRoots, err = createTemporaryStorageRoots(selected)
+	if err != nil {
+		return err
+	}
+	workerMountpoint := filepath.Join(workspace, "mount")
+	socketPath := filepath.Join(workspace, "worker.sock")
+	workerConfigPath := filepath.Join(workspace, "worker.yaml")
+	if err := os.Mkdir(workerMountpoint, 0700); err != nil {
+		return fmt.Errorf("create temporary Worker mountpoint: %w", err)
+	}
+	workerConfig, err := renderWorkerConfig(selected, storageRoots, workerMountpoint, socketPath, opts.disableBackgroundCleanup)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(workerConfigPath, []byte(workerConfig), 0600); err != nil {
+		return fmt.Errorf("write temporary Worker configuration: %w", err)
+	}
+	worker, err = startWorker(workerMountpoint, workerConfigPath, workerLogPath)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(opts.outputDir, "worker.pid"), []byte(strconv.Itoa(worker.command.Process.Pid)+"\n"), 0644); err != nil {
+		return fmt.Errorf("write Worker PID: %w", err)
+	}
+	defer os.Remove(filepath.Join(opts.outputDir, "worker.pid"))
+	if err := worker.waitReady(workerStartupTimeout); err != nil {
+		return err
+	}
+	config.Mountpoint = workerMountpoint
+	workDirs, err = createWorkDirs(config)
+	if err != nil {
+		return err
+	}
+
+	recorder, err := newEnduranceRecorder(filepath.Join(opts.outputDir, "operations.jsonl"))
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := recorder.Close(); closeErr != nil {
+			runErr = errors.Join(runErr, closeErr)
+		}
+	}()
+	counters := &enduranceCounters{}
+	counters.memoryGuardLimit.Store(effectiveRSSLimit)
+	started := time.Now()
+	phase := atomic.Value{}
+	phase.Store("working-set-create")
+	stopSampler := startEnduranceSampler(socketPath, worker.command.Process.Pid, opts.outputDir, opts.sampleInterval, started, &phase, counters)
+	defer stopSampler()
+	rng := rand.New(rand.NewSource(opts.seed))
+	files := make([]enduranceFile, 0, fileCount)
+	var nextID uint64
+	for index := 0; index < fileCount; index++ {
+		size := opts.fileSize
+		if remaining := opts.targetBytes - int64(index)*opts.fileSize; remaining < size {
+			size = remaining
+		}
+		file, err := createEnduranceFile(workDirs[0], nextID, size, recorder, counters, "working-set-create")
+		if err != nil {
+			return fmt.Errorf("working-set file %d/%d: %w", index+1, fileCount, err)
+		}
+		nextID++
+		files = append(files, file)
+	}
+	if _, err := appendEnduranceSample(socketPath, worker.command.Process.Pid, opts.outputDir, started, "working-set-ready", counters); err != nil {
+		return fmt.Errorf("record initial working set: %w", err)
+	}
+	fmt.Printf("Logical working set ready: files=%d logical_bytes=%d (%.2f GiB); no bulk cache warm-up was performed\n",
+		len(files), opts.targetBytes, float64(opts.targetBytes)/(1<<30))
+
+	phase.Store("randomized-workload")
+	deadline := time.Now().Add(opts.duration)
+	lastCacheCheck := time.Time{}
+	var ticker *time.Ticker
+	var tick <-chan time.Time
+	if opts.opsPerSecond > 0 {
+		ticker = time.NewTicker(time.Second / time.Duration(opts.opsPerSecond))
+		tick = ticker.C
+		defer ticker.Stop()
+	}
+	for time.Now().Before(deadline) {
+		if tick != nil {
+			select {
+			case <-tick:
+			case <-time.After(time.Until(deadline)):
+				continue
+			}
+		}
+		if len(files) == 0 {
+			return errors.New("randomized workload has no active files")
+		}
+		index := rng.Intn(len(files))
+		choice := rng.Intn(100)
+		var opErr error
+		switch {
+		case choice < opts.readPercent:
+			opErr = readRandomEnduranceRange(files[index], rng, recorder, counters)
+		case choice < opts.readPercent+opts.writePercent:
+			opErr = writeRandomEnduranceRange(files[index], rng, recorder, counters)
+		default:
+			old := files[index]
+			if err := deleteEnduranceFile(old, recorder, counters, "randomized-workload"); err != nil {
+				return err
+			}
+			newFile, err := createEnduranceFile(workDirs[0], nextID, old.size, recorder, counters, "randomized-workload")
+			if err != nil {
+				return fmt.Errorf("replace deleted file %d: %w", old.id, err)
+			}
+			nextID++
+			files[index] = newFile
+		}
+		if opErr != nil {
+			counters.failed.Add(1)
+			failedAt := time.Now()
+			if recordErr := recorder.Record(enduranceOperation{UnixTimeNS: failedAt.UnixNano(), StartedNS: failedAt.UnixNano(), EndedNS: failedAt.UnixNano(), Phase: "randomized-workload", Operation: "failed", Status: "failed", Error: opErr.Error()}); recordErr != nil {
+				opErr = errors.Join(opErr, recordErr)
+			}
+			return fmt.Errorf("randomized operation: %w", opErr)
+		}
+		if !opts.disableCacheCleanup && (lastCacheCheck.IsZero() || time.Since(lastCacheCheck) >= opts.sampleInterval) {
+			lastCacheCheck = time.Now()
+			if err := evictEnduranceCacheIfNeeded(socketPath, worker.command.Process.Pid, opts.outputDir, opts.cacheLimitBytes, started, counters, recorder); err != nil {
+				return fmt.Errorf("cache cleanup threshold check: %w", err)
+			}
+		}
+		memory, err := readProcessMemory(worker.command.Process.Pid)
+		if err != nil {
+			return fmt.Errorf("check Worker RSS safety limit: %w", err)
+		}
+		if memory["VmHWM"]*1024 >= uint64(effectiveRSSLimit) {
+			counters.memoryGuardHit.Store(true)
+			phase.Store("memory-guard-stop")
+			fmt.Printf("Stopping randomized workload at Worker RSS high-water %.2f GiB (guard %.2f GiB)\n", float64(memory["VmHWM"]*1024)/(1<<30), float64(effectiveRSSLimit)/(1<<30))
+			if _, err := appendEnduranceSample(socketPath, worker.command.Process.Pid, opts.outputDir, started, "memory-guard-stop", counters); err != nil {
+				counters.sampleErrors.Add(1)
+				fmt.Fprintf(os.Stderr, "record memory-guard stop sample: %v\n", err)
+			}
+			break
+		}
+	}
+
+	phase.Store("delete-all")
+	for _, file := range files {
+		if err := deleteEnduranceFile(file, recorder, counters, "delete-all"); err != nil {
+			return err
+		}
+	}
+	files = nil
+	if _, err := appendEnduranceSample(socketPath, worker.command.Process.Pid, opts.outputDir, started, "delete-all-complete", counters); err != nil {
+		return fmt.Errorf("record completed deletion: %w", err)
+	}
+
+	phase.Store("post-delete-idle")
+	idleDeadline := time.Now().Add(opts.idleDuration)
+	for time.Now().Before(idleDeadline) {
+		remaining := time.Until(idleDeadline)
+		wait := opts.sampleInterval
+		if remaining < wait {
+			wait = remaining
+		}
+		time.Sleep(wait)
+	}
+	if _, err := appendEnduranceSample(socketPath, worker.command.Process.Pid, opts.outputDir, started, "post-delete-complete", counters); err != nil {
+		return fmt.Errorf("record post-delete state: %w", err)
+	}
+	stopSampler()
+	if err := writeEnduranceSummary(opts, opts.outputDir, started, counters); err != nil {
+		return err
+	}
+	if err := writeEnduranceDashboard(opts.outputDir); err != nil {
+		return err
+	}
+	if failures := counters.sampleErrors.Load(); failures > 0 {
+		return fmt.Errorf("endurance benchmark completed with %d failed metric samples; inspect stderr and endurance-metrics.jsonl", failures)
+	}
+	fmt.Printf("Endurance complete: created=%d read=%d written=%d deleted=%d failed=%d\nResults: %s\n",
+		counters.created.Load(), counters.read.Load(), counters.written.Load(), counters.deleted.Load(), counters.failed.Load(), opts.outputDir)
+	return nil
+}
+
+func newEnduranceRecorder(path string) (*enduranceRecorder, error) {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0644)
+	if err != nil {
+		return nil, err
+	}
+	return &enduranceRecorder{file: file, encoder: json.NewEncoder(file)}, nil
+}
+
+func (recorder *enduranceRecorder) Record(event enduranceOperation) error {
+	recorder.mu.Lock()
+	defer recorder.mu.Unlock()
+	if err := recorder.encoder.Encode(event); err != nil {
+		return fmt.Errorf("write operation event: %w", err)
+	}
+	return nil
+}
+
+func (recorder *enduranceRecorder) Close() error {
+	recorder.mu.Lock()
+	defer recorder.mu.Unlock()
+	return recorder.file.Close()
+}
+
+func createEnduranceFile(directory string, id uint64, size int64, recorder *enduranceRecorder, counters *enduranceCounters, phase string) (enduranceFile, error) {
+	path := filepath.Join(directory, fmt.Sprintf("file-%012d", id))
+	started := time.Now()
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0644)
+	if err != nil {
+		return enduranceFile{}, err
+	}
+	if err := file.Truncate(size); err != nil {
+		_ = file.Close()
+		_ = os.Remove(path)
+		return enduranceFile{}, err
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(path)
+		return enduranceFile{}, err
+	}
+	counters.created.Add(1)
+	counters.active.Add(1)
+	counters.bytes.Add(size)
+	if err := recorder.Record(enduranceOperation{UnixTimeNS: started.UnixNano(), StartedNS: started.UnixNano(), EndedNS: time.Now().UnixNano(), Phase: phase, Operation: "create+sparse-truncate", FileID: id, Bytes: size, DurationNS: time.Since(started).Nanoseconds(), Status: "completed"}); err != nil {
+		return enduranceFile{}, err
+	}
+	return enduranceFile{id: id, path: path, size: size}, nil
+}
+
+func readEnduranceFile(file enduranceFile, recorder *enduranceRecorder, counters *enduranceCounters, phase string, offset, length int64) error {
+	started := time.Now()
+	opened, err := os.Open(file.path)
+	if err != nil {
+		return err
+	}
+	buffer := make([]byte, enduranceIOBufferSize)
+	remaining := length
+	position := offset
+	for remaining > 0 {
+		chunk := int64(len(buffer))
+		if remaining < chunk {
+			chunk = remaining
+		}
+		n, readErr := opened.ReadAt(buffer[:chunk], position)
+		if readErr != nil && !(errors.Is(readErr, io.EOF) && int64(n) == chunk) {
+			_ = opened.Close()
+			return readErr
+		}
+		if int64(n) != chunk {
+			_ = opened.Close()
+			return io.ErrUnexpectedEOF
+		}
+		remaining -= int64(n)
+		position += int64(n)
+	}
+	if err := opened.Close(); err != nil {
+		return err
+	}
+	counters.read.Add(1)
+	return recorder.Record(enduranceOperation{UnixTimeNS: started.UnixNano(), StartedNS: started.UnixNano(), EndedNS: time.Now().UnixNano(), Phase: phase, Operation: "read", FileID: file.id, Bytes: length, Offset: offset, DurationNS: time.Since(started).Nanoseconds(), Status: "completed"})
+}
+
+func readRandomEnduranceRange(file enduranceFile, rng *rand.Rand, recorder *enduranceRecorder, counters *enduranceCounters) error {
+	maxLength := file.size
+	if maxLength > enduranceReadMax {
+		maxLength = enduranceReadMax
+	}
+	length := maxLength
+	if maxLength > enduranceReadMin {
+		length = enduranceReadMin + int64(rng.Int63n(maxLength-enduranceReadMin+1))
+	}
+	offset := int64(0)
+	if file.size > length {
+		offset = rng.Int63n(file.size - length + 1)
+	}
+	return readEnduranceFile(file, recorder, counters, "randomized-workload", offset, length)
+}
+
+func writeRandomEnduranceRange(file enduranceFile, rng *rand.Rand, recorder *enduranceRecorder, counters *enduranceCounters) error {
+	maxLength := file.size
+	if maxLength > enduranceWriteMax {
+		maxLength = enduranceWriteMax
+	}
+	length := maxLength
+	if maxLength > enduranceWriteMin {
+		length = enduranceWriteMin + int64(rng.Int63n(maxLength-enduranceWriteMin+1))
+	}
+	offset := int64(0)
+	if file.size > length {
+		offset = rng.Int63n(file.size - length + 1)
+	}
+	payload := make([]byte, length)
+	if _, err := rng.Read(payload); err != nil {
+		return err
+	}
+	started := time.Now()
+	opened, err := os.OpenFile(file.path, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	n, writeErr := opened.WriteAt(payload, offset)
+	if writeErr == nil && int64(n) != length {
+		writeErr = io.ErrShortWrite
+	}
+	if writeErr == nil {
+		writeErr = opened.Sync()
+	}
+	closeErr := opened.Close()
+	if err := errors.Join(writeErr, closeErr); err != nil {
+		return err
+	}
+	counters.written.Add(1)
+	return recorder.Record(enduranceOperation{UnixTimeNS: started.UnixNano(), StartedNS: started.UnixNano(), EndedNS: time.Now().UnixNano(), Phase: "randomized-workload", Operation: "overwrite+sync", FileID: file.id, Bytes: length, Offset: offset, DurationNS: time.Since(started).Nanoseconds(), Status: "completed"})
+}
+
+func deleteEnduranceFile(file enduranceFile, recorder *enduranceRecorder, counters *enduranceCounters, phase string) error {
+	started := time.Now()
+	if err := os.Remove(file.path); err != nil {
+		return fmt.Errorf("delete file %d: %w", file.id, err)
+	}
+	counters.deleted.Add(1)
+	counters.active.Add(-1)
+	counters.bytes.Add(-file.size)
+	return recorder.Record(enduranceOperation{UnixTimeNS: started.UnixNano(), StartedNS: started.UnixNano(), EndedNS: time.Now().UnixNano(), Phase: phase, Operation: "delete", FileID: file.id, Bytes: file.size, DurationNS: time.Since(started).Nanoseconds(), Status: "completed"})
+}
+
+func startEnduranceSampler(socketPath string, workerPID int, outputDir string, interval time.Duration, started time.Time, phase *atomic.Value, counters *enduranceCounters) func() {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if _, err := appendEnduranceSample(socketPath, workerPID, outputDir, started, phase.Load().(string), counters); err != nil {
+			counters.sampleErrors.Add(1)
+			fmt.Fprintf(os.Stderr, "initial endurance metric sample failed: %v\n", err)
+		}
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if _, err := appendEnduranceSample(socketPath, workerPID, outputDir, started, phase.Load().(string), counters); err != nil {
+					counters.sampleErrors.Add(1)
+					fmt.Fprintf(os.Stderr, "endurance metric sample failed: %v\n", err)
+				}
+			}
+		}
+	}()
+	return func() { cancel(); <-done }
+}
+
+func appendEnduranceSample(socketPath string, workerPID int, outputDir string, started time.Time, phase string, counters *enduranceCounters) (int64, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	connection, err := grpc.NewClient("passthrough:///worker", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", socketPath)
+	}))
+	if err != nil {
+		return 0, err
+	}
+	response := new(structpb.Struct)
+	err = connection.Invoke(ctx, "/flexraid.worker.v1.WorkerService/GetRuntimeMetrics", &emptypb.Empty{}, response)
+	closeErr := connection.Close()
+	if err := errors.Join(err, closeErr); err != nil {
+		return 0, err
+	}
+	memory, err := readProcessMemory(workerPID)
+	if err != nil {
+		return 0, err
+	}
+	cacheBytes := enduranceCachePayloadBytes(response.AsMap())
+	counters.cachePayloadBytes.Store(cacheBytes)
+	atomicMaxInt64(&counters.peakCacheBytes, cacheBytes)
+	atomicMaxUint64(&counters.peakRSSKiB, memory["VmHWM"])
+	now := time.Now()
+	record := enduranceSample{
+		UnixTimeNS: now.UnixNano(), ElapsedNS: now.Sub(started).Nanoseconds(), Phase: phase,
+		ActiveFiles: counters.active.Load(), LiveLogicalBytes: counters.bytes.Load(),
+		CachePayloadBytes: cacheBytes,
+		Operations: map[string]uint64{
+			"created": counters.created.Load(), "read": counters.read.Load(), "written": counters.written.Load(),
+			"deleted": counters.deleted.Load(), "failed": counters.failed.Load(),
+			"cache_evictions": counters.evictions.Load(), "evicted_cache_bytes": uint64(maxInt64(counters.evictedBytes.Load(), 0)),
+		},
+		WorkerMetrics: response.AsMap(), BenchmarkMetrics: collectGoRuntimeMetrics(),
+		ProcessMemory: map[string]any{"worker": map[string]any{"status_kib": memory}},
+	}
+	enduranceMetricsFileMu.Lock()
+	defer enduranceMetricsFileMu.Unlock()
+	file, err := os.OpenFile(filepath.Join(outputDir, "endurance-metrics.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+	if err != nil {
+		return 0, err
+	}
+	encodeErr := json.NewEncoder(file).Encode(record)
+	closeErr = file.Close()
+	if err := errors.Join(encodeErr, closeErr); err != nil {
+		return 0, err
+	}
+	return cacheBytes, nil
+}
+
+func evictEnduranceCacheIfNeeded(socketPath string, workerPID int, outputDir string, limit int64, started time.Time, counters *enduranceCounters, recorder *enduranceRecorder) error {
+	metrics, err := getEnduranceWorkerMetrics(socketPath)
+	if err != nil {
+		return err
+	}
+	cacheBytes := enduranceCachePayloadBytes(metrics)
+	counters.cachePayloadBytes.Store(cacheBytes)
+	atomicMaxInt64(&counters.peakCacheBytes, cacheBytes)
+	if !cacheEvictionRequired(cacheBytes, limit) {
+		return nil
+	}
+
+	evictionStarted := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	connection, err := grpc.NewClient("passthrough:///worker", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", socketPath)
+	}))
+	if err != nil {
+		return err
+	}
+	response := new(structpb.Struct)
+	rpcErr := connection.Invoke(ctx, "/flexraid.worker.v1.WorkerService/EvictCleanStripeCache", &emptypb.Empty{}, response)
+	closeErr := connection.Close()
+	if err := errors.Join(rpcErr, closeErr); err != nil {
+		return fmt.Errorf("evict clean cache at %.2f GiB (limit %.2f GiB): %w", float64(cacheBytes)/(1<<30), float64(limit)/(1<<30), err)
+	}
+	fields := response.AsMap()
+	readInt := func(name string) int64 {
+		value, _ := fields[name].(float64)
+		return int64(value)
+	}
+	evictedBytes := readInt("EvictedBytes") + readInt("EvictedChunkPayloadBytes")
+	afterMetrics, err := getEnduranceWorkerMetrics(socketPath)
+	if err != nil {
+		return fmt.Errorf("read cache metrics after eviction: %w", err)
+	}
+	afterBytes := enduranceCachePayloadBytes(afterMetrics)
+	counters.cachePayloadBytes.Store(afterBytes)
+	counters.evictions.Add(1)
+	counters.evictedBytes.Add(evictedBytes)
+	now := time.Now()
+	if err := recorder.Record(enduranceOperation{
+		UnixTimeNS: now.UnixNano(), StartedNS: evictionStarted.UnixNano(), EndedNS: now.UnixNano(),
+		Phase: "randomized-workload", Operation: "cache-eviction", Bytes: evictedBytes,
+		DurationNS: now.Sub(evictionStarted).Nanoseconds(), Status: "completed", CacheBytesBefore: cacheBytes, CacheBytesAfter: afterBytes, EvictedBytes: evictedBytes,
+	}); err != nil {
+		return err
+	}
+	if _, err := appendEnduranceSample(socketPath, workerPID, outputDir, started, "post-cache-eviction", counters); err != nil {
+		return fmt.Errorf("record post-eviction metrics: %w", err)
+	}
+	fmt.Printf("Cache eviction: before=%.2f GiB after=%.2f GiB evicted=%.2f GiB\n",
+		float64(cacheBytes)/(1<<30), float64(afterBytes)/(1<<30), float64(evictedBytes)/(1<<30))
+	return nil
+}
+
+func readCgroupMemoryLimit() int64 {
+	data, err := os.ReadFile("/sys/fs/cgroup/memory.max")
+	if err != nil {
+		return 0
+	}
+	value := strings.TrimSpace(string(data))
+	if value == "" || value == "max" {
+		return 0
+	}
+	limit, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || limit <= 0 || limit > 1<<60 {
+		return 0
+	}
+	return limit
+}
+
+func clampEnduranceRSSLimit(requested, cgroupLimit int64) int64 {
+	if cgroupLimit <= 0 {
+		return requested
+	}
+	safeLimit := cgroupLimit * 7 / 10
+	if safeLimit > 0 && safeLimit < requested {
+		return safeLimit
+	}
+	return requested
+}
+
+func cacheEvictionRequired(cacheBytes, limit int64) bool {
+	return limit > 0 && cacheBytes > limit
+}
+
+func maxInt64(value, minimum int64) int64 {
+	if value < minimum {
+		return minimum
+	}
+	return value
+}
+
+func getEnduranceWorkerMetrics(socketPath string) (map[string]any, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	connection, err := grpc.NewClient("passthrough:///worker", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", socketPath)
+	}))
+	if err != nil {
+		return nil, err
+	}
+	response := new(structpb.Struct)
+	rpcErr := connection.Invoke(ctx, "/flexraid.worker.v1.WorkerService/GetRuntimeMetrics", &emptypb.Empty{}, response)
+	closeErr := connection.Close()
+	if err := errors.Join(rpcErr, closeErr); err != nil {
+		return nil, err
+	}
+	return response.AsMap(), nil
+}
+
+func enduranceCachePayloadBytes(metrics map[string]any) int64 {
+	var total int64
+	for _, name := range []string{"flexraid_orchestration_cache", "flexraid_distribution_cache"} {
+		layer, ok := metrics[name].(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, field := range []string{"stripe_cache_data_bytes", "symlink_target_bytes", "cached_chunk_bytes"} {
+			if value, ok := layer[field].(float64); ok {
+				total += int64(value)
+			}
+		}
+	}
+	return total
+}
+
+func atomicMaxInt64(target *atomic.Int64, value int64) {
+	for current := target.Load(); value > current; current = target.Load() {
+		if target.CompareAndSwap(current, value) {
+			return
+		}
+	}
+}
+
+func atomicMaxUint64(target *atomic.Uint64, value uint64) {
+	for current := target.Load(); value > current; current = target.Load() {
+		if target.CompareAndSwap(current, value) {
+			return
+		}
+	}
+}
+
+func readProcessMemory(pid int) (map[string]uint64, error) {
+	data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "status"))
+	if err != nil {
+		return nil, fmt.Errorf("read Worker process status: %w", err)
+	}
+	return parseProcessMemoryStatus(data)
+}
+
+func parseProcessMemoryStatus(data []byte) (map[string]uint64, error) {
+	values := make(map[string]uint64)
+	for _, line := range strings.Split(string(data), "\n") {
+		key, value, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "VmRSS", "VmHWM", "VmSize", "RssAnon", "RssFile", "RssShmem", "VmSwap":
+			fields := strings.Fields(value)
+			if len(fields) == 0 {
+				continue
+			}
+			parsed, parseErr := strconv.ParseUint(fields[0], 10, 64)
+			if parseErr != nil {
+				return nil, fmt.Errorf("parse Worker %s: %w", key, parseErr)
+			}
+			values[key] = parsed
+		}
+	}
+	if _, ok := values["VmRSS"]; !ok {
+		return nil, errors.New("Worker VmRSS is unavailable in /proc status")
+	}
+	return values, nil
+}
+
+func writeEnduranceManifest(opts enduranceOptions, outputDir string, disks []management.DriveConfig, fileCount int) error {
+	manifest := map[string]any{
+		"target_logical_bytes": opts.targetBytes, "file_size_bytes": opts.fileSize, "initial_file_count": fileCount,
+		"duration": opts.duration.String(), "idle_duration": opts.idleDuration.String(), "sample_interval": opts.sampleInterval.String(),
+		"ops_per_second": opts.opsPerSecond, "seed": opts.seed,
+		"operation_percentages":            map[string]int{"read": opts.readPercent, "write": opts.writePercent, "delete_and_recreate": opts.replacePercent},
+		"cache_limit_bytes":                opts.cacheLimitBytes,
+		"max_worker_rss_bytes":             opts.maxWorkerRSSBytes,
+		"effective_worker_rss_guard_bytes": clampEnduranceRSSLimit(opts.maxWorkerRSSBytes, readCgroupMemoryLimit()),
+		"cache_cleanup_enabled":            !opts.disableCacheCleanup,
+		"background_cleanup_enabled":       !opts.disableBackgroundCleanup,
+		"working_set_is_sparse":            true,
+		"physical_drives":                  len(disks),
+	}
+	file, err := os.Create(filepath.Join(outputDir, "endurance-manifest.json"))
+	if err != nil {
+		return err
+	}
+	encodeErr := json.NewEncoder(file).Encode(manifest)
+	closeErr := file.Close()
+	return errors.Join(encodeErr, closeErr)
+}
+
+func writeEnduranceSummary(opts enduranceOptions, outputDir string, started time.Time, counters *enduranceCounters) error {
+	summary := map[string]any{
+		"started_at": started.UTC().Format(time.RFC3339Nano), "finished_at": time.Now().UTC().Format(time.RFC3339Nano),
+		"elapsed": time.Since(started).String(), "target_logical_bytes": opts.targetBytes,
+		"cache_limit_bytes": opts.cacheLimitBytes, "cache_cleanup_enabled": !opts.disableCacheCleanup,
+		"effective_worker_rss_guard_bytes": counters.memoryGuardLimit.Load(), "memory_guard_triggered": counters.memoryGuardHit.Load(),
+		"created": counters.created.Load(), "read": counters.read.Load(), "written": counters.written.Load(),
+		"deleted": counters.deleted.Load(), "failed": counters.failed.Load(),
+		"final_active_files": counters.active.Load(), "final_live_logical_bytes": counters.bytes.Load(),
+		"last_cache_payload_bytes": counters.cachePayloadBytes.Load(), "peak_cache_payload_bytes": counters.peakCacheBytes.Load(),
+		"peak_worker_rss_kib": counters.peakRSSKiB.Load(), "failed_metric_samples": counters.sampleErrors.Load(),
+		"cache_evictions": counters.evictions.Load(), "evicted_cache_bytes": counters.evictedBytes.Load(),
+	}
+	file, err := os.Create(filepath.Join(outputDir, "endurance-summary.json"))
+	if err != nil {
+		return err
+	}
+	encodeErr := json.NewEncoder(file).Encode(summary)
+	closeErr := file.Close()
+	return errors.Join(encodeErr, closeErr)
+}

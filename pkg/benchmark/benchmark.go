@@ -96,6 +96,9 @@ type workerProcess struct {
 
 // Run measures an isolated temporary FlexRAID Worker and FUSE mount.
 func Run(args []string) (runErr error) {
+	if len(args) > 0 && args[0] == "endurance" {
+		return runEndurance(args[1:])
+	}
 	if len(args) > 0 && args[0] == "raw" {
 		return runRaw(args[1:])
 	}
