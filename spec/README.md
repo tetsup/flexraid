@@ -418,10 +418,10 @@ selected Versions against the Distribution selection derived from the Stripe
 entries. `#CacheMemoryBound` makes the configured limit an eviction threshold
 and permits unavoidable overage from non-evictable entries.
 `#CacheEvictionOrder` selects the least-recently-used eligible Stripe, while
-`#CacheLockStriping` bounds lock metadata independently of Stripe cardinality.
+`#CacheStripeLockIdentity` reuses the existing exact `(ObjectID, StripeID)` lock identity; cache locking does not introduce a separate lock pool or alias distinct Stripes.
 The cache lifecycle fixtures cover Stripe 0 / Dirty / locked protection,
 eviction thresholds with unavoidable non-evictable overage, oldest-first LRU
-selection, and lock-index bounds.
+selection, and the existing per-Stripe lock identity.
 
 The Writeback fixtures cover duplicate FIFO candidates, head-of-queue selection,
 Dirty and Clean dequeue paths, Fsync bypassing the queue, successful and failed

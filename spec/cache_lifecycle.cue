@@ -54,11 +54,18 @@ package spec
 	selectedLastAccessSequence: oldest.lastAccessSequence
 })
 
-// #CacheLockStriping bounds lock metadata independently of the number of
-// Stripe IDs. Every Stripe ID maps deterministically to one reusable lock.
-// [CacheLockStriping]
-#CacheLockStriping: close({
-	stripeID:  uint64
-	lockCount: int & >0
-	lockIndex: int & >=0 & <lockCount
+// #CacheStripeLockIdentity reuses the existing Object -> Stripe lock model.
+// Each cache Stripe lock is identified by its exact ObjectID and StripeID;
+// different Stripes never alias one physical lock identity.
+// [CacheStripeLockIdentity]
+#CacheStripeLockIdentity: close({
+	lock: close({
+		resource: close({
+			objectID: string & !=""
+			scope:    "Stripe"
+			stripeID: int & >=0
+			version:  null
+		})
+		mode: "shared" | "exclusive"
+	})
 })

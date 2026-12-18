@@ -1747,18 +1747,17 @@ run_case \
   "cache: #CacheEvictionOrder" \
   "reject"
 run_case \
-  "cache-lock-striping-valid" \
+  "cache-stripe-lock-identity-valid" \
   "spec/cache_lifecycle.cue" \
-  "spec/testdata/cache_lock_striping_valid.json" \
-  "cache: #CacheLockStriping" \
+  "spec/testdata/cache_stripe_lock_identity_valid.json" \
+  "cache: #CacheStripeLockIdentity" \
   "pass"
 run_case \
-  "cache-lock-striping-index-invalid" \
+  "cache-stripe-lock-identity-invalid-object-scope" \
   "spec/cache_lifecycle.cue" \
-  "spec/testdata/cache_lock_striping_index_invalid.json" \
-  "cache: #CacheLockStriping" \
+  "spec/testdata/cache_stripe_lock_identity_invalid_object_scope.json" \
+  "cache: #CacheStripeLockIdentity" \
   "reject"
-
 
 echo "CUE validation: ${passed} passed, ${failed} failed"
 if (( failed > 0 )); then

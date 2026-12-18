@@ -463,7 +463,7 @@ I/O -> Platform
 - [CacheEvictionEligibility] Stripe 0 と Dirty Stripe Cache は解放しない。その他の Clean Stripe Cache は、対象 Object のロックを取得してキャッシュ状態を再確認し、未使用である場合に限り解放する。候補選定時の状態だけで削除可否を決めない。
 - [CacheMemoryBound] Runtime Stripe Cache のメモリ上限は Clean Cache の解放を開始する閾値とする。上限超過時は解放可能な Clean Cache を削除し、使用量が上限以下になるか、解放可能な Clean Cache がなくなるまで続ける。Stripe 0 と Dirty Cache は保持するため、それらの使用量だけで上限を超える状態を許容する。
 - [CacheEvictionOrder] 解放候補は最終アクセス順の LRU とし、最後にアクセスされた順序が古い Clean Stripe Cache から解放する。削除不可の候補はスキップし、候補がなくなった場合は残りの上限超過を許容する。
-- [CacheLockStriping] Stripe Cache の排他制御に使用するロック数は固定数とし、Stripe ID の数に比例して増加させない。Stripe ID は固定ロック集合の一つへ決定的に割り当て、同じロックに割り当てられた Stripe 間の競合は許容する。
+- [CacheStripeLockIdentity] Stripe Cache の排他制御には既存の Object → Stripe ロック階層を使用する。Stripe ロックは `(ObjectID, StripeID)` を一意のキーとし、異なる Stripe を同一ロックへ割り当てない。複数 Stripe のロックは既存規則どおり ObjectID、StripeID の組の昇順で取得し、逆順で解放する。
 - Cache の Get / Put / Delete を含む各操作は、対象 ObjectID の Object ロックグループを先に取得してから Map ロックを取得する。ロック順序は常に Object ロックグループ → Map RWMutex とし、Map ロックを保持したまま Object ロックグループの取得を待たない。
 - Get は Map の読み取りロックを取得し、存在確認と Object 全体の独立した複製を行ってから Map ロックを解放する。呼び出し元は複製した Object を読み書きし、Map 内に登録された Object を直接変更しない。
 - Put は Map の排他ロックを短時間取得し、Map 内の Object pointer を新しい Object インスタンスの pointer で丸ごと置き換える。取得時の Object と書き戻す Object の pointer 同一性を前提にしない。Object の内部フィールド単位の部分更新ではなく、Object 全体の置き換えを更新単位とする。
