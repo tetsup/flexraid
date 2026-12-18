@@ -125,7 +125,7 @@ jobs:
           sudo ./bin/flexraid benchmark raw \
             --directory /mnt/flexraid-bench-disk-1 \
             --io-size '${{ matrix.io_size }}' \
-            --reference-bytes 805306368 \
+            --reference-bytes 536870912 \
             --max-files 256 \
             --output "$output"
           sudo fstrim -v /mnt/flexraid-bench-disk-1
@@ -168,7 +168,7 @@ jobs:
           sudo ./bin/flexraid benchmark \
             --config "$worker_config" \
             --io-size '${{ matrix.io_size }}' \
-            --reference-bytes 805306368 \
+            --reference-bytes 536870912 \
             --max-files 256 \
             --output "$output" \
             "${cleanup_args[@]}"

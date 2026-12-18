@@ -105,7 +105,7 @@ func Run(args []string) (runErr error) {
 	flags.StringVar(&opts.configPath, "config", "", "Worker YAML configuration")
 	flags.StringVar(&opts.outputDir, "output", "./flexraid-bench-results", "result directory")
 	flags.IntVar(&opts.maxFiles, "max-files", 256, "maximum files per I/O size")
-	flags.Int64Var(&opts.referenceBytes, "reference-bytes", 768<<20, "logical byte target used to derive per-size file counts")
+	flags.Int64Var(&opts.referenceBytes, "reference-bytes", 512<<20, "logical byte target used to derive per-size file counts")
 	flags.StringVar(&opts.ioSize, "io-size", "", "run only the named I/O size (for example 4KiB or 64MiB)")
 	flags.BoolVar(&opts.disableCleanup, "disable-cleanup", false, "disable the Worker background Cleanup loop during measurement")
 	if err := flags.Parse(args); err != nil {
@@ -327,7 +327,7 @@ func runRaw(args []string) error {
 	flags.StringVar(&directory, "directory", "", "directory on the physical filesystem to benchmark")
 	flags.StringVar(&opts.outputDir, "output", "./flexraid-raw-bench-results", "result directory")
 	flags.IntVar(&opts.maxFiles, "max-files", 256, "maximum files per I/O size")
-	flags.Int64Var(&opts.referenceBytes, "reference-bytes", 768<<20, "logical byte target used to derive per-size file counts")
+	flags.Int64Var(&opts.referenceBytes, "reference-bytes", 512<<20, "logical byte target used to derive per-size file counts")
 	flags.StringVar(&opts.ioSize, "io-size", "", "run only the named I/O size (for example 4KiB or 64MiB)")
 	if err := flags.Parse(args); err != nil {
 		return err

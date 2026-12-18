@@ -207,15 +207,20 @@ func TestBenchmarkFileCountUsesReferenceAndMaximum(t *testing.T) {
 		want      int
 	}{
 		{"4KiB capped", 4 << 10, 256},
+		{"4KiB+1B capped", (4 << 10) + 1, 256},
 		{"64KiB capped", 64 << 10, 256},
-		{"6MiB+11KiB", (6 << 20) + (11 << 10), 128},
-		{"stripe boundary +1B", (6 << 20) + (11 << 10) + 1, 128},
-		{"64MiB reference", 64 << 20, 12},
+		{"6MiB+11KiB", (6 << 20) + (11 << 10), 85},
+		{"stripe boundary +1B", (6 << 20) + (11 << 10) + 1, 85},
+		{"64MiB reference", 64 << 20, 8},
 	}
 	for _, test := range tests {
 		t.Run(test.label, func(t *testing.T) {
-			if got := benchmarkFileCount(test.blockSize, 768<<20, 256); got != test.want {
+			got := benchmarkFileCount(test.blockSize, 512<<20, 256)
+			if got != test.want {
 				t.Fatalf("benchmarkFileCount() = %d, want %d", got, test.want)
+			}
+			if bytes := int64(got) * test.blockSize; bytes > 512<<20 {
+				t.Fatalf("benchmark workload = %d bytes, exceeds 512 MiB", bytes)
 			}
 		})
 	}
