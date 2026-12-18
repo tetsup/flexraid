@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/tetsup/flexraid/pkg/shared"
@@ -151,7 +152,9 @@ func (d *Distribution) WriteStripeSet(request WriteStripeSetRequest) (response W
 		if stripeID == 0 {
 			commitStripeIDs = stripeIDs
 		}
-		finishWriteStripe := d.startTraceSpan("WriteStripeSetWriteStripe")
+		finishWriteStripe := d.startTraceSpanWithMetadata("WriteStripeSetWriteStripe", shared.TraceMetadata{
+			ObjectID: request.ObjectID.String(), StripeID: strconv.FormatUint(uint64(stripeID), 10),
+		})
 		written, writeErr := d.writeStripeLocked(stripeRequest, request.Version, true, commitStripeIDs)
 		finishWriteStripe(writeErr)
 		response.WrittenChunks += written.WrittenChunks

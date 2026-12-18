@@ -994,3 +994,87 @@ func TestFlushLeavesStaleWritebackCandidateAsNoop(t *testing.T) {
 		t.Fatalf("stale candidate result = %+v, want a successful no-op", result)
 	}
 }
+
+func TestCloneStripeCacheIndexCopiesMapWithoutCopyingPayloads(t *testing.T) {
+	first := &stripeCacheEntry{data: []byte("first"), state: stripeCacheClean}
+	second := &stripeCacheEntry{data: []byte("second"), state: stripeCacheDirty}
+	source := map[uint64]*stripeCacheEntry{0: first, 1: second}
+
+	clone := cloneStripeCacheIndex(source)
+	if len(clone) != len(source) || clone[0] != first || clone[1] != second {
+		t.Fatalf("cloned cache index = %#v, want original entry references", clone)
+	}
+	clone[2] = &stripeCacheEntry{data: []byte("third")}
+	if _, exists := source[2]; exists {
+		t.Fatal("adding to cloned index modified source map")
+	}
+	clone[0] = second
+	if source[0] != first {
+		t.Fatal("replacing an entry in cloned index modified source map")
+	}
+}
+
+type writeMetadataTraceRecorder struct {
+	metadataOperations []string
+	metadata           []shared.TraceMetadata
+	operations         []string
+}
+
+func (recorder *writeMetadataTraceRecorder) IsEnabled() bool { return true }
+
+func (recorder *writeMetadataTraceRecorder) Record(operation string, _ time.Time, _ error) {
+	recorder.operations = append(recorder.operations, operation)
+}
+
+func (recorder *writeMetadataTraceRecorder) RecordWithMetadata(operation string, _ time.Time, _ error, metadata shared.TraceMetadata) {
+	recorder.operations = append(recorder.operations, operation)
+	recorder.metadataOperations = append(recorder.metadataOperations, operation)
+	recorder.metadata = append(recorder.metadata, metadata)
+}
+
+func TestWriteTraceIncludesLogicalObjectID(t *testing.T) {
+	fixture := newWriteFixture(t)
+	recorder := &writeMetadataTraceRecorder{}
+	fixture.layer.SetTraceRecorder(recorder)
+	handle := openWriteHandle(t, fixture.layer, fixture.fileID, syscall.O_WRONLY)
+	defer fixture.layer.Release(ReleaseRequest{Handle: handle})
+
+	if _, err := fixture.layer.Write(WriteRequest{
+		Context: context.Background(), Handle: handle, ObjectID: fixture.fileID, Offset: 0, Data: []byte("updated"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for index, operation := range recorder.metadataOperations {
+		if operation == "Orchestration.Write" {
+			if recorder.metadata[index].ObjectID != fixture.fileID.String() {
+				t.Fatalf("Write trace metadata = %#v, want ObjectID %s", recorder.metadata, fixture.fileID)
+			}
+			return
+		}
+	}
+	t.Fatal("Orchestration.Write span was not recorded")
+}
+
+func TestWriteCacheResolutionCopiesOnlyTheTouchedStripePayload(t *testing.T) {
+	fixture := newWriteFixture(t)
+	file := fixture.layer.objects[fixture.fileID].file
+	geometry, err := geometryFor(file.header, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := append([]byte(nil), file.stripeCache[0].data...)
+
+	file.mu.Lock()
+	entry, err := fixture.layer.loadStripeForWriteLocked(context.Background(), file, geometry)
+	file.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry == file.stripeCache[0] {
+		t.Fatal("write cache resolution returned the published cache entry")
+	}
+	entry.data[0] ^= 0xff
+	if !bytes.Equal(file.stripeCache[0].data, original) {
+		t.Fatal("mutating the staged Stripe payload changed the published cache")
+	}
+}

@@ -7,6 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/tetsup/flexraid/pkg/shared"
 )
 
 const traceSpanLimit = 500_000
@@ -19,6 +21,8 @@ type TraceSpan struct {
 	StartNS    int64  `json:"start_ns"`
 	DurationNS int64  `json:"duration_ns"`
 	Error      string `json:"error,omitempty"`
+	ObjectID   string `json:"object_id,omitempty"`
+	StripeID   string `json:"stripe_id,omitempty"`
 }
 
 type TraceSnapshot struct {
@@ -62,6 +66,10 @@ func (r *traceRecorder) IsEnabled() bool {
 }
 
 func (r *traceRecorder) Record(operation string, started time.Time, err error) {
+	r.RecordWithMetadata(operation, started, err, shared.TraceMetadata{})
+}
+
+func (r *traceRecorder) RecordWithMetadata(operation string, started time.Time, err error, metadata shared.TraceMetadata) {
 	if !r.enabled.Load() {
 		return
 	}
@@ -75,7 +83,11 @@ func (r *traceRecorder) Record(operation string, started time.Time, err error) {
 		return
 	}
 	r.nextID++
-	span := TraceSpan{ID: r.nextID, Operation: operation, StartNS: started.Sub(r.origin).Nanoseconds(), DurationNS: time.Since(started).Nanoseconds()}
+	span := TraceSpan{
+		ID: r.nextID, Operation: operation,
+		StartNS: started.Sub(r.origin).Nanoseconds(), DurationNS: time.Since(started).Nanoseconds(),
+		ObjectID: metadata.ObjectID, StripeID: metadata.StripeID,
+	}
 	if err != nil {
 		span.Error = err.Error()
 	}

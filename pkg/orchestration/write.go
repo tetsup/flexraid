@@ -27,7 +27,9 @@ type WriteResponse struct {
 // Write updates logical file content in the shared stripe cache.
 func (layer *Orchestration) Write(request WriteRequest) (response WriteResponse, err error) {
 	started := time.Now()
-	defer func() { layer.recordOperation("Write", started, err) }()
+	defer func() {
+		layer.recordOperationWithMetadata("Write", started, err, shared.TraceMetadata{ObjectID: request.ObjectID.String()})
+	}()
 	if len(request.Data) == 0 {
 		return layer.writeLocked(request)
 	}
@@ -130,8 +132,8 @@ func (layer *Orchestration) writeLocked(request WriteRequest) (response WriteRes
 	defer unlockStripeCacheIDs(stripeUnlocks)
 
 	if newSize == oldHeader.Size {
-		finishCacheClone := layer.startTraceSpan("WriteCacheClone")
-		staged.stripeCache = cloneStripeCache(file.stripeCache)
+		finishCacheClone := layer.startTraceSpan("WriteCacheIndexClone")
+		staged.stripeCache = cloneStripeCacheIndex(file.stripeCache)
 		finishCacheClone(nil)
 		staged.zeroStripeRanges = cloneStripeRanges(file.zeroStripeRanges)
 	}
@@ -479,6 +481,18 @@ func (layer *Orchestration) readLogicalRangeLocked(
 		offset += count
 	}
 	return result, nil
+}
+
+// cloneStripeCacheIndex copies the map while retaining immutable entry references.
+// Write resolves each touched entry through readStripeCacheEntryLocked, which
+// returns a private payload copy before mutation. Copying every cached payload
+// here would duplicate the entire file for each small write.
+func cloneStripeCacheIndex(source map[uint64]*stripeCacheEntry) map[uint64]*stripeCacheEntry {
+	clone := make(map[uint64]*stripeCacheEntry, len(source))
+	for id, entry := range source {
+		clone[id] = entry
+	}
+	return clone
 }
 
 func cloneStripeCache(source map[uint64]*stripeCacheEntry) map[uint64]*stripeCacheEntry {

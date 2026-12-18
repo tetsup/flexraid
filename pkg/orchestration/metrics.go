@@ -171,6 +171,19 @@ func (layer *Orchestration) startTraceSpan(operation string) func(error) {
 	return func(err error) { layer.trace.Record("Orchestration."+operation, started, err) }
 }
 
+func (layer *Orchestration) recordOperationWithMetadata(name string, started time.Time, err error, metadata shared.TraceMetadata) {
+	if layer.trace != nil {
+		if recorder, ok := layer.trace.(shared.TraceRecorderWithMetadata); ok {
+			recorder.RecordWithMetadata("Orchestration."+name, started, err, metadata)
+		} else {
+			layer.trace.Record("Orchestration."+name, started, err)
+		}
+	}
+	if layer.metrics != nil {
+		layer.metrics.recordOperation(name, time.Since(started), err)
+	}
+}
+
 func (layer *Orchestration) recordOperation(name string, started time.Time, err error) {
 	if layer.trace != nil {
 		layer.trace.Record("Orchestration."+name, started, err)
