@@ -1191,11 +1191,46 @@ func saveWorkerTrace(socketPath, outputDir string) error {
 	if err := connection.Invoke(ctx, "/flexraid.worker.v1.WorkerService/StopTrace", &emptypb.Empty{}, stopResponse); err != nil {
 		return err
 	}
-	traceResponse := new(structpb.Struct)
-	if err := connection.Invoke(ctx, "/flexraid.worker.v1.WorkerService/GetTrace", &emptypb.Empty{}, traceResponse); err != nil {
-		return err
+	var traceDocument map[string]any
+	var allSpans []any
+	for offset := 0; ; {
+		request, requestErr := structpb.NewStruct(map[string]any{"offset": float64(offset), "limit": float64(10_000)})
+		if requestErr != nil {
+			return requestErr
+		}
+		traceResponse := new(structpb.Struct)
+		if err := connection.Invoke(ctx, "/flexraid.worker.v1.WorkerService/GetTrace", request, traceResponse); err != nil {
+			return fmt.Errorf("get Worker trace page at offset %d: %w", offset, err)
+		}
+		page := traceResponse.AsMap()
+		trace, ok := page["Trace"].(map[string]any)
+		if !ok {
+			return fmt.Errorf("Worker trace page %d has no Trace object", offset)
+		}
+		spans, ok := trace["spans"].([]any)
+		if !ok {
+			return fmt.Errorf("Worker trace page %d has no spans array", offset)
+		}
+		if traceDocument == nil {
+			traceDocument = make(map[string]any, len(trace)+1)
+			for key, value := range trace {
+				if key != "spans" {
+					traceDocument[key] = value
+				}
+			}
+		}
+		allSpans = append(allSpans, spans...)
+		total := int(page["TotalSpans"].(float64))
+		if len(allSpans) >= total {
+			break
+		}
+		if len(spans) == 0 {
+			return fmt.Errorf("Worker trace pagination stopped at %d of %d spans", len(allSpans), total)
+		}
+		offset += len(spans)
 	}
-	encoded, err := json.MarshalIndent(traceResponse.AsMap(), "", "  ")
+	traceDocument["spans"] = allSpans
+	encoded, err := json.MarshalIndent(map[string]any{"Trace": traceDocument}, "", "  ")
 	if err != nil {
 		return err
 	}

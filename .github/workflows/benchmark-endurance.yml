@@ -160,13 +160,30 @@ jobs:
           sudo chmod 0777 "$RUNNER_TEMP/flexraid-endurance-worker-mount"
           # A stuck FUSE operation must not consume the entire job timeout. The
           # timeout leaves the always() diagnostics and artifact steps runnable.
-          sudo timeout --signal=TERM --kill-after=30s 42m ./bin/flexraid benchmark endurance \
-            --config "$worker_config" \
-            --output "$GITHUB_WORKSPACE/benchmark-results/endurance" \
-            --read-percent 74 \
-            --write-percent 25 \
-            --replace-percent 1 \
-            --debug
+          endurance_script="$RUNNER_TEMP/run-flexraid-endurance.sh"
+          cat > "$endurance_script" <<'SCRIPT'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          output_dir="$1"
+          worker_config="$2"
+          on_timeout() {
+            worker_pid_file="$output_dir/worker.pid"
+            if [[ -s "$worker_pid_file" ]]; then
+              worker_pid="$(cat "$worker_pid_file")"
+              echo "Requesting Go goroutine dump from Worker PID $worker_pid" >&2
+              kill -QUIT "$worker_pid" 2>/dev/null || true
+              sleep 2
+            else
+              echo "Worker PID file unavailable; goroutine dump not requested" >&2
+            fi
+          }
+          trap on_timeout TERM INT
+          ./bin/flexraid benchmark endurance --config "$worker_config" --output "$output_dir" \
+            --read-percent 74 --write-percent 25 --replace-percent 1 --debug
+          SCRIPT
+          chmod +x "$endurance_script"
+          sudo timeout --signal=TERM --kill-after=30s 42m "$endurance_script" \
+            "$GITHUB_WORKSPACE/benchmark-results/endurance" "$worker_config"
 
       - name: Capture runner and kernel diagnostics
         if: always()

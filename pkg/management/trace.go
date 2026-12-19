@@ -40,6 +40,7 @@ type traceRecorder struct {
 	nextID       uint64
 	dropped      uint64
 	spans        []TraceSpan
+	cached       *TraceSnapshot
 }
 
 func newTraceRecorder() *traceRecorder { return &traceRecorder{} }
@@ -48,6 +49,7 @@ func (r *traceRecorder) start() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.spans = nil
+	r.cached = nil
 	r.dropped = 0
 	r.nextID = 0
 	r.origin = time.Now()
@@ -97,6 +99,9 @@ func (r *traceRecorder) RecordWithMetadata(operation string, started time.Time, 
 func (r *traceRecorder) snapshot() TraceSnapshot {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if !r.enabled.Load() && r.cached != nil {
+		return *r.cached
+	}
 
 	spans := append([]TraceSpan(nil), r.spans...)
 	sort.Slice(spans, func(i, j int) bool {
@@ -122,15 +127,28 @@ func (r *traceRecorder) snapshot() TraceSnapshot {
 		}
 		stack = append(stack, index)
 	}
-	return TraceSnapshot{StartedAtUnixNS: r.originUnixNS, Enabled: r.enabled.Load(), Dropped: r.dropped, Spans: spans}
+	snapshot := TraceSnapshot{StartedAtUnixNS: r.originUnixNS, Enabled: r.enabled.Load(), Dropped: r.dropped, Spans: spans}
+	if !snapshot.Enabled {
+		r.cached = &snapshot
+	}
+	return snapshot
 }
 
 type StartTraceRequest struct{ Context context.Context }
 type StartTraceResponse struct{}
 type StopTraceRequest struct{ Context context.Context }
 type StopTraceResponse struct{}
-type GetTraceRequest struct{ Context context.Context }
-type GetTraceResponse struct{ Trace TraceSnapshot }
+type GetTraceRequest struct {
+	Context context.Context
+	Offset  int
+	Limit   int
+}
+type GetTraceResponse struct {
+	Trace      TraceSnapshot
+	Offset     int
+	TotalSpans int
+	NextOffset int
+}
 
 func (layer *Management) StartTrace(request StartTraceRequest) (StartTraceResponse, error) {
 	if err := layer.admit(operationNatureObservation); err != nil {
@@ -168,5 +186,29 @@ func (layer *Management) GetTrace(request GetTraceRequest) (GetTraceResponse, er
 	if err := request.Context.Err(); err != nil {
 		return GetTraceResponse{}, err
 	}
-	return GetTraceResponse{Trace: layer.trace.snapshot()}, nil
+	if request.Offset < 0 {
+		return GetTraceResponse{}, errors.New("trace offset must not be negative")
+	}
+	limit := request.Limit
+	if limit == 0 {
+		limit = 10_000
+	}
+	if limit < 1 || limit > 10_000 {
+		return GetTraceResponse{}, errors.New("trace page limit must be between 1 and 10000")
+	}
+	snapshot := layer.trace.snapshot()
+	total := len(snapshot.Spans)
+	if request.Offset > total {
+		return GetTraceResponse{}, errors.New("trace offset exceeds span count")
+	}
+	end := request.Offset + limit
+	if end > total {
+		end = total
+	}
+	snapshot.Spans = snapshot.Spans[request.Offset:end]
+	next := end
+	if next == total {
+		next = 0
+	}
+	return GetTraceResponse{Trace: snapshot, Offset: request.Offset, TotalSpans: total, NextOffset: next}, nil
 }
