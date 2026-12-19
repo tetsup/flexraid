@@ -166,6 +166,7 @@ jobs:
           set -euo pipefail
           output_dir="$1"
           worker_config="$2"
+          benchmark_pid=""
           on_timeout() {
             worker_pid_file="$output_dir/worker.pid"
             if [[ -s "$worker_pid_file" ]]; then
@@ -176,13 +177,19 @@ jobs:
             else
               echo "Worker PID file unavailable; goroutine dump not requested" >&2
             fi
+            if [[ -n "$benchmark_pid" ]]; then
+              kill -TERM "$benchmark_pid" 2>/dev/null || true
+              wait "$benchmark_pid" 2>/dev/null || true
+            fi
           }
           trap on_timeout TERM INT
           ./bin/flexraid benchmark endurance --config "$worker_config" --output "$output_dir" \
-            --read-percent 74 --write-percent 25 --replace-percent 1 --debug
+            --read-percent 74 --write-percent 25 --replace-percent 1 --debug &
+          benchmark_pid=$!
+          wait "$benchmark_pid"
           SCRIPT
           chmod +x "$endurance_script"
-          sudo timeout --signal=TERM --kill-after=30s 42m "$endurance_script" \
+          sudo timeout --foreground --signal=TERM --kill-after=30s 42m "$endurance_script" \
             "$GITHUB_WORKSPACE/benchmark-results/endurance" "$worker_config"
 
       - name: Capture runner and kernel diagnostics
