@@ -71,7 +71,7 @@ jobs:
             # A sparse file provides the required block capacity without reserving
             # several GiB of resident RAM per nbdkit process. The rate and delay
             # filters retain the HDD-like transfer and seek latency model.
-            truncate -s 7G "$backing_file"
+            truncate -s 10G "$backing_file"
             sudo nbdkit --filter=rate --filter=delay --unix "$socket" --pidfile "$pidfile" \
               file "$backing_file" rate=800M rdelay=10ms wdelay=10ms
             echo "$pidfile" >> "$RUNNER_TEMP/flexraid-endurance-nbd-pids"
