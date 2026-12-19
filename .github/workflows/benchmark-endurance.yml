@@ -48,7 +48,7 @@ jobs:
           mkdir -p bin benchmark-results/endurance
           go build -o bin/flexraid ./cmd/flexraid
 
-      - name: Create four sparse RAM-backed HDD-emulated ext4 drives
+      - name: Create four sparse file-backed HDD-emulated ext4 drives
         shell: bash
         run: |
           set -euo pipefail
@@ -64,11 +64,16 @@ jobs:
             disk_number=$((index + 1))
             socket="$RUNNER_TEMP/flexraid-endurance-disk-$disk_number.sock"
             pidfile="$RUNNER_TEMP/flexraid-endurance-disk-$disk_number.pid"
+            backing_file="$RUNNER_TEMP/flexraid-endurance-disk-$disk_number.img"
             device="/dev/nbd$index"
             mount="/mnt/flexraid-endurance-disk-$disk_number"
             link="/dev/disk/by-id/wwn-flexraid-endurance-$disk_number"
+            # A sparse file provides the required block capacity without reserving
+            # several GiB of resident RAM per nbdkit process. The rate and delay
+            # filters retain the HDD-like transfer and seek latency model.
+            truncate -s 7G "$backing_file"
             sudo nbdkit --filter=rate --filter=delay --unix "$socket" --pidfile "$pidfile" \
-              memory 5G allocator=sparse rate=800M rdelay=10ms wdelay=10ms
+              file "$backing_file" rate=800M rdelay=10ms wdelay=10ms
             echo "$pidfile" >> "$RUNNER_TEMP/flexraid-endurance-nbd-pids"
             echo "$socket" >> "$RUNNER_TEMP/flexraid-endurance-nbd-sockets"
             for attempt in {1..50}; do
@@ -89,6 +94,11 @@ jobs:
             echo "$link" >> "$RUNNER_TEMP/flexraid-endurance-links"
             sudo mkdir -p "$mount/flexraid-data"
           done
+          echo "--- backing storage capacity"
+          df -h "$RUNNER_TEMP"
+          df -i "$RUNNER_TEMP"
+          ls -lh "$RUNNER_TEMP"/flexraid-endurance-disk-*.img
+          du -h "$RUNNER_TEMP"/flexraid-endurance-disk-*.img
 
       - name: Run 30-minute cache endurance workload
         shell: bash
@@ -116,7 +126,7 @@ jobs:
                 echo "--- relevant processes: pid ppid comm rss_kib vsz_kib state args"
                 ps -eo pid,ppid,comm,rss,vsz,stat,args | grep -E '(^ *PID|flexraid|nbdkit|Runner.Listener|Worker.Worker)' | grep -v grep
                 echo "--- kernel OOM messages"
-                sudo dmesg -T 2>&1 | grep -Ei 'out of memory|oom-kill|killed process|memory cgroup out of memory' | tail -n 20
+                sudo dmesg -T 2>&1 | grep -Ei 'out of memory|oom-kill|killed process|memory cgroup out of memory' | tail -n 20 || echo 'No OOM messages matched dmesg'
               } | tee -a "$debug_log"
               sleep 15
             done
@@ -169,7 +179,7 @@ jobs:
             echo "--- kernel log"
             sudo dmesg -T 2>&1 | tail -n 500
             echo "--- kernel OOM summary"
-            sudo journalctl -k --no-pager 2>&1 | grep -Ei 'out of memory|oom-kill|killed process|memory cgroup out of memory' | tail -n 100
+            sudo journalctl -k --no-pager 2>&1 | grep -Ei 'out of memory|oom-kill|killed process|memory cgroup out of memory' | tail -n 100 || echo 'No OOM messages matched journal'
           } > benchmark-results/final-runner-diagnostics.log 2>&1
 
       - name: Make result files readable by artifact uploader
