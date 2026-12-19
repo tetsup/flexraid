@@ -23,7 +23,7 @@ type NewResponse struct{ Layer *Distribution }
 
 type Distribution struct {
 	mapMu         sync.RWMutex
-	stripeLocks   map[stripeIDKey]*sync.RWMutex
+	stripeLocks   map[stripeIDKey]*stripeLockEntry
 	versionLocks  map[versionIDKey]*versionLockEntry
 	ios           []*physicalio.IO
 	logger        *slog.Logger
@@ -87,7 +87,7 @@ func New(request NewRequest) (NewResponse, error) {
 		}
 		seen[layer] = struct{}{}
 	}
-	d := &Distribution{stripeLocks: make(map[stripeIDKey]*sync.RWMutex), versionLocks: make(map[versionIDKey]*versionLockEntry), ios: append([]*physicalio.IO(nil), request.IOs...), logger: logger,
+	d := &Distribution{stripeLocks: make(map[stripeIDKey]*stripeLockEntry), versionLocks: make(map[versionIDKey]*versionLockEntry), ios: append([]*physicalio.IO(nil), request.IOs...), logger: logger,
 		objects:    make(map[shared.ObjectID]map[storage.StripeID]*stripeInfo),
 		versions:   make(map[stripeIDKey]map[storage.StripeVersion]*versionInfo),
 		watermarks: make(map[shared.ObjectID]storage.StripeVersion), failedObjects: make(map[shared.ObjectID]struct{}),

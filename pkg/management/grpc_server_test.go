@@ -92,18 +92,43 @@ func TestWorkerGRPCServerRemainsAvailableAcrossLifecyclePhases(t *testing.T) {
 	if err := connection.Invoke(ctx, "/flexraid.worker.v1.WorkerService/StartTrace", &emptypb.Empty{}, traceResponse); err != nil {
 		t.Fatalf("StartTrace RPC: %v", err)
 	}
-	traceResponse = new(structpb.Struct)
-	if err := connection.Invoke(ctx, "/flexraid.worker.v1.WorkerService/GetTrace", &emptypb.Empty{}, traceResponse); err != nil {
-		t.Fatalf("GetTrace RPC while enabled: %v", err)
+	for range 3 {
+		layer.trace.Record("Create", time.Now(), nil)
 	}
-	if !traceResponse.Fields["Trace"].GetStructValue().Fields["enabled"].GetBoolValue() {
+	traceRequest, err := structpb.NewStruct(map[string]any{"offset": float64(0), "limit": float64(2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	traceResponse = new(structpb.Struct)
+	if err := connection.Invoke(ctx, "/flexraid.worker.v1.WorkerService/GetTrace", traceRequest, traceResponse); err != nil {
+		t.Fatalf("GetTrace RPC first page: %v", err)
+	}
+	traceValue := traceResponse.Fields["Trace"].GetStructValue()
+	if !traceValue.Fields["enabled"].GetBoolValue() {
 		t.Fatalf("trace was not enabled: %v", traceResponse)
+	}
+	if got := len(traceValue.Fields["spans"].GetListValue().Values); got != 2 {
+		t.Fatalf("first trace page contains %d spans, want 2", got)
+	}
+	if got := traceResponse.Fields["TotalSpans"].GetNumberValue(); got != 3 {
+		t.Fatalf("trace total = %v, want 3", got)
+	}
+	traceRequest, err = structpb.NewStruct(map[string]any{"offset": float64(2), "limit": float64(2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	traceResponse = new(structpb.Struct)
+	if err := connection.Invoke(ctx, "/flexraid.worker.v1.WorkerService/GetTrace", traceRequest, traceResponse); err != nil {
+		t.Fatalf("GetTrace RPC second page: %v", err)
+	}
+	if got := len(traceResponse.Fields["Trace"].GetStructValue().Fields["spans"].GetListValue().Values); got != 1 {
+		t.Fatalf("second trace page contains %d spans, want 1", got)
 	}
 	if err := connection.Invoke(ctx, "/flexraid.worker.v1.WorkerService/StopTrace", &emptypb.Empty{}, new(structpb.Struct)); err != nil {
 		t.Fatalf("StopTrace RPC: %v", err)
 	}
 	traceResponse = new(structpb.Struct)
-	if err := connection.Invoke(ctx, "/flexraid.worker.v1.WorkerService/GetTrace", &emptypb.Empty{}, traceResponse); err != nil {
+	if err := connection.Invoke(ctx, "/flexraid.worker.v1.WorkerService/GetTrace", &structpb.Struct{}, traceResponse); err != nil {
 		t.Fatalf("GetTrace RPC after stop: %v", err)
 	}
 	if traceResponse.Fields["Trace"].GetStructValue().Fields["enabled"].GetBoolValue() {

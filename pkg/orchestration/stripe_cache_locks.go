@@ -5,27 +5,96 @@ import (
 	"sync"
 )
 
-type stripeCacheLockSet struct {
-	mu    sync.Mutex
-	locks map[uint64]*sync.RWMutex
+type stripeCacheLockEntry struct {
+	mu   sync.RWMutex
+	refs uint64 // Holders and waiters; keeps the Mutex identity stable.
 }
 
-func stripeCacheLock(file *runtimeFile, stripeID uint64) *sync.RWMutex {
-	file.stripeLockSetMu.Lock()
-	if file.stripeLockSet == nil {
-		file.stripeLockSet = &stripeCacheLockSet{locks: make(map[uint64]*sync.RWMutex)}
-	}
-	set := file.stripeLockSet
-	file.stripeLockSetMu.Unlock()
+type stripeCacheLockSet struct {
+	mu    sync.Mutex
+	locks map[uint64]*stripeCacheLockEntry
+}
 
+// stripeCacheLockHandle preserves the RWMutex lock/unlock interface while
+// tracking holders and waiters so unused entries can be removed safely.
+type stripeCacheLockHandle struct {
+	set      *stripeCacheLockSet
+	stripeID uint64
+	entry    *stripeCacheLockEntry
+}
+
+func stripeCacheLockSetFor(file *runtimeFile) *stripeCacheLockSet {
+	file.stripeLockSetMu.Lock()
+	defer file.stripeLockSetMu.Unlock()
+	if file.stripeLockSet == nil {
+		file.stripeLockSet = &stripeCacheLockSet{locks: make(map[uint64]*stripeCacheLockEntry)}
+	}
+	return file.stripeLockSet
+}
+
+func stripeCacheLock(file *runtimeFile, stripeID uint64) *stripeCacheLockHandle {
+	return &stripeCacheLockHandle{set: stripeCacheLockSetFor(file), stripeID: stripeID}
+}
+
+func (handle *stripeCacheLockHandle) acquire(exclusive bool) {
+	set := handle.set
 	set.mu.Lock()
-	lock := set.locks[stripeID]
-	if lock == nil {
-		lock = &sync.RWMutex{}
-		set.locks[stripeID] = lock
+	entry := set.locks[handle.stripeID]
+	if entry == nil {
+		entry = &stripeCacheLockEntry{}
+		set.locks[handle.stripeID] = entry
+	}
+	entry.refs++
+	handle.entry = entry
+	set.mu.Unlock()
+	if exclusive {
+		entry.mu.Lock()
+	} else {
+		entry.mu.RLock()
+	}
+}
+
+func (handle *stripeCacheLockHandle) Lock() {
+	handle.acquire(true)
+}
+
+func (handle *stripeCacheLockHandle) RLock() {
+	handle.acquire(false)
+}
+
+func (handle *stripeCacheLockHandle) release(exclusive bool) {
+	entry := handle.entry
+	if exclusive {
+		entry.mu.Unlock()
+	} else {
+		entry.mu.RUnlock()
+	}
+	set := handle.set
+	set.mu.Lock()
+	entry.refs--
+	if entry.refs == 0 && set.locks[handle.stripeID] == entry {
+		delete(set.locks, handle.stripeID)
 	}
 	set.mu.Unlock()
-	return lock
+	handle.entry = nil
+}
+
+func (handle *stripeCacheLockHandle) Unlock() {
+	handle.release(true)
+}
+
+func (handle *stripeCacheLockHandle) RUnlock() {
+	handle.release(false)
+}
+
+func acquireStripeCacheLock(file *runtimeFile, stripeID uint64, exclusive bool) func() {
+	lock := stripeCacheLock(file, stripeID)
+	if exclusive {
+		lock.Lock()
+		return lock.Unlock
+	}
+	lock.RLock()
+	return lock.RUnlock
 }
 
 func lockStripeCacheIDs(file *runtimeFile, stripeIDs []uint64, exclusive bool) []func() {
@@ -38,14 +107,7 @@ func lockStripeCacheIDs(file *runtimeFile, stripeIDs []uint64, exclusive bool) [
 			continue
 		}
 		previous = id
-		lock := stripeCacheLock(file, id)
-		if exclusive {
-			lock.Lock()
-			unlocks = append(unlocks, lock.Unlock)
-		} else {
-			lock.RLock()
-			unlocks = append(unlocks, lock.RUnlock)
-		}
+		unlocks = append(unlocks, acquireStripeCacheLock(file, id, exclusive))
 	}
 	return unlocks
 }

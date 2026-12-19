@@ -26,7 +26,7 @@ func (r *testTraceRecorder) Record(operation string, _ time.Time, _ error) {
 
 func TestLockStripeRecordsWaitAndHoldWhenTracingEnabled(t *testing.T) {
 	recorder := &testTraceRecorder{enabled: true}
-	layer := &Distribution{stripeLocks: make(map[stripeIDKey]*sync.RWMutex), versionLocks: make(map[versionIDKey]*versionLockEntry), trace: recorder}
+	layer := &Distribution{stripeLocks: make(map[stripeIDKey]*stripeLockEntry), versionLocks: make(map[versionIDKey]*versionLockEntry), trace: recorder}
 	key := stripeIDKey{}
 
 	unlockStripe, unlockMap := layer.lockStripe(key, false)

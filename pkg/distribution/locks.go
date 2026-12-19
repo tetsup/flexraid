@@ -7,25 +7,33 @@ import (
 	"github.com/tetsup/flexraid/pkg/storage"
 )
 
+// stripeLockEntry keeps one Mutex identity for all holders and waiters of a
+// resource. refs is protected by Distribution.mapMu.
+type stripeLockEntry struct {
+	mu   sync.RWMutex
+	refs uint64
+}
+
 // lockStripe waits without retaining mapMu. Read-only operations share the
 // Stripe lock; writes and in-place recovery acquire it exclusively.
 func (d *Distribution) lockStripe(key stripeIDKey, exclusive bool) (unlockStripe func(), unlockMap func()) {
 	finishWait := d.startTraceSpan("StripeLockWait")
 	d.mapMu.Lock()
 	if d.stripeLocks == nil {
-		d.stripeLocks = make(map[stripeIDKey]*sync.RWMutex)
+		d.stripeLocks = make(map[stripeIDKey]*stripeLockEntry)
 	}
-	lock := d.stripeLocks[key]
-	if lock == nil {
-		lock = &sync.RWMutex{}
-		d.stripeLocks[key] = lock
+	entry := d.stripeLocks[key]
+	if entry == nil {
+		entry = &stripeLockEntry{}
+		d.stripeLocks[key] = entry
 	}
+	entry.refs++ // Include waiters before releasing mapMu.
 	for {
 		var acquired bool
 		if exclusive {
-			acquired = lock.TryLock()
+			acquired = entry.mu.TryLock()
 		} else {
-			acquired = lock.TryRLock()
+			acquired = entry.mu.TryRLock()
 		}
 		if acquired {
 			break
@@ -38,11 +46,17 @@ func (d *Distribution) lockStripe(key stripeIDKey, exclusive bool) (unlockStripe
 	finishHold := d.startTraceSpan("StripeLockHold")
 	return func() {
 		if exclusive {
-			lock.Unlock()
+			entry.mu.Unlock()
 		} else {
-			lock.RUnlock()
+			entry.mu.RUnlock()
 		}
 		finishHold(nil)
+		d.mapMu.Lock()
+		entry.refs--
+		if entry.refs == 0 && d.stripeLocks[key] == entry {
+			delete(d.stripeLocks, key)
+		}
+		d.mapMu.Unlock()
 	}, d.mapMu.Unlock
 }
 

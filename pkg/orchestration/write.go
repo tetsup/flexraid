@@ -252,13 +252,6 @@ func (layer *Orchestration) writeLocked(request WriteRequest) (response WriteRes
 	return response, nil
 }
 
-func stripeCacheLockSetFor(file *runtimeFile) *stripeCacheLockSet {
-	stripeCacheLock(file, 0)
-	file.stripeLockSetMu.Lock()
-	defer file.stripeLockSetMu.Unlock()
-	return file.stripeLockSet
-}
-
 func (layer *Orchestration) writeCacheStripeIDs(h header, newSize, offset, length uint64) ([]uint64, error) {
 	if newSize != h.Size {
 		plan, err := planPlacementForResize(h, newSize)

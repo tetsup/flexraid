@@ -140,3 +140,39 @@ func TestTraceRecorderStopsRecordingAtLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestManagementGetTraceReturnsBoundedPages(t *testing.T) {
+	recorder := newTraceRecorder()
+	recorder.start()
+	for range 5 {
+		recorder.Record("Create", time.Now(), nil)
+	}
+	layer := &Management{trace: recorder}
+	first, err := layer.GetTrace(GetTraceRequest{Context: context.Background(), Offset: 0, Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.Trace.Spans) != 2 || first.TotalSpans != 5 || first.NextOffset != 2 {
+		t.Fatalf("first page = %+v", first)
+	}
+	second, err := layer.GetTrace(GetTraceRequest{Context: context.Background(), Offset: first.NextOffset, Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second.Trace.Spans) != 2 || second.Offset != 2 || second.NextOffset != 4 {
+		t.Fatalf("second page = %+v", second)
+	}
+	last, err := layer.GetTrace(GetTraceRequest{Context: context.Background(), Offset: second.NextOffset, Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(last.Trace.Spans) != 1 || last.NextOffset != 0 {
+		t.Fatalf("last page = %+v", last)
+	}
+	if _, err := layer.GetTrace(GetTraceRequest{Context: context.Background(), Offset: -1, Limit: 2}); err == nil {
+		t.Fatal("negative offset accepted")
+	}
+	if _, err := layer.GetTrace(GetTraceRequest{Context: context.Background(), Offset: 0, Limit: 10_001}); err == nil {
+		t.Fatal("oversized page accepted")
+	}
+}

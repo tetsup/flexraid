@@ -15,6 +15,65 @@ import (
 	"github.com/tetsup/flexraid/pkg/storage"
 )
 
+func physicalFileCounts(t *testing.T, ios []*physicalio.IO) []int {
+	t.Helper()
+	counts := make([]int, len(ios))
+	for drive, layer := range ios {
+		err := filepath.WalkDir(layer.RootPath(), func(path string, entry os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if entry.IsDir() {
+				if path == filepath.Join(layer.RootPath(), cfg.PreservationDirectory) {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			counts[drive]++
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("count physical files on drive %d: %v", drive, err)
+		}
+	}
+	return counts
+}
+
+func assertPhysicalFileCounts(t *testing.T, ios []*physicalio.IO, want []int) {
+	t.Helper()
+	if len(ios) != len(want) {
+		t.Fatalf("physical drive count = %d, want %d", len(ios), len(want))
+	}
+	for drive, layer := range ios {
+		count := 0
+		var paths []string
+		err := filepath.WalkDir(layer.RootPath(), func(path string, entry os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if entry.IsDir() {
+				if path == filepath.Join(layer.RootPath(), cfg.PreservationDirectory) {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			count++
+			relative, relErr := filepath.Rel(layer.RootPath(), path)
+			if relErr != nil {
+				return relErr
+			}
+			paths = append(paths, filepath.ToSlash(relative))
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walk physical drive %d: %v", drive, err)
+		}
+		if count != want[drive] {
+			t.Errorf("physical files on drive %d = %d, want %d; remaining: %v", drive, count, want[drive], paths)
+		}
+	}
+}
+
 func TestStartupRebuildsDeletionQueueAndCleanupDeletesObject(t *testing.T) {
 	ctx := context.Background()
 	ios := []*physicalio.IO{
@@ -79,6 +138,16 @@ func TestStartupRebuildsDeletionQueueAndCleanupDeletesObject(t *testing.T) {
 		},
 	}
 	started.Layer.objects[deletedID].file = file
+	file.openCount = 1
+	openHandleCleanup, err := started.Layer.Cleanup(CleanupRequest{Context: ctx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if openHandleCleanup.DeletedObjects != 0 || openHandleCleanup.SkippedObjects != 1 {
+		t.Fatalf("cleanup with an open handle = %+v; want the Object to be skipped", openHandleCleanup)
+	}
+	assertPhysicalFileCounts(t, ios, []int{3, 3})
+	file.openCount = 0
 	cacheLock := stripeCacheLock(file, 0)
 	file.mu.Lock()
 	cacheLock.Lock()
@@ -122,6 +191,7 @@ func TestStartupRebuildsDeletionQueueAndCleanupDeletesObject(t *testing.T) {
 	if len(objects.ObjectIDs) != 1 || objects.ObjectIDs[0] != rootID {
 		t.Fatalf("unexpected remaining objects: %v", objects.ObjectIDs)
 	}
+	assertPhysicalFileCounts(t, ios, []int{1, 1})
 }
 
 func newPhysicalCleanupFixture(t *testing.T) (*Orchestration, []*physicalio.IO, shared.ObjectID) {
@@ -181,6 +251,155 @@ func newPhysicalCleanupFixture(t *testing.T) (*Orchestration, []*physicalio.IO, 
 	return started.Layer, ios, fileID
 }
 
+func TestCleanupDeletesOldStripeZeroVersionsForEveryObjectKind(t *testing.T) {
+	fixture := newNamespaceFixture(t)
+	directory, err := fixture.layer.Mkdir(MkdirRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "directory", Mode: 0755})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.layer.Create(CreateRequest{Context: context.Background(), ParentID: directory.ObjectID, Name: "child", Mode: 0644}); err != nil {
+		t.Fatal(err)
+	}
+
+	symlink, err := fixture.layer.Symlink(SymlinkRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "symlink", Target: "target"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.layer.Rename(RenameRequest{
+		Context: context.Background(), SourceParentID: fixture.rootID, SourceName: "symlink",
+		DestinationParentID: fixture.rootID, DestinationName: "renamed-symlink",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	file, err := fixture.layer.Create(CreateRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "file", Mode: 0644})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hardLink, err := fixture.layer.Link(LinkRequest{Context: context.Background(), SourceID: file.ObjectID, ParentID: fixture.rootID, Name: "hard-link"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hardLinkHeader := fixture.layer.getObject(hardLink.ObjectID).header
+	hardLinkHeader.Ctime = hardLinkHeader.Ctime.Add(time.Second)
+	if err := fixture.layer.persistObjectHeader(context.Background(), hardLinkHeader); err != nil {
+		t.Fatalf("persist second HardLink Header version: %v", err)
+	}
+
+	restartedDistribution, err := distribution.New(distribution.NewRequest{IOs: fixture.ios})
+	if err != nil {
+		t.Fatal(err)
+	}
+	permissions := make([]shared.DriveCleanupPermission, len(fixture.ios))
+	for index := range permissions {
+		permissions[index] = shared.DriveCleanupPermission{
+			DeleteDeprecatedVersionsAllowed: true,
+			PreserveAbnormalDataAllowed:     true,
+			DeleteLogicalObjectsAllowed:     true,
+		}
+	}
+	restarted, err := New(NewRequest{
+		Context: context.Background(), Distribution: restartedDistribution.Layer,
+		CleanupPermissions: shared.NewCleanupPermissionStore(permissions),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	layer := restarted.Layer
+
+	for name, objectID := range map[string]shared.ObjectID{
+		"Directory": directory.ObjectID,
+		"Symlink":   symlink.ObjectID,
+		"HardLink":  hardLink.ObjectID,
+	} {
+		inventory, err := layer.distribution.ListObjectPhysicalVersions(distribution.ListObjectPhysicalVersionsRequest{
+			Context: context.Background(), ObjectID: objectID,
+		})
+		if err != nil {
+			t.Fatalf("list %s versions before cleanup: %v", name, err)
+		}
+		var oldStripe0, latestStripe0 bool
+		for _, version := range inventory.Versions {
+			if version.StripeID != 0 {
+				continue
+			}
+			oldStripe0 = oldStripe0 || version.Version == 1
+			latestStripe0 = latestStripe0 || version.Version == 2
+		}
+		if !oldStripe0 || !latestStripe0 {
+			t.Fatalf("%s fixture does not have old and latest Stripe 0 versions: %+v", name, inventory.Versions)
+		}
+	}
+
+	metrics, err := layer.GetMetrics(GetMetricsRequest{Context: context.Background()})
+	if err != nil {
+		t.Fatalf("get Cleanup candidate metrics: %v", err)
+	}
+	var candidateFiles uint64
+	for _, candidate := range metrics.CleanupCandidates {
+		if candidate.Method == distribution.CleanupMethodDeleteOldVersion {
+			candidateFiles += candidate.FileCount
+		}
+	}
+	if candidateFiles < 6 {
+		t.Fatalf("old-version Cleanup candidate files = %d, want at least six Stripe 0 chunks across Directory, Symlink and HardLink", candidateFiles)
+	}
+	layer.cleanupCandidateMu.Lock()
+	for name, objectID := range map[string]shared.ObjectID{
+		"Directory": directory.ObjectID,
+		"Symlink":   symlink.ObjectID,
+		"HardLink":  hardLink.ObjectID,
+	} {
+		found := false
+		for candidate := range layer.cleanupCandidates {
+			if candidate.objectID == objectID && candidate.stripeID == 0 && candidate.version == 1 && candidate.method == distribution.CleanupMethodDeleteOldVersion {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("%s old Stripe 0 Version 1 was not added to the Cleanup candidate queue", name)
+		}
+	}
+	layer.cleanupCandidateMu.Unlock()
+
+	physicalCountsBefore := physicalFileCounts(t, fixture.ios)
+	response, err := layer.Cleanup(CleanupRequest{Context: context.Background()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.DeletedFiles == 0 {
+		t.Fatalf("Cleanup deleted no physical files: %+v", response)
+	}
+	physicalCountsAfter := physicalFileCounts(t, fixture.ios)
+	removedPhysicalFiles := false
+	for drive := range physicalCountsBefore {
+		if physicalCountsAfter[drive] < physicalCountsBefore[drive] {
+			removedPhysicalFiles = true
+		}
+	}
+	if !removedPhysicalFiles {
+		t.Fatalf("Cleanup removed no physical files from drive roots: before=%v after=%v", physicalCountsBefore, physicalCountsAfter)
+	}
+	for name, objectID := range map[string]shared.ObjectID{
+		"Directory": directory.ObjectID,
+		"Symlink":   symlink.ObjectID,
+		"HardLink":  hardLink.ObjectID,
+	} {
+		inventory, err := layer.distribution.ListObjectPhysicalVersions(distribution.ListObjectPhysicalVersionsRequest{
+			Context: context.Background(), ObjectID: objectID,
+		})
+		if err != nil {
+			t.Fatalf("list %s versions after cleanup: %v", name, err)
+		}
+		for _, version := range inventory.Versions {
+			if version.StripeID == 0 && version.Version < 2 {
+				t.Errorf("%s old Stripe 0 Version %d remains after Cleanup", name, version.Version)
+			}
+		}
+	}
+}
+
 func TestCleanupClassifiesPhysicalVersionsFromCachedWatermarkAndHeader(t *testing.T) {
 	layer, ios, objectID := newPhysicalCleanupFixture(t)
 	response, err := layer.Cleanup(CleanupRequest{Context: context.Background()})
@@ -207,6 +426,7 @@ func TestCleanupClassifiesPhysicalVersionsFromCachedWatermarkAndHeader(t *testin
 	if len(ios) != 3 {
 		t.Fatalf("fixture drives = %d", len(ios))
 	}
+	assertPhysicalFileCounts(t, ios, []int{3, 3, 3})
 }
 
 func TestPhysicalCleanupWaitsForObjectLock(t *testing.T) {
@@ -246,7 +466,7 @@ func TestPhysicalCleanupWaitsForObjectLock(t *testing.T) {
 }
 
 func TestCleanupAppliesDrivePermissionsInOrchestration(t *testing.T) {
-	layer, _, objectID := newPhysicalCleanupFixture(t)
+	layer, ios, objectID := newPhysicalCleanupFixture(t)
 	if err := layer.cleanupPermissionStore.Replace([]shared.DriveCleanupPermission{
 		{DeleteDeprecatedVersionsAllowed: true},
 		{},
@@ -275,6 +495,7 @@ func TestCleanupAppliesDrivePermissionsInOrchestration(t *testing.T) {
 			t.Errorf("denied drive's old Version locations = %+v; want only drive 1", version.Locations)
 		}
 	}
+	assertPhysicalFileCounts(t, ios, []int{3, 5, 3})
 }
 
 func TestCleanupPreservesAbnormalPhysicalVersion(t *testing.T) {
@@ -328,6 +549,7 @@ func TestCleanupPreservesAbnormalPhysicalVersion(t *testing.T) {
 	if data, err := os.ReadFile(preserved); err != nil || string(data) != "invalid chunk header" {
 		t.Fatalf("preserved abnormal data = %q, %v", data, err)
 	}
+	assertPhysicalFileCounts(t, ios, []int{3, 3, 3})
 }
 
 func TestCleanupRetainsObjectLockThroughPhysicalOperation(t *testing.T) {
@@ -380,7 +602,7 @@ func TestCleanupRetainsObjectLockThroughPhysicalOperation(t *testing.T) {
 }
 
 func TestCleanupBackgroundUnitKeepsContinuationStateInOrchestration(t *testing.T) {
-	layer, _, _ := newPhysicalCleanupFixture(t)
+	layer, ios, _ := newPhysicalCleanupFixture(t)
 	first, err := layer.CleanupBackgroundUnit(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -388,6 +610,7 @@ func TestCleanupBackgroundUnitKeepsContinuationStateInOrchestration(t *testing.T
 	if first.ProcessedUnits != 1 || first.MoreWork {
 		t.Fatalf("first Background Cleanup unit = %+v; want one completed Object unit", first)
 	}
+	assertPhysicalFileCounts(t, ios, []int{3, 3, 3})
 	second, err := layer.CleanupBackgroundUnit(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -483,6 +706,7 @@ func TestCleanupDeletesOldVersionsOutsideLatestHeaderRange(t *testing.T) {
 	if len(inventory.Versions) != 1 || inventory.Versions[0].StripeID != 0 || inventory.Versions[0].Version != 2 {
 		t.Fatalf("physical inventory after shrink Cleanup = %+v", inventory.Versions)
 	}
+	assertPhysicalFileCounts(t, ios, []int{2, 2, 2})
 }
 
 func TestCleanupHonorsMaximumSafeObjectUnits(t *testing.T) {

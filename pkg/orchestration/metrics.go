@@ -61,6 +61,7 @@ type RuntimeMemoryMetrics struct {
 	HeaderIndexEntries     uint64
 	DirectoryEntryCount    uint64
 	StripeCacheEntries     uint64
+	StripeCacheLockEntries uint64
 	StripeCacheDataBytes   uint64
 	ZeroStripeRangeCount   uint64
 	SymlinkTargetBytes     uint64
@@ -355,6 +356,7 @@ func (layer *Orchestration) GetMetrics(request GetMetricsRequest) (response GetM
 				}
 			}
 			object.file.stripeCacheMu.Unlock()
+			response.RuntimeMemory.StripeCacheLockEntries += stripeCacheLockEntryCount(object.file)
 			object.file.mu.RUnlock()
 		}
 		return response, nil
@@ -451,6 +453,19 @@ func (layer *Orchestration) rebuildMissingLogicalFileStates(
 	layer.metrics.mu.Unlock()
 }
 
+func stripeCacheLockEntryCount(file *runtimeFile) uint64 {
+	file.stripeLockSetMu.Lock()
+	set := file.stripeLockSet
+	file.stripeLockSetMu.Unlock()
+	if set == nil {
+		return 0
+	}
+	set.mu.Lock()
+	count := uint64(len(set.locks))
+	set.mu.Unlock()
+	return count
+}
+
 func logicalFileMissingState(fileHeader header, metrics distribution.ObjectMetrics) (missing, recoverable bool) {
 	first, err := geometryFor(fileHeader, 0)
 	if err != nil {
@@ -524,18 +539,23 @@ func (layer *Orchestration) cleanupCandidateMetrics(ctx context.Context) ([]Clea
 	sort.Slice(objectIDs, func(i, j int) bool { return objectIDs[i].String() < objectIDs[j].String() })
 	for _, objectID := range objectIDs {
 		object := layer.getObject(objectID)
-		if object == nil || object.file == nil {
+		if object == nil || object.header.Deleted {
 			continue
 		}
-		file := object.file
-		file.mu.RLock()
-		eligible, err := layer.cleanupCandidatesForObjectLocked(ctx, objectID, file)
+		if object.file != nil {
+			object.file.mu.RLock()
+		}
+		eligible, err := layer.cleanupCandidatesForObjectLocked(ctx, objectID, object)
 		if err != nil {
-			file.mu.RUnlock()
+			if object.file != nil {
+				object.file.mu.RUnlock()
+			}
 			return nil, err
 		}
 		inventory, err := layer.distribution.ListObjectPhysicalVersions(distribution.ListObjectPhysicalVersionsRequest{Context: ctx, ObjectID: objectID})
-		file.mu.RUnlock()
+		if object.file != nil {
+			object.file.mu.RUnlock()
+		}
 		if err != nil {
 			return nil, err
 		}

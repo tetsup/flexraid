@@ -1,0 +1,243 @@
+name: Benchmark / Cache endurance
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/benchmark-endurance.yml"
+      - "pkg/benchmark/**"
+      - "cmd/flexraid/**"
+      - "pkg/management/**"
+      - "api/worker/v1/**"
+      - "pkg/distribution/**"
+      - "pkg/orchestration/**"
+      - "pkg/io/**"
+      - "pkg/platform/**"
+      - "pkg/shared/**"
+      - "pkg/fuse/**"
+      - "pkg/storage/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  endurance:
+    name: 30-minute randomized cache endurance
+    runs-on: ubuntu-latest
+    # Leave time after the bounded workload for diagnostics and artifact upload.
+    timeout-minutes: 60
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install FUSE and NBD tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fuse3 e2fsprogs nbdkit nbd-client
+
+      - name: Build Worker
+        run: |
+          mkdir -p bin benchmark-results/endurance
+          go build -o bin/flexraid ./cmd/flexraid
+
+      - name: Create four sparse file-backed HDD-emulated ext4 drives
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo modprobe fuse
+          sudo modprobe nbd nbds_max=4 max_part=0
+          sudo mkdir -p /dev/disk/by-id
+          : > "$RUNNER_TEMP/flexraid-endurance-nbd-devices"
+          : > "$RUNNER_TEMP/flexraid-endurance-nbd-pids"
+          : > "$RUNNER_TEMP/flexraid-endurance-nbd-sockets"
+          : > "$RUNNER_TEMP/flexraid-endurance-mounts"
+          : > "$RUNNER_TEMP/flexraid-endurance-links"
+          for index in 0 1 2 3; do
+            disk_number=$((index + 1))
+            socket="$RUNNER_TEMP/flexraid-endurance-disk-$disk_number.sock"
+            pidfile="$RUNNER_TEMP/flexraid-endurance-disk-$disk_number.pid"
+            backing_file="$RUNNER_TEMP/flexraid-endurance-disk-$disk_number.img"
+            device="/dev/nbd$index"
+            mount="/mnt/flexraid-endurance-disk-$disk_number"
+            link="/dev/disk/by-id/wwn-flexraid-endurance-$disk_number"
+            # A sparse file provides the required block capacity without reserving
+            # several GiB of resident RAM per nbdkit process. The rate and delay
+            # filters retain the HDD-like transfer and seek latency model.
+            truncate -s 10G "$backing_file"
+            sudo nbdkit --filter=rate --filter=delay --unix "$socket" --pidfile "$pidfile" \
+              file "$backing_file" rate=800M rdelay=10ms wdelay=10ms
+            echo "$pidfile" >> "$RUNNER_TEMP/flexraid-endurance-nbd-pids"
+            echo "$socket" >> "$RUNNER_TEMP/flexraid-endurance-nbd-sockets"
+            for attempt in {1..50}; do
+              [[ -S "$socket" ]] && break
+              sleep 0.1
+            done
+            if [[ ! -S "$socket" ]]; then
+              echo "nbdkit did not create socket: $socket" >&2
+              exit 1
+            fi
+            sudo nbd-client -unix "$socket" "$device"
+            echo "$device" >> "$RUNNER_TEMP/flexraid-endurance-nbd-devices"
+            sudo mkfs.ext4 -F -q "$device"
+            sudo mkdir -p "$mount"
+            sudo mount "$device" "$mount"
+            echo "$mount" >> "$RUNNER_TEMP/flexraid-endurance-mounts"
+            sudo ln -s "$device" "$link"
+            echo "$link" >> "$RUNNER_TEMP/flexraid-endurance-links"
+            sudo mkdir -p "$mount/flexraid-data"
+          done
+          echo "--- backing storage capacity"
+          df -h "$RUNNER_TEMP"
+          df -i "$RUNNER_TEMP"
+          ls -lh "$RUNNER_TEMP"/flexraid-endurance-disk-*.img
+          du -h "$RUNNER_TEMP"/flexraid-endurance-disk-*.img
+
+      - name: Run 30-minute cache endurance workload
+        shell: bash
+        run: |
+          set -euo pipefail
+          debug_log="$GITHUB_WORKSPACE/benchmark-results/runner-debug.log"
+          monitor_pid=""
+          stop_monitor() {
+            if [[ -n "$monitor_pid" ]]; then
+              kill "$monitor_pid" 2>/dev/null || true
+              wait "$monitor_pid" 2>/dev/null || true
+            fi
+          }
+          trap stop_monitor EXIT
+          (
+            set +e
+            while true; do
+              {
+                echo "===== runner resource snapshot $(date -u +%FT%TZ) ====="
+                free -b
+                for file in /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.events /sys/fs/cgroup/memory.stat /sys/fs/cgroup/memory.pressure /sys/fs/cgroup/memory/memory.usage_in_bytes /sys/fs/cgroup/memory/memory.limit_in_bytes /sys/fs/cgroup/memory/memory.failcnt /sys/fs/cgroup/memory/memory.oom_control /proc/self/cgroup /proc/pressure/memory; do
+                  echo "--- $file"
+                  cat "$file" 2>&1
+                done
+                echo "--- per-drive free space"
+                for mount in /mnt/flexraid-endurance-disk-{1..4}; do df -B1 "$mount" 2>&1; done
+                echo "--- NBD backing allocation"
+                du -B1 "$RUNNER_TEMP"/flexraid-endurance-disk-*.img 2>&1
+                echo "--- relevant processes: pid ppid comm rss_kib vsz_kib state args"
+                ps -eo pid,ppid,comm,rss,vsz,stat,args | grep -E '(^ *PID|flexraid|nbdkit|Runner.Listener|Worker.Worker)' | grep -v grep
+                echo "--- kernel OOM messages"
+                sudo dmesg -T 2>&1 | grep -Ei 'out of memory|oom-kill|killed process|memory cgroup out of memory' | tail -n 20 || echo 'No OOM messages matched dmesg'
+              } | tee -a "$debug_log"
+              sleep 15
+            done
+          ) &
+          monitor_pid=$!
+          echo "Runner resource monitor PID: $monitor_pid"
+          worker_config="$RUNNER_TEMP/flexraid-endurance.yaml"
+          cat > "$worker_config" <<YAML
+          disks:
+            - root: /mnt/flexraid-endurance-disk-1/flexraid-data
+              mountpoint: /mnt/flexraid-endurance-disk-1
+              wwn: flexraid-endurance-1
+            - root: /mnt/flexraid-endurance-disk-2/flexraid-data
+              mountpoint: /mnt/flexraid-endurance-disk-2
+              wwn: flexraid-endurance-2
+            - root: /mnt/flexraid-endurance-disk-3/flexraid-data
+              mountpoint: /mnt/flexraid-endurance-disk-3
+              wwn: flexraid-endurance-3
+            - root: /mnt/flexraid-endurance-disk-4/flexraid-data
+              mountpoint: /mnt/flexraid-endurance-disk-4
+              wwn: flexraid-endurance-4
+          mountpoint: $RUNNER_TEMP/flexraid-endurance-worker-mount
+          grpc_socket_path: $RUNNER_TEMP/flexraid-endurance-worker.sock
+          grpc_enabled: true
+          YAML
+          sudo mkdir -p "$RUNNER_TEMP/flexraid-endurance-worker-mount"
+          sudo chmod 0777 "$RUNNER_TEMP/flexraid-endurance-worker-mount"
+          # A stuck FUSE operation must not consume the entire job timeout. The
+          # timeout leaves the always() diagnostics and artifact steps runnable.
+          endurance_script="$RUNNER_TEMP/run-flexraid-endurance.sh"
+          cat > "$endurance_script" <<'SCRIPT'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          output_dir="$1"
+          worker_config="$2"
+          on_timeout() {
+            worker_pid_file="$output_dir/worker.pid"
+            if [[ -s "$worker_pid_file" ]]; then
+              worker_pid="$(cat "$worker_pid_file")"
+              echo "Requesting Go goroutine dump from Worker PID $worker_pid" >&2
+              kill -QUIT "$worker_pid" 2>/dev/null || true
+              sleep 2
+            else
+              echo "Worker PID file unavailable; goroutine dump not requested" >&2
+            fi
+          }
+          trap on_timeout TERM INT
+          ./bin/flexraid benchmark endurance --config "$worker_config" --output "$output_dir" \
+            --read-percent 74 --write-percent 25 --replace-percent 1 --debug
+          SCRIPT
+          chmod +x "$endurance_script"
+          sudo timeout --signal=TERM --kill-after=30s 42m "$endurance_script" \
+            "$GITHUB_WORKSPACE/benchmark-results/endurance" "$worker_config"
+
+      - name: Capture runner and kernel diagnostics
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          mkdir -p benchmark-results
+          {
+            echo "===== final diagnostics $(date -u +%FT%TZ) ====="
+            free -b
+            for file in /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.events /sys/fs/cgroup/memory.stat /sys/fs/cgroup/memory.pressure /sys/fs/cgroup/memory/memory.usage_in_bytes /sys/fs/cgroup/memory/memory.limit_in_bytes /sys/fs/cgroup/memory/memory.failcnt /sys/fs/cgroup/memory/memory.oom_control /proc/self/cgroup /proc/pressure/memory /proc/meminfo; do
+              echo "--- $file"
+              cat "$file" 2>&1
+            done
+            echo "--- processes"
+            ps -eo pid,ppid,comm,rss,vsz,stat,args
+            echo "--- kernel log"
+            sudo dmesg -T 2>&1 | tail -n 500
+            echo "--- kernel OOM summary"
+            sudo journalctl -k --no-pager 2>&1 | grep -Ei 'out of memory|oom-kill|killed process|memory cgroup out of memory' | tail -n 100 || echo 'No OOM messages matched journal'
+          } > benchmark-results/final-runner-diagnostics.log 2>&1
+
+      - name: Make result files readable by artifact uploader
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" benchmark-results || true
+
+      - name: Upload endurance results and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: benchmark-cache-endurance
+          path: benchmark-results/**
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Clean up NBD-backed drives
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          if [[ -f "$RUNNER_TEMP/flexraid-endurance-mounts" ]]; then
+            while IFS= read -r mount; do sudo umount "$mount"; done < "$RUNNER_TEMP/flexraid-endurance-mounts"
+          fi
+          if [[ -f "$RUNNER_TEMP/flexraid-endurance-links" ]]; then
+            while IFS= read -r link; do sudo rm -f "$link"; done < "$RUNNER_TEMP/flexraid-endurance-links"
+          fi
+          if [[ -f "$RUNNER_TEMP/flexraid-endurance-nbd-devices" ]]; then
+            while IFS= read -r device; do sudo nbd-client -d "$device"; done < "$RUNNER_TEMP/flexraid-endurance-nbd-devices"
+          fi
+          if [[ -f "$RUNNER_TEMP/flexraid-endurance-nbd-pids" ]]; then
+            while IFS= read -r pidfile; do
+              if [[ -s "$pidfile" ]]; then sudo kill "$(cat "$pidfile")"; fi
+            done < "$RUNNER_TEMP/flexraid-endurance-nbd-pids"
+          fi
+          if [[ -f "$RUNNER_TEMP/flexraid-endurance-nbd-sockets" ]]; then
+            while IFS= read -r socket; do sudo rm -f "$socket"; done < "$RUNNER_TEMP/flexraid-endurance-nbd-sockets"
+          fi
