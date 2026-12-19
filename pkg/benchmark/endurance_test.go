@@ -143,13 +143,14 @@ func TestWriteEnduranceDashboardEmbedsSamplesAndEvictions(t *testing.T) {
 func TestWriteEnduranceManifestRecordsDebugMode(t *testing.T) {
 	directory := t.TempDir()
 	opts := enduranceOptions{
-		targetBytes:    12 << 30,
-		fileSize:       64 << 20,
-		duration:       30 * time.Minute,
-		idleDuration:   2 * time.Minute,
-		sampleInterval: 5 * time.Second,
-		opsPerSecond:   5,
-		debug:          true,
+		targetBytes:      12 << 30,
+		maxPhysicalBytes: defaultEndurancePhysicalLimit,
+		fileSize:         64 << 20,
+		duration:         30 * time.Minute,
+		idleDuration:     2 * time.Minute,
+		sampleInterval:   5 * time.Second,
+		opsPerSecond:     5,
+		debug:            true,
 	}
 	if err := writeEnduranceManifest(opts, directory, nil, 192); err != nil {
 		t.Fatalf("writeEnduranceManifest: %v", err)
@@ -164,6 +165,49 @@ func TestWriteEnduranceManifestRecordsDebugMode(t *testing.T) {
 	}
 	if got := manifest["debug_diagnostics_enabled"]; got != true {
 		t.Fatalf("debug_diagnostics_enabled = %v, want true", got)
+	}
+	if got := manifest["max_physical_file_bytes"]; got != float64(defaultEndurancePhysicalLimit) {
+		t.Fatalf("max_physical_file_bytes = %v, want %d", got, defaultEndurancePhysicalLimit)
+	}
+}
+
+func TestMeasurePhysicalFileBytesAcrossRoots(t *testing.T) {
+	first := t.TempDir()
+	second := t.TempDir()
+	if err := os.WriteFile(filepath.Join(first, "chunk-a"), []byte("12345"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(second, "chunk-b"), []byte("1234567"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(first, "nested"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(first, "nested", "chunk-c"), []byte("abc"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := measurePhysicalFileBytes([]string{first, second})
+	if err != nil {
+		t.Fatalf("measurePhysicalFileBytes: %v", err)
+	}
+	if got != 15 {
+		t.Fatalf("measurePhysicalFileBytes() = %d, want 15", got)
+	}
+}
+
+func TestPhysicalStorageLimitReachedAtOrAboveLimit(t *testing.T) {
+	for _, test := range []struct {
+		used, limit int64
+		want        bool
+	}{
+		{used: 99, limit: 100, want: false},
+		{used: 100, limit: 100, want: true},
+		{used: 101, limit: 100, want: true},
+		{used: 100, limit: 0, want: false},
+	} {
+		if got := physicalStorageLimitReached(test.used, test.limit); got != test.want {
+			t.Errorf("physicalStorageLimitReached(%d, %d) = %t, want %t", test.used, test.limit, got, test.want)
+		}
 	}
 }
 
