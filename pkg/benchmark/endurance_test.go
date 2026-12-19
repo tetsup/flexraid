@@ -1,11 +1,14 @@
 package benchmark
 
 import (
+	"encoding/json"
 	"math/rand"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestParseProcessMemoryStatus(t *testing.T) {
@@ -129,6 +132,79 @@ func TestWriteEnduranceDashboardEmbedsSamplesAndEvictions(t *testing.T) {
 	for _, want := range []string{"FlexRAID Endurance Memory Evaluation", "cache_payload_bytes", "cache_bytes_before", "2 GiB cache target"} {
 		if !strings.Contains(string(rendered), want) {
 			t.Errorf("dashboard does not contain %q", want)
+		}
+	}
+}
+
+func TestWriteEnduranceManifestRecordsDebugMode(t *testing.T) {
+	directory := t.TempDir()
+	opts := enduranceOptions{
+		targetBytes:    12 << 30,
+		fileSize:       64 << 20,
+		duration:       30 * time.Minute,
+		idleDuration:   2 * time.Minute,
+		sampleInterval: 5 * time.Second,
+		opsPerSecond:   5,
+		debug:          true,
+	}
+	if err := writeEnduranceManifest(opts, directory, nil, 192); err != nil {
+		t.Fatalf("writeEnduranceManifest: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(directory, "endurance-manifest.json"))
+	if err != nil {
+		t.Fatalf("read endurance manifest: %v", err)
+	}
+	var manifest map[string]any
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatalf("decode endurance manifest: %v", err)
+	}
+	if got := manifest["debug_diagnostics_enabled"]; got != true {
+		t.Fatalf("debug_diagnostics_enabled = %v, want true", got)
+	}
+}
+
+func TestEnduranceHostMemorySnapshotIncludesOOMDiagnostics(t *testing.T) {
+	snapshot := enduranceHostMemorySnapshot()
+	for _, key := range []string{
+		"cgroup_memory_current_bytes",
+		"cgroup_memory_max_bytes",
+		"cgroup_memory_events",
+		"cgroup_memory_pressure",
+		"host_meminfo",
+		"host_memory_pressure",
+	} {
+		if _, ok := snapshot[key]; !ok {
+			t.Errorf("host memory snapshot is missing %q", key)
+		}
+	}
+}
+
+func TestEnduranceDebugMonitorEmitsStallAndMemoryDiagnostics(t *testing.T) {
+	logFile, err := os.CreateTemp(t.TempDir(), "endurance-debug-*.log")
+	if err != nil {
+		t.Fatalf("create debug log: %v", err)
+	}
+	previousStderr := os.Stderr
+	os.Stderr = logFile
+	defer func() { os.Stderr = previousStderr }()
+
+	phase := atomic.Value{}
+	phase.Store("randomized-workload")
+	operation := atomic.Value{}
+	operation.Store("overwrite+sync file=17")
+	stop := startEnduranceDebugMonitor(true, os.Getpid(), time.Now(), &phase, &operation, &enduranceCounters{}, 5*time.Millisecond)
+	time.Sleep(20 * time.Millisecond)
+	stop()
+	if err := logFile.Close(); err != nil {
+		t.Fatalf("close debug log: %v", err)
+	}
+	data, err := os.ReadFile(logFile.Name())
+	if err != nil {
+		t.Fatalf("read debug log: %v", err)
+	}
+	for _, want := range []string{"ENDURANCE_DEBUG_HEARTBEAT", `"phase":"randomized-workload"`, `"current_operation":"overwrite+sync file=17"`, "cgroup_memory_events"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("debug output does not contain %q", want)
 		}
 	}
 }

@@ -26,7 +26,8 @@ jobs:
   endurance:
     name: 30-minute randomized cache endurance
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # Leave time after the bounded workload for diagnostics and artifact upload.
+    timeout-minutes: 60
     steps:
       - name: Check out source
         uses: actions/checkout@v6
@@ -44,7 +45,7 @@ jobs:
 
       - name: Build Worker
         run: |
-          mkdir -p bin benchmark-results
+          mkdir -p bin benchmark-results/endurance
           go build -o bin/flexraid ./cmd/flexraid
 
       - name: Create four sparse RAM-backed HDD-emulated ext4 drives
@@ -93,6 +94,35 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          debug_log="$GITHUB_WORKSPACE/benchmark-results/runner-debug.log"
+          monitor_pid=""
+          stop_monitor() {
+            if [[ -n "$monitor_pid" ]]; then
+              kill "$monitor_pid" 2>/dev/null || true
+              wait "$monitor_pid" 2>/dev/null || true
+            fi
+          }
+          trap stop_monitor EXIT
+          (
+            set +e
+            while true; do
+              {
+                echo "===== runner resource snapshot $(date -u +%FT%TZ) ====="
+                free -b
+                for file in /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.events /sys/fs/cgroup/memory.pressure /proc/pressure/memory; do
+                  echo "--- $file"
+                  cat "$file" 2>&1
+                done
+                echo "--- relevant processes: pid ppid comm rss_kib vsz_kib state args"
+                ps -eo pid,ppid,comm,rss,vsz,stat,args | grep -E '(^ *PID|flexraid|nbdkit|Runner.Listener|Worker.Worker)' | grep -v grep
+                echo "--- kernel OOM messages"
+                sudo dmesg -T 2>&1 | grep -Ei 'out of memory|oom-kill|killed process|memory cgroup out of memory' | tail -n 20
+              } | tee -a "$debug_log"
+              sleep 15
+            done
+          ) &
+          monitor_pid=$!
+          echo "Runner resource monitor PID: $monitor_pid"
           worker_config="$RUNNER_TEMP/flexraid-endurance.yaml"
           cat > "$worker_config" <<YAML
           disks:
@@ -114,9 +144,33 @@ jobs:
           YAML
           sudo mkdir -p "$RUNNER_TEMP/flexraid-endurance-worker-mount"
           sudo chmod 0777 "$RUNNER_TEMP/flexraid-endurance-worker-mount"
-          sudo ./bin/flexraid benchmark endurance \
+          # A stuck FUSE operation must not consume the entire job timeout. The
+          # timeout leaves the always() diagnostics and artifact steps runnable.
+          sudo timeout --signal=TERM --kill-after=30s 42m ./bin/flexraid benchmark endurance \
             --config "$worker_config" \
-            --output "$GITHUB_WORKSPACE/benchmark-results/endurance"
+            --output "$GITHUB_WORKSPACE/benchmark-results/endurance" \
+            --debug
+
+      - name: Capture runner and kernel diagnostics
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          mkdir -p benchmark-results
+          {
+            echo "===== final diagnostics $(date -u +%FT%TZ) ====="
+            free -b
+            for file in /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.events /sys/fs/cgroup/memory.stat /sys/fs/cgroup/memory.pressure /proc/pressure/memory /proc/meminfo; do
+              echo "--- $file"
+              cat "$file" 2>&1
+            done
+            echo "--- processes"
+            ps -eo pid,ppid,comm,rss,vsz,stat,args
+            echo "--- kernel log"
+            sudo dmesg -T 2>&1 | tail -n 500
+            echo "--- kernel OOM summary"
+            sudo journalctl -k --no-pager 2>&1 | grep -Ei 'out of memory|oom-kill|killed process|memory cgroup out of memory' | tail -n 100
+          } > benchmark-results/final-runner-diagnostics.log 2>&1
 
       - name: Make result files readable by artifact uploader
         if: always()
@@ -127,7 +181,7 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: benchmark-cache-endurance
-          path: benchmark-results/endurance/**
+          path: benchmark-results/**
           if-no-files-found: warn
           retention-days: 30
 

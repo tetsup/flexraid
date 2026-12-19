@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/rand"
 	"net"
 	"os"
@@ -59,6 +60,7 @@ type enduranceOptions struct {
 	replacePercent           int
 	disableCacheCleanup      bool
 	disableBackgroundCleanup bool
+	debug                    bool
 }
 
 type enduranceFile struct {
@@ -141,6 +143,7 @@ func runEndurance(args []string) (runErr error) {
 	flags.IntVar(&opts.replacePercent, "replace-percent", 15, "percentage of randomized operations that delete and recreate a file")
 	flags.BoolVar(&opts.disableCacheCleanup, "disable-cache-cleanup", false, "disable benchmark-triggered cache eviction")
 	flags.BoolVar(&opts.disableBackgroundCleanup, "disable-background-cleanup", false, "disable the Worker background physical Cleanup loop")
+	flags.BoolVar(&opts.debug, "debug", false, "emit per-operation and host-memory diagnostics for endurance failure investigation")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -218,6 +221,9 @@ func runEndurance(args []string) (runErr error) {
 		return errors.New("target cache size requires too many files")
 	}
 	fileCount := int(fileCount64)
+	if err := writeEnduranceManifest(opts, opts.outputDir, selected, fileCount); err != nil {
+		return fmt.Errorf("write endurance manifest: %w", err)
+	}
 	fmt.Printf("Endurance workload: logical_bytes=%d (%.2f GiB), cache_limit=%d (%.2f GiB), file_size=%d, files=%d, duration=%s, idle=%s, rate=%d ops/s, cache_cleanup=%t, rss_guard=%.2f GiB, seed=%d\n",
 		opts.targetBytes, float64(opts.targetBytes)/(1<<30), opts.cacheLimitBytes, float64(opts.cacheLimitBytes)/(1<<30), opts.fileSize, fileCount, opts.duration, opts.idleDuration, opts.opsPerSecond, !opts.disableCacheCleanup, float64(effectiveRSSLimit)/(1<<30), opts.seed)
 	for index, disk := range selected {
@@ -230,7 +236,9 @@ func runEndurance(args []string) (runErr error) {
 	}
 	var storageRoots, workDirs []string
 	var worker *workerProcess
-	workerLogPath := filepath.Join(workspace, "worker.log")
+	// Keep the Worker log in the artifact directory while the workload is running,
+	// so a benchmark-process failure does not discard the only copy of the log.
+	workerLogPath := filepath.Join(opts.outputDir, "worker.log")
 	defer func() {
 		if cleanupErr := removeWorkDirs(workDirs); cleanupErr != nil {
 			runErr = errors.Join(runErr, cleanupErr)
@@ -239,13 +247,6 @@ func runEndurance(args []string) (runErr error) {
 		if worker != nil {
 			if stopErr := worker.stop(); stopErr != nil {
 				runErr = errors.Join(runErr, stopErr)
-			}
-			if logData, readErr := os.ReadFile(workerLogPath); readErr == nil {
-				if writeErr := os.WriteFile(filepath.Join(opts.outputDir, "worker.log"), logData, 0644); writeErr != nil {
-					runErr = errors.Join(runErr, fmt.Errorf("save Worker log: %w", writeErr))
-				}
-			} else {
-				runErr = errors.Join(runErr, fmt.Errorf("read Worker log: %w", readErr))
 			}
 			mounted, mountErr := isFUSEMountpoint(worker.mountpoint)
 			if mountErr != nil || mounted {
@@ -311,12 +312,20 @@ func runEndurance(args []string) (runErr error) {
 	started := time.Now()
 	phase := atomic.Value{}
 	phase.Store("working-set-create")
+	currentOperation := atomic.Value{}
+	currentOperation.Store("initializing working set")
 	stopSampler := startEnduranceSampler(socketPath, worker.command.Process.Pid, opts.outputDir, opts.sampleInterval, started, &phase, counters)
 	defer stopSampler()
+	stopDebugMonitor := startEnduranceDebugMonitor(opts.debug, worker.command.Process.Pid, started, &phase, &currentOperation, counters, 10*time.Second)
+	defer stopDebugMonitor()
+	debugEnduranceLog(opts.debug, "worker ready pid=%d mount=%s cgroup_memory_limit_bytes=%d rss_guard_bytes=%d", worker.command.Process.Pid, workerMountpoint, cgroupLimit, effectiveRSSLimit)
 	rng := rand.New(rand.NewSource(opts.seed))
 	files := make([]enduranceFile, 0, fileCount)
 	var nextID uint64
 	for index := 0; index < fileCount; index++ {
+		fileStarted := time.Now()
+		currentOperation.Store(fmt.Sprintf("create working-set file %d/%d", index+1, fileCount))
+		debugEnduranceLog(opts.debug, "operation start phase=working-set-create operation=create file=%d/%d", index+1, fileCount)
 		size := opts.fileSize
 		if remaining := opts.targetBytes - int64(index)*opts.fileSize; remaining < size {
 			size = remaining
@@ -327,6 +336,7 @@ func runEndurance(args []string) (runErr error) {
 		}
 		nextID++
 		files = append(files, file)
+		debugEnduranceLog(opts.debug, "operation complete phase=working-set-create operation=create file=%d/%d elapsed=%s", index+1, fileCount, time.Since(fileStarted).Round(time.Millisecond))
 	}
 	if _, err := appendEnduranceSample(socketPath, worker.command.Process.Pid, opts.outputDir, started, "working-set-ready", counters); err != nil {
 		return fmt.Errorf("record initial working set: %w", err)
@@ -335,6 +345,8 @@ func runEndurance(args []string) (runErr error) {
 		len(files), opts.targetBytes, float64(opts.targetBytes)/(1<<30))
 
 	phase.Store("randomized-workload")
+	currentOperation.Store("waiting for randomized workload tick")
+	debugEnduranceLog(opts.debug, "phase start name=randomized-workload duration=%s target_rate_ops_per_second=%d", opts.duration, opts.opsPerSecond)
 	deadline := time.Now().Add(opts.duration)
 	lastCacheCheck := time.Time{}
 	var ticker *time.Ticker
@@ -358,6 +370,16 @@ func runEndurance(args []string) (runErr error) {
 		index := rng.Intn(len(files))
 		choice := rng.Intn(100)
 		var opErr error
+		operationFileID := files[index].id
+		operationName := "delete+recreate"
+		if choice < opts.readPercent {
+			operationName = "read"
+		} else if choice < opts.readPercent+opts.writePercent {
+			operationName = "overwrite+sync"
+		}
+		currentOperation.Store(fmt.Sprintf("%s file=%d", operationName, files[index].id))
+		operationStarted := time.Now()
+		debugEnduranceLog(opts.debug, "operation start phase=randomized-workload operation=%s file=%d sequence=%d", operationName, files[index].id, counters.read.Load()+counters.written.Load()+counters.deleted.Load())
 		switch {
 		case choice < opts.readPercent:
 			opErr = readRandomEnduranceRange(files[index], rng, recorder, counters)
@@ -376,6 +398,7 @@ func runEndurance(args []string) (runErr error) {
 			files[index] = newFile
 		}
 		if opErr != nil {
+			debugEnduranceLog(opts.debug, "operation failed phase=randomized-workload operation=%s file=%d elapsed=%s error=%v", operationName, operationFileID, time.Since(operationStarted).Round(time.Millisecond), opErr)
 			counters.failed.Add(1)
 			failedAt := time.Now()
 			if recordErr := recorder.Record(enduranceOperation{UnixTimeNS: failedAt.UnixNano(), StartedNS: failedAt.UnixNano(), EndedNS: failedAt.UnixNano(), Phase: "randomized-workload", Operation: "failed", Status: "failed", Error: opErr.Error()}); recordErr != nil {
@@ -383,12 +406,18 @@ func runEndurance(args []string) (runErr error) {
 			}
 			return fmt.Errorf("randomized operation: %w", opErr)
 		}
+		debugEnduranceLog(opts.debug, "operation complete phase=randomized-workload operation=%s file=%d elapsed=%s reads=%d writes=%d deletes=%d", operationName, operationFileID, time.Since(operationStarted).Round(time.Millisecond), counters.read.Load(), counters.written.Load(), counters.deleted.Load())
 		if !opts.disableCacheCleanup && (lastCacheCheck.IsZero() || time.Since(lastCacheCheck) >= opts.sampleInterval) {
 			lastCacheCheck = time.Now()
+			currentOperation.Store("cache threshold check / possible eviction")
+			debugEnduranceLog(opts.debug, "operation start phase=randomized-workload operation=cache-threshold-check")
 			if err := evictEnduranceCacheIfNeeded(socketPath, worker.command.Process.Pid, opts.outputDir, opts.cacheLimitBytes, started, counters, recorder); err != nil {
+				debugEnduranceLog(opts.debug, "operation failed phase=randomized-workload operation=cache-threshold-check error=%v", err)
 				return fmt.Errorf("cache cleanup threshold check: %w", err)
 			}
+			debugEnduranceLog(opts.debug, "operation complete phase=randomized-workload operation=cache-threshold-check evictions=%d evicted_bytes=%d", counters.evictions.Load(), counters.evictedBytes.Load())
 		}
+		currentOperation.Store("waiting for next randomized workload tick")
 		memory, err := readProcessMemory(worker.command.Process.Pid)
 		if err != nil {
 			return fmt.Errorf("check Worker RSS safety limit: %w", err)
@@ -406,10 +435,15 @@ func runEndurance(args []string) (runErr error) {
 	}
 
 	phase.Store("delete-all")
-	for _, file := range files {
+	debugEnduranceLog(opts.debug, "phase start name=delete-all files=%d", len(files))
+	for index, file := range files {
+		currentOperation.Store(fmt.Sprintf("delete file=%d (%d/%d)", file.id, index+1, len(files)))
+		debugEnduranceLog(opts.debug, "operation start phase=delete-all operation=delete file=%d sequence=%d/%d", file.id, index+1, len(files))
 		if err := deleteEnduranceFile(file, recorder, counters, "delete-all"); err != nil {
+			debugEnduranceLog(opts.debug, "operation failed phase=delete-all operation=delete file=%d error=%v", file.id, err)
 			return err
 		}
+		debugEnduranceLog(opts.debug, "operation complete phase=delete-all operation=delete file=%d", file.id)
 	}
 	files = nil
 	if _, err := appendEnduranceSample(socketPath, worker.command.Process.Pid, opts.outputDir, started, "delete-all-complete", counters); err != nil {
@@ -417,6 +451,8 @@ func runEndurance(args []string) (runErr error) {
 	}
 
 	phase.Store("post-delete-idle")
+	currentOperation.Store("post-delete idle observation")
+	debugEnduranceLog(opts.debug, "phase start name=post-delete-idle duration=%s", opts.idleDuration)
 	idleDeadline := time.Now().Add(opts.idleDuration)
 	for time.Now().Before(idleDeadline) {
 		remaining := time.Until(idleDeadline)
@@ -430,6 +466,7 @@ func runEndurance(args []string) (runErr error) {
 		return fmt.Errorf("record post-delete state: %w", err)
 	}
 	stopSampler()
+	debugEnduranceLog(opts.debug, "phase complete name=post-delete-idle elapsed=%s", time.Since(started).Round(time.Second))
 	if err := writeEnduranceSummary(opts, opts.outputDir, started, counters); err != nil {
 		return err
 	}
@@ -649,7 +686,10 @@ func appendEnduranceSample(socketPath string, workerPID int, outputDir string, s
 			"cache_evictions": counters.evictions.Load(), "evicted_cache_bytes": uint64(maxInt64(counters.evictedBytes.Load(), 0)),
 		},
 		WorkerMetrics: response.AsMap(), BenchmarkMetrics: collectGoRuntimeMetrics(),
-		ProcessMemory: map[string]any{"worker": map[string]any{"status_kib": memory}},
+		ProcessMemory: map[string]any{
+			"worker": map[string]any{"status_kib": memory},
+			"host":   enduranceHostMemorySnapshot(),
+		},
 	}
 	enduranceMetricsFileMu.Lock()
 	defer enduranceMetricsFileMu.Unlock()
@@ -720,6 +760,95 @@ func evictEnduranceCacheIfNeeded(socketPath string, workerPID int, outputDir str
 	fmt.Printf("Cache eviction: before=%.2f GiB after=%.2f GiB evicted=%.2f GiB\n",
 		float64(cacheBytes)/(1<<30), float64(afterBytes)/(1<<30), float64(evictedBytes)/(1<<30))
 	return nil
+}
+
+func debugEnduranceLog(enabled bool, format string, args ...any) {
+	if !enabled {
+		return
+	}
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	logger.Debug("ENDURANCE_DEBUG " + fmt.Sprintf(format, args...))
+}
+
+func startEnduranceDebugMonitor(enabled bool, workerPID int, started time.Time, phase, currentOperation *atomic.Value, counters *enduranceCounters, interval time.Duration) func() {
+	if !enabled {
+		return func() {}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		writeSnapshot := func() {
+			workerMemory, workerErr := readProcessMemory(workerPID)
+			snapshot := map[string]any{
+				"elapsed":             time.Since(started).Round(time.Second).String(),
+				"phase":               phase.Load().(string),
+				"current_operation":   currentOperation.Load().(string),
+				"worker_pid":          workerPID,
+				"worker_memory_kib":   workerMemory,
+				"worker_memory_error": errorString(workerErr),
+				"host_memory":         enduranceHostMemorySnapshot(),
+				"operations": map[string]uint64{
+					"created": counters.created.Load(), "read": counters.read.Load(), "written": counters.written.Load(),
+					"deleted": counters.deleted.Load(), "failed": counters.failed.Load(),
+					"cache_evictions": counters.evictions.Load(),
+				},
+			}
+			logger.Debug("ENDURANCE_DEBUG_HEARTBEAT", "snapshot", snapshot)
+		}
+		writeSnapshot()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				writeSnapshot()
+			}
+		}
+	}()
+	return func() { cancel(); <-done }
+}
+
+func errorString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func enduranceHostMemorySnapshot() map[string]string {
+	paths := map[string]string{
+		"cgroup_memory_current_bytes": "/sys/fs/cgroup/memory.current",
+		"cgroup_memory_max_bytes":     "/sys/fs/cgroup/memory.max",
+		"cgroup_memory_events":        "/sys/fs/cgroup/memory.events",
+		"cgroup_memory_stat":          "/sys/fs/cgroup/memory.stat",
+		"cgroup_memory_pressure":      "/sys/fs/cgroup/memory.pressure",
+		"host_meminfo":                "/proc/meminfo",
+		"host_memory_pressure":        "/proc/pressure/memory",
+	}
+	result := make(map[string]string, len(paths))
+	for name, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			result[name] = "unavailable: " + err.Error()
+			continue
+		}
+		value := strings.TrimSpace(string(data))
+		if name == "host_meminfo" {
+			var selected []string
+			for _, line := range strings.Split(value, "\n") {
+				if strings.HasPrefix(line, "MemTotal:") || strings.HasPrefix(line, "MemAvailable:") || strings.HasPrefix(line, "Cached:") || strings.HasPrefix(line, "SReclaimable:") || strings.HasPrefix(line, "SwapTotal:") || strings.HasPrefix(line, "SwapFree:") {
+					selected = append(selected, line)
+				}
+			}
+			value = strings.Join(selected, "; ")
+		}
+		result[name] = value
+	}
+	return result
 }
 
 func readCgroupMemoryLimit() int64 {
@@ -855,6 +984,7 @@ func writeEnduranceManifest(opts enduranceOptions, outputDir string, disks []man
 		"effective_worker_rss_guard_bytes": clampEnduranceRSSLimit(opts.maxWorkerRSSBytes, readCgroupMemoryLimit()),
 		"cache_cleanup_enabled":            !opts.disableCacheCleanup,
 		"background_cleanup_enabled":       !opts.disableBackgroundCleanup,
+		"debug_diagnostics_enabled":        opts.debug,
 		"working_set_is_sparse":            true,
 		"physical_drives":                  len(disks),
 	}
@@ -878,7 +1008,8 @@ func writeEnduranceSummary(opts enduranceOptions, outputDir string, started time
 		"final_active_files": counters.active.Load(), "final_live_logical_bytes": counters.bytes.Load(),
 		"last_cache_payload_bytes": counters.cachePayloadBytes.Load(), "peak_cache_payload_bytes": counters.peakCacheBytes.Load(),
 		"peak_worker_rss_kib": counters.peakRSSKiB.Load(), "failed_metric_samples": counters.sampleErrors.Load(),
-		"cache_evictions": counters.evictions.Load(), "evicted_cache_bytes": counters.evictedBytes.Load(),
+		"final_host_memory": enduranceHostMemorySnapshot(),
+		"cache_evictions":   counters.evictions.Load(), "evicted_cache_bytes": counters.evictedBytes.Load(),
 	}
 	file, err := os.Create(filepath.Join(outputDir, "endurance-summary.json"))
 	if err != nil {
