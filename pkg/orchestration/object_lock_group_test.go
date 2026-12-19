@@ -758,14 +758,18 @@ func TestCleanupCandidateSnapshotSynchronizesWithReadThroughCacheInsertion(t *te
 			file.stripeCacheMu.Unlock()
 		}
 	}()
+	object := fixture.layer.getObject(fixture.fileID)
+	object.mu.RLock()
 	for index := 0; index < 20; index++ {
 		_ = hasDirtyStripeCacheLocked(file)
-		if _, err := fixture.layer.cleanupCandidatesForObjectLocked(context.Background(), fixture.fileID, file); err != nil {
+		if _, err := fixture.layer.cleanupCandidatesForObjectLocked(context.Background(), fixture.fileID, object); err != nil {
+			object.mu.RUnlock()
 			file.mu.RUnlock()
 			wait.Wait()
 			t.Fatal(err)
 		}
 	}
+	object.mu.RUnlock()
 	file.mu.RUnlock()
 	wait.Wait()
 }

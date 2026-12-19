@@ -28,20 +28,20 @@ import (
 )
 
 const (
-	defaultEnduranceTarget        = int64(12 << 30)
-	defaultEnduranceFileSize      = int64(64 << 20)
-	defaultEnduranceDuration      = 30 * time.Minute
-	defaultEnduranceIdleDuration  = 2 * time.Minute
-	defaultEnduranceSample        = 5 * time.Second
-	defaultEnduranceOpsPerSecond  = 5
-	defaultEnduranceCacheLimit    = int64(2 << 30)
-	defaultEnduranceRSSGuard      = int64(10 << 30)
-	defaultEndurancePhysicalLimit = int64(9_000_000_000)
-	enduranceIOBufferSize         = 1 << 20
-	enduranceReadMax              = 2 << 20
-	enduranceReadMin              = 64 << 10
-	enduranceWriteMax             = 1 << 20
-	enduranceWriteMin             = 64 << 10
+	defaultEnduranceTarget                = int64(12 << 30)
+	defaultEnduranceFileSize              = int64(64 << 20)
+	defaultEnduranceDuration              = 30 * time.Minute
+	defaultEnduranceIdleDuration          = 2 * time.Minute
+	defaultEnduranceSample                = 5 * time.Second
+	defaultEnduranceOpsPerSecond          = 5
+	defaultEnduranceCacheLimit            = int64(2 << 30)
+	defaultEnduranceRSSGuard              = int64(10 << 30)
+	defaultEndurancePhysicalLimitPerDrive = int64(9_000_000_000)
+	enduranceIOBufferSize                 = 1 << 20
+	enduranceReadMax                      = 2 << 20
+	enduranceReadMin                      = 64 << 10
+	enduranceWriteMax                     = 1 << 20
+	enduranceWriteMin                     = 64 << 10
 )
 
 var enduranceMetricsFileMu sync.Mutex
@@ -140,7 +140,7 @@ func runEndurance(args []string) (runErr error) {
 	flags.Int64Var(&opts.targetBytes, "target-logical-bytes", defaultEnduranceTarget, "logical working-set size; files are sparse until touched")
 	flags.Int64Var(&opts.cacheLimitBytes, "cache-limit-bytes", defaultEnduranceCacheLimit, "cache payload threshold that triggers cache eviction")
 	flags.Int64Var(&opts.maxWorkerRSSBytes, "max-worker-rss-bytes", defaultEnduranceRSSGuard, "stop workload before Worker RSS reaches this safety limit; automatically capped by the container memory limit")
-	flags.Int64Var(&opts.maxPhysicalBytes, "max-physical-bytes", defaultEndurancePhysicalLimit, "stop randomized workload when physical chunk files reach this aggregate byte limit across all drives")
+	flags.Int64Var(&opts.maxPhysicalBytes, "max-physical-bytes", 0, "aggregate physical chunk file byte limit across all drives; default is 9 GB per configured drive")
 	flags.Int64Var(&opts.fileSize, "file-size", defaultEnduranceFileSize, "size of each retained file")
 	flags.DurationVar(&opts.duration, "duration", defaultEnduranceDuration, "duration of the randomized workload")
 	flags.DurationVar(&opts.idleDuration, "idle-duration", defaultEnduranceIdleDuration, "observation time after all workload files are deleted")
@@ -162,7 +162,7 @@ func runEndurance(args []string) (runErr error) {
 	if opts.configPath == "" {
 		return errors.New("--config is required")
 	}
-	if opts.targetBytes <= 0 || opts.cacheLimitBytes <= 0 || opts.maxWorkerRSSBytes <= 0 || opts.maxPhysicalBytes <= 0 || opts.fileSize <= 0 || opts.duration <= 0 || opts.idleDuration < 0 || opts.sampleInterval <= 0 || opts.opsPerSecond < 0 || opts.opsPerSecond > 1000 {
+	if opts.targetBytes <= 0 || opts.cacheLimitBytes <= 0 || opts.maxWorkerRSSBytes <= 0 || opts.maxPhysicalBytes < 0 || opts.fileSize <= 0 || opts.duration <= 0 || opts.idleDuration < 0 || opts.sampleInterval <= 0 || opts.opsPerSecond < 0 || opts.opsPerSecond > 1000 {
 		return errors.New("target bytes, file size, duration and sample interval must be positive; idle duration and operation rate must not be negative")
 	}
 	if opts.readPercent < 0 || opts.writePercent < 0 || opts.replacePercent < 0 || opts.readPercent+opts.writePercent+opts.replacePercent != 100 {
@@ -210,6 +210,12 @@ func runEndurance(args []string) (runErr error) {
 	if err != nil {
 		return err
 	}
+	if opts.maxPhysicalBytes == 0 {
+		opts.maxPhysicalBytes = defaultEndurancePhysicalLimitBytes(len(selected))
+		if opts.maxPhysicalBytes <= 0 {
+			return errors.New("cannot determine a safe default physical-file limit for the configured drive count")
+		}
+	}
 	// Endurance verifies physical reclamation with every Cleanup policy enabled.
 	// This is an explicit test condition; normal benchmark and Worker settings
 	// continue to honor the user's configured per-drive permissions.
@@ -241,8 +247,8 @@ func runEndurance(args []string) (runErr error) {
 	if err := writeEnduranceManifest(opts, opts.outputDir, selected, fileCount); err != nil {
 		return fmt.Errorf("write endurance manifest: %w", err)
 	}
-	fmt.Printf("Endurance workload: logical_bytes=%d (%.2f GiB), cache_limit=%d (%.2f GiB), file_size=%d, files=%d, duration=%s, idle=%s, rate=%d ops/s, cache_cleanup=%t, rss_guard=%.2f GiB, seed=%d\n",
-		opts.targetBytes, float64(opts.targetBytes)/(1<<30), opts.cacheLimitBytes, float64(opts.cacheLimitBytes)/(1<<30), opts.fileSize, fileCount, opts.duration, opts.idleDuration, opts.opsPerSecond, !opts.disableCacheCleanup, float64(effectiveRSSLimit)/(1<<30), opts.seed)
+	fmt.Printf("Endurance workload: logical_bytes=%d (%.2f GiB), cache_limit=%d (%.2f GiB), physical_file_limit=%d (%.2f GB aggregate), file_size=%d, files=%d, duration=%s, idle=%s, rate=%d ops/s, cache_cleanup=%t, rss_guard=%.2f GiB, seed=%d\n",
+		opts.targetBytes, float64(opts.targetBytes)/(1<<30), opts.cacheLimitBytes, float64(opts.cacheLimitBytes)/(1<<30), opts.maxPhysicalBytes, float64(opts.maxPhysicalBytes)/1e9, opts.fileSize, fileCount, opts.duration, opts.idleDuration, opts.opsPerSecond, !opts.disableCacheCleanup, float64(effectiveRSSLimit)/(1<<30), opts.seed)
 	for index, disk := range selected {
 		fmt.Printf("Endurance drive %d: WWN=%s mountpoint=%s\n", index+1, disk.WWN, disk.Mountpoint)
 	}
@@ -339,6 +345,7 @@ func runEndurance(args []string) (runErr error) {
 	rng := rand.New(rand.NewSource(opts.seed))
 	files := make([]enduranceFile, 0, fileCount)
 	var nextID uint64
+	lastPhysicalCheck := time.Time{}
 	for index := 0; index < fileCount; index++ {
 		fileStarted := time.Now()
 		currentOperation.Store(fmt.Sprintf("create working-set file %d/%d", index+1, fileCount))
@@ -354,120 +361,137 @@ func runEndurance(args []string) (runErr error) {
 		nextID++
 		files = append(files, file)
 		debugEnduranceLog(opts.debug, "operation complete phase=working-set-create operation=create file=%d/%d elapsed=%s", index+1, fileCount, time.Since(fileStarted).Round(time.Millisecond))
-	}
-	if _, err := appendEnduranceSample(socketPath, worker.command.Process.Pid, opts.outputDir, started, "working-set-ready", counters); err != nil {
-		return fmt.Errorf("record initial working set: %w", err)
-	}
-	fmt.Printf("Logical working set ready: files=%d logical_bytes=%d (%.2f GiB); no bulk cache warm-up was performed\n",
-		len(files), opts.targetBytes, float64(opts.targetBytes)/(1<<30))
-
-	phase.Store("randomized-workload")
-	currentOperation.Store("waiting for randomized workload tick")
-	debugEnduranceLog(opts.debug, "phase start name=randomized-workload duration=%s target_rate_ops_per_second=%d", opts.duration, opts.opsPerSecond)
-	deadline := time.Now().Add(opts.duration)
-	lastCacheCheck := time.Time{}
-	lastPhysicalCheck := time.Time{}
-	var ticker *time.Ticker
-	var tick <-chan time.Time
-	if opts.opsPerSecond > 0 {
-		ticker = time.NewTicker(time.Second / time.Duration(opts.opsPerSecond))
-		tick = ticker.C
-		defer ticker.Stop()
-	}
-	for time.Now().Before(deadline) {
-		if tick != nil {
-			select {
-			case <-tick:
-			case <-time.After(time.Until(deadline)):
-				continue
-			}
-		}
-		if len(files) == 0 {
-			return errors.New("randomized workload has no active files")
-		}
-		index := rng.Intn(len(files))
-		choice := rng.Intn(100)
-		var opErr error
-		operationFileID := files[index].id
-		operationName := "delete+recreate"
-		if choice < opts.readPercent {
-			operationName = "read"
-		} else if choice < opts.readPercent+opts.writePercent {
-			operationName = "overwrite+sync"
-		}
-		currentOperation.Store(fmt.Sprintf("%s file=%d", operationName, files[index].id))
-		operationStarted := time.Now()
-		debugEnduranceLog(opts.debug, "operation start phase=randomized-workload operation=%s file=%d sequence=%d", operationName, files[index].id, counters.read.Load()+counters.written.Load()+counters.deleted.Load())
-		switch {
-		case choice < opts.readPercent:
-			opErr = readRandomEnduranceRange(files[index], rng, recorder, counters)
-		case choice < opts.readPercent+opts.writePercent:
-			opErr = writeRandomEnduranceRange(files[index], rng, recorder, counters)
-		default:
-			old := files[index]
-			if err := deleteEnduranceFile(old, recorder, counters, "randomized-workload"); err != nil {
-				return err
-			}
-			newFile, err := createEnduranceFile(workDirs[0], nextID, old.size, recorder, counters, "randomized-workload")
-			if err != nil {
-				return fmt.Errorf("replace deleted file %d: %w", old.id, err)
-			}
-			nextID++
-			files[index] = newFile
-		}
-		if opErr != nil {
-			debugEnduranceLog(opts.debug, "operation failed phase=randomized-workload operation=%s file=%d elapsed=%s error=%v", operationName, operationFileID, time.Since(operationStarted).Round(time.Millisecond), opErr)
-			counters.failed.Add(1)
-			failedAt := time.Now()
-			if recordErr := recorder.Record(enduranceOperation{UnixTimeNS: failedAt.UnixNano(), StartedNS: failedAt.UnixNano(), EndedNS: failedAt.UnixNano(), Phase: "randomized-workload", Operation: "failed", Status: "failed", Error: opErr.Error()}); recordErr != nil {
-				opErr = errors.Join(opErr, recordErr)
-			}
-			return fmt.Errorf("randomized operation: %w", opErr)
-		}
-		debugEnduranceLog(opts.debug, "operation complete phase=randomized-workload operation=%s file=%d elapsed=%s reads=%d writes=%d deletes=%d", operationName, operationFileID, time.Since(operationStarted).Round(time.Millisecond), counters.read.Load(), counters.written.Load(), counters.deleted.Load())
-		if !opts.disableCacheCleanup && (lastCacheCheck.IsZero() || time.Since(lastCacheCheck) >= opts.sampleInterval) {
-			lastCacheCheck = time.Now()
-			currentOperation.Store("cache threshold check / possible eviction")
-			debugEnduranceLog(opts.debug, "operation start phase=randomized-workload operation=cache-threshold-check")
-			if err := evictEnduranceCacheIfNeeded(socketPath, worker.command.Process.Pid, opts.outputDir, opts.cacheLimitBytes, started, counters, recorder); err != nil {
-				debugEnduranceLog(opts.debug, "operation failed phase=randomized-workload operation=cache-threshold-check error=%v", err)
-				return fmt.Errorf("cache cleanup threshold check: %w", err)
-			}
-			debugEnduranceLog(opts.debug, "operation complete phase=randomized-workload operation=cache-threshold-check evictions=%d evicted_bytes=%d", counters.evictions.Load(), counters.evictedBytes.Load())
-		}
-		currentOperation.Store("waiting for next randomized workload tick")
-		if lastPhysicalCheck.IsZero() || time.Since(lastPhysicalCheck) >= opts.sampleInterval {
-			physicalBytes, err := measurePhysicalFileBytes(storageRoots)
-			if err != nil {
-				return fmt.Errorf("measure physical storage usage: %w", err)
+		if lastPhysicalCheck.IsZero() || index == fileCount-1 || time.Since(lastPhysicalCheck) >= opts.sampleInterval {
+			physicalLimitHit, physicalBytes, measureErr := updatePhysicalStorageUsage(storageRoots, opts.maxPhysicalBytes, counters)
+			if measureErr != nil {
+				return fmt.Errorf("measure physical storage during working-set creation: %w", measureErr)
 			}
 			lastPhysicalCheck = time.Now()
-			counters.physicalBytes.Store(physicalBytes)
-			atomicMaxInt64(&counters.peakPhysicalBytes, physicalBytes)
-			if physicalStorageLimitReached(physicalBytes, opts.maxPhysicalBytes) {
+			if physicalLimitHit {
 				counters.physicalLimitHit.Store(true)
 				phase.Store("physical-storage-limit-stop")
-				fmt.Printf("Stopping randomized workload at physical file usage %.2f GB (limit %.2f GB)\n", float64(physicalBytes)/1e9, float64(opts.maxPhysicalBytes)/1e9)
-				if _, err := appendEnduranceSample(socketPath, worker.command.Process.Pid, opts.outputDir, started, "physical-storage-limit-stop", counters); err != nil {
-					counters.sampleErrors.Add(1)
-					fmt.Fprintf(os.Stderr, "record physical-storage-limit stop sample: %v\n", err)
-				}
+				fmt.Printf("Stopping working-set creation at physical file usage %.2f GB (limit %.2f GB); randomized workload will be skipped\n",
+					float64(physicalBytes)/1e9, float64(opts.maxPhysicalBytes)/1e9)
 				break
 			}
 		}
-		memory, err := readProcessMemory(worker.command.Process.Pid)
-		if err != nil {
-			return fmt.Errorf("check Worker RSS safety limit: %w", err)
+	}
+	if !counters.physicalLimitHit.Load() {
+		phase.Store("working-set-ready")
+	}
+	if _, err := appendEnduranceSample(socketPath, worker.command.Process.Pid, opts.outputDir, started, phase.Load().(string), counters); err != nil {
+		return fmt.Errorf("record initial working set: %w", err)
+	}
+	fmt.Printf("Logical working set prepared: files=%d logical_bytes=%d (%.2f GiB) target_bytes=%d; no bulk cache warm-up was performed\n",
+		len(files), counters.bytes.Load(), float64(counters.bytes.Load())/(1<<30), opts.targetBytes)
+
+	if !counters.physicalLimitHit.Load() {
+		phase.Store("randomized-workload")
+		currentOperation.Store("waiting for randomized workload tick")
+		debugEnduranceLog(opts.debug, "phase start name=randomized-workload duration=%s target_rate_ops_per_second=%d", opts.duration, opts.opsPerSecond)
+		deadline := time.Now().Add(opts.duration)
+		lastCacheCheck := time.Time{}
+		lastPhysicalCheck := time.Time{}
+		var ticker *time.Ticker
+		var tick <-chan time.Time
+		if opts.opsPerSecond > 0 {
+			ticker = time.NewTicker(time.Second / time.Duration(opts.opsPerSecond))
+			tick = ticker.C
+			defer ticker.Stop()
 		}
-		if memory["VmHWM"]*1024 >= uint64(effectiveRSSLimit) {
-			counters.memoryGuardHit.Store(true)
-			phase.Store("memory-guard-stop")
-			fmt.Printf("Stopping randomized workload at Worker RSS high-water %.2f GiB (guard %.2f GiB)\n", float64(memory["VmHWM"]*1024)/(1<<30), float64(effectiveRSSLimit)/(1<<30))
-			if _, err := appendEnduranceSample(socketPath, worker.command.Process.Pid, opts.outputDir, started, "memory-guard-stop", counters); err != nil {
-				counters.sampleErrors.Add(1)
-				fmt.Fprintf(os.Stderr, "record memory-guard stop sample: %v\n", err)
+		for time.Now().Before(deadline) {
+			if tick != nil {
+				select {
+				case <-tick:
+				case <-time.After(time.Until(deadline)):
+					continue
+				}
 			}
-			break
+			if len(files) == 0 {
+				return errors.New("randomized workload has no active files")
+			}
+			index := rng.Intn(len(files))
+			choice := rng.Intn(100)
+			var opErr error
+			operationFileID := files[index].id
+			operationName := "delete+recreate"
+			if choice < opts.readPercent {
+				operationName = "read"
+			} else if choice < opts.readPercent+opts.writePercent {
+				operationName = "overwrite+sync"
+			}
+			currentOperation.Store(fmt.Sprintf("%s file=%d", operationName, files[index].id))
+			operationStarted := time.Now()
+			debugEnduranceLog(opts.debug, "operation start phase=randomized-workload operation=%s file=%d sequence=%d", operationName, files[index].id, counters.read.Load()+counters.written.Load()+counters.deleted.Load())
+			switch {
+			case choice < opts.readPercent:
+				opErr = readRandomEnduranceRange(files[index], rng, recorder, counters)
+			case choice < opts.readPercent+opts.writePercent:
+				opErr = writeRandomEnduranceRange(files[index], rng, recorder, counters)
+			default:
+				old := files[index]
+				if err := deleteEnduranceFile(old, recorder, counters, "randomized-workload"); err != nil {
+					return err
+				}
+				newFile, err := createEnduranceFile(workDirs[0], nextID, old.size, recorder, counters, "randomized-workload")
+				if err != nil {
+					return fmt.Errorf("replace deleted file %d: %w", old.id, err)
+				}
+				nextID++
+				files[index] = newFile
+			}
+			if opErr != nil {
+				debugEnduranceLog(opts.debug, "operation failed phase=randomized-workload operation=%s file=%d elapsed=%s error=%v", operationName, operationFileID, time.Since(operationStarted).Round(time.Millisecond), opErr)
+				counters.failed.Add(1)
+				failedAt := time.Now()
+				if recordErr := recorder.Record(enduranceOperation{UnixTimeNS: failedAt.UnixNano(), StartedNS: failedAt.UnixNano(), EndedNS: failedAt.UnixNano(), Phase: "randomized-workload", Operation: "failed", Status: "failed", Error: opErr.Error()}); recordErr != nil {
+					opErr = errors.Join(opErr, recordErr)
+				}
+				return fmt.Errorf("randomized operation: %w", opErr)
+			}
+			debugEnduranceLog(opts.debug, "operation complete phase=randomized-workload operation=%s file=%d elapsed=%s reads=%d writes=%d deletes=%d", operationName, operationFileID, time.Since(operationStarted).Round(time.Millisecond), counters.read.Load(), counters.written.Load(), counters.deleted.Load())
+			if !opts.disableCacheCleanup && (lastCacheCheck.IsZero() || time.Since(lastCacheCheck) >= opts.sampleInterval) {
+				lastCacheCheck = time.Now()
+				currentOperation.Store("cache threshold check / possible eviction")
+				debugEnduranceLog(opts.debug, "operation start phase=randomized-workload operation=cache-threshold-check")
+				if err := evictEnduranceCacheIfNeeded(socketPath, worker.command.Process.Pid, opts.outputDir, opts.cacheLimitBytes, started, counters, recorder); err != nil {
+					debugEnduranceLog(opts.debug, "operation failed phase=randomized-workload operation=cache-threshold-check error=%v", err)
+					return fmt.Errorf("cache cleanup threshold check: %w", err)
+				}
+				debugEnduranceLog(opts.debug, "operation complete phase=randomized-workload operation=cache-threshold-check evictions=%d evicted_bytes=%d", counters.evictions.Load(), counters.evictedBytes.Load())
+			}
+			currentOperation.Store("waiting for next randomized workload tick")
+			if lastPhysicalCheck.IsZero() || time.Since(lastPhysicalCheck) >= opts.sampleInterval {
+				physicalLimitHit, physicalBytes, err := updatePhysicalStorageUsage(storageRoots, opts.maxPhysicalBytes, counters)
+				if err != nil {
+					return fmt.Errorf("measure physical storage usage: %w", err)
+				}
+				lastPhysicalCheck = time.Now()
+				if physicalLimitHit {
+					counters.physicalLimitHit.Store(true)
+					phase.Store("physical-storage-limit-stop")
+					fmt.Printf("Stopping randomized workload at physical file usage %.2f GB (limit %.2f GB)\n", float64(physicalBytes)/1e9, float64(opts.maxPhysicalBytes)/1e9)
+					if _, err := appendEnduranceSample(socketPath, worker.command.Process.Pid, opts.outputDir, started, "physical-storage-limit-stop", counters); err != nil {
+						counters.sampleErrors.Add(1)
+						fmt.Fprintf(os.Stderr, "record physical-storage-limit stop sample: %v\n", err)
+					}
+					break
+				}
+			}
+			memory, err := readProcessMemory(worker.command.Process.Pid)
+			if err != nil {
+				return fmt.Errorf("check Worker RSS safety limit: %w", err)
+			}
+			if memory["VmHWM"]*1024 >= uint64(effectiveRSSLimit) {
+				counters.memoryGuardHit.Store(true)
+				phase.Store("memory-guard-stop")
+				fmt.Printf("Stopping randomized workload at Worker RSS high-water %.2f GiB (guard %.2f GiB)\n", float64(memory["VmHWM"]*1024)/(1<<30), float64(effectiveRSSLimit)/(1<<30))
+				if _, err := appendEnduranceSample(socketPath, worker.command.Process.Pid, opts.outputDir, started, "memory-guard-stop", counters); err != nil {
+					counters.sampleErrors.Add(1)
+					fmt.Fprintf(os.Stderr, "record memory-guard stop sample: %v\n", err)
+				}
+				break
+			}
 		}
 	}
 
@@ -1125,6 +1149,25 @@ type physicalResidualFile struct {
 // writePhysicalResidualReport inventories every file left on each physical
 // drive after the endurance workload has deleted all logical files and the
 // configured post-delete cleanup observation period has elapsed.
+
+// defaultEndurancePhysicalLimitBytes keeps the aggregate file-length ceiling
+// proportional to the number of independent physical drives.
+func defaultEndurancePhysicalLimitBytes(driveCount int) int64 {
+	if driveCount <= 0 || int64(driveCount) > int64(^uint64(0)>>1)/defaultEndurancePhysicalLimitPerDrive {
+		return 0
+	}
+	return defaultEndurancePhysicalLimitPerDrive * int64(driveCount)
+}
+
+func updatePhysicalStorageUsage(roots []string, limitBytes int64, counters *enduranceCounters) (bool, int64, error) {
+	usedBytes, err := measurePhysicalFileBytes(roots)
+	if err != nil {
+		return false, 0, err
+	}
+	counters.physicalBytes.Store(usedBytes)
+	atomicMaxInt64(&counters.peakPhysicalBytes, usedBytes)
+	return physicalStorageLimitReached(usedBytes, limitBytes), usedBytes, nil
+}
 
 func measurePhysicalFileBytes(roots []string) (int64, error) {
 	var total int64

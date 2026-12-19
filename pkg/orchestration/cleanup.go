@@ -219,8 +219,13 @@ func (layer *Orchestration) cleanupPhysicalVersions(ctx context.Context, respons
 			end++
 		}
 		objectID := queued[start].objectID
+		group, lockErr := layer.lockObjects(objectLockMemberRequest{id: objectID, mode: objectLockExclusive})
+		if lockErr != nil {
+			return processedUnits, false, lockErr
+		}
 		object := layer.getObject(objectID)
-		if object == nil || object.file == nil {
+		if object == nil || object.header.Deleted {
+			group.Unlock()
 			layer.removeCleanupCandidates(queued[start:end])
 			start = end
 			processedUnits++
@@ -229,32 +234,23 @@ func (layer *Orchestration) cleanupPhysicalVersions(ctx context.Context, respons
 			}
 			continue
 		}
-		group, lockErr := layer.lockObjects(objectLockMemberRequest{id: objectID, mode: objectLockExclusive})
-		if lockErr != nil {
-			return processedUnits, false, lockErr
+		if object.file != nil {
+			object.file.mu.Lock()
 		}
-		object = layer.getObject(objectID)
-		if object == nil || object.file == nil {
-			group.Unlock()
-			start = end
-			processedUnits++
-			if maxUnits > 0 && processedUnits >= maxUnits && start < len(queued) {
-				return processedUnits, true, nil
-			}
-			continue
-		}
-		file := object.file
-		file.mu.Lock()
-		eligible, err := layer.cleanupCandidatesForObjectLocked(ctx, objectID, file)
+		eligible, err := layer.cleanupCandidatesForObjectLocked(ctx, objectID, object)
 		if err != nil {
-			file.mu.Unlock()
+			if object.file != nil {
+				object.file.mu.Unlock()
+			}
 			group.Unlock()
 			return processedUnits, false, err
 		}
 		completed := make([]cleanupCandidateKey, 0, end-start)
 		for _, candidate := range queued[start:end] {
 			if err := ctx.Err(); err != nil {
-				file.mu.Unlock()
+				if object.file != nil {
+					object.file.mu.Unlock()
+				}
 				group.Unlock()
 				return processedUnits, false, err
 			}
@@ -267,7 +263,9 @@ func (layer *Orchestration) cleanupPhysicalVersions(ctx context.Context, respons
 				StripeID: candidate.stripeID, Version: candidate.version, Method: candidate.method,
 			})
 			if cleanupErr != nil {
-				file.mu.Unlock()
+				if object.file != nil {
+					object.file.mu.Unlock()
+				}
 				group.Unlock()
 				return processedUnits, false, cleanupErr
 			}
@@ -276,7 +274,9 @@ func (layer *Orchestration) cleanupPhysicalVersions(ctx context.Context, respons
 			}
 			completed = append(completed, candidate)
 		}
-		file.mu.Unlock()
+		if object.file != nil {
+			object.file.mu.Unlock()
+		}
 		group.Unlock()
 		layer.removeCleanupCandidates(completed)
 		start = end
@@ -307,14 +307,17 @@ func (layer *Orchestration) rebuildCleanupCandidateQueue(ctx context.Context) er
 			return lockErr
 		}
 		object := layer.getObject(objectID)
-		if object == nil || object.header.Kind != objectKindFile || object.file == nil || object.header.Deleted {
+		if object == nil || object.header.Deleted {
 			group.Unlock()
 			continue
 		}
-		file := object.file
-		file.mu.RLock()
-		candidates, err := layer.cleanupCandidatesForObjectLocked(ctx, objectID, file)
-		file.mu.RUnlock()
+		if object.file != nil {
+			object.file.mu.RLock()
+		}
+		candidates, err := layer.cleanupCandidatesForObjectLocked(ctx, objectID, object)
+		if object.file != nil {
+			object.file.mu.RUnlock()
+		}
 		group.Unlock()
 		if err != nil {
 			return err
@@ -348,17 +351,24 @@ func (layer *Orchestration) removeCleanupCandidates(candidates []cleanupCandidat
 }
 
 // cleanupCandidatesForObjectLocked derives logical eligibility from the cached
-// Stripe 0 Watermark and Header. The caller must hold file.mu for reading or writing.
-func (layer *Orchestration) cleanupCandidatesForObjectLocked(ctx context.Context, objectID shared.ObjectID, file *runtimeFile) (map[cleanupCandidateKey]struct{}, error) {
+// Stripe 0 Watermark and Header. The caller holds object.mu and, when present,
+// object.file.mu. Non-File Objects keep their Stripe 0 entry on the Object.
+func (layer *Orchestration) cleanupCandidatesForObjectLocked(ctx context.Context, objectID shared.ObjectID, object *runtimeObject) (map[cleanupCandidateKey]struct{}, error) {
 	result := make(map[cleanupCandidateKey]struct{})
-	file.stripeCacheMu.Lock()
-	stripe0 := file.stripeCache[0]
-	file.stripeCacheMu.Unlock()
-	if stripe0 == nil || len(stripe0.data) == 0 {
+	if object == nil || object.header.Deleted {
+		return result, nil
+	}
+	stripe0 := object.stripe0Cache
+	if object.header.Kind == objectKindFile && object.file != nil {
+		object.file.stripeCacheMu.Lock()
+		stripe0 = object.file.stripeCache[0]
+		object.file.stripeCacheMu.Unlock()
+	}
+	if stripe0 == nil || len(stripe0.data) < headerSize {
 		return result, nil
 	}
 	var latestHeader header
-	if err := latestHeader.UnmarshalBinary(stripe0.data); err != nil || latestHeader.ObjectID != objectID || latestHeader.Deleted {
+	if err := latestHeader.UnmarshalBinary(stripe0.data[:headerSize]); err != nil || latestHeader.ObjectID != objectID || latestHeader.Deleted {
 		return result, nil
 	}
 	watermark := stripe0.version

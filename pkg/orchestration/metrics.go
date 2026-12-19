@@ -539,18 +539,23 @@ func (layer *Orchestration) cleanupCandidateMetrics(ctx context.Context) ([]Clea
 	sort.Slice(objectIDs, func(i, j int) bool { return objectIDs[i].String() < objectIDs[j].String() })
 	for _, objectID := range objectIDs {
 		object := layer.getObject(objectID)
-		if object == nil || object.file == nil {
+		if object == nil || object.header.Deleted {
 			continue
 		}
-		file := object.file
-		file.mu.RLock()
-		eligible, err := layer.cleanupCandidatesForObjectLocked(ctx, objectID, file)
+		if object.file != nil {
+			object.file.mu.RLock()
+		}
+		eligible, err := layer.cleanupCandidatesForObjectLocked(ctx, objectID, object)
 		if err != nil {
-			file.mu.RUnlock()
+			if object.file != nil {
+				object.file.mu.RUnlock()
+			}
 			return nil, err
 		}
 		inventory, err := layer.distribution.ListObjectPhysicalVersions(distribution.ListObjectPhysicalVersionsRequest{Context: ctx, ObjectID: objectID})
-		file.mu.RUnlock()
+		if object.file != nil {
+			object.file.mu.RUnlock()
+		}
 		if err != nil {
 			return nil, err
 		}
