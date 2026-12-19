@@ -210,6 +210,14 @@ func runEndurance(args []string) (runErr error) {
 	if err != nil {
 		return err
 	}
+	// Endurance verifies physical reclamation with every Cleanup policy enabled.
+	// This is an explicit test condition; normal benchmark and Worker settings
+	// continue to honor the user's configured per-drive permissions.
+	for index := range selected {
+		selected[index].CleanupDeleteDeprecatedVersionsAllowed = true
+		selected[index].CleanupPreserveAbnormalDataAllowed = true
+		selected[index].CleanupDeleteLogicalObjectsAllowed = true
+	}
 	perDiskRequired := opts.targetBytes/3 + (256 << 20)
 	if err := validateBenchmarkCapacity(selected, perDiskRequired); err != nil {
 		return fmt.Errorf("logical working set does not fit configured drives: %w", err)

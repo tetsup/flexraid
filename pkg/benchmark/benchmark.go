@@ -567,6 +567,9 @@ func renderWorkerConfig(disks []management.DriveConfig, roots []string, mountpoi
 		fmt.Fprintf(&builder, "  - root: %s\n", roots[index])
 		fmt.Fprintf(&builder, "    mountpoint: %s\n", disk.Mountpoint)
 		fmt.Fprintf(&builder, "    wwn: %s\n", disk.WWN)
+		fmt.Fprintf(&builder, "    cleanup_delete_deprecated_versions_allowed: %t\n", disk.CleanupDeleteDeprecatedVersionsAllowed)
+		fmt.Fprintf(&builder, "    cleanup_preserve_abnormal_data_allowed: %t\n", disk.CleanupPreserveAbnormalDataAllowed)
+		fmt.Fprintf(&builder, "    cleanup_delete_logical_objects_allowed: %t\n", disk.CleanupDeleteLogicalObjectsAllowed)
 	}
 	if strings.ContainsAny(mountpoint+socketPath, "\r\n") {
 		return "", errors.New("temporary Worker paths contain a newline")
