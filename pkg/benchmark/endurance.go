@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/tetsup/flexraid/pkg/management"
+	"github.com/tetsup/flexraid/pkg/shared/config"
+	"github.com/tetsup/flexraid/pkg/storage"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -208,7 +210,7 @@ func runEndurance(args []string) (runErr error) {
 	if err := os.MkdirAll(opts.outputDir, 0755); err != nil {
 		return fmt.Errorf("create output directory: %w", err)
 	}
-	for _, name := range []string{"endurance-manifest.json", "endurance-metrics.jsonl", "operations.jsonl", "endurance-summary.json", "endurance-dashboard.html", "worker.log"} {
+	for _, name := range []string{"endurance-manifest.json", "endurance-metrics.jsonl", "operations.jsonl", "endurance-summary.json", "endurance-dashboard.html", "physical-residual-files.jsonl", "physical-residual-summary.json", "worker.log"} {
 		if _, err := os.Stat(filepath.Join(opts.outputDir, name)); err == nil {
 			return fmt.Errorf("output file %s already exists; choose a new --output directory", name)
 		} else if !os.IsNotExist(err) {
@@ -464,6 +466,13 @@ func runEndurance(args []string) (runErr error) {
 	}
 	if _, err := appendEnduranceSample(socketPath, worker.command.Process.Pid, opts.outputDir, started, "post-delete-complete", counters); err != nil {
 		return fmt.Errorf("record post-delete state: %w", err)
+	}
+	driveLabels := make([]string, len(selected))
+	for index, disk := range selected {
+		driveLabels[index] = disk.WWN
+	}
+	if err := writePhysicalResidualReport(storageRoots, driveLabels, opts.outputDir); err != nil {
+		return fmt.Errorf("inspect physical files after logical deletion: %w", err)
 	}
 	stopSampler()
 	debugEnduranceLog(opts.debug, "phase complete name=post-delete-idle elapsed=%s", time.Since(started).Round(time.Second))
@@ -1039,4 +1048,114 @@ func writeEnduranceSummary(opts enduranceOptions, outputDir string, started time
 	encodeErr := json.NewEncoder(file).Encode(summary)
 	closeErr := file.Close()
 	return errors.Join(encodeErr, closeErr)
+}
+
+type physicalResidualFile struct {
+	Drive      string `json:"drive"`
+	Path       string `json:"path"`
+	SizeBytes  int64  `json:"size_bytes"`
+	Preserved  bool   `json:"preserved"`
+	Recognized bool   `json:"recognized_chunk"`
+	ObjectID   string `json:"object_id,omitempty"`
+	StripeID   uint64 `json:"stripe_id,omitempty"`
+	Version    uint64 `json:"version,omitempty"`
+	Layout     string `json:"layout,omitempty"`
+}
+
+// writePhysicalResidualReport inventories every file left on each physical
+// drive after the endurance workload has deleted all logical files and the
+// configured post-delete cleanup observation period has elapsed.
+func writePhysicalResidualReport(roots, driveLabels []string, outputDir string) error {
+	if len(roots) != len(driveLabels) {
+		return fmt.Errorf("physical drive roots = %d, labels = %d", len(roots), len(driveLabels))
+	}
+	jsonl, err := os.Create(filepath.Join(outputDir, "physical-residual-files.jsonl"))
+	if err != nil {
+		return err
+	}
+	encoder := json.NewEncoder(jsonl)
+	type driveSummary struct {
+		Drive             string `json:"drive"`
+		Files             uint64 `json:"files"`
+		Bytes             int64  `json:"bytes"`
+		ManagedChunkFiles uint64 `json:"managed_chunk_files"`
+		UnrecognizedFiles uint64 `json:"unrecognized_files"`
+		PreservedFiles    uint64 `json:"preserved_files"`
+		NonPreservedFiles uint64 `json:"non_preserved_files"`
+		NonPreservedBytes int64  `json:"non_preserved_bytes"`
+	}
+	summaries := make([]driveSummary, len(roots))
+	var reportErr error
+	for index, root := range roots {
+		summary := driveSummary{Drive: driveLabels[index]}
+		err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if entry.IsDir() {
+				return nil
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			relative, err := filepath.Rel(root, path)
+			if err != nil {
+				return err
+			}
+			relative = filepath.ToSlash(relative)
+			preserved := strings.HasPrefix(relative, config.PreservationDirectory+"/")
+			file := physicalResidualFile{Drive: driveLabels[index], Path: relative, SizeBytes: info.Size(), Preserved: preserved}
+			if !preserved {
+				key, parseErr := storage.ParseFileKey(relative)
+				if parseErr == nil {
+					file.Recognized = true
+					file.ObjectID = key.ObjectID.String()
+					file.StripeID = uint64(key.StripeID)
+					file.Version = uint64(key.StripeVersion)
+					layout, layoutErr := key.LayoutID.String()
+					if layoutErr == nil {
+						file.Layout = layout
+					}
+				}
+			}
+			if err := encoder.Encode(file); err != nil {
+				return err
+			}
+			summary.Files++
+			summary.Bytes += info.Size()
+			if preserved {
+				summary.PreservedFiles++
+			} else {
+				summary.NonPreservedFiles++
+				summary.NonPreservedBytes += info.Size()
+				if file.Recognized {
+					summary.ManagedChunkFiles++
+				} else {
+					summary.UnrecognizedFiles++
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			reportErr = errors.Join(reportErr, fmt.Errorf("scan drive %s (%s): %w", driveLabels[index], root, err))
+		}
+		summaries[index] = summary
+	}
+	if err := jsonl.Close(); err != nil {
+		reportErr = errors.Join(reportErr, err)
+	}
+	if reportErr != nil {
+		return reportErr
+	}
+	output, err := os.Create(filepath.Join(outputDir, "physical-residual-summary.json"))
+	if err != nil {
+		return err
+	}
+	encodeErr := json.NewEncoder(output).Encode(map[string]any{
+		"observed_at": time.Now().UTC().Format(time.RFC3339Nano),
+		"drive_count": len(summaries),
+		"drives":      summaries,
+	})
+	return errors.Join(encodeErr, output.Close())
 }

@@ -1,6 +1,7 @@
 package benchmark
 
 import (
+	"bufio"
 	"encoding/json"
 	"math/rand"
 	"os"
@@ -9,6 +10,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/tetsup/flexraid/pkg/shared"
+	"github.com/tetsup/flexraid/pkg/storage"
 )
 
 func TestParseProcessMemoryStatus(t *testing.T) {
@@ -225,5 +229,109 @@ func TestReadCgroupMemoryLimitParsesV1AndV2Values(t *testing.T) {
 				t.Fatalf("parseCgroupMemoryLimit(%q) = %d, want %d", test.value, got, test.want)
 			}
 		})
+	}
+}
+
+func TestWritePhysicalResidualReportInventoriesEveryDrive(t *testing.T) {
+	root := t.TempDir()
+	roots := []string{filepath.Join(root, "drive-1"), filepath.Join(root, "drive-2")}
+	for _, drive := range roots {
+		if err := os.MkdirAll(drive, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	objectID, err := shared.ParseObjectID("123e4567-e89b-42d3-a456-426614174000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := storage.FileKey{
+		ObjectID: objectID, StripeVersion: 7, StripeID: 3,
+		LayoutID: storage.LayoutID{Type: 'M', DriveCount: 2, Role: storage.ChunkRoleData, Index: 1},
+	}
+	relative, err := key.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		filepath.Join(roots[0], filepath.FromSlash(relative)):           "chunk-data",
+		filepath.Join(roots[0], "unexpected.tmp"):                       "unknown",
+		filepath.Join(roots[0], ".flexraid-preserved", "damaged.chunk"): "preserved-data",
+		filepath.Join(roots[1], "another-unrecognized-file"):            "other",
+	}
+	for path, content := range files {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	output := filepath.Join(root, "results")
+	if err := os.Mkdir(output, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePhysicalResidualReport(roots, []string{"disk-a", "disk-b"}, output); err != nil {
+		t.Fatalf("writePhysicalResidualReport: %v", err)
+	}
+
+	file, err := os.Open(filepath.Join(output, "physical-residual-files.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	var records []physicalResidualFile
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		var record physicalResidualFile
+		if err := json.Unmarshal(scanner.Bytes(), &record); err != nil {
+			t.Fatal(err)
+		}
+		records = append(records, record)
+	}
+	if err := scanner.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 4 {
+		t.Fatalf("residual records = %d, want 4: %+v", len(records), records)
+	}
+	var foundChunk, foundPreserved bool
+	for _, record := range records {
+		if record.ObjectID == objectID.String() && record.StripeID == 3 && record.Version == 7 && record.Layout == "M2D1" && record.Recognized {
+			foundChunk = true
+		}
+		if record.Preserved && record.Path == ".flexraid-preserved/damaged.chunk" {
+			foundPreserved = true
+		}
+	}
+	if !foundChunk || !foundPreserved {
+		t.Fatalf("recognized chunk=%t preserved file=%t; records=%+v", foundChunk, foundPreserved, records)
+	}
+
+	data, err := os.ReadFile(filepath.Join(output, "physical-residual-summary.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var summary struct {
+		DriveCount int `json:"drive_count"`
+		Drives     []struct {
+			Drive             string `json:"drive"`
+			Files             uint64 `json:"files"`
+			ManagedChunkFiles uint64 `json:"managed_chunk_files"`
+			UnrecognizedFiles uint64 `json:"unrecognized_files"`
+			PreservedFiles    uint64 `json:"preserved_files"`
+			NonPreservedBytes int64  `json:"non_preserved_bytes"`
+		} `json:"drives"`
+	}
+	if err := json.Unmarshal(data, &summary); err != nil {
+		t.Fatal(err)
+	}
+	if summary.DriveCount != 2 || len(summary.Drives) != 2 {
+		t.Fatalf("drive summary = %+v", summary)
+	}
+	if got := summary.Drives[0]; got.Drive != "disk-a" || got.Files != 3 || got.ManagedChunkFiles != 1 || got.UnrecognizedFiles != 1 || got.PreservedFiles != 1 || got.NonPreservedBytes != int64(len("chunk-data")+len("unknown")) {
+		t.Fatalf("first drive summary = %+v", got)
+	}
+	if got := summary.Drives[1]; got.Drive != "disk-b" || got.Files != 1 || got.UnrecognizedFiles != 1 {
+		t.Fatalf("second drive summary = %+v", got)
 	}
 }
