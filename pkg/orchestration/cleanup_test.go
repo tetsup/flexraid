@@ -15,6 +15,41 @@ import (
 	"github.com/tetsup/flexraid/pkg/storage"
 )
 
+func assertPhysicalFileCounts(t *testing.T, ios []*physicalio.IO, want []int) {
+	t.Helper()
+	if len(ios) != len(want) {
+		t.Fatalf("physical drive count = %d, want %d", len(ios), len(want))
+	}
+	for drive, layer := range ios {
+		count := 0
+		var paths []string
+		err := filepath.WalkDir(layer.RootPath(), func(path string, entry os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if entry.IsDir() {
+				if path == filepath.Join(layer.RootPath(), cfg.PreservationDirectory) {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			count++
+			relative, relErr := filepath.Rel(layer.RootPath(), path)
+			if relErr != nil {
+				return relErr
+			}
+			paths = append(paths, filepath.ToSlash(relative))
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walk physical drive %d: %v", drive, err)
+		}
+		if count != want[drive] {
+			t.Errorf("physical files on drive %d = %d, want %d; remaining: %v", drive, count, want[drive], paths)
+		}
+	}
+}
+
 func TestStartupRebuildsDeletionQueueAndCleanupDeletesObject(t *testing.T) {
 	ctx := context.Background()
 	ios := []*physicalio.IO{
@@ -79,6 +114,16 @@ func TestStartupRebuildsDeletionQueueAndCleanupDeletesObject(t *testing.T) {
 		},
 	}
 	started.Layer.objects[deletedID].file = file
+	file.openCount = 1
+	openHandleCleanup, err := started.Layer.Cleanup(CleanupRequest{Context: ctx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if openHandleCleanup.DeletedObjects != 0 || openHandleCleanup.SkippedObjects != 1 {
+		t.Fatalf("cleanup with an open handle = %+v; want the Object to be skipped", openHandleCleanup)
+	}
+	assertPhysicalFileCounts(t, ios, []int{3, 3})
+	file.openCount = 0
 	cacheLock := stripeCacheLock(file, 0)
 	file.mu.Lock()
 	cacheLock.Lock()
@@ -122,6 +167,7 @@ func TestStartupRebuildsDeletionQueueAndCleanupDeletesObject(t *testing.T) {
 	if len(objects.ObjectIDs) != 1 || objects.ObjectIDs[0] != rootID {
 		t.Fatalf("unexpected remaining objects: %v", objects.ObjectIDs)
 	}
+	assertPhysicalFileCounts(t, ios, []int{1, 1})
 }
 
 func newPhysicalCleanupFixture(t *testing.T) (*Orchestration, []*physicalio.IO, shared.ObjectID) {
@@ -207,6 +253,7 @@ func TestCleanupClassifiesPhysicalVersionsFromCachedWatermarkAndHeader(t *testin
 	if len(ios) != 3 {
 		t.Fatalf("fixture drives = %d", len(ios))
 	}
+	assertPhysicalFileCounts(t, ios, []int{3, 3, 3})
 }
 
 func TestPhysicalCleanupWaitsForObjectLock(t *testing.T) {
@@ -246,7 +293,7 @@ func TestPhysicalCleanupWaitsForObjectLock(t *testing.T) {
 }
 
 func TestCleanupAppliesDrivePermissionsInOrchestration(t *testing.T) {
-	layer, _, objectID := newPhysicalCleanupFixture(t)
+	layer, ios, objectID := newPhysicalCleanupFixture(t)
 	if err := layer.cleanupPermissionStore.Replace([]shared.DriveCleanupPermission{
 		{DeleteDeprecatedVersionsAllowed: true},
 		{},
@@ -275,6 +322,7 @@ func TestCleanupAppliesDrivePermissionsInOrchestration(t *testing.T) {
 			t.Errorf("denied drive's old Version locations = %+v; want only drive 1", version.Locations)
 		}
 	}
+	assertPhysicalFileCounts(t, ios, []int{3, 5, 3})
 }
 
 func TestCleanupPreservesAbnormalPhysicalVersion(t *testing.T) {
@@ -328,6 +376,7 @@ func TestCleanupPreservesAbnormalPhysicalVersion(t *testing.T) {
 	if data, err := os.ReadFile(preserved); err != nil || string(data) != "invalid chunk header" {
 		t.Fatalf("preserved abnormal data = %q, %v", data, err)
 	}
+	assertPhysicalFileCounts(t, ios, []int{3, 3, 3})
 }
 
 func TestCleanupRetainsObjectLockThroughPhysicalOperation(t *testing.T) {
@@ -380,7 +429,7 @@ func TestCleanupRetainsObjectLockThroughPhysicalOperation(t *testing.T) {
 }
 
 func TestCleanupBackgroundUnitKeepsContinuationStateInOrchestration(t *testing.T) {
-	layer, _, _ := newPhysicalCleanupFixture(t)
+	layer, ios, _ := newPhysicalCleanupFixture(t)
 	first, err := layer.CleanupBackgroundUnit(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -388,6 +437,7 @@ func TestCleanupBackgroundUnitKeepsContinuationStateInOrchestration(t *testing.T
 	if first.ProcessedUnits != 1 || first.MoreWork {
 		t.Fatalf("first Background Cleanup unit = %+v; want one completed Object unit", first)
 	}
+	assertPhysicalFileCounts(t, ios, []int{3, 3, 3})
 	second, err := layer.CleanupBackgroundUnit(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -483,6 +533,7 @@ func TestCleanupDeletesOldVersionsOutsideLatestHeaderRange(t *testing.T) {
 	if len(inventory.Versions) != 1 || inventory.Versions[0].StripeID != 0 || inventory.Versions[0].Version != 2 {
 		t.Fatalf("physical inventory after shrink Cleanup = %+v", inventory.Versions)
 	}
+	assertPhysicalFileCounts(t, ios, []int{2, 2, 2})
 }
 
 func TestCleanupHonorsMaximumSafeObjectUnits(t *testing.T) {
