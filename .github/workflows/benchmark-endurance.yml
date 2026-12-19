@@ -1,0 +1,155 @@
+name: Benchmark / Cache endurance
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/benchmark-endurance.yml"
+      - "pkg/benchmark/**"
+      - "cmd/flexraid/**"
+      - "pkg/management/**"
+      - "api/worker/v1/**"
+      - "pkg/distribution/**"
+      - "pkg/orchestration/**"
+      - "pkg/io/**"
+      - "pkg/platform/**"
+      - "pkg/shared/**"
+      - "pkg/fuse/**"
+      - "pkg/storage/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  endurance:
+    name: 30-minute randomized cache endurance
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install FUSE and NBD tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fuse3 e2fsprogs nbdkit nbd-client
+
+      - name: Build Worker
+        run: |
+          mkdir -p bin benchmark-results
+          go build -o bin/flexraid ./cmd/flexraid
+
+      - name: Create four sparse RAM-backed HDD-emulated ext4 drives
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo modprobe fuse
+          sudo modprobe nbd nbds_max=4 max_part=0
+          sudo mkdir -p /dev/disk/by-id
+          : > "$RUNNER_TEMP/flexraid-endurance-nbd-devices"
+          : > "$RUNNER_TEMP/flexraid-endurance-nbd-pids"
+          : > "$RUNNER_TEMP/flexraid-endurance-nbd-sockets"
+          : > "$RUNNER_TEMP/flexraid-endurance-mounts"
+          : > "$RUNNER_TEMP/flexraid-endurance-links"
+          for index in 0 1 2 3; do
+            disk_number=$((index + 1))
+            socket="$RUNNER_TEMP/flexraid-endurance-disk-$disk_number.sock"
+            pidfile="$RUNNER_TEMP/flexraid-endurance-disk-$disk_number.pid"
+            device="/dev/nbd$index"
+            mount="/mnt/flexraid-endurance-disk-$disk_number"
+            link="/dev/disk/by-id/wwn-flexraid-endurance-$disk_number"
+            sudo nbdkit --filter=rate --filter=delay --unix "$socket" --pidfile "$pidfile" \
+              memory 8G allocator=sparse rate=800M rdelay=10ms wdelay=10ms
+            echo "$pidfile" >> "$RUNNER_TEMP/flexraid-endurance-nbd-pids"
+            echo "$socket" >> "$RUNNER_TEMP/flexraid-endurance-nbd-sockets"
+            for attempt in {1..50}; do
+              [[ -S "$socket" ]] && break
+              sleep 0.1
+            done
+            if [[ ! -S "$socket" ]]; then
+              echo "nbdkit did not create socket: $socket" >&2
+              exit 1
+            fi
+            sudo nbd-client -unix "$socket" "$device"
+            echo "$device" >> "$RUNNER_TEMP/flexraid-endurance-nbd-devices"
+            sudo mkfs.ext4 -F -q "$device"
+            sudo mkdir -p "$mount"
+            sudo mount "$device" "$mount"
+            echo "$mount" >> "$RUNNER_TEMP/flexraid-endurance-mounts"
+            sudo ln -s "$device" "$link"
+            echo "$link" >> "$RUNNER_TEMP/flexraid-endurance-links"
+            sudo mkdir -p "$mount/flexraid-data"
+          done
+
+      - name: Run 30-minute cache endurance workload
+        shell: bash
+        run: |
+          set -euo pipefail
+          worker_config="$RUNNER_TEMP/flexraid-endurance.yaml"
+          cat > "$worker_config" <<YAML
+          disks:
+            - root: /mnt/flexraid-endurance-disk-1/flexraid-data
+              mountpoint: /mnt/flexraid-endurance-disk-1
+              wwn: flexraid-endurance-1
+            - root: /mnt/flexraid-endurance-disk-2/flexraid-data
+              mountpoint: /mnt/flexraid-endurance-disk-2
+              wwn: flexraid-endurance-2
+            - root: /mnt/flexraid-endurance-disk-3/flexraid-data
+              mountpoint: /mnt/flexraid-endurance-disk-3
+              wwn: flexraid-endurance-3
+            - root: /mnt/flexraid-endurance-disk-4/flexraid-data
+              mountpoint: /mnt/flexraid-endurance-disk-4
+              wwn: flexraid-endurance-4
+          mountpoint: $RUNNER_TEMP/flexraid-endurance-worker-mount
+          grpc_socket_path: $RUNNER_TEMP/flexraid-endurance-worker.sock
+          grpc_enabled: true
+          YAML
+          sudo mkdir -p "$RUNNER_TEMP/flexraid-endurance-worker-mount"
+          sudo chmod 0777 "$RUNNER_TEMP/flexraid-endurance-worker-mount"
+          sudo ./bin/flexraid benchmark endurance \
+            --config "$worker_config" \
+            --output "$GITHUB_WORKSPACE/benchmark-results/endurance"
+
+      - name: Make result files readable by artifact uploader
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" benchmark-results || true
+
+      - name: Upload endurance results and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: benchmark-cache-endurance
+          path: benchmark-results/endurance/**
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Clean up NBD-backed drives
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          if [[ -f "$RUNNER_TEMP/flexraid-endurance-mounts" ]]; then
+            while IFS= read -r mount; do sudo umount "$mount"; done < "$RUNNER_TEMP/flexraid-endurance-mounts"
+          fi
+          if [[ -f "$RUNNER_TEMP/flexraid-endurance-links" ]]; then
+            while IFS= read -r link; do sudo rm -f "$link"; done < "$RUNNER_TEMP/flexraid-endurance-links"
+          fi
+          if [[ -f "$RUNNER_TEMP/flexraid-endurance-nbd-devices" ]]; then
+            while IFS= read -r device; do sudo nbd-client -d "$device"; done < "$RUNNER_TEMP/flexraid-endurance-nbd-devices"
+          fi
+          if [[ -f "$RUNNER_TEMP/flexraid-endurance-nbd-pids" ]]; then
+            while IFS= read -r pidfile; do
+              if [[ -s "$pidfile" ]]; then sudo kill "$(cat "$pidfile")"; fi
+            done < "$RUNNER_TEMP/flexraid-endurance-nbd-pids"
+          fi
+          if [[ -f "$RUNNER_TEMP/flexraid-endurance-nbd-sockets" ]]; then
+            while IFS= read -r socket; do sudo rm -f "$socket"; done < "$RUNNER_TEMP/flexraid-endurance-nbd-sockets"
+          fi
