@@ -821,13 +821,18 @@ func errorString(err error) string {
 
 func enduranceHostMemorySnapshot() map[string]string {
 	paths := map[string]string{
-		"cgroup_memory_current_bytes": "/sys/fs/cgroup/memory.current",
-		"cgroup_memory_max_bytes":     "/sys/fs/cgroup/memory.max",
-		"cgroup_memory_events":        "/sys/fs/cgroup/memory.events",
-		"cgroup_memory_stat":          "/sys/fs/cgroup/memory.stat",
-		"cgroup_memory_pressure":      "/sys/fs/cgroup/memory.pressure",
-		"host_meminfo":                "/proc/meminfo",
-		"host_memory_pressure":        "/proc/pressure/memory",
+		"cgroup_memory_current_bytes":  "/sys/fs/cgroup/memory.current",
+		"cgroup_memory_max_bytes":      "/sys/fs/cgroup/memory.max",
+		"cgroup_memory_events":         "/sys/fs/cgroup/memory.events",
+		"cgroup_memory_stat":           "/sys/fs/cgroup/memory.stat",
+		"cgroup_memory_pressure":       "/sys/fs/cgroup/memory.pressure",
+		"cgroup_v1_memory_usage_bytes": "/sys/fs/cgroup/memory/memory.usage_in_bytes",
+		"cgroup_v1_memory_limit_bytes": "/sys/fs/cgroup/memory/memory.limit_in_bytes",
+		"cgroup_v1_memory_fail_count":  "/sys/fs/cgroup/memory/memory.failcnt",
+		"cgroup_v1_memory_oom_control": "/sys/fs/cgroup/memory/memory.oom_control",
+		"process_cgroup_membership":    "/proc/self/cgroup",
+		"host_meminfo":                 "/proc/meminfo",
+		"host_memory_pressure":         "/proc/pressure/memory",
 	}
 	result := make(map[string]string, len(paths))
 	for name, path := range paths {
@@ -852,11 +857,27 @@ func enduranceHostMemorySnapshot() map[string]string {
 }
 
 func readCgroupMemoryLimit() int64 {
-	data, err := os.ReadFile("/sys/fs/cgroup/memory.max")
-	if err != nil {
-		return 0
+	for _, path := range []string{
+		"/sys/fs/cgroup/memory.max",
+		"/sys/fs/cgroup/memory/memory.limit_in_bytes",
+	} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		value := strings.TrimSpace(string(data))
+		if value == "" || value == "max" {
+			continue
+		}
+		if limit := parseCgroupMemoryLimit(value); limit > 0 {
+			return limit
+		}
 	}
-	value := strings.TrimSpace(string(data))
+	return 0
+}
+
+func parseCgroupMemoryLimit(value string) int64 {
+	value = strings.TrimSpace(value)
 	if value == "" || value == "max" {
 		return 0
 	}

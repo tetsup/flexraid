@@ -208,3 +208,22 @@ func TestEnduranceDebugMonitorEmitsStallAndMemoryDiagnostics(t *testing.T) {
 		}
 	}
 }
+
+func TestReadCgroupMemoryLimitParsesV1AndV2Values(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		value string
+		want  int64
+	}{
+		{name: "v1 limit", value: "8589934592\n", want: 8 << 30},
+		{name: "v2 unlimited", value: "max\n", want: 0},
+		{name: "v1 unlimited sentinel", value: "9223372036854771712\n", want: 0},
+		{name: "invalid", value: "invalid\n", want: 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := parseCgroupMemoryLimit(test.value); got != test.want {
+				t.Fatalf("parseCgroupMemoryLimit(%q) = %d, want %d", test.value, got, test.want)
+			}
+		})
+	}
+}

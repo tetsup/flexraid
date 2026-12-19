@@ -68,7 +68,7 @@ jobs:
             mount="/mnt/flexraid-endurance-disk-$disk_number"
             link="/dev/disk/by-id/wwn-flexraid-endurance-$disk_number"
             sudo nbdkit --filter=rate --filter=delay --unix "$socket" --pidfile "$pidfile" \
-              memory 8G allocator=sparse rate=800M rdelay=10ms wdelay=10ms
+              memory 5G allocator=sparse rate=800M rdelay=10ms wdelay=10ms
             echo "$pidfile" >> "$RUNNER_TEMP/flexraid-endurance-nbd-pids"
             echo "$socket" >> "$RUNNER_TEMP/flexraid-endurance-nbd-sockets"
             for attempt in {1..50}; do
@@ -109,7 +109,7 @@ jobs:
               {
                 echo "===== runner resource snapshot $(date -u +%FT%TZ) ====="
                 free -b
-                for file in /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.events /sys/fs/cgroup/memory.pressure /proc/pressure/memory; do
+                for file in /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.events /sys/fs/cgroup/memory.stat /sys/fs/cgroup/memory.pressure /sys/fs/cgroup/memory/memory.usage_in_bytes /sys/fs/cgroup/memory/memory.limit_in_bytes /sys/fs/cgroup/memory/memory.failcnt /sys/fs/cgroup/memory/memory.oom_control /proc/self/cgroup /proc/pressure/memory; do
                   echo "--- $file"
                   cat "$file" 2>&1
                 done
@@ -160,7 +160,7 @@ jobs:
           {
             echo "===== final diagnostics $(date -u +%FT%TZ) ====="
             free -b
-            for file in /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.events /sys/fs/cgroup/memory.stat /sys/fs/cgroup/memory.pressure /proc/pressure/memory /proc/meminfo; do
+            for file in /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.events /sys/fs/cgroup/memory.stat /sys/fs/cgroup/memory.pressure /sys/fs/cgroup/memory/memory.usage_in_bytes /sys/fs/cgroup/memory/memory.limit_in_bytes /sys/fs/cgroup/memory/memory.failcnt /sys/fs/cgroup/memory/memory.oom_control /proc/self/cgroup /proc/pressure/memory /proc/meminfo; do
               echo "--- $file"
               cat "$file" 2>&1
             done
