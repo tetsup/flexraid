@@ -467,6 +467,22 @@ func runEndurance(args []string) (runErr error) {
 	if _, err := appendEnduranceSample(socketPath, worker.command.Process.Pid, opts.outputDir, started, "post-delete-complete", counters); err != nil {
 		return fmt.Errorf("record post-delete state: %w", err)
 	}
+
+	// Unmounting the Worker invokes Management.Stop, which closes background
+	// admission and drains accepted cleanup units before the process exits.
+	// Inventory only after that lifecycle barrier; an idle timeout alone cannot
+	// prove that the cleanup queues are empty.
+	stopSampler()
+	stopDebugMonitor()
+	if err := worker.stop(); err != nil {
+		return fmt.Errorf("stop Worker and drain background cleanup: %w", err)
+	}
+	mounted, mountErr := isFUSEMountpoint(worker.mountpoint)
+	if mountErr != nil || mounted {
+		return fmt.Errorf("Worker mount remains active after shutdown (mounted=%t): %w", mounted, mountErr)
+	}
+	worker = nil
+
 	driveLabels := make([]string, len(selected))
 	for index, disk := range selected {
 		driveLabels[index] = disk.WWN
