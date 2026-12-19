@@ -123,6 +123,10 @@ jobs:
                   echo "--- $file"
                   cat "$file" 2>&1
                 done
+                echo "--- per-drive free space"
+                for mount in /mnt/flexraid-endurance-disk-{1..4}; do df -B1 "$mount" 2>&1; done
+                echo "--- NBD backing allocation"
+                du -B1 "$RUNNER_TEMP"/flexraid-endurance-disk-*.img 2>&1
                 echo "--- relevant processes: pid ppid comm rss_kib vsz_kib state args"
                 ps -eo pid,ppid,comm,rss,vsz,stat,args | grep -E '(^ *PID|flexraid|nbdkit|Runner.Listener|Worker.Worker)' | grep -v grep
                 echo "--- kernel OOM messages"
@@ -159,6 +163,9 @@ jobs:
           sudo timeout --signal=TERM --kill-after=30s 42m ./bin/flexraid benchmark endurance \
             --config "$worker_config" \
             --output "$GITHUB_WORKSPACE/benchmark-results/endurance" \
+            --read-percent 74 \
+            --write-percent 25 \
+            --replace-percent 1 \
             --debug
 
       - name: Capture runner and kernel diagnostics
