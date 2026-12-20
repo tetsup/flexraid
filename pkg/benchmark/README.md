@@ -122,3 +122,9 @@ sudo ./bin/flexraid benchmark endurance \
   --sample-interval 5s \
   --output ./flexraid-large-file-endurance
 ```
+
+### Bounded virtual storage for endurance tests
+
+`pkg/benchmark/testfs` and `cmd/flexraid-testfs` provide a metadata-preserving FUSE storage target for tests that need a very large reported capacity without allocating the corresponding data. Each mount reports its configured logical capacity through `statfs`, stores directory entries and file attributes independently, and retains file contents in a bounded in-memory LRU of 64 KiB blocks. Blocks evicted from that LRU read back as zeroes; file names, sizes, directory listings, and other retained metadata remain available. A retained capacity of zero discards all file contents.
+
+The endurance workflow mounts four independent instances with 16 TiB logical capacity and 512 MiB retained data each. Small sparse loop devices are registered only to satisfy FlexRAID's existing whole-block-device WWN identity contract; no storage data is written to those loop devices. All storage files are served by the FUSE mounts. The large-file profile disables content checksums because evicted backing blocks intentionally read as zeroes; it still exercises writes, Sync calls, post-eviction reads, cache eviction, and logical file lifecycle. This is deliberately a cache/eviction and large-logical-file workload, not a durability or data-integrity test: it must not be used to claim that evicted bytes remain recoverable. The ordinary filesystem-backed tests remain responsible for persistence and physical cleanup correctness.

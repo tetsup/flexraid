@@ -35,7 +35,6 @@ jobs:
             filesystem_workload: false
             large_file_workload: false
             large_file_write_bytes: 8589934592
-            disk_size: 2G
             target_logical_bytes: 1073741824
             cache_limit_bytes: 268435456
             max_physical_bytes: 3500000000
@@ -49,7 +48,6 @@ jobs:
             filesystem_workload: true
             large_file_workload: false
             large_file_write_bytes: 8589934592
-            disk_size: 10G
             target_logical_bytes: 12884901888
             cache_limit_bytes: 2147483648
             max_physical_bytes: 36000000000
@@ -63,7 +61,6 @@ jobs:
             filesystem_workload: false
             large_file_workload: true
             large_file_write_bytes: 8589934592
-            disk_size: 10G
             target_logical_bytes: 274877906944
             cache_limit_bytes: 2147483648
             max_physical_bytes: 36000000000
@@ -84,67 +81,57 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Install FUSE and NBD tools
+      - name: Install FUSE tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fuse3 e2fsprogs nbdkit nbd-client
+          sudo apt-get install -y --no-install-recommends fuse3 util-linux
 
       - name: Build Worker
         run: |
           mkdir -p bin "benchmark-results/${{ matrix.artifact_suffix }}"
           go build -o bin/flexraid ./cmd/flexraid
+          go build -o bin/flexraid-testfs ./cmd/flexraid-testfs
 
-      - name: Create four sparse file-backed HDD-emulated ext4 drives
+      - name: Mount four bounded virtual filesystems
         shell: bash
         run: |
           set -euo pipefail
           sudo modprobe fuse
-          sudo modprobe nbd nbds_max=4 max_part=0
+          sudo modprobe loop max_loop=64
           sudo mkdir -p /dev/disk/by-id
-          : > "$RUNNER_TEMP/flexraid-endurance-nbd-devices"
-          : > "$RUNNER_TEMP/flexraid-endurance-nbd-pids"
-          : > "$RUNNER_TEMP/flexraid-endurance-nbd-sockets"
+          : > "$RUNNER_TEMP/flexraid-endurance-testfs-pids"
           : > "$RUNNER_TEMP/flexraid-endurance-mounts"
-          : > "$RUNNER_TEMP/flexraid-endurance-links"
-          for index in 0 1 2 3; do
-            disk_number=$((index + 1))
-            socket="$RUNNER_TEMP/flexraid-endurance-disk-$disk_number.sock"
-            pidfile="$RUNNER_TEMP/flexraid-endurance-disk-$disk_number.pid"
-            backing_file="$RUNNER_TEMP/flexraid-endurance-disk-$disk_number.img"
-            device="/dev/nbd$index"
-            mount="/mnt/flexraid-endurance-disk-$disk_number"
+          : > "$RUNNER_TEMP/flexraid-endurance-loop-devices"
+          : > "$RUNNER_TEMP/flexraid-endurance-loop-links"
+          # Loop devices provide only the whole-block-device identity required by FlexRAID.
+          # All storage files are served by the bounded FUSE mounts below.
+          for disk_number in 1 2 3 4; do
+            backing="$RUNNER_TEMP/flexraid-drive-identity-$disk_number.img"
+            truncate -s 1G "$backing"
+            device="$(sudo losetup --find --show "$backing")"
             link="/dev/disk/by-id/wwn-flexraid-endurance-$disk_number"
-            # A sparse file provides the required block capacity without reserving
-            # several GiB of resident RAM per nbdkit process. The rate and delay
-            # filters retain the HDD-like transfer and seek latency model.
-            truncate -s "${{ matrix.disk_size }}" "$backing_file"
-            sudo nbdkit --filter=rate --filter=delay --unix "$socket" --pidfile "$pidfile" \
-              file "$backing_file" rate=800M rdelay=10ms wdelay=10ms
-            echo "$pidfile" >> "$RUNNER_TEMP/flexraid-endurance-nbd-pids"
-            echo "$socket" >> "$RUNNER_TEMP/flexraid-endurance-nbd-sockets"
-            for attempt in {1..50}; do
-              [[ -S "$socket" ]] && break
+            sudo ln -s "$device" "$link"
+            echo "$device" >> "$RUNNER_TEMP/flexraid-endurance-loop-devices"
+            echo "$link" >> "$RUNNER_TEMP/flexraid-endurance-loop-links"
+          done
+          for disk_number in 1 2 3 4; do
+            mount="/mnt/flexraid-endurance-disk-$disk_number"
+            mkdir -p "$mount"
+            ./bin/flexraid-testfs --mount "$mount" --logical-bytes 17592186044416 \
+              --retained-bytes 536870912 >"$RUNNER_TEMP/flexraid-testfs-$disk_number.log" 2>&1 &
+            echo "$!" >> "$RUNNER_TEMP/flexraid-endurance-testfs-pids"
+            echo "$mount" >> "$RUNNER_TEMP/flexraid-endurance-mounts"
+            for attempt in {1..100}; do
+              mountpoint -q "$mount" && break
+              if ! kill -0 "$!" 2>/dev/null; then cat "$RUNNER_TEMP/flexraid-testfs-$disk_number.log"; exit 1; fi
               sleep 0.1
             done
-            if [[ ! -S "$socket" ]]; then
-              echo "nbdkit did not create socket: $socket" >&2
-              exit 1
-            fi
-            sudo nbd-client -unix "$socket" "$device"
-            echo "$device" >> "$RUNNER_TEMP/flexraid-endurance-nbd-devices"
-            sudo mkfs.ext4 -F -q "$device"
-            sudo mkdir -p "$mount"
-            sudo mount "$device" "$mount"
-            echo "$mount" >> "$RUNNER_TEMP/flexraid-endurance-mounts"
-            sudo ln -s "$device" "$link"
-            echo "$link" >> "$RUNNER_TEMP/flexraid-endurance-links"
-            sudo mkdir -p "$mount/flexraid-data"
+            mountpoint -q "$mount" || { cat "$RUNNER_TEMP/flexraid-testfs-$disk_number.log"; exit 1; }
+            mkdir "$mount/flexraid-data"
           done
-          echo "--- backing storage capacity"
+          echo "--- virtual storage capacity and host allocation"
+          for mount in /mnt/flexraid-endurance-disk-{1..4}; do df -h "$mount"; done
           df -h "$RUNNER_TEMP"
-          df -i "$RUNNER_TEMP"
-          ls -lh "$RUNNER_TEMP"/flexraid-endurance-disk-*.img
-          du -h "$RUNNER_TEMP"/flexraid-endurance-disk-*.img
 
       - name: Run selected endurance workload
         shell: bash
@@ -171,10 +158,10 @@ jobs:
                 done
                 echo "--- per-drive free space"
                 for mount in /mnt/flexraid-endurance-disk-{1..4}; do df -B1 "$mount" 2>&1; done
-                echo "--- NBD backing allocation"
-                du -B1 "$RUNNER_TEMP"/flexraid-endurance-disk-*.img 2>&1
+                echo "--- bounded filesystem mount usage"
+                for mount in /mnt/flexraid-endurance-disk-{1..4}; do df -B1 "$mount" 2>&1; done
                 echo "--- relevant processes: pid ppid comm rss_kib vsz_kib state args"
-                ps -eo pid,ppid,comm,rss,vsz,stat,args | grep -E '(^ *PID|flexraid|nbdkit|Runner.Listener|Worker.Worker)' | grep -v grep
+                ps -eo pid,ppid,comm,rss,vsz,stat,args | grep -E '(^ *PID|flexraid|Runner.Listener|Worker.Worker)' | grep -v grep
                 echo "--- kernel OOM messages"
                 sudo dmesg -T 2>&1 | grep -Ei 'out of memory|oom-kill|killed process|memory cgroup out of memory' | tail -n 20 || echo 'No OOM messages matched dmesg'
               } | tee -a "$debug_log"
@@ -237,7 +224,7 @@ jobs:
             --duration "${{ matrix.duration }}" \
             --sample-interval "${{ matrix.sample_interval }}" \
             --ops-per-second "${{ matrix.ops_per_second }}" \
-            --read-percent 74 --write-percent 25 --replace-percent 1 ${{ matrix.filesystem_workload && '--filesystem-workload' || '' }} ${{ matrix.large_file_workload && '--large-file-workload' || '' }} --large-file-write-bytes '${{ matrix.large_file_write_bytes }}' --debug &
+            --read-percent 74 --write-percent 25 --replace-percent 1 ${{ matrix.filesystem_workload && '--filesystem-workload' || '' }} ${{ matrix.large_file_workload && '--large-file-workload' || '' }} ${{ matrix.large_file_workload && '--skip-large-file-verification' || '' }} --large-file-write-bytes '${{ matrix.large_file_write_bytes }}' --debug &
           benchmark_pid=$!
           wait "$benchmark_pid"
           SCRIPT
@@ -266,6 +253,28 @@ jobs:
             sudo journalctl -k --no-pager 2>&1 | grep -Ei 'out of memory|oom-kill|killed process|memory cgroup out of memory' | tail -n 100 || echo 'No OOM messages matched journal'
           } > benchmark-results/final-runner-diagnostics.log 2>&1
 
+      - name: Collect virtual filesystem metrics and unmount
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          mkdir -p benchmark-results
+          if [[ -f "$RUNNER_TEMP/flexraid-endurance-mounts" ]]; then
+            while IFS= read -r mount; do fusermount3 -u "$mount" 2>/dev/null || fusermount -u "$mount" 2>/dev/null || true; done < "$RUNNER_TEMP/flexraid-endurance-mounts"
+          fi
+          if [[ -f "$RUNNER_TEMP/flexraid-endurance-testfs-pids" ]]; then
+            while IFS= read -r pid; do kill "$pid" 2>/dev/null || true; done < "$RUNNER_TEMP/flexraid-endurance-testfs-pids"
+          fi
+          for log in "$RUNNER_TEMP"/flexraid-testfs-*.log; do
+            [[ -f "$log" ]] && cp "$log" benchmark-results/
+          done
+          if [[ -f "$RUNNER_TEMP/flexraid-endurance-loop-links" ]]; then
+            while IFS= read -r link; do sudo rm -f "$link"; done < "$RUNNER_TEMP/flexraid-endurance-loop-links"
+          fi
+          if [[ -f "$RUNNER_TEMP/flexraid-endurance-loop-devices" ]]; then
+            while IFS= read -r device; do sudo losetup -d "$device"; done < "$RUNNER_TEMP/flexraid-endurance-loop-devices"
+          fi
+
       - name: Make result files readable by artifact uploader
         if: always()
         run: sudo chown -R "$(id -u):$(id -g)" benchmark-results || true
@@ -278,26 +287,3 @@ jobs:
           path: benchmark-results/**
           if-no-files-found: warn
           retention-days: 30
-
-      - name: Clean up NBD-backed drives
-        if: always()
-        shell: bash
-        run: |
-          set +e
-          if [[ -f "$RUNNER_TEMP/flexraid-endurance-mounts" ]]; then
-            while IFS= read -r mount; do sudo umount "$mount"; done < "$RUNNER_TEMP/flexraid-endurance-mounts"
-          fi
-          if [[ -f "$RUNNER_TEMP/flexraid-endurance-links" ]]; then
-            while IFS= read -r link; do sudo rm -f "$link"; done < "$RUNNER_TEMP/flexraid-endurance-links"
-          fi
-          if [[ -f "$RUNNER_TEMP/flexraid-endurance-nbd-devices" ]]; then
-            while IFS= read -r device; do sudo nbd-client -d "$device"; done < "$RUNNER_TEMP/flexraid-endurance-nbd-devices"
-          fi
-          if [[ -f "$RUNNER_TEMP/flexraid-endurance-nbd-pids" ]]; then
-            while IFS= read -r pidfile; do
-              if [[ -s "$pidfile" ]]; then sudo kill "$(cat "$pidfile")"; fi
-            done < "$RUNNER_TEMP/flexraid-endurance-nbd-pids"
-          fi
-          if [[ -f "$RUNNER_TEMP/flexraid-endurance-nbd-sockets" ]]; then
-            while IFS= read -r socket; do sudo rm -f "$socket"; done < "$RUNNER_TEMP/flexraid-endurance-nbd-sockets"
-          fi

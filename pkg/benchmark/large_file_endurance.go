@@ -14,9 +14,9 @@ const largeFileEnduranceChunkBytes = 4 << 20
 
 // runLargeFileEnduranceWorkload exercises a single sparse logical file whose
 // written extents are distributed across the complete logical address range.
-// It writes a bounded dense working set, repeatedly updates selected extents,
-// commits in batches, and verifies every written extent after the workload.
-func runLargeFileEnduranceWorkload(root string, logicalBytes, writeBytes int64, duration time.Duration, seed int64, recorder *enduranceRecorder, counters *enduranceCounters, evictCache func() error, checkPhysical func() (bool, error), checkMemory func() error) error {
+// It writes a bounded dense working set and repeatedly updates selected extents.
+// Content verification is skipped only for deliberately lossy backing stores.
+func runLargeFileEnduranceWorkload(root string, logicalBytes, writeBytes int64, duration time.Duration, seed int64, recorder *enduranceRecorder, counters *enduranceCounters, evictCache func() error, checkPhysical func() (bool, error), checkMemory func() error, skipVerification bool) error {
 	if logicalBytes <= 0 || writeBytes <= 0 || writeBytes > logicalBytes || writeBytes%largeFileEnduranceChunkBytes != 0 {
 		return fmt.Errorf("invalid large-file sizes: logical=%d write=%d; write size must be a positive multiple of %d and no larger than logical size", logicalBytes, writeBytes, largeFileEnduranceChunkBytes)
 	}
@@ -143,21 +143,23 @@ func runLargeFileEnduranceWorkload(root string, logicalBytes, writeBytes int64, 
 				return fmt.Errorf("read extent %d at offset %d: %w", index, offsets[index], err)
 			}
 			counters.largeFileReadBytes.Add(int64(len(buffer)))
-			if sha256.Sum256(buffer) != hashes[index] {
+			if !skipVerification && sha256.Sum256(buffer) != hashes[index] {
 				return fmt.Errorf("data mismatch after update at extent %d offset %d", index, offsets[index])
 			}
 		}
 	}
 
-	// Final complete verification of every extent that carried real data.
+	// Verify written extents only when the backing store preserves data.
 	verificationStarted := time.Now()
-	for index := range offsets {
-		if _, err := file.ReadAt(buffer, offsets[index]); err != nil {
-			return fmt.Errorf("verify extent %d at offset %d: %w", index, offsets[index], err)
-		}
-		counters.largeFileReadBytes.Add(int64(len(buffer)))
-		if sha256.Sum256(buffer) != hashes[index] {
-			return fmt.Errorf("final data integrity mismatch at extent %d offset %d", index, offsets[index])
+	if !skipVerification {
+		for index := range offsets {
+			if _, err := file.ReadAt(buffer, offsets[index]); err != nil {
+				return fmt.Errorf("verify extent %d at offset %d: %w", index, offsets[index], err)
+			}
+			counters.largeFileReadBytes.Add(int64(len(buffer)))
+			if sha256.Sum256(buffer) != hashes[index] {
+				return fmt.Errorf("final data integrity mismatch at extent %d offset %d", index, offsets[index])
+			}
 		}
 	}
 	if err := file.Sync(); err != nil {
@@ -174,6 +176,9 @@ func runLargeFileEnduranceWorkload(root string, logicalBytes, writeBytes int64, 
 	counters.active.Add(-1)
 	counters.bytes.Add(-logicalBytes)
 	registered = false
+	if skipVerification {
+		return recordLargeFileOperation(recorder, "data-verification-skipped", 0, 0, verificationStarted)
+	}
 	return recordLargeFileOperation(recorder, "full-data-verification", 0, writeBytes, verificationStarted)
 }
 

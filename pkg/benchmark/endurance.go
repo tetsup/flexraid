@@ -46,26 +46,27 @@ const (
 var enduranceMetricsFileMu sync.Mutex
 
 type enduranceOptions struct {
-	configPath               string
-	outputDir                string
-	targetBytes              int64
-	cacheLimitBytes          int64
-	maxWorkerRSSBytes        int64
-	maxPhysicalBytes         int64
-	fileSize                 int64
-	duration                 time.Duration
-	sampleInterval           time.Duration
-	opsPerSecond             int
-	seed                     int64
-	readPercent              int
-	writePercent             int
-	replacePercent           int
-	disableCacheCleanup      bool
-	disableBackgroundCleanup bool
-	debug                    bool
-	filesystemWorkload       bool
-	largeFileWorkload        bool
-	largeFileWriteBytes      int64
+	configPath                string
+	outputDir                 string
+	targetBytes               int64
+	cacheLimitBytes           int64
+	maxWorkerRSSBytes         int64
+	maxPhysicalBytes          int64
+	fileSize                  int64
+	duration                  time.Duration
+	sampleInterval            time.Duration
+	opsPerSecond              int
+	seed                      int64
+	readPercent               int
+	writePercent              int
+	replacePercent            int
+	disableCacheCleanup       bool
+	disableBackgroundCleanup  bool
+	debug                     bool
+	filesystemWorkload        bool
+	largeFileWorkload         bool
+	largeFileWriteBytes       int64
+	skipLargeFileVerification bool
 }
 
 type enduranceFile struct {
@@ -166,6 +167,7 @@ func runEndurance(args []string) (runErr error) {
 	flags.BoolVar(&opts.filesystemWorkload, "filesystem-workload", false, "run repeated directory-tree, hard-link, recursive-copy and recursive-delete endurance cycles")
 	flags.BoolVar(&opts.largeFileWorkload, "large-file-workload", false, "run single large sparse-image and cache endurance workload")
 	flags.Int64Var(&opts.largeFileWriteBytes, "large-file-write-bytes", 8<<30, "dense data volume written across the large logical image")
+	flags.BoolVar(&opts.skipLargeFileVerification, "skip-large-file-verification", false, "skip content checksums when the backing test filesystem intentionally discards data")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -180,6 +182,9 @@ func runEndurance(args []string) (runErr error) {
 	}
 	if opts.filesystemWorkload && opts.largeFileWorkload {
 		return errors.New("--filesystem-workload and --large-file-workload are mutually exclusive")
+	}
+	if opts.skipLargeFileVerification && !opts.largeFileWorkload {
+		return errors.New("--skip-large-file-verification requires --large-file-workload")
 	}
 	if opts.largeFileWorkload && (opts.largeFileWriteBytes <= 0 || opts.largeFileWriteBytes%largeFileEnduranceChunkBytes != 0 || opts.largeFileWriteBytes > opts.targetBytes) {
 		return fmt.Errorf("--large-file-write-bytes must be a positive multiple of %d and no larger than --target-logical-bytes", largeFileEnduranceChunkBytes)
@@ -449,7 +454,11 @@ func runEndurance(args []string) (runErr error) {
 		}
 	} else if opts.largeFileWorkload && !counters.physicalLimitHit.Load() {
 		phase.Store("large-file-endurance")
-		currentOperation.Store("single large image write/update/verify")
+		if opts.skipLargeFileVerification {
+			currentOperation.Store("single large image write/update/read; content verification skipped")
+		} else {
+			currentOperation.Store("single large image write/update/verify")
+		}
 		if err := runLargeFileEnduranceWorkload(workDirs[0], opts.targetBytes, opts.largeFileWriteBytes, opts.duration, opts.seed, recorder, counters, func() error {
 			if !opts.disableCacheCleanup {
 				return evictEnduranceCacheIfNeeded(socketPath, worker.command.Process.Pid, opts.outputDir, opts.cacheLimitBytes, started, counters, recorder)
@@ -468,7 +477,7 @@ func runEndurance(args []string) (runErr error) {
 				return errors.New("Worker RSS safety guard reached")
 			}
 			return nil
-		}); err != nil {
+		}, opts.skipLargeFileVerification); err != nil {
 			if strings.Contains(err.Error(), "physical storage limit reached") {
 				counters.physicalLimitHit.Store(true)
 				phase.Store("physical-storage-limit-stop")
@@ -1186,6 +1195,7 @@ func writeEnduranceManifest(opts enduranceOptions, outputDir string, disks []man
 		"filesystem_workload_enabled":      opts.filesystemWorkload,
 		"large_file_workload_enabled":      opts.largeFileWorkload,
 		"large_file_write_bytes":           opts.largeFileWriteBytes,
+		"large_file_verification_skipped":  opts.skipLargeFileVerification,
 		"working_set_is_sparse":            !opts.filesystemWorkload,
 		"large_file_logical_bytes":         opts.targetBytes,
 		"physical_drives":                  len(disks),
@@ -1211,13 +1221,14 @@ func writeEnduranceSummary(opts enduranceOptions, outputDir string, started time
 		"deleted": counters.deleted.Load(), "failed": counters.failed.Load(),
 		"filesystem_cycles": counters.filesystemCycles.Load(), "directories_created": counters.directories.Load(),
 		"hard_links_created": counters.hardLinks.Load(), "copied_files": counters.copiedFiles.Load(),
-		"filesystem_bytes_written": counters.filesystemBytes.Load(),
-		"large_file_logical_bytes": counters.largeFileLogicalBytes.Load(),
-		"large_file_extents":       counters.largeFileExtents.Load(),
-		"large_file_written_bytes": counters.largeFileWrittenBytes.Load(),
-		"large_file_read_bytes":    counters.largeFileReadBytes.Load(),
-		"large_file_updates":       counters.largeFileUpdates.Load(),
-		"final_active_files":       counters.active.Load(), "final_live_logical_bytes": counters.bytes.Load(),
+		"filesystem_bytes_written":        counters.filesystemBytes.Load(),
+		"large_file_logical_bytes":        counters.largeFileLogicalBytes.Load(),
+		"large_file_verification_skipped": opts.skipLargeFileVerification,
+		"large_file_extents":              counters.largeFileExtents.Load(),
+		"large_file_written_bytes":        counters.largeFileWrittenBytes.Load(),
+		"large_file_read_bytes":           counters.largeFileReadBytes.Load(),
+		"large_file_updates":              counters.largeFileUpdates.Load(),
+		"final_active_files":              counters.active.Load(), "final_live_logical_bytes": counters.bytes.Load(),
 		"last_cache_payload_bytes": counters.cachePayloadBytes.Load(), "peak_cache_payload_bytes": counters.peakCacheBytes.Load(),
 		"peak_worker_rss_kib": counters.peakRSSKiB.Load(), "failed_metric_samples": counters.sampleErrors.Load(),
 		"final_host_memory": enduranceHostMemorySnapshot(),

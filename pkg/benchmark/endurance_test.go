@@ -592,7 +592,7 @@ func TestLargeFileEnduranceWritesSparseImageAndVerifiesDenseExtents(t *testing.T
 	}, func() error {
 		memoryChecks++
 		return nil
-	}); err != nil {
+	}, false); err != nil {
 		t.Fatalf("runLargeFileEnduranceWorkload: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "large-file-image.raw")); !os.IsNotExist(err) {
@@ -626,9 +626,24 @@ func TestLargeFileEnduranceWritesSparseImageAndVerifiesDenseExtents(t *testing.T
 
 func TestLargeFileEnduranceRejectsInvalidSizes(t *testing.T) {
 	for _, writeBytes := range []int64{0, largeFileEnduranceChunkBytes - 1, 2 * largeFileEnduranceChunkBytes} {
-		err := runLargeFileEnduranceWorkload(t.TempDir(), largeFileEnduranceChunkBytes, writeBytes, time.Second, 1, nil, &enduranceCounters{}, nil, nil, nil)
+		err := runLargeFileEnduranceWorkload(t.TempDir(), largeFileEnduranceChunkBytes, writeBytes, time.Second, 1, nil, &enduranceCounters{}, nil, nil, nil, false)
 		if err == nil {
 			t.Fatalf("write size %d unexpectedly accepted", writeBytes)
 		}
+	}
+}
+
+func TestLargeFileEnduranceCanSkipContentVerificationForLossyStorage(t *testing.T) {
+	writeBytes := int64(largeFileEnduranceChunkBytes)
+	counters := &enduranceCounters{}
+	if err := runLargeFileEnduranceWorkload(t.TempDir(), writeBytes, writeBytes, time.Nanosecond, 23, nil, counters, nil, nil, nil, true); err != nil {
+		t.Fatalf("runLargeFileEnduranceWorkload with verification skipped: %v", err)
+	}
+	wantReadBytes := int64(8 * largeFileEnduranceChunkBytes)
+	if got := counters.largeFileReadBytes.Load(); got != wantReadBytes {
+		t.Fatalf("read bytes = %d, want sampled reads only (%d)", got, wantReadBytes)
+	}
+	if counters.active.Load() != 0 || counters.bytes.Load() != 0 {
+		t.Fatalf("large-file workload not cleaned up: active=%d bytes=%d", counters.active.Load(), counters.bytes.Load())
 	}
 }
