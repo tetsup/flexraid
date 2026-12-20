@@ -1,9 +1,12 @@
 package orchestration
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -775,5 +778,38 @@ func TestCleanupHonorsMaximumSafeObjectUnits(t *testing.T) {
 	}
 	if second.DeletedObjects != 1 || second.ProcessedUnits != 1 || second.MoreWork {
 		t.Fatalf("second bounded cleanup = %+v; want one processed/deleted Object and no more work", second)
+	}
+}
+
+func TestCleanupBackgroundUnitPanicReleasesObjectLocksAndReportsStack(t *testing.T) {
+	layer, _, objectID := newPhysicalCleanupFixture(t)
+	var logOutput bytes.Buffer
+	layer.logger = slog.New(slog.NewTextHandler(&logOutput, &slog.HandlerOptions{Level: slog.LevelError}))
+	layer.cleanupPhysicalVersion = func(distribution.CleanupPhysicalVersionRequest) (distribution.CleanupPhysicalVersionResponse, error) {
+		panic("injected physical cleanup panic")
+	}
+
+	_, err := layer.CleanupBackgroundUnit(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "injected physical cleanup panic") {
+		t.Fatalf("CleanupBackgroundUnit error = %v, want recovered injected panic", err)
+	}
+	if !strings.Contains(logOutput.String(), "Orchestration Cleanup background unit panicked") ||
+		!strings.Contains(logOutput.String(), "injected physical cleanup panic") ||
+		!strings.Contains(logOutput.String(), "cleanupPhysicalVersionsForObject") {
+		t.Fatalf("panic log does not contain cause and stack: %s", logOutput.String())
+	}
+
+	acquired := make(chan struct{})
+	go func() {
+		group, lockErr := layer.lockObjects(objectLockMemberRequest{id: objectID, mode: objectLockExclusive})
+		if lockErr == nil {
+			group.Unlock()
+		}
+		close(acquired)
+	}()
+	select {
+	case <-acquired:
+	case <-time.After(time.Second):
+		t.Fatal("Object lock remained held after Cleanup panic")
 	}
 }

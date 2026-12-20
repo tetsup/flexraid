@@ -3,6 +3,7 @@ package orchestration
 import (
 	"context"
 	"fmt"
+	"runtime/debug"
 	"sort"
 	"time"
 
@@ -31,7 +32,7 @@ func (layer *Orchestration) Cleanup(request CleanupRequest) (response CleanupRes
 
 // CleanupBackgroundUnit executes one Orchestration-owned Cleanup safe unit.
 // Candidate continuation state stays in Orchestration; Management only dispatches it.
-func (layer *Orchestration) CleanupBackgroundUnit(ctx context.Context) (CleanupResponse, error) {
+func (layer *Orchestration) CleanupBackgroundUnit(ctx context.Context) (response CleanupResponse, err error) {
 	if layer == nil {
 		return CleanupResponse{}, fmt.Errorf("Orchestration layer is required")
 	}
@@ -40,11 +41,19 @@ func (layer *Orchestration) CleanupBackgroundUnit(ctx context.Context) (CleanupR
 	}
 	layer.cleanupWorkerMu.Lock()
 	defer layer.cleanupWorkerMu.Unlock()
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("Orchestration Cleanup background unit panicked: %v", recovered)
+			if layer.logger != nil {
+				layer.logger.Error("Orchestration Cleanup background unit panicked", "panic", recovered, "stack", string(debug.Stack()))
+			}
+		}
+	}()
 	if layer.cleanupSkipProbeOnce {
 		layer.cleanupSkipProbeOnce = false
 		return CleanupResponse{}, nil
 	}
-	response, err := layer.cleanup(CleanupRequest{Context: ctx, MaxUnits: 1}, layer.cleanupSkipCandidateRebuild)
+	response, err = layer.cleanup(CleanupRequest{Context: ctx, MaxUnits: 1}, layer.cleanupSkipCandidateRebuild)
 	if err != nil {
 		layer.cleanupSkipCandidateRebuild = false
 		layer.cleanupSkipProbeOnce = false
@@ -219,65 +228,11 @@ func (layer *Orchestration) cleanupPhysicalVersions(ctx context.Context, respons
 			end++
 		}
 		objectID := queued[start].objectID
-		group, lockErr := layer.lockObjects(objectLockMemberRequest{id: objectID, mode: objectLockExclusive})
-		if lockErr != nil {
-			return processedUnits, false, lockErr
+		completed, deletedFiles, cleanupErr := layer.cleanupPhysicalVersionsForObject(ctx, objectID, queued[start:end])
+		if cleanupErr != nil {
+			return processedUnits, false, cleanupErr
 		}
-		object := layer.getObject(objectID)
-		if object == nil || object.header.Deleted {
-			group.Unlock()
-			layer.removeCleanupCandidates(queued[start:end])
-			start = end
-			processedUnits++
-			if maxUnits > 0 && processedUnits >= maxUnits && start < len(queued) {
-				return processedUnits, true, nil
-			}
-			continue
-		}
-		if object.file != nil {
-			object.file.mu.Lock()
-		}
-		eligible, err := layer.cleanupCandidatesForObjectLocked(ctx, objectID, object)
-		if err != nil {
-			if object.file != nil {
-				object.file.mu.Unlock()
-			}
-			group.Unlock()
-			return processedUnits, false, err
-		}
-		completed := make([]cleanupCandidateKey, 0, end-start)
-		for _, candidate := range queued[start:end] {
-			if err := ctx.Err(); err != nil {
-				if object.file != nil {
-					object.file.mu.Unlock()
-				}
-				group.Unlock()
-				return processedUnits, false, err
-			}
-			if _, stillEligible := eligible[candidate]; !stillEligible {
-				completed = append(completed, candidate)
-				continue
-			}
-			result, cleanupErr := layer.cleanupPhysicalVersion(distribution.CleanupPhysicalVersionRequest{
-				Context: ctx, IOIndex: candidate.ioIndex, ObjectID: candidate.objectID,
-				StripeID: candidate.stripeID, Version: candidate.version, Method: candidate.method,
-			})
-			if cleanupErr != nil {
-				if object.file != nil {
-					object.file.mu.Unlock()
-				}
-				group.Unlock()
-				return processedUnits, false, cleanupErr
-			}
-			if candidate.method == distribution.CleanupMethodDeleteOldVersion {
-				response.DeletedFiles += result.FilesProcessed
-			}
-			completed = append(completed, candidate)
-		}
-		if object.file != nil {
-			object.file.mu.Unlock()
-		}
-		group.Unlock()
+		response.DeletedFiles += deletedFiles
 		layer.removeCleanupCandidates(completed)
 		start = end
 		processedUnits++
@@ -286,6 +241,55 @@ func (layer *Orchestration) cleanupPhysicalVersions(ctx context.Context, respons
 		}
 	}
 	return processedUnits, false, nil
+}
+
+func (layer *Orchestration) cleanupPhysicalVersionsForObject(
+	ctx context.Context,
+	objectID shared.ObjectID,
+	queued []cleanupCandidateKey,
+) ([]cleanupCandidateKey, int, error) {
+	group, err := layer.lockObjects(objectLockMemberRequest{id: objectID, mode: objectLockExclusive})
+	if err != nil {
+		return nil, 0, err
+	}
+	defer group.Unlock()
+
+	object := layer.getObject(objectID)
+	if object == nil || object.header.Deleted {
+		return append([]cleanupCandidateKey(nil), queued...), 0, nil
+	}
+	if object.file != nil {
+		object.file.mu.Lock()
+		defer object.file.mu.Unlock()
+	}
+
+	eligible, err := layer.cleanupCandidatesForObjectLocked(ctx, objectID, object)
+	if err != nil {
+		return nil, 0, err
+	}
+	completed := make([]cleanupCandidateKey, 0, len(queued))
+	deletedFiles := 0
+	for _, candidate := range queued {
+		if err := ctx.Err(); err != nil {
+			return nil, deletedFiles, err
+		}
+		if _, stillEligible := eligible[candidate]; !stillEligible {
+			completed = append(completed, candidate)
+			continue
+		}
+		result, err := layer.cleanupPhysicalVersion(distribution.CleanupPhysicalVersionRequest{
+			Context: ctx, IOIndex: candidate.ioIndex, ObjectID: candidate.objectID,
+			StripeID: candidate.stripeID, Version: candidate.version, Method: candidate.method,
+		})
+		if err != nil {
+			return nil, deletedFiles, err
+		}
+		if candidate.method == distribution.CleanupMethodDeleteOldVersion {
+			deletedFiles += result.FilesProcessed
+		}
+		completed = append(completed, candidate)
+	}
+	return completed, deletedFiles, nil
 }
 
 // rebuildCleanupCandidateQueue derives a fresh candidate index from current
