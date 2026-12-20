@@ -32,6 +32,7 @@ jobs:
         include:
           - name: 3-minute randomized cache endurance
             artifact_suffix: endurance-smoke
+            filesystem_workload: false
             disk_size: 2G
             target_logical_bytes: 1073741824
             cache_limit_bytes: 268435456
@@ -41,8 +42,9 @@ jobs:
             sample_interval: 2s
             ops_per_second: 5
             timeout: 12m
-          - name: 30-minute randomized cache endurance
+          - name: 30-minute filesystem lifecycle endurance
             artifact_suffix: endurance
+            filesystem_workload: true
             disk_size: 10G
             target_logical_bytes: 12884901888
             cache_limit_bytes: 2147483648
@@ -217,7 +219,7 @@ jobs:
             --duration "${{ matrix.duration }}" \
             --sample-interval "${{ matrix.sample_interval }}" \
             --ops-per-second "${{ matrix.ops_per_second }}" \
-            --read-percent 74 --write-percent 25 --replace-percent 1 --debug &
+            --read-percent 74 --write-percent 25 --replace-percent 1 ${{ matrix.filesystem_workload && '--filesystem-workload' || '' }} --debug &
           benchmark_pid=$!
           wait "$benchmark_pid"
           SCRIPT

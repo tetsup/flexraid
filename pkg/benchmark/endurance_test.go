@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -488,5 +489,73 @@ func TestMeasurePhysicalFileBytesToleratesConcurrentCleanup(t *testing.T) {
 	}
 	if err := <-removed; err != nil {
 		t.Fatalf("remove physical files: %v", err)
+	}
+}
+
+func TestFilesystemEnduranceTreeCreatesHardLinks(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "tree")
+	counters := &enduranceCounters{}
+	if err := buildFilesystemEnduranceTree(root, rand.New(rand.NewSource(7)), counters); err != nil {
+		t.Fatalf("buildFilesystemEnduranceTree: %v", err)
+	}
+	if got, want := counters.directories.Load(), uint64(341); got != want {
+		t.Fatalf("directories created = %d, want %d", got, want)
+	}
+	if got, want := counters.hardLinks.Load(), uint64(1024); got != want {
+		t.Fatalf("hard links created = %d, want %d", got, want)
+	}
+	original := filepath.Join(root, "dir-0", "dir-0", "dir-0", "dir-0", "file-00.bin")
+	alias := filepath.Join(filepath.Dir(original), "file-00-link-00.bin")
+	originalInfo, err := os.Stat(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliasInfo, err := os.Stat(alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalStat, ok := originalInfo.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatal("original file does not expose syscall.Stat_t")
+	}
+	aliasStat, ok := aliasInfo.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatal("hard-link alias does not expose syscall.Stat_t")
+	}
+	if originalStat.Ino != aliasStat.Ino {
+		t.Fatalf("hard-link inode mismatch: original=%d alias=%d", originalStat.Ino, aliasStat.Ino)
+	}
+}
+
+func TestFilesystemEnduranceCycleCopiesAndRemovesTrees(t *testing.T) {
+	root := t.TempDir()
+	recorder, err := newEnduranceRecorder(filepath.Join(root, "operations.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer recorder.Close()
+	workRoot := filepath.Join(root, "work")
+	if err := os.Mkdir(workRoot, 0755); err != nil {
+		t.Fatal(err)
+	}
+	counters := &enduranceCounters{}
+	if err := runFilesystemEnduranceWorkload(workRoot, time.Millisecond, 11, recorder, counters, nil, nil, nil); err != nil {
+		t.Fatalf("runFilesystemEnduranceWorkload: %v", err)
+	}
+	if got := counters.filesystemCycles.Load(); got != 1 {
+		t.Fatalf("completed cycles = %d, want 1", got)
+	}
+	if got := counters.hardLinks.Load(); got != 1024 {
+		t.Fatalf("hard links = %d, want 1024", got)
+	}
+	if got := counters.copiedFiles.Load(); got != 3072 {
+		t.Fatalf("copied files = %d, want 3072", got)
+	}
+	entries, err := os.ReadDir(workRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("cycle left %d entries behind: %v", len(entries), entries)
 	}
 }

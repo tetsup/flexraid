@@ -63,6 +63,7 @@ type enduranceOptions struct {
 	disableCacheCleanup      bool
 	disableBackgroundCleanup bool
 	debug                    bool
+	filesystemWorkload       bool
 }
 
 type enduranceFile struct {
@@ -90,6 +91,11 @@ type enduranceCounters struct {
 	physicalBytes     atomic.Int64
 	peakPhysicalBytes atomic.Int64
 	physicalLimitHit  atomic.Bool
+	filesystemCycles  atomic.Uint64
+	directories       atomic.Uint64
+	hardLinks         atomic.Uint64
+	copiedFiles       atomic.Uint64
+	filesystemBytes   atomic.Int64
 }
 
 type enduranceRecorder struct {
@@ -150,6 +156,7 @@ func runEndurance(args []string) (runErr error) {
 	flags.BoolVar(&opts.disableCacheCleanup, "disable-cache-cleanup", false, "disable benchmark-triggered cache eviction")
 	flags.BoolVar(&opts.disableBackgroundCleanup, "disable-background-cleanup", false, "disable the Worker background physical Cleanup loop")
 	flags.BoolVar(&opts.debug, "debug", false, "emit per-operation and host-memory diagnostics for endurance failure investigation")
+	flags.BoolVar(&opts.filesystemWorkload, "filesystem-workload", false, "run repeated directory-tree, hard-link, recursive-copy and recursive-delete endurance cycles")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -241,6 +248,9 @@ func runEndurance(args []string) (runErr error) {
 		return errors.New("target cache size requires too many files")
 	}
 	fileCount := int(fileCount64)
+	if opts.filesystemWorkload {
+		fileCount = 0
+	}
 	if err := writeEnduranceManifest(opts, opts.outputDir, selected, fileCount); err != nil {
 		return fmt.Errorf("write endurance manifest: %w", err)
 	}
@@ -343,7 +353,7 @@ func runEndurance(args []string) (runErr error) {
 	files := make([]enduranceFile, 0, fileCount)
 	var nextID uint64
 	lastPhysicalCheck := time.Time{}
-	for index := 0; index < fileCount; index++ {
+	for index := 0; index < fileCount && !opts.filesystemWorkload; index++ {
 		fileStarted := time.Now()
 		currentOperation.Store(fmt.Sprintf("create working-set file %d/%d", index+1, fileCount))
 		debugEnduranceLog(opts.debug, "operation start phase=working-set-create operation=create file=%d/%d", index+1, fileCount)
@@ -379,10 +389,44 @@ func runEndurance(args []string) (runErr error) {
 	if _, err := appendEnduranceSample(socketPath, worker.command.Process.Pid, opts.outputDir, started, phase.Load().(string), counters); err != nil {
 		return fmt.Errorf("record initial working set: %w", err)
 	}
-	fmt.Printf("Logical working set prepared: files=%d logical_bytes=%d (%.2f GiB) target_bytes=%d; no bulk cache warm-up was performed\n",
-		len(files), counters.bytes.Load(), float64(counters.bytes.Load())/(1<<30), opts.targetBytes)
+	if !opts.filesystemWorkload {
+		fmt.Printf("Logical working set prepared: files=%d logical_bytes=%d (%.2f GiB) target_bytes=%d; no bulk cache warm-up was performed\n", len(files), counters.bytes.Load(), float64(counters.bytes.Load())/(1<<30), opts.targetBytes)
+	} else {
+		fmt.Println("Filesystem endurance: repeated namespace lifecycle cycles; no sparse working set")
+	}
 
-	if !counters.physicalLimitHit.Load() {
+	if opts.filesystemWorkload && !counters.physicalLimitHit.Load() {
+		phase.Store("filesystem-endurance")
+		currentOperation.Store("repeated filesystem lifecycle cycle")
+		if err := runFilesystemEnduranceWorkload(workDirs[0], opts.duration, opts.seed, recorder, counters, func() (bool, error) {
+			reached, _, err := updatePhysicalStorageUsage(storageRoots, opts.maxPhysicalBytes, counters)
+			return reached, err
+		}, func() error {
+			if !opts.disableCacheCleanup {
+				return evictEnduranceCacheIfNeeded(socketPath, worker.command.Process.Pid, opts.outputDir, opts.cacheLimitBytes, started, counters, recorder)
+			}
+			return nil
+		}, func() error {
+			memory, err := readProcessMemory(worker.command.Process.Pid)
+			if err != nil {
+				return err
+			}
+			if memory["VmHWM"]*1024 >= uint64(effectiveRSSLimit) {
+				counters.memoryGuardHit.Store(true)
+				return errors.New("Worker RSS safety guard reached")
+			}
+			return nil
+		}); err != nil {
+			if strings.Contains(err.Error(), "physical storage limit reached") {
+				counters.physicalLimitHit.Store(true)
+				phase.Store("physical-storage-limit-stop")
+			} else if strings.Contains(err.Error(), "Worker RSS safety guard reached") {
+				phase.Store("memory-guard-stop")
+			} else {
+				return fmt.Errorf("filesystem endurance workload: %w", err)
+			}
+		}
+	} else if !opts.filesystemWorkload && !counters.physicalLimitHit.Load() {
 		phase.Store("randomized-workload")
 		currentOperation.Store("waiting for randomized workload tick")
 		debugEnduranceLog(opts.debug, "phase start name=randomized-workload duration=%s target_rate_ops_per_second=%d", opts.duration, opts.opsPerSecond)
@@ -1078,7 +1122,8 @@ func writeEnduranceManifest(opts enduranceOptions, outputDir string, disks []man
 		"cache_cleanup_enabled":            !opts.disableCacheCleanup,
 		"background_cleanup_enabled":       !opts.disableBackgroundCleanup,
 		"debug_diagnostics_enabled":        opts.debug,
-		"working_set_is_sparse":            true,
+		"filesystem_workload_enabled":      opts.filesystemWorkload,
+		"working_set_is_sparse":            !opts.filesystemWorkload,
 		"physical_drives":                  len(disks),
 	}
 	file, err := os.Create(filepath.Join(outputDir, "endurance-manifest.json"))
@@ -1100,7 +1145,10 @@ func writeEnduranceSummary(opts enduranceOptions, outputDir string, started time
 		"peak_physical_file_bytes": counters.peakPhysicalBytes.Load(), "physical_storage_limit_triggered": counters.physicalLimitHit.Load(),
 		"created": counters.created.Load(), "read": counters.read.Load(), "written": counters.written.Load(),
 		"deleted": counters.deleted.Load(), "failed": counters.failed.Load(),
-		"final_active_files": counters.active.Load(), "final_live_logical_bytes": counters.bytes.Load(),
+		"filesystem_cycles": counters.filesystemCycles.Load(), "directories_created": counters.directories.Load(),
+		"hard_links_created": counters.hardLinks.Load(), "copied_files": counters.copiedFiles.Load(),
+		"filesystem_bytes_written": counters.filesystemBytes.Load(),
+		"final_active_files":       counters.active.Load(), "final_live_logical_bytes": counters.bytes.Load(),
 		"last_cache_payload_bytes": counters.cachePayloadBytes.Load(), "peak_cache_payload_bytes": counters.peakCacheBytes.Load(),
 		"peak_worker_rss_kib": counters.peakRSSKiB.Load(), "failed_metric_samples": counters.sampleErrors.Load(),
 		"final_host_memory": enduranceHostMemorySnapshot(),
