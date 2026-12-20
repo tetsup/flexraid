@@ -785,6 +785,7 @@ func TestCleanupBackgroundUnitPanicReleasesObjectLocksAndReportsStack(t *testing
 	layer, _, objectID := newPhysicalCleanupFixture(t)
 	var logOutput bytes.Buffer
 	layer.logger = slog.New(slog.NewTextHandler(&logOutput, &slog.HandlerOptions{Level: slog.LevelError}))
+	layer.objectLockDiagnostics.enabled = true
 	layer.cleanupPhysicalVersion = func(distribution.CleanupPhysicalVersionRequest) (distribution.CleanupPhysicalVersionResponse, error) {
 		panic("injected physical cleanup panic")
 	}
@@ -811,5 +812,23 @@ func TestCleanupBackgroundUnitPanicReleasesObjectLocksAndReportsStack(t *testing
 	case <-acquired:
 	case <-time.After(time.Second):
 		t.Fatal("Object lock remained held after Cleanup panic")
+	}
+
+	fileLockAcquired := make(chan struct{})
+	go func() {
+		layer.objects[objectID].file.mu.Lock()
+		layer.objects[objectID].file.mu.Unlock()
+		close(fileLockAcquired)
+	}()
+	select {
+	case <-fileLockAcquired:
+	case <-time.After(time.Second):
+		t.Fatal("File lock remained held after Cleanup panic")
+	}
+
+	layer.objectLockDiagnostics.mu.Lock()
+	defer layer.objectLockDiagnostics.mu.Unlock()
+	if len(layer.objectLockDiagnostics.groups) != 0 {
+		t.Fatalf("Object lock diagnostic groups remained after Cleanup panic: %+v", layer.objectLockDiagnostics.groups)
 	}
 }
