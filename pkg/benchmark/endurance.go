@@ -304,7 +304,7 @@ func runEndurance(args []string) (runErr error) {
 	if err := os.WriteFile(workerConfigPath, []byte(workerConfig), 0600); err != nil {
 		return fmt.Errorf("write temporary Worker configuration: %w", err)
 	}
-	worker, err = startWorker(workerMountpoint, workerConfigPath, workerLogPath)
+	worker, err = startWorker(workerMountpoint, workerConfigPath, workerLogPath, true)
 	if err != nil {
 		return err
 	}

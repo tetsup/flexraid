@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/tetsup/flexraid/pkg/shared"
 )
@@ -26,10 +27,12 @@ type objectLockMember struct {
 // objectLockGroup acquires namespace Object locks in ObjectID byte order.
 // It never holds the Object map lock while waiting for an Object lock.
 type objectLockGroup struct {
-	layer   *Orchestration
-	mu      sync.Mutex
-	members map[shared.ObjectID]objectLockMode
-	locked  []objectLockMember
+	layer        *Orchestration
+	mu           sync.Mutex
+	members      map[shared.ObjectID]objectLockMode
+	locked       []objectLockMember
+	diagnosticID uint64
+	diagnosticOp string
 }
 
 func newObjectLockGroup(layer *Orchestration) *objectLockGroup {
@@ -61,6 +64,10 @@ func (group *objectLockGroup) Lock() error {
 	if len(group.locked) != 0 {
 		return fmt.Errorf("Object lock group is already locked")
 	}
+	if group.layer.objectLockDiagnostics.enabled {
+		group.diagnosticOp = objectLockCaller()
+		group.diagnosticID = group.layer.objectLockDiagnostics.begin(group.diagnosticOp)
+	}
 	ids := make([]shared.ObjectID, 0, len(group.members))
 	for id := range group.members {
 		ids = append(ids, id)
@@ -82,11 +89,25 @@ func (group *objectLockGroup) Lock() error {
 				continue
 			}
 			member := objectLockMember{id: id, mode: group.members[id], object: object}
+			var timer *time.Timer
+			if group.diagnosticID != 0 {
+				group.layer.objectLockDiagnostics.waiting(group.diagnosticID, id, member.mode)
+				waitStarted := time.Now()
+				waiterGoroutineID := currentGoroutineID()
+				operation := group.diagnosticOp
+				timer = time.AfterFunc(objectLockWaitDiagnosticThreshold, func() {
+					group.layer.reportObjectLockWait(operation, id, member.mode, waitStarted, waiterGoroutineID)
+				})
+			}
 			if member.mode == objectLockExclusive {
 				member.object.mu.Lock()
 			} else {
 				member.object.mu.RLock()
 			}
+			if timer != nil {
+				timer.Stop()
+			}
+			group.layer.objectLockDiagnostics.acquired(group.diagnosticID, member)
 			group.locked = append(group.locked, member)
 		}
 
@@ -112,6 +133,7 @@ func (group *objectLockGroup) Lock() error {
 			} else {
 				member.object.mu.RUnlock()
 			}
+			group.layer.objectLockDiagnostics.released(group.diagnosticID, member.id)
 		}
 		group.locked = nil
 	}
@@ -127,8 +149,11 @@ func (group *objectLockGroup) Unlock() {
 		} else {
 			member.object.mu.RUnlock()
 		}
+		group.layer.objectLockDiagnostics.released(group.diagnosticID, member.id)
 	}
 	group.locked = nil
+	group.layer.objectLockDiagnostics.end(group.diagnosticID)
+	group.diagnosticID = 0
 }
 
 func (layer *Orchestration) lockObjects(members ...objectLockMemberRequest) (*objectLockGroup, error) {
@@ -359,7 +384,7 @@ func (layer *Orchestration) getObject(objectID shared.ObjectID) *runtimeObject {
 func (layer *Orchestration) lockGetAttrObjects(objectID shared.ObjectID) (*objectLockGroup, error) {
 	object := layer.getObject(objectID)
 	if object != nil {
-		object.mu.RLock()
+		layer.lockObjectSharedForInspection(object, "lockGetAttrObjects")
 		kind := object.header.Kind
 		object.mu.RUnlock()
 		if kind == objectKindDirectory {

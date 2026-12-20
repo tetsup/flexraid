@@ -240,7 +240,7 @@ func Run(args []string) (runErr error) {
 		return fmt.Errorf("write temporary Worker configuration: %w", err)
 	}
 	opts.workerSocket = socketPath
-	worker, err = startWorker(workerMountpoint, workerConfigPath, workerLogPath)
+	worker, err = startWorker(workerMountpoint, workerConfigPath, workerLogPath, false)
 	if err != nil {
 		return err
 	}
@@ -583,7 +583,7 @@ func renderWorkerConfig(disks []management.DriveConfig, roots []string, mountpoi
 	return builder.String(), nil
 }
 
-func startWorker(mountpoint, configPath, logPath string) (*workerProcess, error) {
+func startWorker(mountpoint, configPath, logPath string, enableObjectLockDiagnostics bool) (*workerProcess, error) {
 	executable, err := os.Executable()
 	if err != nil {
 		return nil, fmt.Errorf("resolve Worker executable: %w", err)
@@ -593,6 +593,16 @@ func startWorker(mountpoint, configPath, logPath string) (*workerProcess, error)
 		return nil, fmt.Errorf("create temporary Worker log: %w", err)
 	}
 	command := exec.Command(executable, "--config", configPath)
+	workerEnvironment := os.Environ()
+	for index := len(workerEnvironment) - 1; index >= 0; index-- {
+		if strings.HasPrefix(workerEnvironment[index], "FLEXRAID_OBJECT_LOCK_DIAGNOSTICS=") {
+			workerEnvironment = append(workerEnvironment[:index], workerEnvironment[index+1:]...)
+		}
+	}
+	if enableObjectLockDiagnostics {
+		workerEnvironment = append(workerEnvironment, "FLEXRAID_OBJECT_LOCK_DIAGNOSTICS=1")
+	}
+	command.Env = workerEnvironment
 	command.Stdout = logFile
 	command.Stderr = logFile
 	if err := command.Start(); err != nil {

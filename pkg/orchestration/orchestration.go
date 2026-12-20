@@ -13,11 +13,12 @@ import (
 )
 
 type NewRequest struct {
-	Context            context.Context
-	Distribution       *distribution.Distribution
-	LogLevel           slog.Level
-	Logger             *slog.Logger
-	CleanupPermissions *shared.CleanupPermissionStore
+	Context                      context.Context
+	Distribution                 *distribution.Distribution
+	LogLevel                     slog.Level
+	Logger                       *slog.Logger
+	CleanupPermissions           *shared.CleanupPermissionStore
+	ObjectLockDiagnosticsEnabled bool
 }
 type NewResponse struct {
 	Layer  *Orchestration
@@ -61,6 +62,7 @@ type Orchestration struct {
 	warnings                    []initializationWarning
 	metrics                     *metricsCollector
 	trace                       shared.TraceRecorder
+	objectLockDiagnostics       objectLockDiagnostics
 }
 
 func New(request NewRequest) (NewResponse, error) {
@@ -91,6 +93,7 @@ func New(request NewRequest) (NewResponse, error) {
 		cleanupPermissionStore: request.CleanupPermissions,
 		cleanupCandidates:      make(map[cleanupCandidateKey]struct{}),
 		logger:                 logger,
+		objectLockDiagnostics:  objectLockDiagnostics{enabled: request.ObjectLockDiagnosticsEnabled},
 	}
 	if request.CleanupPermissions != nil {
 		if err := layer.SetCleanupPermissionStore(request.CleanupPermissions); err != nil {

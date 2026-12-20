@@ -14,13 +14,14 @@ import (
 // CreateRootRequest contains the storage and initial POSIX attributes for a
 // newly created, empty FlexRAID filesystem.
 type CreateRootRequest struct {
-	Context      context.Context
-	Distribution *distribution.Distribution
-	Mode         uint32
-	UID          uint32
-	GID          uint32
-	LogLevel     slog.Level
-	Logger       *slog.Logger
+	Context                      context.Context
+	Distribution                 *distribution.Distribution
+	Mode                         uint32
+	UID                          uint32
+	GID                          uint32
+	LogLevel                     slog.Level
+	Logger                       *slog.Logger
+	ObjectLockDiagnosticsEnabled bool
 }
 
 // CreateRootResponse contains the initialized filesystem and its root ObjectID.
@@ -83,9 +84,10 @@ func CreateRoot(request CreateRootRequest) (response CreateRootResponse, err err
 		Ctime:         now,
 	}
 	layer := &Orchestration{
-		distribution: request.Distribution,
-		metrics:      newMetricsCollector(),
-		logger:       logger,
+		distribution:          request.Distribution,
+		metrics:               newMetricsCollector(),
+		logger:                logger,
+		objectLockDiagnostics: objectLockDiagnostics{enabled: request.ObjectLockDiagnosticsEnabled},
 	}
 	rootHeader, stripe0Cache, err := layer.persistNewObject(ctx, rootHeader, nil)
 	if err != nil {

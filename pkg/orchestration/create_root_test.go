@@ -166,3 +166,33 @@ func TestCreateRootMasksFileTypeBitsFromMode(t *testing.T) {
 		t.Fatalf("root Mode = %#o, want %#o", attributes.Attributes.Mode, uint32(0755))
 	}
 }
+
+func TestObjectLockDiagnosticsSettingSurvivesRootCreationAndRestore(t *testing.T) {
+	ios, distributed := newEmptyDistribution(t)
+	created, err := CreateRoot(CreateRootRequest{
+		Distribution:                 distributed,
+		Mode:                         0755,
+		ObjectLockDiagnosticsEnabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !created.Layer.objectLockDiagnostics.enabled {
+		t.Fatal("CreateRoot did not enable Object lock diagnostics")
+	}
+
+	restartedDistribution, err := distribution.New(distribution.NewRequest{IOs: ios})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := New(NewRequest{
+		Distribution:                 restartedDistribution.Layer,
+		ObjectLockDiagnosticsEnabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !restored.Layer.objectLockDiagnostics.enabled {
+		t.Fatal("Orchestration restore did not enable Object lock diagnostics")
+	}
+}
