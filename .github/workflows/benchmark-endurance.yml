@@ -33,6 +33,8 @@ jobs:
           - name: 3-minute randomized cache endurance
             artifact_suffix: endurance-smoke
             filesystem_workload: false
+            large_file_workload: false
+            large_file_write_bytes: 8589934592
             disk_size: 2G
             target_logical_bytes: 1073741824
             cache_limit_bytes: 268435456
@@ -45,6 +47,8 @@ jobs:
           - name: 30-minute filesystem lifecycle endurance
             artifact_suffix: endurance
             filesystem_workload: true
+            large_file_workload: false
+            large_file_write_bytes: 8589934592
             disk_size: 10G
             target_logical_bytes: 12884901888
             cache_limit_bytes: 2147483648
@@ -53,6 +57,20 @@ jobs:
             duration: 30m
             sample_interval: 5s
             ops_per_second: 5
+            timeout: 42m
+          - name: 30-minute large-file and cache endurance
+            artifact_suffix: endurance-large-file
+            filesystem_workload: false
+            large_file_workload: true
+            large_file_write_bytes: 8589934592
+            disk_size: 10G
+            target_logical_bytes: 274877906944
+            cache_limit_bytes: 2147483648
+            max_physical_bytes: 36000000000
+            file_size: 67108864
+            duration: 30m
+            sample_interval: 5s
+            ops_per_second: 0
             timeout: 42m
     # Leave time after the bounded workload for diagnostics and artifact upload.
     timeout-minutes: 60
@@ -128,7 +146,7 @@ jobs:
           ls -lh "$RUNNER_TEMP"/flexraid-endurance-disk-*.img
           du -h "$RUNNER_TEMP"/flexraid-endurance-disk-*.img
 
-      - name: Run randomized cache endurance workload
+      - name: Run selected endurance workload
         shell: bash
         run: |
           set -euo pipefail
@@ -219,7 +237,7 @@ jobs:
             --duration "${{ matrix.duration }}" \
             --sample-interval "${{ matrix.sample_interval }}" \
             --ops-per-second "${{ matrix.ops_per_second }}" \
-            --read-percent 74 --write-percent 25 --replace-percent 1 ${{ matrix.filesystem_workload && '--filesystem-workload' || '' }} --debug &
+            --read-percent 74 --write-percent 25 --replace-percent 1 ${{ matrix.filesystem_workload && '--filesystem-workload' || '' }} ${{ matrix.large_file_workload && '--large-file-workload' || '' }} --large-file-write-bytes '${{ matrix.large_file_write_bytes }}' --debug &
           benchmark_pid=$!
           wait "$benchmark_pid"
           SCRIPT

@@ -104,3 +104,21 @@ The output directory contains:
 - `worker.log`: Worker output, including failures.
 
 RSS, Go heap, and cache payload bytes are overlapping views and must not be added. Cache payload bytes exclude map buckets, pointers, allocator overhead, and object headers. The 2 GiB threshold applies to reported cache payload, not RSS; RSS may temporarily exceed it due to runtime overhead, dirty/stripe-zero retention, allocator behavior, and sampling interval. The requested demonstration target is to keep Worker RSS peak below 4 GiB while the cache payload is repeatedly driven back below 2 GiB. The benchmark reports the observed result; it does not assume that target is met. The no-cleanup comparison may stop at the RSS safety guard before reaching the full 12 GiB logical-data footprint in cache; its observed peak and `memory_guard_triggered` field make that limitation explicit. The test requires four available configured drives and enough free space for the logical working set plus parity/overhead; it starts its own Worker and refuses to run when the configured production FUSE mountpoint is already mounted.
+
+### Large-file and cache endurance
+
+CI also runs a separate 30-minute single-image workload with `--large-file-workload`. It creates one 256 GiB logical RAW image using `truncate`, then writes 8 GiB of real data in 4 MiB extents distributed across the entire logical address range. This deliberately exercises high file offsets and Stripe IDs without requiring 256 GiB of physical backing space. It commits initial writes in batches, invokes the benchmark cache-eviction controller after commits, repeatedly overwrites the same extents four times before each Sync, reads sampled extents between update batches, and finally reads and SHA-256 verifies every written extent. The workload records logical image size, dense bytes written, bytes read for verification, update count, extent count, cache eviction, physical storage, and Worker RSS. It is distinct from the Namespace lifecycle endurance workload; neither replaces the other. This CI profile validates sparse large logical files plus a bounded 8 GiB dense working set. It does not claim to validate a fully dense 256 GiB image; that requires a larger dedicated storage environment.
+
+Example:
+
+```sh
+sudo ./bin/flexraid benchmark endurance \
+  --config /etc/flexraid/config.yaml \
+  --large-file-workload \
+  --target-logical-bytes 274877906944 \
+  --large-file-write-bytes 8589934592 \
+  --cache-limit-bytes 2147483648 \
+  --duration 30m \
+  --sample-interval 5s \
+  --output ./flexraid-large-file-endurance
+```

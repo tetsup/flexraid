@@ -559,3 +559,76 @@ func TestFilesystemEnduranceCycleCopiesAndRemovesTrees(t *testing.T) {
 		t.Fatalf("cycle left %d entries behind: %v", len(entries), entries)
 	}
 }
+
+func TestLargeFileEnduranceWritesSparseImageAndVerifiesDenseExtents(t *testing.T) {
+	root := t.TempDir()
+	recorder, err := newEnduranceRecorder(filepath.Join(root, "operations.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer recorder.Close()
+	counters := &enduranceCounters{}
+	evictions := 0
+	physicalChecks := 0
+	observedLogicalSize := int64(0)
+	observedAllocatedBytes := uint64(0)
+	memoryChecks := 0
+	logicalBytes := int64(1 << 30)
+	writeBytes := int64(8 << 20)
+	if err := runLargeFileEnduranceWorkload(root, logicalBytes, writeBytes, time.Nanosecond, 19, recorder, counters, func() error {
+		evictions++
+		return nil
+	}, func() (bool, error) {
+		physicalChecks++
+		info, err := os.Stat(filepath.Join(root, "large-file-image.raw"))
+		if err != nil {
+			return false, err
+		}
+		observedLogicalSize = info.Size()
+		if stat, ok := info.Sys().(*syscall.Stat_t); ok {
+			observedAllocatedBytes = uint64(stat.Blocks * 512)
+		}
+		return false, nil
+	}, func() error {
+		memoryChecks++
+		return nil
+	}); err != nil {
+		t.Fatalf("runLargeFileEnduranceWorkload: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "large-file-image.raw")); !os.IsNotExist(err) {
+		t.Fatalf("verified image was not removed after completion: %v", err)
+	}
+	if got := counters.largeFileLogicalBytes.Load(); got != logicalBytes || observedLogicalSize != logicalBytes {
+		t.Fatalf("logical image size recorded/observed = %d/%d, want %d", got, observedLogicalSize, logicalBytes)
+	}
+	if observedAllocatedBytes == 0 || observedAllocatedBytes >= uint64(logicalBytes) {
+		t.Fatalf("expected sparse allocation below logical size, allocated=%d logical=%d", observedAllocatedBytes, logicalBytes)
+	}
+	if counters.active.Load() != 0 || counters.bytes.Load() != 0 {
+		t.Fatalf("large-file working set not drained: active=%d bytes=%d", counters.active.Load(), counters.bytes.Load())
+	}
+	if got := counters.largeFileWrittenBytes.Load(); got <= writeBytes {
+		t.Fatalf("bytes written including repeated updates = %d, want more than initial %d", got, writeBytes)
+	}
+	if got := counters.largeFileUpdates.Load(); got == 0 {
+		t.Fatal("no repeated dirty-cache updates were performed")
+	}
+	if got := counters.largeFileReadBytes.Load(); got < writeBytes {
+		t.Fatalf("verified bytes read = %d, want at least %d", got, writeBytes)
+	}
+	if got := counters.largeFileExtents.Load(); got != uint64(writeBytes/largeFileEnduranceChunkBytes) {
+		t.Fatalf("written extents = %d", got)
+	}
+	if evictions == 0 || physicalChecks == 0 || memoryChecks == 0 {
+		t.Fatalf("guard callbacks not exercised: evictions=%d physical=%d memory=%d", evictions, physicalChecks, memoryChecks)
+	}
+}
+
+func TestLargeFileEnduranceRejectsInvalidSizes(t *testing.T) {
+	for _, writeBytes := range []int64{0, largeFileEnduranceChunkBytes - 1, 2 * largeFileEnduranceChunkBytes} {
+		err := runLargeFileEnduranceWorkload(t.TempDir(), largeFileEnduranceChunkBytes, writeBytes, time.Second, 1, nil, &enduranceCounters{}, nil, nil, nil)
+		if err == nil {
+			t.Fatalf("write size %d unexpectedly accepted", writeBytes)
+		}
+	}
+}
