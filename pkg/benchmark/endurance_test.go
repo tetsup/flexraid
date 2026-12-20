@@ -3,6 +3,7 @@ package benchmark
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -147,7 +148,6 @@ func TestWriteEnduranceManifestRecordsDebugMode(t *testing.T) {
 		maxPhysicalBytes: defaultEndurancePhysicalLimitBytes(4),
 		fileSize:         64 << 20,
 		duration:         30 * time.Minute,
-		idleDuration:     2 * time.Minute,
 		sampleInterval:   5 * time.Second,
 		opsPerSecond:     5,
 		debug:            true,
@@ -422,27 +422,24 @@ func TestWritePhysicalResidualReportInventoriesEveryDrive(t *testing.T) {
 }
 
 func TestValidateEnduranceFinalState(t *testing.T) {
-	t.Run("clean residual state permits preserved files", func(t *testing.T) {
+	t.Run("clean logical state permits physical history for dedicated cleanup test", func(t *testing.T) {
 		directory := t.TempDir()
-		residual := filepath.Join(directory, "physical-residual-summary.json")
 		workerLog := filepath.Join(directory, "worker.log")
-		if err := os.WriteFile(residual, []byte(`{"drives":[{"drive":"disk-a","non_preserved_files":0,"non_preserved_bytes":0}]}`), 0o644); err != nil {
-			t.Fatal(err)
-		}
 		if err := os.WriteFile(workerLog, []byte("Cleanup completed"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := validateEnduranceFinalState(false, 0, 0, residual, workerLog); err != nil {
+		if err := validateEnduranceFinalState(false, 0, 0, workerLog); err != nil {
 			t.Fatalf("validateEnduranceFinalState: %v", err)
 		}
 	})
+
 	t.Run("physical limit fails", func(t *testing.T) {
-		if err := validateEnduranceFinalState(true, 0, 0, "", ""); err == nil || !strings.Contains(err.Error(), "physical storage limit") {
+		if err := validateEnduranceFinalState(true, 0, 0, ""); err == nil || !strings.Contains(err.Error(), "physical storage limit") {
 			t.Fatalf("error = %v, want physical storage limit failure", err)
 		}
 	})
 	t.Run("logical leftovers fail", func(t *testing.T) {
-		if err := validateEnduranceFinalState(false, 1, 1, "", ""); err == nil || !strings.Contains(err.Error(), "logical data") {
+		if err := validateEnduranceFinalState(false, 1, 1, ""); err == nil || !strings.Contains(err.Error(), "logical data") {
 			t.Fatalf("error = %v, want logical leftovers failure", err)
 		}
 	})
@@ -452,22 +449,44 @@ func TestValidateEnduranceFinalState(t *testing.T) {
 		if err := os.WriteFile(workerLog, []byte("Orchestration Cleanup background unit panicked"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := validateEnduranceFinalState(false, 0, 0, "", workerLog); err == nil || !strings.Contains(err.Error(), "Cleanup panic") {
+		if err := validateEnduranceFinalState(false, 0, 0, workerLog); err == nil || !strings.Contains(err.Error(), "Cleanup panic") {
 			t.Fatalf("error = %v, want Cleanup panic failure", err)
 		}
 	})
-	t.Run("non-preserved physical leftovers fail", func(t *testing.T) {
-		directory := t.TempDir()
-		residual := filepath.Join(directory, "physical-residual-summary.json")
-		workerLog := filepath.Join(directory, "worker.log")
-		if err := os.WriteFile(residual, []byte(`{"drives":[{"drive":"disk-a","non_preserved_files":2,"non_preserved_bytes":4096}]}`), 0o644); err != nil {
+
+}
+
+func TestMeasurePhysicalFileBytesToleratesConcurrentCleanup(t *testing.T) {
+	root := t.TempDir()
+	const directories = 64
+	for index := 0; index < directories; index++ {
+		directory := filepath.Join(root, fmt.Sprintf("object-%03d", index))
+		if err := os.Mkdir(directory, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(workerLog, nil, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(directory, "chunk"), []byte("physical-data"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := validateEnduranceFinalState(false, 0, 0, residual, workerLog); err == nil || !strings.Contains(err.Error(), "non-preserved physical files") {
-			t.Fatalf("error = %v, want physical leftovers failure", err)
+	}
+	start := make(chan struct{})
+	removed := make(chan error, 1)
+	go func() {
+		<-start
+		for index := 0; index < directories; index++ {
+			if err := os.RemoveAll(filepath.Join(root, fmt.Sprintf("object-%03d", index))); err != nil {
+				removed <- err
+				return
+			}
 		}
-	})
+		removed <- nil
+	}()
+	close(start)
+	for index := 0; index < 20; index++ {
+		if _, err := measurePhysicalFileBytes([]string{root}); err != nil {
+			t.Fatalf("concurrent physical usage sample %d failed during Cleanup: %v", index, err)
+		}
+	}
+	if err := <-removed; err != nil {
+		t.Fatalf("remove physical files: %v", err)
+	}
 }

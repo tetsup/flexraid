@@ -38,7 +38,6 @@ jobs:
             max_physical_bytes: 3500000000
             file_size: 16777216
             duration: 3m
-            idle_duration: 30s
             sample_interval: 2s
             ops_per_second: 5
             timeout: 12m
@@ -50,7 +49,6 @@ jobs:
             max_physical_bytes: 36000000000
             file_size: 67108864
             duration: 30m
-            idle_duration: 2m
             sample_interval: 5s
             ops_per_second: 5
             timeout: 42m
@@ -217,7 +215,6 @@ jobs:
             --max-physical-bytes "${{ matrix.max_physical_bytes }}" \
             --file-size "${{ matrix.file_size }}" \
             --duration "${{ matrix.duration }}" \
-            --idle-duration "${{ matrix.idle_duration }}" \
             --sample-interval "${{ matrix.sample_interval }}" \
             --ops-per-second "${{ matrix.ops_per_second }}" \
             --read-percent 74 --write-percent 25 --replace-percent 1 --debug &
