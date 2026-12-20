@@ -420,3 +420,54 @@ func TestWritePhysicalResidualReportInventoriesEveryDrive(t *testing.T) {
 		t.Fatalf("second drive summary = %+v", got)
 	}
 }
+
+func TestValidateEnduranceFinalState(t *testing.T) {
+	t.Run("clean residual state permits preserved files", func(t *testing.T) {
+		directory := t.TempDir()
+		residual := filepath.Join(directory, "physical-residual-summary.json")
+		workerLog := filepath.Join(directory, "worker.log")
+		if err := os.WriteFile(residual, []byte(`{"drives":[{"drive":"disk-a","non_preserved_files":0,"non_preserved_bytes":0}]}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(workerLog, []byte("Cleanup completed"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := validateEnduranceFinalState(false, 0, 0, residual, workerLog); err != nil {
+			t.Fatalf("validateEnduranceFinalState: %v", err)
+		}
+	})
+	t.Run("physical limit fails", func(t *testing.T) {
+		if err := validateEnduranceFinalState(true, 0, 0, "", ""); err == nil || !strings.Contains(err.Error(), "physical storage limit") {
+			t.Fatalf("error = %v, want physical storage limit failure", err)
+		}
+	})
+	t.Run("logical leftovers fail", func(t *testing.T) {
+		if err := validateEnduranceFinalState(false, 1, 1, "", ""); err == nil || !strings.Contains(err.Error(), "logical data") {
+			t.Fatalf("error = %v, want logical leftovers failure", err)
+		}
+	})
+	t.Run("recovered Cleanup panic fails", func(t *testing.T) {
+		directory := t.TempDir()
+		workerLog := filepath.Join(directory, "worker.log")
+		if err := os.WriteFile(workerLog, []byte("Orchestration Cleanup background unit panicked"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := validateEnduranceFinalState(false, 0, 0, "", workerLog); err == nil || !strings.Contains(err.Error(), "Cleanup panic") {
+			t.Fatalf("error = %v, want Cleanup panic failure", err)
+		}
+	})
+	t.Run("non-preserved physical leftovers fail", func(t *testing.T) {
+		directory := t.TempDir()
+		residual := filepath.Join(directory, "physical-residual-summary.json")
+		workerLog := filepath.Join(directory, "worker.log")
+		if err := os.WriteFile(residual, []byte(`{"drives":[{"drive":"disk-a","non_preserved_files":2,"non_preserved_bytes":4096}]}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(workerLog, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := validateEnduranceFinalState(false, 0, 0, residual, workerLog); err == nil || !strings.Contains(err.Error(), "non-preserved physical files") {
+			t.Fatalf("error = %v, want physical leftovers failure", err)
+		}
+	})
+}

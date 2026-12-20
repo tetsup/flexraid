@@ -24,8 +24,36 @@ permissions:
 
 jobs:
   endurance:
-    name: 30-minute randomized cache endurance
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: 3-minute randomized cache endurance
+            artifact_suffix: endurance-smoke
+            disk_size: 2G
+            target_logical_bytes: 1073741824
+            cache_limit_bytes: 268435456
+            max_physical_bytes: 3500000000
+            file_size: 16777216
+            duration: 3m
+            idle_duration: 30s
+            sample_interval: 2s
+            ops_per_second: 5
+            timeout: 12m
+          - name: 30-minute randomized cache endurance
+            artifact_suffix: endurance
+            disk_size: 10G
+            target_logical_bytes: 12884901888
+            cache_limit_bytes: 2147483648
+            max_physical_bytes: 36000000000
+            file_size: 67108864
+            duration: 30m
+            idle_duration: 2m
+            sample_interval: 5s
+            ops_per_second: 5
+            timeout: 42m
     # Leave time after the bounded workload for diagnostics and artifact upload.
     timeout-minutes: 60
     steps:
@@ -45,7 +73,7 @@ jobs:
 
       - name: Build Worker
         run: |
-          mkdir -p bin benchmark-results/endurance
+          mkdir -p bin "benchmark-results/${{ matrix.artifact_suffix }}"
           go build -o bin/flexraid ./cmd/flexraid
 
       - name: Create four sparse file-backed HDD-emulated ext4 drives
@@ -71,7 +99,7 @@ jobs:
             # A sparse file provides the required block capacity without reserving
             # several GiB of resident RAM per nbdkit process. The rate and delay
             # filters retain the HDD-like transfer and seek latency model.
-            truncate -s 10G "$backing_file"
+            truncate -s "${{ matrix.disk_size }}" "$backing_file"
             sudo nbdkit --filter=rate --filter=delay --unix "$socket" --pidfile "$pidfile" \
               file "$backing_file" rate=800M rdelay=10ms wdelay=10ms
             echo "$pidfile" >> "$RUNNER_TEMP/flexraid-endurance-nbd-pids"
@@ -100,7 +128,7 @@ jobs:
           ls -lh "$RUNNER_TEMP"/flexraid-endurance-disk-*.img
           du -h "$RUNNER_TEMP"/flexraid-endurance-disk-*.img
 
-      - name: Run 30-minute cache endurance workload
+      - name: Run randomized cache endurance workload
         shell: bash
         run: |
           set -euo pipefail
@@ -184,13 +212,21 @@ jobs:
           }
           trap on_timeout TERM INT
           ./bin/flexraid benchmark endurance --config "$worker_config" --output "$output_dir" \
+            --target-logical-bytes "${{ matrix.target_logical_bytes }}" \
+            --cache-limit-bytes "${{ matrix.cache_limit_bytes }}" \
+            --max-physical-bytes "${{ matrix.max_physical_bytes }}" \
+            --file-size "${{ matrix.file_size }}" \
+            --duration "${{ matrix.duration }}" \
+            --idle-duration "${{ matrix.idle_duration }}" \
+            --sample-interval "${{ matrix.sample_interval }}" \
+            --ops-per-second "${{ matrix.ops_per_second }}" \
             --read-percent 74 --write-percent 25 --replace-percent 1 --debug &
           benchmark_pid=$!
           wait "$benchmark_pid"
           SCRIPT
           chmod +x "$endurance_script"
-          sudo timeout --foreground --signal=TERM --kill-after=30s 42m "$endurance_script" \
-            "$GITHUB_WORKSPACE/benchmark-results/endurance" "$worker_config"
+          sudo timeout --foreground --signal=TERM --kill-after=30s "${{ matrix.timeout }}" "$endurance_script" \
+            "$GITHUB_WORKSPACE/benchmark-results/${{ matrix.artifact_suffix }}" "$worker_config"
 
       - name: Capture runner and kernel diagnostics
         if: always()
@@ -221,7 +257,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: benchmark-cache-endurance
+          name: benchmark-cache-${{ matrix.artifact_suffix }}
           path: benchmark-results/**
           if-no-files-found: warn
           retention-days: 30

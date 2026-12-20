@@ -781,6 +781,22 @@ func TestCleanupHonorsMaximumSafeObjectUnits(t *testing.T) {
 	}
 }
 
+func TestCleanupRejectsMissingPhysicalOperationWithoutPanic(t *testing.T) {
+	layer, _, objectID := newPhysicalCleanupFixture(t)
+	layer.cleanupPhysicalVersion = nil
+
+	_, err := layer.Cleanup(CleanupRequest{Context: context.Background()})
+	if err == nil || !strings.Contains(err.Error(), "physical Cleanup operation is not initialized") {
+		t.Fatalf("Cleanup error = %v, want missing physical operation error", err)
+	}
+
+	group, lockErr := layer.lockObjects(objectLockMemberRequest{id: objectID, mode: objectLockExclusive})
+	if lockErr != nil {
+		t.Fatalf("Object lock remained held after missing-operation error: %v", lockErr)
+	}
+	group.Unlock()
+}
+
 func TestCleanupBackgroundUnitPanicReleasesObjectLocksAndReportsStack(t *testing.T) {
 	layer, _, objectID := newPhysicalCleanupFixture(t)
 	var logOutput bytes.Buffer

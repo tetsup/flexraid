@@ -566,6 +566,12 @@ func runEndurance(args []string) (runErr error) {
 	if failures := counters.sampleErrors.Load(); failures > 0 {
 		return fmt.Errorf("endurance benchmark completed with %d failed metric samples; inspect stderr and endurance-metrics.jsonl", failures)
 	}
+	if err := validateEnduranceFinalState(
+		counters.physicalLimitHit.Load(), counters.active.Load(), counters.bytes.Load(),
+		filepath.Join(opts.outputDir, "physical-residual-summary.json"), workerLogPath,
+	); err != nil {
+		return err
+	}
 	fmt.Printf("Endurance complete: created=%d read=%d written=%d deleted=%d failed=%d\nResults: %s\n",
 		counters.created.Load(), counters.read.Load(), counters.written.Load(), counters.deleted.Load(), counters.failed.Load(), opts.outputDir)
 	return nil
@@ -1296,4 +1302,44 @@ func writePhysicalResidualReport(roots, driveLabels []string, outputDir string) 
 		"drives":      summaries,
 	})
 	return errors.Join(encodeErr, output.Close())
+}
+
+type physicalResidualSummary struct {
+	Drives []struct {
+		Drive             string `json:"drive"`
+		NonPreservedFiles uint64 `json:"non_preserved_files"`
+		NonPreservedBytes int64  `json:"non_preserved_bytes"`
+	} `json:"drives"`
+}
+
+// validateEnduranceFinalState turns capacity stops, recovered Cleanup panics,
+// and physical leftovers into a failed benchmark instead of a green CI result.
+func validateEnduranceFinalState(physicalLimitHit bool, activeFiles, liveLogicalBytes int64, residualSummaryPath, workerLogPath string) error {
+	if physicalLimitHit {
+		return fmt.Errorf("endurance benchmark reached its physical storage limit")
+	}
+	if activeFiles != 0 || liveLogicalBytes != 0 {
+		return fmt.Errorf("endurance benchmark left logical data: active_files=%d logical_bytes=%d", activeFiles, liveLogicalBytes)
+	}
+	workerLog, err := os.ReadFile(workerLogPath)
+	if err != nil {
+		return fmt.Errorf("read Worker log for recovered Cleanup panics: %w", err)
+	}
+	if strings.Contains(string(workerLog), "Orchestration Cleanup background unit panicked") {
+		return fmt.Errorf("endurance benchmark observed a recovered Orchestration Cleanup panic; inspect worker.log")
+	}
+	data, err := os.ReadFile(residualSummaryPath)
+	if err != nil {
+		return fmt.Errorf("read physical residual summary: %w", err)
+	}
+	var summary physicalResidualSummary
+	if err := json.Unmarshal(data, &summary); err != nil {
+		return fmt.Errorf("decode physical residual summary: %w", err)
+	}
+	for _, drive := range summary.Drives {
+		if drive.NonPreservedFiles != 0 || drive.NonPreservedBytes != 0 {
+			return fmt.Errorf("endurance benchmark left %d non-preserved physical files (%d bytes) on drive %s", drive.NonPreservedFiles, drive.NonPreservedBytes, drive.Drive)
+		}
+	}
+	return nil
 }

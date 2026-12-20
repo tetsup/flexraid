@@ -84,10 +84,11 @@ func CreateRoot(request CreateRootRequest) (response CreateRootResponse, err err
 		Ctime:         now,
 	}
 	layer := &Orchestration{
-		distribution:          request.Distribution,
-		metrics:               newMetricsCollector(),
-		logger:                logger,
-		objectLockDiagnostics: objectLockDiagnostics{enabled: request.ObjectLockDiagnosticsEnabled},
+		distribution:           request.Distribution,
+		cleanupPhysicalVersion: request.Distribution.CleanupPhysicalVersion,
+		metrics:                newMetricsCollector(),
+		logger:                 logger,
+		objectLockDiagnostics:  objectLockDiagnostics{enabled: request.ObjectLockDiagnosticsEnabled},
 	}
 	rootHeader, stripe0Cache, err := layer.persistNewObject(ctx, rootHeader, nil)
 	if err != nil {

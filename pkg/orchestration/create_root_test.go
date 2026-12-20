@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/tetsup/flexraid/pkg/distribution"
 	physicalio "github.com/tetsup/flexraid/pkg/io"
+	"github.com/tetsup/flexraid/pkg/shared"
 )
 
 func newEmptyDistribution(t *testing.T) ([]*physicalio.IO, *distribution.Distribution) {
@@ -149,6 +151,35 @@ func TestCreateRootPersistenceFailureDoesNotPublishFilesystem(t *testing.T) {
 	}
 	if len(objects.ObjectIDs) != 0 {
 		t.Fatalf("failed CreateRoot published objects: %v", objects.ObjectIDs)
+	}
+}
+
+func TestCreateRootWiresPhysicalCleanupOperation(t *testing.T) {
+	_, distributed := newEmptyDistribution(t)
+	created, err := CreateRoot(CreateRootRequest{Distribution: distributed, Mode: 0755})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.Layer.cleanupPhysicalVersion == nil {
+		t.Fatal("CreateRoot did not initialize the physical Cleanup operation")
+	}
+	_, err = created.Layer.cleanupPhysicalVersion(distribution.CleanupPhysicalVersionRequest{
+		IOIndex: 4,
+	})
+	if err == nil || !strings.Contains(err.Error(), "out of range") {
+		t.Fatalf("physical Cleanup operation error = %v, want I/O index validation error", err)
+	}
+	permissions := shared.NewCleanupPermissionStore([]shared.DriveCleanupPermission{
+		{DeleteDeprecatedVersionsAllowed: true},
+		{DeleteDeprecatedVersionsAllowed: true},
+		{DeleteDeprecatedVersionsAllowed: true},
+		{DeleteDeprecatedVersionsAllowed: true},
+	})
+	if err := created.Layer.SetCleanupPermissionStore(permissions); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := created.Layer.Cleanup(CleanupRequest{Context: context.Background()}); err != nil {
+		t.Fatalf("Cleanup immediately after CreateRoot: %v", err)
 	}
 }
 

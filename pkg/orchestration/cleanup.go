@@ -277,6 +277,9 @@ func (layer *Orchestration) cleanupPhysicalVersionsForObject(
 			completed = append(completed, candidate)
 			continue
 		}
+		if layer.cleanupPhysicalVersion == nil {
+			return nil, deletedFiles, fmt.Errorf("physical Cleanup operation is not initialized")
+		}
 		result, err := layer.cleanupPhysicalVersion(distribution.CleanupPhysicalVersionRequest{
 			Context: ctx, IOIndex: candidate.ioIndex, ObjectID: candidate.objectID,
 			StripeID: candidate.stripeID, Version: candidate.version, Method: candidate.method,
