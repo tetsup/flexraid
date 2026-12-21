@@ -26,7 +26,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-	server, err := fs.Mount(*mountpoint, simulated.Root(), &fs.Options{MountOptions: fuse.MountOptions{Name: "flexraid-testfs", FsName: "flexraid-testfs", DisableXAttrs: true}, EntryTimeout: ptrDuration(0), AttrTimeout: ptrDuration(0), NegativeTimeout: ptrDuration(0)})
+	server, err := fs.Mount(*mountpoint, simulated.Root(), &fs.Options{MountOptions: fuse.MountOptions{Name: "flexraid-testfs", FsName: "flexraid-testfs", DisableXAttrs: true, AllowOther: true}, EntryTimeout: ptrDuration(0), AttrTimeout: ptrDuration(0), NegativeTimeout: ptrDuration(0)})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

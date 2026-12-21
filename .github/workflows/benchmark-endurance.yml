@@ -97,6 +97,11 @@ jobs:
         run: |
           set -euo pipefail
           sudo modprobe fuse
+          # The Worker runs as root while TestFS is mounted by the runner user.
+          # Permit access by other users (including root) on this isolated runner.
+          if ! grep -qE '^[[:space:]]*user_allow_other([[:space:]]|$)' /etc/fuse.conf; then
+            echo user_allow_other | sudo tee -a /etc/fuse.conf >/dev/null
+          fi
           sudo modprobe loop max_loop=64
           sudo mkdir -p /dev/disk/by-id
           : > "$RUNNER_TEMP/flexraid-endurance-testfs-pids"
