@@ -925,3 +925,47 @@ func TestObjectLockDiagnosticsIdentifyHolderAndWaiter(t *testing.T) {
 		t.Fatalf("diagnostic groups leaked after Unlock: %+v", layer.objectLockDiagnostics.groups)
 	}
 }
+
+type objectLockTraceEvent struct {
+	operation string
+	metadata  shared.TraceMetadata
+}
+
+type objectLockTraceRecorder struct {
+	events []objectLockTraceEvent
+}
+
+func (*objectLockTraceRecorder) IsEnabled() bool { return true }
+func (recorder *objectLockTraceRecorder) Record(operation string, _ time.Time, _ error) {
+	recorder.events = append(recorder.events, objectLockTraceEvent{operation: operation})
+}
+func (recorder *objectLockTraceRecorder) RecordWithMetadata(operation string, _ time.Time, _ error, metadata shared.TraceMetadata) {
+	recorder.events = append(recorder.events, objectLockTraceEvent{operation: operation, metadata: metadata})
+}
+
+func TestObjectLockGroupRecordsWaitAndHoldTrace(t *testing.T) {
+	objectID := testObjectID(92)
+	recorder := &objectLockTraceRecorder{}
+	layer := &Orchestration{
+		objects: map[shared.ObjectID]*runtimeObject{objectID: {}},
+		trace:   recorder,
+	}
+
+	group, err := layer.lockObjects(objectLockMemberRequest{id: objectID, mode: objectLockExclusive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	group.Unlock()
+
+	if len(recorder.events) != 2 {
+		t.Fatalf("trace events = %d, want Object lock wait and hold: %+v", len(recorder.events), recorder.events)
+	}
+	if recorder.events[0].operation != "Orchestration.ObjectLockWait" || recorder.events[1].operation != "Orchestration.ObjectLockHold" {
+		t.Fatalf("trace operation order = %q, %q", recorder.events[0].operation, recorder.events[1].operation)
+	}
+	for _, event := range recorder.events {
+		if event.metadata.ObjectID != objectID.String() {
+			t.Errorf("%s ObjectID = %q, want %q", event.operation, event.metadata.ObjectID, objectID.String())
+		}
+	}
+}

@@ -33,6 +33,7 @@ type objectLockGroup struct {
 	locked       []objectLockMember
 	diagnosticID uint64
 	diagnosticOp string
+	acquiredAt   time.Time
 }
 
 func newObjectLockGroup(layer *Orchestration) *objectLockGroup {
@@ -59,6 +60,7 @@ func (group *objectLockGroup) Add(objectID shared.ObjectID, mode objectLockMode)
 }
 
 func (group *objectLockGroup) Lock() error {
+	lockStarted := time.Now()
 	group.mu.Lock()
 	defer group.mu.Unlock()
 	if len(group.locked) != 0 {
@@ -123,6 +125,18 @@ func (group *objectLockGroup) Lock() error {
 		}
 		group.layer.objectMapMu.RUnlock()
 		if stable {
+			group.acquiredAt = time.Now()
+			if group.layer.trace != nil {
+				metadata := shared.TraceMetadata{}
+				if len(group.locked) == 1 {
+					metadata.ObjectID = group.locked[0].id.String()
+				}
+				if recorder, ok := group.layer.trace.(shared.TraceRecorderWithMetadata); ok {
+					recorder.RecordWithMetadata("Orchestration.ObjectLockWait", lockStarted, nil, metadata)
+				} else {
+					group.layer.trace.Record("Orchestration.ObjectLockWait", lockStarted, nil)
+				}
+			}
 			return nil
 		}
 
@@ -152,6 +166,20 @@ func (group *objectLockGroup) Unlock() {
 		group.layer.objectLockDiagnostics.released(group.diagnosticID, member.id)
 	}
 	group.locked = nil
+	if !group.acquiredAt.IsZero() && group.layer.trace != nil {
+		metadata := shared.TraceMetadata{}
+		if len(group.members) == 1 {
+			for id := range group.members {
+				metadata.ObjectID = id.String()
+			}
+		}
+		if recorder, ok := group.layer.trace.(shared.TraceRecorderWithMetadata); ok {
+			recorder.RecordWithMetadata("Orchestration.ObjectLockHold", group.acquiredAt, nil, metadata)
+		} else {
+			group.layer.trace.Record("Orchestration.ObjectLockHold", group.acquiredAt, nil)
+		}
+		group.acquiredAt = time.Time{}
+	}
 	group.layer.objectLockDiagnostics.end(group.diagnosticID)
 	group.diagnosticID = 0
 }

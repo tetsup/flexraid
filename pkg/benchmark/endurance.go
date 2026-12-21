@@ -417,6 +417,19 @@ func runEndurance(args []string) (runErr error) {
 	if _, err := appendEnduranceSample(socketPath, worker.command.Process.Pid, opts.outputDir, started, phase.Load().(string), counters); err != nil {
 		return fmt.Errorf("record initial working set: %w", err)
 	}
+	if err := invokeTraceRPC(socketPath, "StartTrace"); err != nil {
+		return fmt.Errorf("enable Worker trace: %w", err)
+	}
+	traceActive := true
+	defer func() {
+		if !traceActive {
+			return
+		}
+		traceActive = false
+		if traceErr := saveWorkerTrace(socketPath, opts.outputDir); traceErr != nil {
+			runErr = errors.Join(runErr, fmt.Errorf("save Worker trace after endurance benchmark: %w", traceErr))
+		}
+	}()
 	if !opts.filesystemWorkload && !opts.largeFileWorkload {
 		fmt.Printf("Logical working set prepared: files=%d logical_bytes=%d (%.2f GiB) target_bytes=%d; no bulk cache warm-up was performed\n", len(files), counters.bytes.Load(), float64(counters.bytes.Load())/(1<<30), opts.targetBytes)
 	} else if opts.filesystemWorkload {
@@ -628,6 +641,12 @@ func runEndurance(args []string) (runErr error) {
 	// by the focused Management integration test.
 	stopSampler()
 	stopDebugMonitor()
+	if traceActive {
+		traceActive = false
+		if err := saveWorkerTrace(socketPath, opts.outputDir); err != nil {
+			return fmt.Errorf("save Worker trace before endurance shutdown: %w", err)
+		}
+	}
 	if err := worker.stop(); err != nil {
 		return fmt.Errorf("stop Worker and drain background cleanup: %w", err)
 	}

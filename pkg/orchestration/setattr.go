@@ -299,9 +299,11 @@ func (layer *Orchestration) persistDirtyStripesLocked(ctx context.Context, file 
 	}
 
 	targetVersion := storage.StripeVersion(1)
+	finishWatermark := layer.startTraceSpan("PersistWatermarkLookup")
 	watermarkResponse, watermarkErr := layer.distribution.ObjectWatermark(distribution.ObjectWatermarkRequest{
 		Context: ctx, ObjectID: file.objectID,
 	})
+	finishWatermark(watermarkErr)
 	if watermarkErr == nil {
 		if stripe0 := file.stripeCache[0]; stripe0 != nil && stripe0.version != watermarkResponse.Version {
 			return 0, fmt.Errorf("cached Stripe 0 Version %d differs from committed watermark %d: %w", stripe0.version, watermarkResponse.Version, distribution.ErrDataCorrupted)
@@ -311,7 +313,9 @@ func (layer *Orchestration) persistDirtyStripesLocked(ctx context.Context, file 
 		return 0, fmt.Errorf("get Stripe 0 watermark for Object %s: %w", file.objectID.String(), watermarkErr)
 	}
 
+	finishPlacement := layer.startTraceSpan("PersistPlacementReservation")
 	placementPlan, err := layer.reserveDirtyStripePlacement(ctx, file, merged)
+	finishPlacement(err)
 	if err != nil {
 		return 0, err
 	}
@@ -373,6 +377,7 @@ func (layer *Orchestration) persistDirtyStripesLocked(ctx context.Context, file 
 	}
 
 	var zeroData []byte
+	finishWriteStripeSet := layer.startTraceSpan("PersistWriteStripeSet")
 	writeResponse, writeErr := layer.distribution.WriteStripeSet(distribution.WriteStripeSetRequest{
 		Context: ctx, ObjectID: file.objectID, Version: targetVersion, Sync: sync, StripeIDs: stripeIDs,
 		LoadStripe: func(ctx context.Context, stripeID storage.StripeID) (distribution.WriteStripeRequest, error) {
@@ -410,6 +415,7 @@ func (layer *Orchestration) persistDirtyStripesLocked(ctx context.Context, file 
 			}, nil
 		},
 	})
+	finishWriteStripeSet(writeErr)
 	if writeResponse.WrittenChunks > 0 {
 		attemptedWrite = true
 	}
