@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -73,6 +74,67 @@ func TestReadWriteDelete(t *testing.T) {
 	}
 	if _, err := layer.Read(ReadRequest{Context: ctx, Key: key}); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestWriteSparseZeroTailUsesTruncate(t *testing.T) {
+	root := t.TempDir()
+	layer := newTestLayer(t, root)
+	ctx := context.Background()
+	data := make([]byte, 8+(64<<20))
+	copy(data[:8], []byte("length!!"))
+	written, err := layer.Write(WriteRequest{
+		Context: ctx, Key: testFileKey(1), Data: data, SparseTailOffset: 8,
+	})
+	if err != nil {
+		t.Fatalf("Write sparse zero tail: %v", err)
+	}
+	if written.BytesWritten != 8 {
+		t.Fatalf("BytesWritten = %d, want only the 8-byte prefix", written.BytesWritten)
+	}
+	read, err := layer.Read(ReadRequest{Context: ctx, Key: testFileKey(1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(read.Data, data) {
+		t.Fatal("sparse-tail write did not preserve the complete logical contents")
+	}
+	path, err := layer.filePath(testFileKey(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != int64(len(data)) {
+		t.Fatalf("sparse file size = %d, want %d", info.Size(), len(data))
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatal("file stat does not expose allocated block count")
+	}
+	if stat.Blocks*512 >= info.Size() {
+		t.Fatalf("sparse file allocated %d bytes for %d logical bytes", stat.Blocks*512, info.Size())
+	}
+}
+
+func TestWriteSparseTailRejectsNonzeroPayload(t *testing.T) {
+	root := t.TempDir()
+	layer := newTestLayer(t, root)
+	_, err := layer.Write(WriteRequest{
+		Context: context.Background(), Key: testFileKey(2),
+		Data: []byte{1, 2, 3, 4}, SparseTailOffset: 2,
+	})
+	if !errors.Is(err, os.ErrInvalid) {
+		t.Fatalf("Write with nonzero sparse tail = %v, want os.ErrInvalid", err)
+	}
+	path, pathErr := layer.filePath(testFileKey(2))
+	if pathErr != nil {
+		t.Fatal(pathErr)
+	}
+	if _, statErr := os.Stat(path); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("invalid sparse write left a file behind: %v", statErr)
 	}
 }
 

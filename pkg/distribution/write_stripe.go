@@ -190,10 +190,14 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 		finishEncode := d.startTraceSpan("ChunkEncode")
 		encoded := encodeChunk(uint64(len(request.Data)), chunks[no])
 		finishEncode(nil)
+		sparseTailOffset := 0
+		if allZeroBytes(chunks[no]) {
+			sparseTailOffset = 8 // Preserve the encoded logical length; the payload is all zeroes.
+		}
 		writeRequests[index] = chunkWriteRequest{
 			chunk:   no,
 			ioIndex: ioIndex,
-			request: physicalio.WriteRequest{Context: request.Context, Key: fileKey, Data: encoded, Sync: request.Sync},
+			request: physicalio.WriteRequest{Context: request.Context, Key: fileKey, Data: encoded, SparseTailOffset: sparseTailOffset, Sync: request.Sync},
 		}
 	}
 	writeResults := writeChunksConcurrently(writeRequests, func(writeRequest chunkWriteRequest) error {
@@ -306,4 +310,13 @@ func orderedChunkNos(chunks map[chunkNo][]byte) []chunkNo {
 		}
 	}
 	return result
+}
+
+func allZeroBytes(data []byte) bool {
+	for _, value := range data {
+		if value != 0 {
+			return false
+		}
+	}
+	return true
 }

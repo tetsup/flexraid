@@ -15,7 +15,11 @@ type WriteRequest struct {
 	Context context.Context
 	Key     storage.FileKey
 	Data    []byte
-	Sync    bool
+	// SparseTailOffset stores the prefix normally and represents the remaining
+	// all-zero tail with file truncation instead of writing every zero byte.
+	// Zero disables sparse-tail handling.
+	SparseTailOffset int
+	Sync             bool
 }
 
 // WriteResponse reports the number of bytes written.
@@ -36,6 +40,9 @@ func (layer *IO) Write(request WriteRequest) (response WriteResponse, err error)
 	if err = request.Context.Err(); err != nil {
 		return response, err
 	}
+	if request.SparseTailOffset < 0 {
+		return response, os.ErrInvalid
+	}
 	path, pathErr := layer.filePath(request.Key)
 	if pathErr != nil {
 		err = pathErr
@@ -52,10 +59,23 @@ func (layer *IO) Write(request WriteRequest) (response WriteResponse, err error)
 		err = openErr
 		return response, err
 	}
-	written, writeErr := file.Write(request.Data)
+	writeData := request.Data
+	if request.SparseTailOffset > 0 {
+		if request.SparseTailOffset > len(request.Data) || !allZero(request.Data[request.SparseTailOffset:]) {
+			_ = file.Close()
+			_ = os.Remove(path)
+			err = os.ErrInvalid
+			return response, err
+		}
+		writeData = request.Data[:request.SparseTailOffset]
+	}
+	written, writeErr := file.Write(writeData)
 	response.BytesWritten = written
-	if writeErr == nil && written != len(request.Data) {
+	if writeErr == nil && written != len(writeData) {
 		writeErr = io.ErrShortWrite
+	}
+	if writeErr == nil && request.SparseTailOffset > 0 {
+		writeErr = file.Truncate(int64(len(request.Data)))
 	}
 	if writeErr == nil && request.Sync {
 		writeErr = file.Sync()
@@ -77,4 +97,13 @@ func (layer *IO) Write(request WriteRequest) (response WriteResponse, err error)
 		}
 	}
 	return response, nil
+}
+
+func allZero(data []byte) bool {
+	for _, value := range data {
+		if value != 0 {
+			return false
+		}
+	}
+	return true
 }

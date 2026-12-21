@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/tetsup/flexraid/pkg/management"
@@ -92,7 +93,9 @@ type enduranceCounters struct {
 	memoryGuardLimit      atomic.Int64
 	memoryGuardHit        atomic.Bool
 	physicalBytes         atomic.Int64
+	allocatedBytes        atomic.Int64
 	peakPhysicalBytes     atomic.Int64
+	peakAllocatedBytes    atomic.Int64
 	physicalLimitHit      atomic.Bool
 	filesystemCycles      atomic.Uint64
 	directories           atomic.Uint64
@@ -130,17 +133,18 @@ type enduranceOperation struct {
 }
 
 type enduranceSample struct {
-	UnixTimeNS        int64             `json:"unix_time_ns"`
-	ElapsedNS         int64             `json:"elapsed_ns"`
-	Phase             string            `json:"phase"`
-	ActiveFiles       int64             `json:"active_files"`
-	LiveLogicalBytes  int64             `json:"live_logical_bytes"`
-	Operations        map[string]uint64 `json:"operations"`
-	CachePayloadBytes int64             `json:"cache_payload_bytes"`
-	PhysicalFileBytes int64             `json:"physical_file_bytes"`
-	WorkerMetrics     map[string]any    `json:"worker_metrics"`
-	BenchmarkMetrics  map[string]any    `json:"benchmark_metrics"`
-	ProcessMemory     map[string]any    `json:"process_memory"`
+	UnixTimeNS             int64             `json:"unix_time_ns"`
+	ElapsedNS              int64             `json:"elapsed_ns"`
+	Phase                  string            `json:"phase"`
+	ActiveFiles            int64             `json:"active_files"`
+	LiveLogicalBytes       int64             `json:"live_logical_bytes"`
+	Operations             map[string]uint64 `json:"operations"`
+	CachePayloadBytes      int64             `json:"cache_payload_bytes"`
+	PhysicalFileBytes      int64             `json:"physical_file_bytes"`
+	PhysicalAllocatedBytes int64             `json:"physical_allocated_bytes"`
+	WorkerMetrics          map[string]any    `json:"worker_metrics"`
+	BenchmarkMetrics       map[string]any    `json:"benchmark_metrics"`
+	ProcessMemory          map[string]any    `json:"process_memory"`
 }
 
 func runEndurance(args []string) (runErr error) {
@@ -862,6 +866,7 @@ func appendEnduranceSample(socketPath string, workerPID int, outputDir string, s
 		UnixTimeNS: now.UnixNano(), ElapsedNS: now.Sub(started).Nanoseconds(), Phase: phase,
 		ActiveFiles: counters.active.Load(), LiveLogicalBytes: counters.bytes.Load(),
 		CachePayloadBytes: cacheBytes, PhysicalFileBytes: counters.physicalBytes.Load(),
+		PhysicalAllocatedBytes: counters.allocatedBytes.Load(),
 		Operations: map[string]uint64{
 			"created": counters.created.Load(), "read": counters.read.Load(), "written": counters.written.Load(),
 			"large_file_written_bytes": uint64(maxInt64(counters.largeFileWrittenBytes.Load(), 0)),
@@ -1187,7 +1192,7 @@ func writeEnduranceManifest(opts enduranceOptions, outputDir string, disks []man
 		"operation_percentages":            map[string]int{"read": opts.readPercent, "write": opts.writePercent, "delete_and_recreate": opts.replacePercent},
 		"cache_limit_bytes":                opts.cacheLimitBytes,
 		"max_worker_rss_bytes":             opts.maxWorkerRSSBytes,
-		"max_physical_file_bytes":          opts.maxPhysicalBytes,
+		"max_physical_allocated_bytes":     opts.maxPhysicalBytes,
 		"effective_worker_rss_guard_bytes": clampEnduranceRSSLimit(opts.maxWorkerRSSBytes, readCgroupMemoryLimit()),
 		"cache_cleanup_enabled":            !opts.disableCacheCleanup,
 		"background_cleanup_enabled":       !opts.disableBackgroundCleanup,
@@ -1215,9 +1220,11 @@ func writeEnduranceSummary(opts enduranceOptions, outputDir string, started time
 		"elapsed": time.Since(started).String(), "target_logical_bytes": opts.targetBytes,
 		"cache_limit_bytes": opts.cacheLimitBytes, "cache_cleanup_enabled": !opts.disableCacheCleanup,
 		"effective_worker_rss_guard_bytes": counters.memoryGuardLimit.Load(), "memory_guard_triggered": counters.memoryGuardHit.Load(),
-		"max_physical_file_bytes": opts.maxPhysicalBytes, "last_physical_file_bytes": counters.physicalBytes.Load(),
-		"peak_physical_file_bytes": counters.peakPhysicalBytes.Load(), "physical_storage_limit_triggered": counters.physicalLimitHit.Load(),
-		"created": counters.created.Load(), "read": counters.read.Load(), "written": counters.written.Load(),
+		"max_physical_allocated_bytes": opts.maxPhysicalBytes,
+		"last_physical_file_bytes":     counters.physicalBytes.Load(), "peak_physical_file_bytes": counters.peakPhysicalBytes.Load(),
+		"last_physical_allocated_bytes": counters.allocatedBytes.Load(), "peak_physical_allocated_bytes": counters.peakAllocatedBytes.Load(),
+		"physical_storage_limit_triggered": counters.physicalLimitHit.Load(),
+		"created":                          counters.created.Load(), "read": counters.read.Load(), "written": counters.written.Load(),
 		"deleted": counters.deleted.Load(), "failed": counters.failed.Load(),
 		"filesystem_cycles": counters.filesystemCycles.Load(), "directories_created": counters.directories.Load(),
 		"hard_links_created": counters.hardLinks.Load(), "copied_files": counters.copiedFiles.Load(),
@@ -1269,13 +1276,19 @@ func defaultEndurancePhysicalLimitBytes(driveCount int) int64 {
 }
 
 func updatePhysicalStorageUsage(roots []string, limitBytes int64, counters *enduranceCounters) (bool, int64, error) {
-	usedBytes, err := measurePhysicalFileBytes(roots)
+	fileBytes, err := measurePhysicalFileBytes(roots)
 	if err != nil {
 		return false, 0, err
 	}
-	counters.physicalBytes.Store(usedBytes)
-	atomicMaxInt64(&counters.peakPhysicalBytes, usedBytes)
-	return physicalStorageLimitReached(usedBytes, limitBytes), usedBytes, nil
+	allocatedBytes, err := measurePhysicalAllocatedBytes(roots)
+	if err != nil {
+		return false, 0, err
+	}
+	counters.physicalBytes.Store(fileBytes)
+	atomicMaxInt64(&counters.peakPhysicalBytes, fileBytes)
+	counters.allocatedBytes.Store(allocatedBytes)
+	atomicMaxInt64(&counters.peakAllocatedBytes, allocatedBytes)
+	return physicalStorageLimitReached(allocatedBytes, limitBytes), allocatedBytes, nil
 }
 
 func measurePhysicalFileBytes(roots []string) (int64, error) {
@@ -1312,6 +1325,49 @@ func measurePhysicalFileBytes(roots []string) (int64, error) {
 		})
 		if err != nil {
 			return 0, fmt.Errorf("scan physical storage root %s: %w", root, err)
+		}
+	}
+	return total, nil
+}
+
+func measurePhysicalAllocatedBytes(roots []string) (int64, error) {
+	var total int64
+	for _, root := range roots {
+		err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				if path != root && errors.Is(walkErr, os.ErrNotExist) {
+					return nil
+				}
+				return walkErr
+			}
+			if entry.IsDir() {
+				return nil
+			}
+			info, err := entry.Info()
+			if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					return nil
+				}
+				return err
+			}
+			if !info.Mode().IsRegular() {
+				return nil
+			}
+			allocated := info.Size()
+			if stat, ok := info.Sys().(*syscall.Stat_t); ok {
+				if stat.Blocks < 0 || stat.Blocks > int64(^uint64(0)>>1)/512 {
+					return errors.New("physical allocated byte count is out of range")
+				}
+				allocated = stat.Blocks * 512
+			}
+			if allocated > int64(^uint64(0)>>1)-total {
+				return errors.New("physical allocated byte total overflows int64")
+			}
+			total += allocated
+			return nil
+		})
+		if err != nil {
+			return 0, fmt.Errorf("scan allocated physical storage root %s: %w", root, err)
 		}
 	}
 	return total, nil

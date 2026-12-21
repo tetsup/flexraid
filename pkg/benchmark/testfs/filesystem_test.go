@@ -12,6 +12,31 @@ import (
 	"github.com/hanwen/go-fuse/v2/fuse"
 )
 
+func TestSparseFileTruncateDoesNotRetainZeroPayload(t *testing.T) {
+	filesystem, err := New(Config{LogicalBytes: 64 << 20, RetainedBytes: 1 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	node := &node{owner: filesystem, ino: 7, mode: syscall.S_IFREG | 0o644, nlink: 1}
+	prefix := []byte("chunk-length")
+	if written, writeErrno := node.Write(ctx, nil, prefix, 0); writeErrno != 0 || written != uint32(len(prefix)) {
+		t.Fatalf("Write prefix = (%d, %v), want (%d, 0)", written, writeErrno, len(prefix))
+	}
+	var out fuse.AttrOut
+	setattr := &fuse.SetAttrIn{SetAttrInCommon: fuse.SetAttrInCommon{Valid: fuse.FATTR_SIZE, Size: 64 << 20}}
+	if errno := node.Setattr(ctx, nil, setattr, &out); errno != 0 {
+		t.Fatalf("Truncate sparse file: %v", errno)
+	}
+	metrics := filesystem.Metrics()
+	if metrics.WrittenBytes != uint64(len(prefix)) {
+		t.Fatalf("written bytes = %d, want prefix size %d", metrics.WrittenBytes, len(prefix))
+	}
+	if metrics.RetainedBytes != blockSize || out.Attr.Size != 64<<20 || out.Attr.Blocks != blockSize/512 {
+		t.Fatalf("sparse file metrics/attributes = %+v / size=%d blocks=%d", metrics, out.Attr.Size, out.Attr.Blocks)
+	}
+}
+
 func TestBoundedDataRetentionPreservesLogicalMetadata(t *testing.T) {
 	f, err := New(Config{LogicalBytes: 1 << 40, RetainedBytes: 2 * blockSize})
 	if err != nil {

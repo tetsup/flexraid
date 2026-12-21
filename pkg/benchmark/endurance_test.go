@@ -167,8 +167,8 @@ func TestWriteEnduranceManifestRecordsDebugMode(t *testing.T) {
 	if got := manifest["debug_diagnostics_enabled"]; got != true {
 		t.Fatalf("debug_diagnostics_enabled = %v, want true", got)
 	}
-	if got := manifest["max_physical_file_bytes"]; got != float64(defaultEndurancePhysicalLimitBytes(4)) {
-		t.Fatalf("max_physical_file_bytes = %v, want %d", got, defaultEndurancePhysicalLimitBytes(4))
+	if got := manifest["max_physical_allocated_bytes"]; got != float64(defaultEndurancePhysicalLimitBytes(4)) {
+		t.Fatalf("max_physical_allocated_bytes = %v, want %d", got, defaultEndurancePhysicalLimitBytes(4))
 	}
 }
 
@@ -192,7 +192,39 @@ func TestMeasurePhysicalFileBytesAcrossRoots(t *testing.T) {
 		t.Fatalf("measurePhysicalFileBytes: %v", err)
 	}
 	if got != 15 {
-		t.Fatalf("measurePhysicalFileBytes() = %d, want 15", got)
+		t.Fatalf("measurePhysicalFileBytes() = %d, want file lengths 15", got)
+	}
+}
+
+func TestMeasurePhysicalAllocatedBytesForSparseFiles(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "sparse-chunk")
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Truncate(64 << 20); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.WriteAt([]byte("header"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := measurePhysicalAllocatedBytes([]string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got >= 64<<20 {
+		t.Fatalf("allocated bytes for sparse 64 MiB file = %d, want less than logical size", got)
+	}
+	fileBytes, err := measurePhysicalFileBytes([]string{root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fileBytes != 64<<20 {
+		t.Fatalf("physical file length = %d, want 64 MiB", fileBytes)
 	}
 }
 
@@ -217,23 +249,33 @@ func TestUpdatePhysicalStorageUsageTracksPeakAndLimit(t *testing.T) {
 	if err := os.WriteFile(path, []byte("123456"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	counters := &enduranceCounters{}
-	reached, used, err := updatePhysicalStorageUsage([]string{root}, 5, counters)
+	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reached || used != 6 || counters.physicalBytes.Load() != 6 || counters.peakPhysicalBytes.Load() != 6 {
-		t.Fatalf("first physical usage check = (reached=%t, used=%d, current=%d, peak=%d)", reached, used, counters.physicalBytes.Load(), counters.peakPhysicalBytes.Load())
+	allocated := info.Sys().(*syscall.Stat_t).Blocks * 512
+	if allocated <= 0 {
+		t.Fatal("test file has no allocated blocks")
+	}
+	counters := &enduranceCounters{}
+	reached, used, err := updatePhysicalStorageUsage([]string{root}, allocated-1, counters)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reached || used != allocated || counters.allocatedBytes.Load() != allocated || counters.peakAllocatedBytes.Load() != allocated ||
+		counters.physicalBytes.Load() != 6 || counters.peakPhysicalBytes.Load() != 6 {
+		t.Fatalf("first allocated usage check = (reached=%t, used=%d, current=%d, peak=%d), want allocated=%d", reached, used, counters.allocatedBytes.Load(), counters.peakAllocatedBytes.Load(), allocated)
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	reached, used, err = updatePhysicalStorageUsage([]string{root}, 5, counters)
+	reached, used, err = updatePhysicalStorageUsage([]string{root}, allocated-1, counters)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reached || used != 0 || counters.physicalBytes.Load() != 0 || counters.peakPhysicalBytes.Load() != 6 {
-		t.Fatalf("second physical usage check = (reached=%t, used=%d, current=%d, peak=%d)", reached, used, counters.physicalBytes.Load(), counters.peakPhysicalBytes.Load())
+	if reached || used != 0 || counters.allocatedBytes.Load() != 0 || counters.peakAllocatedBytes.Load() != allocated ||
+		counters.physicalBytes.Load() != 0 || counters.peakPhysicalBytes.Load() != 6 {
+		t.Fatalf("second allocated usage check = (reached=%t, used=%d, current=%d, peak=%d), want peak=%d", reached, used, counters.allocatedBytes.Load(), counters.peakAllocatedBytes.Load(), allocated)
 	}
 }
 

@@ -55,7 +55,7 @@ jobs:
             duration: 30m
             sample_interval: 5s
             ops_per_second: 5
-            timeout: 42m
+            timeout: 60m
           - name: 30-minute large-file and cache endurance
             artifact_suffix: endurance-large-file
             filesystem_workload: false
@@ -68,9 +68,9 @@ jobs:
             duration: 30m
             sample_interval: 5s
             ops_per_second: 0
-            timeout: 42m
+            timeout: 60m
     # Leave time after the bounded workload for diagnostics and artifact upload.
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - name: Check out source
         uses: actions/checkout@v6
