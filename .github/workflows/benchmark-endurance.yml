@@ -115,7 +115,7 @@ jobs:
             echo "$link" >> "$RUNNER_TEMP/flexraid-endurance-loop-links"
           done
           for disk_number in 1 2 3 4; do
-            mount="/mnt/flexraid-endurance-disk-$disk_number"
+            mount="$RUNNER_TEMP/flexraid-endurance-disk-$disk_number"
             mkdir -p "$mount"
             ./bin/flexraid-testfs --mount "$mount" --logical-bytes 17592186044416 \
               --retained-bytes 536870912 >"$RUNNER_TEMP/flexraid-testfs-$disk_number.log" 2>&1 &
