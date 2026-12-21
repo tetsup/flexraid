@@ -130,7 +130,10 @@ jobs:
             mkdir "$mount/flexraid-data"
           done
           echo "--- virtual storage capacity and host allocation"
-          for mount in /mnt/flexraid-endurance-disk-{1..4}; do df -h "$mount"; done
+          for disk_number in {1..4}; do
+            mount="$RUNNER_TEMP/flexraid-endurance-disk-$disk_number"
+            df -h "$mount"
+          done
           df -h "$RUNNER_TEMP"
 
       - name: Run selected endurance workload
@@ -157,9 +160,15 @@ jobs:
                   cat "$file" 2>&1
                 done
                 echo "--- per-drive free space"
-                for mount in /mnt/flexraid-endurance-disk-{1..4}; do df -B1 "$mount" 2>&1; done
+                for disk_number in {1..4}; do
+                  mount="$RUNNER_TEMP/flexraid-endurance-disk-$disk_number"
+                  df -B1 "$mount" 2>&1
+                done
                 echo "--- bounded filesystem mount usage"
-                for mount in /mnt/flexraid-endurance-disk-{1..4}; do df -B1 "$mount" 2>&1; done
+                for disk_number in {1..4}; do
+                  mount="$RUNNER_TEMP/flexraid-endurance-disk-$disk_number"
+                  df -B1 "$mount" 2>&1
+                done
                 echo "--- relevant processes: pid ppid comm rss_kib vsz_kib state args"
                 ps -eo pid,ppid,comm,rss,vsz,stat,args | grep -E '(^ *PID|flexraid|Runner.Listener|Worker.Worker)' | grep -v grep
                 echo "--- kernel OOM messages"
@@ -173,17 +182,17 @@ jobs:
           worker_config="$RUNNER_TEMP/flexraid-endurance.yaml"
           cat > "$worker_config" <<YAML
           disks:
-            - root: /mnt/flexraid-endurance-disk-1/flexraid-data
-              mountpoint: /mnt/flexraid-endurance-disk-1
+            - root: $RUNNER_TEMP/flexraid-endurance-disk-1/flexraid-data
+              mountpoint: $RUNNER_TEMP/flexraid-endurance-disk-1
               wwn: flexraid-endurance-1
-            - root: /mnt/flexraid-endurance-disk-2/flexraid-data
-              mountpoint: /mnt/flexraid-endurance-disk-2
+            - root: $RUNNER_TEMP/flexraid-endurance-disk-2/flexraid-data
+              mountpoint: $RUNNER_TEMP/flexraid-endurance-disk-2
               wwn: flexraid-endurance-2
-            - root: /mnt/flexraid-endurance-disk-3/flexraid-data
-              mountpoint: /mnt/flexraid-endurance-disk-3
+            - root: $RUNNER_TEMP/flexraid-endurance-disk-3/flexraid-data
+              mountpoint: $RUNNER_TEMP/flexraid-endurance-disk-3
               wwn: flexraid-endurance-3
-            - root: /mnt/flexraid-endurance-disk-4/flexraid-data
-              mountpoint: /mnt/flexraid-endurance-disk-4
+            - root: $RUNNER_TEMP/flexraid-endurance-disk-4/flexraid-data
+              mountpoint: $RUNNER_TEMP/flexraid-endurance-disk-4
               wwn: flexraid-endurance-4
           mountpoint: $RUNNER_TEMP/flexraid-endurance-worker-mount
           grpc_socket_path: $RUNNER_TEMP/flexraid-endurance-worker.sock
