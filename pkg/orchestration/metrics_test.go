@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"syscall"
 	"testing"
 	"time"
 
@@ -166,5 +167,243 @@ func TestOrchestrationMetricsRecentWindowIsBounded(t *testing.T) {
 	}
 	if readErrors.Recent.OccurrenceCount != recentMetricsLimit || readErrors.Recent.UniqueObjectCount != 2 {
 		t.Fatalf("recent read-error window = %+v", readErrors.Recent)
+	}
+}
+
+// MetricsContractTest: stripe-cache-entry-changed
+// MetricsContractTest: zero-range-changed
+// MetricsContractTest: cache-lock-changed
+func TestGetMetricsReturnsRetainedFileCacheSnapshot(t *testing.T) {
+	fixture := newWriteFixture(t)
+	before, err := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
+	if _, err := fixture.layer.Write(WriteRequest{
+		Context: context.Background(), Handle: writer, ObjectID: fixture.fileID,
+		Offset: uint64(len(fixture.payload) + 8192), Data: []byte("snapshot-update"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.RuntimeMemory.StripeCacheDataBytes <= before.RuntimeMemory.StripeCacheDataBytes {
+		t.Fatalf("Stripe cache bytes did not reflect Write: before=%d after=%d",
+			before.RuntimeMemory.StripeCacheDataBytes, after.RuntimeMemory.StripeCacheDataBytes)
+	}
+	// GetMetrics must remain usable when Distribution is unavailable after the
+	// retained snapshot has been built; it must not rebuild from lower layers.
+	fixture.layer.distribution = nil
+	if _, err := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background()}); err != nil {
+		t.Fatalf("GetMetrics accessed Distribution instead of retained snapshot: %v", err)
+	}
+}
+
+// MetricsContractTest: namespace-object-created-removed
+// MetricsContractTest: directory-entry-added-removed
+// MetricsContractTest: symlink-target-changed
+func TestGetMetricsTracksNamespaceAndSymlinkMutations(t *testing.T) {
+	fixture := newNamespaceFixture(t)
+	initial, err := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := fixture.layer.Create(CreateRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "file", Mode: 0644})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := "../target/file"
+	link, err := fixture.layer.Symlink(SymlinkRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "link", Target: target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current.RuntimeMemory.NamespaceObjectCount != initial.RuntimeMemory.NamespaceObjectCount+2 ||
+		current.RuntimeMemory.HeaderIndexEntries != initial.RuntimeMemory.HeaderIndexEntries+2 ||
+		current.RuntimeMemory.DirectoryEntryCount != initial.RuntimeMemory.DirectoryEntryCount+2 ||
+		current.RuntimeMemory.SymlinkTargetBytes != initial.RuntimeMemory.SymlinkTargetBytes+uint64(len(target)) {
+		t.Fatalf("metrics after Create/Symlink = %+v; initial = %+v", current.RuntimeMemory, initial.RuntimeMemory)
+	}
+	if _, err := fixture.layer.Unlink(UnlinkRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "link"}); err != nil {
+		t.Fatal(err)
+	}
+	afterRemoval, err := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterRemoval.RuntimeMemory.NamespaceObjectCount != initial.RuntimeMemory.NamespaceObjectCount+2 ||
+		afterRemoval.RuntimeMemory.HeaderIndexEntries != initial.RuntimeMemory.HeaderIndexEntries+2 ||
+		afterRemoval.RuntimeMemory.DirectoryEntryCount != initial.RuntimeMemory.DirectoryEntryCount+1 ||
+		afterRemoval.RuntimeMemory.DeletionQueueEntries != initial.RuntimeMemory.DeletionQueueEntries+1 ||
+		afterRemoval.RuntimeMemory.SymlinkTargetBytes != initial.RuntimeMemory.SymlinkTargetBytes {
+		t.Fatalf("metrics after Symlink removal = %+v; initial = %+v", afterRemoval.RuntimeMemory, initial.RuntimeMemory)
+	}
+	if _, err := fixture.layer.Unlink(UnlinkRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "file"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = created
+	_ = link
+}
+
+// MetricsContractTest: distribution-state-changed
+func TestMissingFileMetricsRefreshAfterDistributionObjectRemoval(t *testing.T) {
+	fixture := newWriteFixture(t)
+	fileObject := fixture.layer.objects[fixture.fileID]
+	rootID := *fileObject.header.ParentID
+	rootHeader := testHeader(objectKindDirectory, rootID, nil, nil, "")
+	root := &runtimeObject{header: rootHeader, children: map[string]*runtimeObject{"file": fileObject}}
+	fixture.layer.root = root
+	fixture.layer.objects[rootID] = root
+	fixture.layer.headers = map[shared.ObjectID]header{rootID: rootHeader, fixture.fileID: fileObject.header}
+	if err := fixture.layer.refreshMetricsSnapshot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	before, err := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.RecoverableMissingFileCount != 0 || before.UnrecoverableMissingFileCount != 0 {
+		t.Fatalf("initial missing-file metrics = (%d,%d), want (0,0)", before.RecoverableMissingFileCount, before.UnrecoverableMissingFileCount)
+	}
+	if _, err := fixture.layer.distribution.DeleteObject(distribution.DeleteObjectRequest{Context: context.Background(), ObjectID: fixture.fileID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.layer.refreshMissingFileStates(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	after, err := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.UnrecoverableMissingFileCount != 1 || after.RecoverableMissingFileCount != 0 {
+		t.Fatalf("missing-file metrics after Distribution removal = (%d,%d), want (0,1)", after.RecoverableMissingFileCount, after.UnrecoverableMissingFileCount)
+	}
+}
+
+// MetricsContractTest: namespace-object-created-removed
+func TestRuntimeMetricsContributionReplacementIsIdempotentAndExact(t *testing.T) {
+	collector := newMetricsCollector()
+	initial := RuntimeMemoryMetrics{NamespaceObjectCount: 2, HeaderIndexEntries: 2}
+	if !collector.applyRuntimeContribution("event-1", "namespace-object-created-removed", "namespace", 1, initial) {
+		t.Fatal("initial source contribution was rejected")
+	}
+	if collector.runtimeMemory != initial {
+		t.Fatalf("initial aggregate = %+v, want %+v", collector.runtimeMemory, initial)
+	}
+
+	if collector.applyRuntimeContribution("event-1", "namespace-object-created-removed", "namespace", 1, initial) {
+		t.Fatal("duplicate event was applied more than once")
+	}
+	if collector.applyRuntimeContribution("stale-event", "namespace-object-created-removed", "namespace", 1, initial) {
+		t.Fatal("stale revision was applied")
+	}
+
+	next := RuntimeMemoryMetrics{NamespaceObjectCount: 5, HeaderIndexEntries: 4}
+	if !collector.applyRuntimeContribution("event-2", "namespace-object-created-removed", "namespace", 2, next) {
+		t.Fatal("source replacement was rejected")
+	}
+	if collector.runtimeMemory != next {
+		t.Fatalf("aggregate after replacement = %+v, want %+v", collector.runtimeMemory, next)
+	}
+	if len(collector.runtimeContributions) != 1 {
+		t.Fatalf("source contribution count = %d, want one replacement", len(collector.runtimeContributions))
+	}
+
+	aggregate, ok := aggregateRuntimeContributions(collector.runtimeContributions)
+	if !ok || aggregate != collector.runtimeMemory {
+		t.Fatalf("aggregate from unique sources = (%+v,%v), retained aggregate = %+v", aggregate, ok, collector.runtimeMemory)
+	}
+}
+
+// MetricsContractTest: namespace-object-created-removed
+func TestRuntimeMetricsContributionRejectsUnrelatedFieldsAndInvalidArithmetic(t *testing.T) {
+	collector := newMetricsCollector()
+	initial := RuntimeMemoryMetrics{NamespaceObjectCount: 1}
+	if !collector.applyRuntimeContribution("event-1", "namespace-object-created-removed", "namespace", 1, initial) {
+		t.Fatal("initial source contribution was rejected")
+	}
+
+	unrelated := RuntimeMemoryMetrics{NamespaceObjectCount: 1, DirectoryEntryCount: 1}
+	if collector.applyRuntimeContribution("event-2", "namespace-object-created-removed", "namespace", 2, unrelated) {
+		t.Fatal("mutation changed a field outside its declared coverage")
+	}
+	if collector.runtimeMemory != initial {
+		t.Fatalf("rejected mutation changed aggregate: %+v", collector.runtimeMemory)
+	}
+
+	if _, ok := applyMetricDelta(0, 1, 0); ok {
+		t.Fatal("aggregate underflow was silently clamped")
+	}
+	if _, ok := applyMetricDelta(^uint64(0), 0, 1); ok {
+		t.Fatal("aggregate overflow was accepted")
+	}
+}
+
+// MetricsContractTest: distribution-state-changed
+func TestUnlinkRefreshesLogicalMissingFileMetricsForUnreachableFiles(t *testing.T) {
+	fixture := newNamespaceFixture(t)
+	created, err := fixture.layer.Create(CreateRequest{ParentID: fixture.rootID, Name: "missing-file", Mode: 0644})
+	if err != nil {
+		t.Fatal(err)
+	}
+	collector := fixture.layer.metrics
+	collector.mu.Lock()
+	collector.recoverableMissingFiles[created.ObjectID] = struct{}{}
+	collector.mu.Unlock()
+	collector.updateRuntimeSource("distribution-missing-files", "distribution-state-changed", func(value *RuntimeMemoryMetrics) {
+		value.RecoverableMissingFiles = 1
+	})
+	before, err := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.RecoverableMissingFileCount != 1 {
+		t.Fatalf("initial missing-file count = %d, want one", before.RecoverableMissingFileCount)
+	}
+	object := fixture.layer.getObject(created.ObjectID)
+	if object == nil || object.header.ParentID == nil {
+		t.Fatal("fixture File is not linked into Namespace")
+	}
+	if _, err := fixture.layer.Unlink(UnlinkRequest{
+		Context: context.Background(), ParentID: *object.header.ParentID, Name: object.header.Name,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.RecoverableMissingFileCount != 0 || after.UnrecoverableMissingFileCount != 0 {
+		t.Fatalf("missing-file counts after unlink = (%d,%d), want (0,0)", after.RecoverableMissingFileCount, after.UnrecoverableMissingFileCount)
+	}
+}
+
+func TestGetMetricsDoesNotAcquireAllObjectLocks(t *testing.T) {
+	fixture := newWriteFixture(t)
+	group, err := fixture.layer.lockAllObjects(objectLockExclusive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	completed := make(chan error, 1)
+	go func() {
+		_, metricsErr := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background()})
+		completed <- metricsErr
+	}()
+	select {
+	case err := <-completed:
+		group.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(250 * time.Millisecond):
+		group.Unlock()
+		<-completed
+		t.Fatal("GetMetrics waited for the all-Object lock")
 	}
 }

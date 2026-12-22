@@ -56,6 +56,7 @@ func (layer *Orchestration) Link(request LinkRequest) (response LinkResponse, er
 	return response, nil
 }
 
+// MetricsMutation: directory-entry-added-removed
 func (layer *Orchestration) linkLocked(request LinkRequest) (response LinkResponse, err error) {
 	started := time.Now()
 	ctx := request.Context
@@ -151,6 +152,9 @@ func (layer *Orchestration) linkLocked(request LinkRequest) (response LinkRespon
 
 	newLink := &runtimeObject{header: linkHeader, stripe0Cache: stripe0Cache, file: file}
 	parent.children[request.Name] = newLink
+	if layer.metrics != nil {
+		layer.metrics.updateRuntimeSource("namespace", "directory-entry-added-removed", func(memory *RuntimeMemoryMetrics) { memory.DirectoryEntryCount++ })
+	}
 	layer.putObject(linkID, newLink)
 	layer.putHeader(linkID, linkHeader)
 	file.linkCount++

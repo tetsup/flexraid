@@ -19,6 +19,7 @@ type WritebackNextResponse struct {
 
 // enqueueDirtyWritebackLocked appends a notification for a dirty RuntimeFile.
 // The caller holds file.mu; duplicate ObjectIDs are intentional.
+// MetricsMutation: writeback-queue-changed
 func (layer *Orchestration) enqueueDirtyWritebackLocked(file *runtimeFile) {
 	if file == nil || !hasDirtyStripeCacheLocked(file) {
 		return
@@ -27,8 +28,12 @@ func (layer *Orchestration) enqueueDirtyWritebackLocked(file *runtimeFile) {
 	layer.writebackQueueMu.Lock()
 	layer.writebackQueue = append(layer.writebackQueue, file.objectID)
 	layer.writebackQueueMu.Unlock()
+	if layer.metrics != nil {
+		layer.metrics.updateRuntimeSource("writeback-queue", "writeback-queue-changed", func(memory *RuntimeMemoryMetrics) { memory.WritebackQueueEntries++ })
+	}
 }
 
+// MetricsMutation: writeback-queue-changed
 func (layer *Orchestration) dequeueWriteback() (shared.ObjectID, bool) {
 	layer.writebackQueueMu.Lock()
 	defer layer.writebackQueueMu.Unlock()
@@ -39,6 +44,13 @@ func (layer *Orchestration) dequeueWriteback() (shared.ObjectID, bool) {
 	copy(layer.writebackQueue, layer.writebackQueue[1:])
 	layer.writebackQueue[len(layer.writebackQueue)-1] = shared.ObjectID{}
 	layer.writebackQueue = layer.writebackQueue[:len(layer.writebackQueue)-1]
+	if layer.metrics != nil {
+		layer.metrics.updateRuntimeSource("writeback-queue", "writeback-queue-changed", func(memory *RuntimeMemoryMetrics) {
+			if memory.WritebackQueueEntries > 0 {
+				memory.WritebackQueueEntries--
+			}
+		})
+	}
 	return id, true
 }
 
@@ -49,6 +61,14 @@ func (layer *Orchestration) dequeueWriteback() (shared.ObjectID, bool) {
 // Dirty state and move the candidate to the queue tail.
 func (layer *Orchestration) WritebackNext(request WritebackNextRequest) (response WritebackNextResponse, err error) {
 	started := time.Now()
+	defer func() {
+		if response.PersistedStripes > 0 {
+			if refreshErr := layer.refreshMissingFileStates(context.Background()); refreshErr != nil && layer.logger != nil {
+				layer.logger.Error("refresh missing-file Metrics state failed", "operation", "WritebackNext", "error", refreshErr)
+			}
+		}
+	}()
+	defer layer.updateFileRuntimeMetrics(response.ObjectID)
 	defer func() { layer.recordOperation("WritebackNext", started, err) }()
 	ctx := request.Context
 	if ctx == nil {
@@ -98,10 +118,14 @@ func (layer *Orchestration) WritebackNext(request WritebackNextRequest) (respons
 	return response, nil
 }
 
+// MetricsMutation: writeback-queue-changed
 func (layer *Orchestration) requeueWriteback(objectID shared.ObjectID) {
 	layer.writebackQueueMu.Lock()
 	layer.writebackQueue = append(layer.writebackQueue, objectID)
 	layer.writebackQueueMu.Unlock()
+	if layer.metrics != nil {
+		layer.metrics.updateRuntimeSource("writeback-queue", "writeback-queue-changed", func(memory *RuntimeMemoryMetrics) { memory.WritebackQueueEntries++ })
+	}
 }
 
 func (layer *Orchestration) writebackQueueLength() uint64 {

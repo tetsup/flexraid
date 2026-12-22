@@ -22,6 +22,14 @@ type UnlinkResponse struct{}
 // are kept in separate internal functions.
 func (layer *Orchestration) Unlink(request UnlinkRequest) (response UnlinkResponse, err error) {
 	started := time.Now()
+	namespaceChanged := false
+	defer func() {
+		if namespaceChanged {
+			if refreshErr := layer.refreshMissingFileStates(context.Background()); refreshErr != nil && layer.logger != nil {
+				layer.logger.Error("refresh missing-file Metrics state failed", "operation", "Unlink", "error", refreshErr)
+			}
+		}
+	}()
 	group, lockErr := layer.lockNamespaceEntries(objectLockExclusive, true, namespaceLockEntry{parentID: request.ParentID, name: request.Name})
 	if lockErr != nil {
 		return response, lockErr
@@ -39,6 +47,7 @@ func (layer *Orchestration) Unlink(request UnlinkRequest) (response UnlinkRespon
 	if err != nil {
 		return response, err
 	}
+	namespaceChanged = true
 	parent := layer.getObject(request.ParentID)
 	if err = layer.touchDirectoryLocked(request.Context, parent, time.Now()); err != nil {
 		return UnlinkResponse{}, fmt.Errorf("update parent directory timestamps: %w", err)
@@ -46,6 +55,9 @@ func (layer *Orchestration) Unlink(request UnlinkRequest) (response UnlinkRespon
 	return response, nil
 }
 
+// MetricsMutation: symlink-target-changed
+// MetricsMutation: directory-entry-added-removed
+// MetricsMutation: distribution-state-changed
 func (layer *Orchestration) unlinkLocked(request UnlinkRequest) (response UnlinkResponse, err error) {
 	ctx := request.Context
 	if ctx == nil {
@@ -116,6 +128,13 @@ func (layer *Orchestration) unlinkFile(ctx context.Context, parent, object *runt
 		}
 	}
 	delete(parent.children, next.Name)
+	if layer.metrics != nil {
+		layer.metrics.updateRuntimeSource("namespace", "directory-entry-added-removed", func(memory *RuntimeMemoryMetrics) {
+			if memory.DirectoryEntryCount > 0 {
+				memory.DirectoryEntryCount--
+			}
+		})
+	}
 	return nil
 }
 
@@ -143,6 +162,23 @@ func (layer *Orchestration) unlinkNamedObject(ctx context.Context, parent, objec
 		object.file.linkCount = 0
 	}
 	delete(parent.children, next.Name)
+	if layer.metrics != nil {
+		layer.metrics.updateRuntimeSource("namespace", "directory-entry-added-removed", func(memory *RuntimeMemoryMetrics) {
+			if memory.DirectoryEntryCount > 0 {
+				memory.DirectoryEntryCount--
+			}
+		})
+		if object.header.Kind == objectKindSymlink {
+			bytes := uint64(len(object.linkTarget))
+			layer.metrics.updateRuntimeSource("namespace", "symlink-target-changed", func(memory *RuntimeMemoryMetrics) {
+				if bytes >= memory.SymlinkTargetBytes {
+					memory.SymlinkTargetBytes = 0
+				} else {
+					memory.SymlinkTargetBytes -= bytes
+				}
+			})
+		}
+	}
 	if object.file == nil || openHandleCount(object.file) == 0 {
 		layer.enqueueDeletion(next.ObjectID)
 	}
@@ -170,6 +206,20 @@ func (layer *Orchestration) unlinkHardLink(ctx context.Context, parent, object *
 	object.header = nextLink
 	layer.putHeader(nextLink.ObjectID, nextLink)
 	delete(parent.children, nextLink.Name)
+	if layer.metrics != nil {
+		layer.metrics.updateRuntimeSource("namespace", "directory-entry-added-removed", func(memory *RuntimeMemoryMetrics) {
+			if memory.DirectoryEntryCount > 0 {
+				memory.DirectoryEntryCount--
+			}
+		})
+	}
+	if layer.metrics != nil {
+		layer.metrics.updateRuntimeSource("namespace", "directory-entry-added-removed", func(memory *RuntimeMemoryMetrics) {
+			if memory.DirectoryEntryCount > 0 {
+				memory.DirectoryEntryCount--
+			}
+		})
+	}
 	layer.enqueueDeletion(nextLink.ObjectID)
 	if target.file.linkCount > 0 {
 		target.file.linkCount--

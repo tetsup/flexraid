@@ -77,6 +77,8 @@ func assertPhysicalFileCounts(t *testing.T, ios []*physicalio.IO, want []int) {
 	}
 }
 
+// MetricsContractTest: cleanup-candidate-changed
+// MetricsContractTest: deletion-queue-changed
 func TestStartupRebuildsDeletionQueueAndCleanupDeletesObject(t *testing.T) {
 	ctx := context.Background()
 	ios := []*physicalio.IO{
@@ -638,6 +640,12 @@ func TestOrchestrationMetricsOwnCleanupCandidateInventory(t *testing.T) {
 	}
 	if len(metrics.CleanupCandidates) != 3 {
 		t.Fatalf("cleanup candidate metric groups = %d, want one DeleteOldVersion group per drive: %+v", len(metrics.CleanupCandidates), metrics.CleanupCandidates)
+	}
+	layer.cleanupCandidateMu.Lock()
+	wantCandidateCount := uint64(len(layer.cleanupCandidates))
+	layer.cleanupCandidateMu.Unlock()
+	if metrics.RuntimeMemory.CleanupCandidateCount != wantCandidateCount || wantCandidateCount == 0 {
+		t.Fatalf("initial Cleanup candidate count = %d, want %d", metrics.RuntimeMemory.CleanupCandidateCount, wantCandidateCount)
 	}
 	for _, candidate := range metrics.CleanupCandidates {
 		if candidate.Method != distribution.CleanupMethodDeleteOldVersion || candidate.FileCount != 2 || candidate.FileBytes == 0 || candidate.ReclaimableBytes != candidate.FileBytes {

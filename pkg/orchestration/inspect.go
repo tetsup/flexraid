@@ -75,6 +75,7 @@ func (layer *Orchestration) inspect() error {
 	return nil
 }
 
+// MetricsMutation: initialization-warning-changed
 func (layer *Orchestration) addInitializationWarning(id shared.ObjectID, reason string) {
 	layer.warningsMu.Lock()
 	for _, warning := range layer.warnings {
@@ -85,6 +86,9 @@ func (layer *Orchestration) addInitializationWarning(id shared.ObjectID, reason 
 	}
 	layer.warnings = append(layer.warnings, initializationWarning{objectID: id, reason: reason})
 	layer.warningsMu.Unlock()
+	if layer.metrics != nil {
+		layer.metrics.updateRuntimeSource("initialization-warnings", "initialization-warning-changed", func(memory *RuntimeMemoryMetrics) { memory.InitializationWarnings++ })
+	}
 	if layer.logger != nil {
 		layer.logger.Warn("orchestration initialization skipped inconsistent object", "object_id", id.String(), "reason", reason)
 	}

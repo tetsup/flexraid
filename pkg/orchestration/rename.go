@@ -61,6 +61,7 @@ func (layer *Orchestration) Rename(request RenameRequest) (response RenameRespon
 	return response, nil
 }
 
+// MetricsMutation: directory-entry-added-removed
 func (layer *Orchestration) renameLocked(request RenameRequest) (response RenameResponse, err error) {
 	ctx := request.Context
 	if ctx == nil {

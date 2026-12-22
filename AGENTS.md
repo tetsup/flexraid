@@ -737,6 +737,10 @@ frcon
 - [MetricsIdempotency] 同一の状態変更イベントが再配送・再試行されても、そのイベントの Metrics 寄与は一度だけ反映する。イベント識別子と適用済み状態を用い、重複適用による二重計上を防ぐ。
 - [MetricsAggregateIntegrity] 公開する集計値は、現在の全 source 寄与の合計と常に一致させる。個別寄与と集計値は同じ更新境界で整合させる。
 - [MetricsDeltaApplication] 差分イベントは対象 source の旧寄与を新寄与で置換し、宣言された変更種別の影響項目だけを変更する。基準 revision から対象 revision への適用を一度だけ行い、削除・変更後に旧状態の寄与を残さない。初期構築と差分更新は同じ寄与・集計モデルを使用する。
+- `GetMetrics` は初期化済みの保持 snapshot のコピーのみを返し、Distribution / Namespace / Stripe Cache / Cleanup inventory の再走査や全 Object Lock の取得を行わない。
+- Namespace / queue / protected-object / warning / file-cache の各変更経路は、変更が成立した境界で Metrics collector を更新する。file-cache の source contribution は ObjectID 単位で旧寄与を新寄与に置換し、revision が古い更新や同一 event の再適用を拒否する。
+- Distribution 由来の missing-file 分類は、初期 snapshot、Stripe の永続化・Cleanup による Distribution 状態変更後、および Unlink による Namespace 到達可能性の変更後に更新する。Cleanup candidate の件数・物理サイズ・解放見込みは候補キューの再構築時に同じ snapshot として更新する。
+- `spec/check-metrics-links.sh` は CUE の mutation ID が Go 実装コメントと Go テストコメントの両方に存在することを CI で照合する。このコメント照合は ID の付け忘れを検出するが、AST による未注釈の state write 検出や、コメントが示す実装経路の意味的な正しさまでは保証しない。
 
 ### Status / Inspect の情報契約
 

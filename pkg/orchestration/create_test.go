@@ -11,6 +11,8 @@ import (
 )
 
 // [ObjectCreateCache]
+// MetricsContractTest: namespace-object-created-removed
+// MetricsContractTest: directory-entry-added-removed
 func TestCreatePersistsAndPublishesFileWithDerivedNlink(t *testing.T) {
 	fixture := newNamespaceFixture(t)
 	rootNlink := func() uint32 {

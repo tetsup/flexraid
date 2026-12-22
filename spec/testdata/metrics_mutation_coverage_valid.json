@@ -2,8 +2,8 @@
   "coverage": {
     "mutations": {
       "namespace-object-created-removed": {
-        "detectionPoint": "Orchestration.Namespace.ObjectLifecycle",
-        "updateOwner": "Orchestration",
+        "detectionPoint": "putObject/deleteObject and putHeader/deleteHeader",
+        "updateOwner": "metricsCollector",
         "affectedFields": [
           "namespaceObjectCount",
           "headerIndexEntries"
@@ -14,8 +14,8 @@
         ]
       },
       "directory-entry-added-removed": {
-        "detectionPoint": "Orchestration.Namespace.EntryMutation",
-        "updateOwner": "Orchestration",
+        "detectionPoint": "Namespace children publication/removal",
+        "updateOwner": "metricsCollector",
         "affectedFields": [
           "directoryEntryCount"
         ],
@@ -24,8 +24,8 @@
         ]
       },
       "symlink-target-changed": {
-        "detectionPoint": "Orchestration.Symlink.TargetMutation",
-        "updateOwner": "Orchestration",
+        "detectionPoint": "Symlink publish/removal",
+        "updateOwner": "metricsCollector",
         "affectedFields": [
           "symlinkTargetBytes"
         ],
@@ -34,8 +34,8 @@
         ]
       },
       "stripe-cache-entry-changed": {
-        "detectionPoint": "Orchestration.StripeCache.EntryMutation",
-        "updateOwner": "Orchestration",
+        "detectionPoint": "updateFileRuntimeMetrics after cache mutation",
+        "updateOwner": "metricsCollector",
         "affectedFields": [
           "stripeCacheEntries",
           "stripeCacheDataBytes"
@@ -46,8 +46,8 @@
         ]
       },
       "zero-range-changed": {
-        "detectionPoint": "Orchestration.ZeroRange.Mutation",
-        "updateOwner": "Orchestration",
+        "detectionPoint": "updateFileRuntimeMetrics after zero-range mutation",
+        "updateOwner": "metricsCollector",
         "affectedFields": [
           "zeroStripeRangeCount"
         ],
@@ -56,8 +56,8 @@
         ]
       },
       "cache-lock-changed": {
-        "detectionPoint": "Orchestration.StripeCacheLock.Mutation",
-        "updateOwner": "Orchestration",
+        "detectionPoint": "updateFileRuntimeMetrics after stripe-lock-set mutation",
+        "updateOwner": "metricsCollector",
         "affectedFields": [
           "stripeCacheLockEntries"
         ],
@@ -66,8 +66,8 @@
         ]
       },
       "deletion-queue-changed": {
-        "detectionPoint": "Orchestration.DeletionQueue.Mutation",
-        "updateOwner": "Orchestration",
+        "detectionPoint": "enqueueDeletion/removeDeletion",
+        "updateOwner": "metricsCollector",
         "affectedFields": [
           "deletionQueueEntries"
         ],
@@ -76,8 +76,8 @@
         ]
       },
       "cleanup-candidate-changed": {
-        "detectionPoint": "Orchestration.CleanupCandidate.Mutation",
-        "updateOwner": "Orchestration",
+        "detectionPoint": "rebuildCleanupCandidateQueue/removeCleanupCandidates",
+        "updateOwner": "metricsCollector",
         "affectedFields": [
           "cleanupCandidateCount",
           "cleanupCandidateFileCount",
@@ -92,8 +92,8 @@
         ]
       },
       "writeback-queue-changed": {
-        "detectionPoint": "Orchestration.WritebackQueue.Mutation",
-        "updateOwner": "Orchestration",
+        "detectionPoint": "enqueueDirtyWritebackLocked/dequeueWriteback/requeueWriteback",
+        "updateOwner": "metricsCollector",
         "affectedFields": [
           "writebackQueueEntries"
         ],
@@ -102,8 +102,8 @@
         ]
       },
       "protected-object-changed": {
-        "detectionPoint": "Orchestration.ProtectedObjects.Mutation",
-        "updateOwner": "Orchestration",
+        "detectionPoint": "addProtected",
+        "updateOwner": "metricsCollector",
         "affectedFields": [
           "protectedObjectEntries"
         ],
@@ -112,8 +112,8 @@
         ]
       },
       "initialization-warning-changed": {
-        "detectionPoint": "Orchestration.InitializationWarning.Mutation",
-        "updateOwner": "Orchestration",
+        "detectionPoint": "addInitializationWarning",
+        "updateOwner": "metricsCollector",
         "affectedFields": [
           "initializationWarnings"
         ],
@@ -122,8 +122,8 @@
         ]
       },
       "distribution-state-changed": {
-        "detectionPoint": "Orchestration.DistributionStateChanged",
-        "updateOwner": "Orchestration",
+        "detectionPoint": "startup snapshot; sync Write/Fsync/Flush/Writeback/Truncate/SetAttr/Cleanup commits; and Unlink reachability refresh via rebuildMissingLogicalFileStates",
+        "updateOwner": "metricsCollector",
         "affectedFields": [
           "recoverableMissingFiles",
           "unrecoverableMissingFiles"

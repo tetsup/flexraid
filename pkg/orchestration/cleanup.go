@@ -67,7 +67,25 @@ func (layer *Orchestration) CleanupBackgroundUnit(ctx context.Context) (response
 func (layer *Orchestration) cleanup(request CleanupRequest, skipCandidateRebuild bool) (response CleanupResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Cleanup", started, err) }()
-	return layer.cleanupLocked(request, skipCandidateRebuild)
+	response, err = layer.cleanupLocked(request, skipCandidateRebuild)
+	if err != nil {
+		return response, err
+	}
+	ctx := request.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if rebuildErr := layer.rebuildCleanupCandidateQueue(ctx); rebuildErr != nil {
+		if layer.logger != nil {
+			layer.logger.Error("refresh Cleanup candidate Metrics snapshot failed", "error", rebuildErr)
+		}
+	}
+	if refreshErr := layer.refreshMissingFileStates(ctx); refreshErr != nil {
+		if layer.logger != nil {
+			layer.logger.Error("refresh missing-file Metrics state failed", "error", refreshErr)
+		}
+	}
+	return response, nil
 }
 
 func (layer *Orchestration) cleanupLocked(request CleanupRequest, skipCandidateRebuild bool) (response CleanupResponse, err error) {
@@ -297,6 +315,7 @@ func (layer *Orchestration) cleanupPhysicalVersionsForObject(
 
 // rebuildCleanupCandidateQueue derives a fresh candidate index from current
 // physical inventory. It never holds the queue mutex while waiting for Object locks.
+// MetricsMutation: cleanup-candidate-changed
 func (layer *Orchestration) rebuildCleanupCandidateQueue(ctx context.Context) error {
 	objects := layer.snapshotObjects()
 	objectIDs := make([]shared.ObjectID, 0, len(objects))
@@ -336,6 +355,35 @@ func (layer *Orchestration) rebuildCleanupCandidateQueue(ctx context.Context) er
 	layer.cleanupCandidateMu.Lock()
 	layer.cleanupCandidates = rebuilt
 	layer.cleanupCandidateMu.Unlock()
+	if layer.metrics != nil {
+		layer.metrics.updateRuntimeSource("cleanup-candidates", "cleanup-candidate-changed", func(memory *RuntimeMemoryMetrics) { memory.CleanupCandidateCount = uint64(len(rebuilt)) })
+	}
+	group, err := layer.lockAllObjects(objectLockShared)
+	if err != nil {
+		return err
+	}
+	candidateMetrics, err := layer.cleanupCandidateMetrics(ctx)
+	group.Unlock()
+	if err != nil {
+		return err
+	}
+	if layer.metrics != nil {
+		var fileCount, fileBytes, reclaimableBytes uint64
+		for _, candidate := range candidateMetrics {
+			fileCount += candidate.FileCount
+			fileBytes += candidate.FileBytes
+			reclaimableBytes += candidate.ReclaimableBytes
+		}
+		layer.metrics.updateRuntimeSource("cleanup-candidates", "cleanup-candidate-changed", func(memory *RuntimeMemoryMetrics) {
+			memory.CleanupCandidateCount = uint64(len(rebuilt))
+			memory.CleanupCandidateFileCount = fileCount
+			memory.CleanupCandidateFileBytes = fileBytes
+			memory.CleanupCandidateReclaimableBytes = reclaimableBytes
+		})
+		layer.metrics.mu.Lock()
+		layer.metrics.cleanupCandidateSnapshot = append([]CleanupCandidateMetrics(nil), candidateMetrics...)
+		layer.metrics.mu.Unlock()
+	}
 	return nil
 }
 
@@ -351,10 +399,23 @@ type cleanupCandidateKey struct {
 
 func (layer *Orchestration) removeCleanupCandidates(candidates []cleanupCandidateKey) {
 	layer.cleanupCandidateMu.Lock()
+	removed := uint64(0)
 	for _, candidate := range candidates {
-		delete(layer.cleanupCandidates, candidate)
+		if _, exists := layer.cleanupCandidates[candidate]; exists {
+			delete(layer.cleanupCandidates, candidate)
+			removed++
+		}
 	}
 	layer.cleanupCandidateMu.Unlock()
+	if removed > 0 && layer.metrics != nil {
+		layer.metrics.updateRuntimeSource("cleanup-candidates", "cleanup-candidate-changed", func(memory *RuntimeMemoryMetrics) {
+			if removed >= memory.CleanupCandidateCount {
+				memory.CleanupCandidateCount = 0
+			} else {
+				memory.CleanupCandidateCount -= removed
+			}
+		})
+	}
 }
 
 // cleanupCandidatesForObjectLocked derives logical eligibility from the cached

@@ -100,5 +100,8 @@ func CreateRoot(request CreateRootRequest) (response CreateRootResponse, err err
 	layer.root = root
 	layer.deletionQueue = make(map[shared.ObjectID]struct{})
 	layer.protectedObjects = make(map[shared.ObjectID]struct{})
+	if err := layer.refreshMetricsSnapshot(ctx); err != nil {
+		return CreateRootResponse{}, fmt.Errorf("build initial Metrics snapshot: %w", err)
+	}
 	return CreateRootResponse{Layer: layer, RootID: objectID}, nil
 }

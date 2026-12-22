@@ -103,8 +103,8 @@ func New(request NewRequest) (NewResponse, error) {
 	if err := layer.initialize(initialObjects); err != nil {
 		return NewResponse{}, err
 	}
-	if err := layer.refreshMissingFileStates(ctx); err != nil {
-		return NewResponse{}, fmt.Errorf("rebuild logical missing-file state: %w", err)
+	if err := layer.refreshMetricsSnapshot(ctx); err != nil {
+		return NewResponse{}, fmt.Errorf("build initial Metrics snapshot: %w", err)
 	}
 	logger.Debug("Orchestration initialized", "root_id", layer.rootObject().header.ObjectID.String(), "objects", layer.headerCount(), "deletion_queue", layer.deletionCount(), "protected_objects", layer.protectedCount(), "warnings", layer.initializationWarningCount())
 	return NewResponse{Layer: layer, RootID: layer.rootObject().header.ObjectID}, nil

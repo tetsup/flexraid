@@ -848,6 +848,23 @@ atomic. Go tests must exercise each mutation path and verify that the runtime
 snapshot matches the same contribution model. The fixtures are contract
 examples, not runtime measurements.
 
+The Go runtime builds the retained snapshot during Orchestration startup.
+`GetMetrics` only copies the retained snapshot; it does not query Distribution,
+walk Namespace objects, inspect file caches, rebuild Cleanup candidates, or
+acquire the global Object lock group. Namespace and queue counters are updated
+at their mutation owners, while per-File cache contributions are replaced from
+the current cache state after relevant Read / Write / Flush / Writeback / cache
+eviction paths. Distribution missing-file classifications are refreshed after synchronous
+Write/Fsync/Flush/Writeback/Truncate/SetAttr commits, Cleanup mutations, and
+Unlink reachability changes; detailed Cleanup candidate metrics are refreshed
+when the candidate queue is rebuilt.
+
+`spec/check-metrics-links.sh` checks that every CUE mutation ID has both a Go
+implementation annotation and a Go test annotation, and rejects unknown IDs.
+This is a comment-based traceability check: it does not yet use Go AST analysis
+to detect unannotated state writes, and the linked Go tests remain responsible
+for proving runtime behavior.
+
 `#OrchestrationAuxiliaryStateLockCatalog` defines synchronization for mutable
 non-map state. Initialization warnings use a dedicated RWMutex and are exposed
 through detached snapshots or a locked count.

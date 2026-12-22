@@ -499,18 +499,39 @@ func (layer *Orchestration) lockHandleObject(handle *FileHandle, mode objectLock
 }
 
 // [OrchestrationMapSynchronization]
+// MetricsMutation: namespace-object-created-removed
 func (layer *Orchestration) putObject(id shared.ObjectID, object *runtimeObject) {
 	layer.objectMapMu.Lock()
-	defer layer.objectMapMu.Unlock()
+	_, existed := layer.objects[id]
 	if layer.objects == nil {
 		layer.objects = make(map[shared.ObjectID]*runtimeObject)
 	}
 	layer.objects[id] = object
+	layer.objectMapMu.Unlock()
+	if !existed && layer.metrics != nil {
+		layer.metrics.updateRuntimeSource("namespace", "namespace-object-created-removed", func(memory *RuntimeMemoryMetrics) { memory.NamespaceObjectCount++ })
+	}
+	if object != nil && object.header.Kind == objectKindFile && object.file != nil && layer.metrics != nil {
+		layer.updateFileRuntimeMetrics(object.file.objectID)
+	}
 }
+
+// MetricsMutation: namespace-object-created-removed
 func (layer *Orchestration) deleteObject(id shared.ObjectID) {
 	layer.objectMapMu.Lock()
-	defer layer.objectMapMu.Unlock()
+	object, existed := layer.objects[id]
 	delete(layer.objects, id)
+	layer.objectMapMu.Unlock()
+	if existed && object != nil && object.header.Kind == objectKindFile && object.file != nil && layer.metrics != nil {
+		layer.metrics.removeFileRuntimeMetrics(object.file.objectID)
+	}
+	if existed && layer.metrics != nil {
+		layer.metrics.updateRuntimeSource("namespace", "namespace-object-created-removed", func(memory *RuntimeMemoryMetrics) {
+			if memory.NamespaceObjectCount > 0 {
+				memory.NamespaceObjectCount--
+			}
+		})
+	}
 }
 
 // [OrchestrationMapSynchronization]
@@ -542,11 +563,15 @@ func (layer *Orchestration) setRoot(object *runtimeObject) {
 // [OrchestrationMapSynchronization]
 func (layer *Orchestration) putHeader(id shared.ObjectID, value header) {
 	layer.headerMapMu.Lock()
-	defer layer.headerMapMu.Unlock()
+	_, existed := layer.headers[id]
 	if layer.headers == nil {
 		layer.headers = make(map[shared.ObjectID]header)
 	}
 	layer.headers[id] = value
+	layer.headerMapMu.Unlock()
+	if !existed && layer.metrics != nil {
+		layer.metrics.updateRuntimeSource("namespace", "namespace-object-created-removed", func(memory *RuntimeMemoryMetrics) { memory.HeaderIndexEntries++ })
+	}
 }
 func (layer *Orchestration) headerCount() int {
 	layer.headerMapMu.RLock()
@@ -555,8 +580,16 @@ func (layer *Orchestration) headerCount() int {
 }
 func (layer *Orchestration) deleteHeader(id shared.ObjectID) {
 	layer.headerMapMu.Lock()
-	defer layer.headerMapMu.Unlock()
+	_, existed := layer.headers[id]
 	delete(layer.headers, id)
+	layer.headerMapMu.Unlock()
+	if existed && layer.metrics != nil {
+		layer.metrics.updateRuntimeSource("namespace", "namespace-object-created-removed", func(memory *RuntimeMemoryMetrics) {
+			if memory.HeaderIndexEntries > 0 {
+				memory.HeaderIndexEntries--
+			}
+		})
+	}
 }
 func (layer *Orchestration) isProtected(id shared.ObjectID) bool {
 	layer.protectedObjectsMu.RLock()
@@ -564,13 +597,19 @@ func (layer *Orchestration) isProtected(id shared.ObjectID) bool {
 	_, ok := layer.protectedObjects[id]
 	return ok
 }
+
+// MetricsMutation: protected-object-changed
 func (layer *Orchestration) addProtected(id shared.ObjectID) {
 	layer.protectedObjectsMu.Lock()
-	defer layer.protectedObjectsMu.Unlock()
+	_, existed := layer.protectedObjects[id]
 	if layer.protectedObjects == nil {
 		layer.protectedObjects = make(map[shared.ObjectID]struct{})
 	}
 	layer.protectedObjects[id] = struct{}{}
+	layer.protectedObjectsMu.Unlock()
+	if !existed && layer.metrics != nil {
+		layer.metrics.updateRuntimeSource("protected-objects", "protected-object-changed", func(memory *RuntimeMemoryMetrics) { memory.ProtectedObjectEntries++ })
+	}
 }
 func (layer *Orchestration) snapshotProtected() map[shared.ObjectID]struct{} {
 	layer.protectedObjectsMu.RLock()
@@ -588,18 +627,33 @@ func (layer *Orchestration) protectedCount() int {
 }
 
 // [OrchestrationMapSynchronization]
+// MetricsMutation: deletion-queue-changed
 func (layer *Orchestration) enqueueDeletion(id shared.ObjectID) {
 	layer.deletionQueueMu.Lock()
-	defer layer.deletionQueueMu.Unlock()
+	_, existed := layer.deletionQueue[id]
 	if layer.deletionQueue == nil {
 		layer.deletionQueue = make(map[shared.ObjectID]struct{})
 	}
 	layer.deletionQueue[id] = struct{}{}
+	layer.deletionQueueMu.Unlock()
+	if !existed && layer.metrics != nil {
+		layer.metrics.updateRuntimeSource("deletion-queue", "deletion-queue-changed", func(memory *RuntimeMemoryMetrics) { memory.DeletionQueueEntries++ })
+	}
 }
+
+// MetricsMutation: deletion-queue-changed
 func (layer *Orchestration) removeDeletion(id shared.ObjectID) {
 	layer.deletionQueueMu.Lock()
-	defer layer.deletionQueueMu.Unlock()
+	_, existed := layer.deletionQueue[id]
 	delete(layer.deletionQueue, id)
+	layer.deletionQueueMu.Unlock()
+	if existed && layer.metrics != nil {
+		layer.metrics.updateRuntimeSource("deletion-queue", "deletion-queue-changed", func(memory *RuntimeMemoryMetrics) {
+			if memory.DeletionQueueEntries > 0 {
+				memory.DeletionQueueEntries--
+			}
+		})
+	}
 }
 func (layer *Orchestration) snapshotDeletionQueue() []shared.ObjectID {
 	layer.deletionQueueMu.RLock()

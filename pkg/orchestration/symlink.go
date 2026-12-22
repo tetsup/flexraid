@@ -37,6 +37,8 @@ func (layer *Orchestration) Symlink(request SymlinkRequest) (response SymlinkRes
 	return layer.symlinkLocked(request)
 }
 
+// MetricsMutation: symlink-target-changed
+// MetricsMutation: directory-entry-added-removed
 func (layer *Orchestration) symlinkLocked(request SymlinkRequest) (response SymlinkResponse, err error) {
 	started := time.Now()
 	ctx := request.Context
@@ -111,6 +113,10 @@ func (layer *Orchestration) symlinkLocked(request SymlinkRequest) (response Syml
 		return response, fmt.Errorf("update parent directory timestamps: %w", err)
 	}
 	parent.children[request.Name] = object
+	if layer.metrics != nil {
+		layer.metrics.updateRuntimeSource("namespace", "directory-entry-added-removed", func(memory *RuntimeMemoryMetrics) { memory.DirectoryEntryCount++ })
+		layer.metrics.updateRuntimeSource("namespace", "symlink-target-changed", func(memory *RuntimeMemoryMetrics) { memory.SymlinkTargetBytes += uint64(len(request.Target)) })
+	}
 	layer.putObject(objectID, object)
 	layer.putHeader(objectID, objectHeader)
 	return SymlinkResponse{ObjectID: objectID}, nil

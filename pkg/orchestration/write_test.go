@@ -71,6 +71,10 @@ func newWriteFixture(t *testing.T) writeFixture {
 			linkID: {header: testHeader(objectKindHardLink, linkID, &parentID, &fileID, "alias"), file: file},
 		},
 	}
+	layer.metrics = newMetricsCollector()
+	if err := layer.refreshMetricsSnapshot(ctx); err != nil {
+		t.Fatal(err)
+	}
 	return writeFixture{ios: ios, roots: roots, layer: layer, fileID: fileID, linkID: linkID, payload: payload, headerData: append([]byte(nil), headerData...)}
 }
 
@@ -85,6 +89,10 @@ func openWriteHandle(t *testing.T, layer *Orchestration, id shared.ObjectID, fla
 }
 
 // [ObjectWriteStripeCache]
+// MetricsContractTest: stripe-cache-entry-changed
+// MetricsContractTest: zero-range-changed
+// MetricsContractTest: cache-lock-changed
+// MetricsContractTest: writeback-queue-changed
 func TestRepeatedWriteReadsDirtyStripeCacheWithoutDistributionReload(t *testing.T) {
 	fixture := newWriteFixture(t)
 	handle := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
@@ -273,9 +281,13 @@ func TestWriteSyncModesPersistBeforeReturning(t *testing.T) {
 	} {
 		t.Run(mode.name, func(t *testing.T) {
 			fixture := newWriteFixture(t)
+			beforeRevision := fixture.layer.metrics.runtimeContributions["distribution-missing-files"].revision
 			writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_WRONLY)|mode.flag)
 			if got, err := fixture.layer.Write(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Data: []byte("x")}); err != nil || got.Written != 1 {
 				t.Fatalf("synchronous Write = %+v, %v; want one byte, success", got, err)
+			}
+			if afterRevision := fixture.layer.metrics.runtimeContributions["distribution-missing-files"].revision; afterRevision <= beforeRevision {
+				t.Fatalf("synchronous Write did not refresh logical missing-file metrics: revision %d -> %d", beforeRevision, afterRevision)
 			}
 			distributionMetrics, err := fixture.layer.distribution.GetMetrics(distribution.GetMetricsRequest{Context: context.Background()})
 			if err != nil {
@@ -364,13 +376,20 @@ func TestTruncateReplansAndZeroFillsGrowth(t *testing.T) {
 
 func TestFsyncCommitsDirtyCacheWithoutResynchronizing(t *testing.T) {
 	fixture := newWriteFixture(t)
+	beforeRevision := fixture.layer.metrics.runtimeContributions["distribution-missing-files"].revision
 	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
 	if _, err := fixture.layer.Write(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Data: []byte("sync")}); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
+	if currentRevision := fixture.layer.metrics.runtimeContributions["distribution-missing-files"].revision; currentRevision != beforeRevision {
+		t.Fatalf("buffered Write refreshed Distribution-derived metrics: revision %d -> %d", beforeRevision, currentRevision)
+	}
 	result, err := fixture.layer.Fsync(FsyncRequest{Handle: writer})
 	if err != nil || result.PersistedStripes == 0 {
 		t.Fatalf("Fsync dirty cache = %+v, %v; want committed stripes", result, err)
+	}
+	if afterRevision := fixture.layer.metrics.runtimeContributions["distribution-missing-files"].revision; afterRevision <= beforeRevision {
+		t.Fatalf("Fsync did not refresh logical missing-file metrics: revision %d -> %d", beforeRevision, afterRevision)
 	}
 	file := fixture.layer.objects[fixture.fileID].file
 	for stripeID, entry := range file.stripeCache {

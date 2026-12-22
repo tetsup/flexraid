@@ -34,6 +34,7 @@ func (layer *Orchestration) Mkdir(request MkdirRequest) (response MkdirResponse,
 	return layer.mkdirLocked(request)
 }
 
+// MetricsMutation: directory-entry-added-removed
 func (layer *Orchestration) mkdirLocked(request MkdirRequest) (response MkdirResponse, err error) {
 	started := time.Now()
 	ctx := request.Context
@@ -101,6 +102,9 @@ func (layer *Orchestration) mkdirLocked(request MkdirRequest) (response MkdirRes
 		return response, fmt.Errorf("update parent directory timestamps: %w", err)
 	}
 	parent.children[request.Name] = object
+	if layer.metrics != nil {
+		layer.metrics.updateRuntimeSource("namespace", "directory-entry-added-removed", func(memory *RuntimeMemoryMetrics) { memory.DirectoryEntryCount++ })
+	}
 	layer.putObject(objectID, object)
 	layer.putHeader(objectID, objectHeader)
 	return MkdirResponse{ObjectID: objectID}, nil

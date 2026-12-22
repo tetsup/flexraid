@@ -103,18 +103,18 @@ import "list"
 // [MetricsMutationCoverage]
 #MetricsMutationCoverage: close({
 	mutations: close({
-		"namespace-object-created-removed": #MetricsMutation & {affectedFields: ["namespaceObjectCount", "headerIndexEntries"], updatedFields: ["namespaceObjectCount", "headerIndexEntries"]}
-		"directory-entry-added-removed": #MetricsMutation & {affectedFields: ["directoryEntryCount"], updatedFields: ["directoryEntryCount"]}
-		"symlink-target-changed": #MetricsMutation & {affectedFields: ["symlinkTargetBytes"], updatedFields: ["symlinkTargetBytes"]}
-		"stripe-cache-entry-changed": #MetricsMutation & {affectedFields: ["stripeCacheEntries", "stripeCacheDataBytes"], updatedFields: ["stripeCacheEntries", "stripeCacheDataBytes"]}
-		"zero-range-changed": #MetricsMutation & {affectedFields: ["zeroStripeRangeCount"], updatedFields: ["zeroStripeRangeCount"]}
-		"cache-lock-changed": #MetricsMutation & {affectedFields: ["stripeCacheLockEntries"], updatedFields: ["stripeCacheLockEntries"]}
-		"deletion-queue-changed": #MetricsMutation & {affectedFields: ["deletionQueueEntries"], updatedFields: ["deletionQueueEntries"]}
-		"cleanup-candidate-changed": #MetricsMutation & {affectedFields: ["cleanupCandidateCount", "cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes"], updatedFields: ["cleanupCandidateCount", "cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes"]}
-		"writeback-queue-changed": #MetricsMutation & {affectedFields: ["writebackQueueEntries"], updatedFields: ["writebackQueueEntries"]}
-		"protected-object-changed": #MetricsMutation & {affectedFields: ["protectedObjectEntries"], updatedFields: ["protectedObjectEntries"]}
-		"initialization-warning-changed": #MetricsMutation & {affectedFields: ["initializationWarnings"], updatedFields: ["initializationWarnings"]}
-		"distribution-state-changed": #MetricsMutation & {affectedFields: ["recoverableMissingFiles", "unrecoverableMissingFiles"], updatedFields: ["recoverableMissingFiles", "unrecoverableMissingFiles"]}
+		"namespace-object-created-removed": #MetricsMutation & {detectionPoint: "putObject/deleteObject and putHeader/deleteHeader", updateOwner: "metricsCollector", affectedFields: ["namespaceObjectCount", "headerIndexEntries"], updatedFields: ["namespaceObjectCount", "headerIndexEntries"]}
+		"directory-entry-added-removed": #MetricsMutation & {detectionPoint: "Namespace children publication/removal", updateOwner: "metricsCollector", affectedFields: ["directoryEntryCount"], updatedFields: ["directoryEntryCount"]}
+		"symlink-target-changed": #MetricsMutation & {detectionPoint: "Symlink publish/removal", updateOwner: "metricsCollector", affectedFields: ["symlinkTargetBytes"], updatedFields: ["symlinkTargetBytes"]}
+		"stripe-cache-entry-changed": #MetricsMutation & {detectionPoint: "updateFileRuntimeMetrics after cache mutation", updateOwner: "metricsCollector", affectedFields: ["stripeCacheEntries", "stripeCacheDataBytes"], updatedFields: ["stripeCacheEntries", "stripeCacheDataBytes"]}
+		"zero-range-changed": #MetricsMutation & {detectionPoint: "updateFileRuntimeMetrics after zero-range mutation", updateOwner: "metricsCollector", affectedFields: ["zeroStripeRangeCount"], updatedFields: ["zeroStripeRangeCount"]}
+		"cache-lock-changed": #MetricsMutation & {detectionPoint: "updateFileRuntimeMetrics after stripe-lock-set mutation", updateOwner: "metricsCollector", affectedFields: ["stripeCacheLockEntries"], updatedFields: ["stripeCacheLockEntries"]}
+		"deletion-queue-changed": #MetricsMutation & {detectionPoint: "enqueueDeletion/removeDeletion", updateOwner: "metricsCollector", affectedFields: ["deletionQueueEntries"], updatedFields: ["deletionQueueEntries"]}
+		"cleanup-candidate-changed": #MetricsMutation & {detectionPoint: "rebuildCleanupCandidateQueue/removeCleanupCandidates", updateOwner: "metricsCollector", affectedFields: ["cleanupCandidateCount", "cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes"], updatedFields: ["cleanupCandidateCount", "cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes"]}
+		"writeback-queue-changed": #MetricsMutation & {detectionPoint: "enqueueDirtyWritebackLocked/dequeueWriteback/requeueWriteback", updateOwner: "metricsCollector", affectedFields: ["writebackQueueEntries"], updatedFields: ["writebackQueueEntries"]}
+		"protected-object-changed": #MetricsMutation & {detectionPoint: "addProtected", updateOwner: "metricsCollector", affectedFields: ["protectedObjectEntries"], updatedFields: ["protectedObjectEntries"]}
+		"initialization-warning-changed": #MetricsMutation & {detectionPoint: "addInitializationWarning", updateOwner: "metricsCollector", affectedFields: ["initializationWarnings"], updatedFields: ["initializationWarnings"]}
+		"distribution-state-changed": #MetricsMutation & {detectionPoint: "startup snapshot; sync Write/Fsync/Flush/Writeback/Truncate/SetAttr/Cleanup commits; and Unlink reachability refresh via rebuildMissingLogicalFileStates", updateOwner: "metricsCollector", affectedFields: ["recoverableMissingFiles", "unrecoverableMissingFiles"], updatedFields: ["recoverableMissingFiles", "unrecoverableMissingFiles"]}
 	})
 })
 

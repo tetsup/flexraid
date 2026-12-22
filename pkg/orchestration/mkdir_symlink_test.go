@@ -44,9 +44,15 @@ func newNamespaceFixture(t *testing.T) namespaceFixture {
 	layer.objects = map[shared.ObjectID]*runtimeObject{rootID: root}
 	layer.root = root
 	layer.headers = map[shared.ObjectID]header{rootID: rootHeader}
+	layer.metrics = newMetricsCollector()
+	if err := layer.refreshMetricsSnapshot(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	return namespaceFixture{layer: layer, ios: ios, roots: roots, rootID: rootID}
 }
 
+// MetricsContractTest: directory-entry-added-removed
+// MetricsContractTest: symlink-target-changed
 func TestMkdirPersistsAndPublishesDirectory(t *testing.T) {
 	fixture := newNamespaceFixture(t)
 	created, err := fixture.layer.Mkdir(MkdirRequest{ParentID: fixture.rootID, Name: "documents", Mode: 0750, UID: 123, GID: 456})

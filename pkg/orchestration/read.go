@@ -27,6 +27,7 @@ type ReadResponse struct {
 // A valid handle from Open is mandatory.
 func (layer *Orchestration) Read(request ReadRequest) (response ReadResponse, err error) {
 	started := time.Now()
+	defer layer.updateFileRuntimeMetrics(request.ObjectID)
 	group, lockErr := layer.lockFileObjects(request.ObjectID, objectLockShared)
 	if lockErr != nil {
 		return response, lockErr
