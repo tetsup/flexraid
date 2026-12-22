@@ -1752,6 +1752,48 @@ run_case \
   "application: #MetricsDeltaApplication" \
   "reject"
 
+run_case \
+  "metrics-file-inventory-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_file_inventory_valid.json" \
+  $'snapshot: #MetricsFileInventorySnapshot\ncheck: snapshot.objects["object-a"].stripeCount == 3 && snapshot.objects["object-a"].registeredPhysicalFileCount == 7 && snapshot.objects["object-a"].confirmedMissingFileCount == 2 && snapshot.objects["object-a"].recoverableMissingFiles == 0 && snapshot.objects["object-a"].unrecoverableMissingFiles == 1 && snapshot.objects["object-c"].recoverableMissingFiles == 1 && snapshot.objects["object-b"].registeredPhysicalFileCount == 3 && snapshot.objects["object-b"].recoverableMissingFiles == 0' \
+  "pass"
+
+run_case \
+  "metrics-file-inventory-mutation-coverage-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_file_inventory_mutation_coverage_valid.json" \
+  "coverage: #MetricsInventoryMutationCoverage" \
+  "pass"
+
+run_case \
+  "metrics-file-inventory-unlink-does-not-mark-missing-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_file_inventory_unlink_invalid.json" \
+  "coverage: #MetricsInventoryMutationCoverage" \
+  "reject"
+
+run_case \
+  "metrics-file-inventory-duplicate-missing-key-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_file_inventory_duplicate_missing_key_invalid.json" \
+  "snapshot: #MetricsFileInventorySnapshot" \
+  "reject"
+
+run_case \
+  "metrics-file-inventory-missing-unclassified-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_file_inventory_missing_unclassified_invalid.json" \
+  "snapshot: #MetricsFileInventorySnapshot" \
+  "reject"
+
+run_case \
+  "metrics-file-inventory-read-failure-delta-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_file_inventory_read_failure_delta_valid.json" \
+  $'delta: #MetricsStripeInventoryDelta\ncheck: delta.mutationID == "physical-file-read-failed" && delta.fileKey == "file-key-1" && delta.before.registeredPhysicalFileCount == delta.after.registeredPhysicalFileCount && delta.after.confirmedMissingFileCount == delta.before.confirmedMissingFileCount + 1 && len(delta.after.confirmedMissingFileKeys) == len(delta.before.confirmedMissingFileKeys) + 1 && delta.effectiveApplicationCount == 1' \
+  "pass"
+
 # Validate the exported API lock catalog against the public API inventory.
 python3 - "$repo_root/spec/public_api_inventory.json" "$repo_root/spec/api_lock_contracts.json" "$tmp_dir/api_lock_catalog.json" <<'PY'
 import json

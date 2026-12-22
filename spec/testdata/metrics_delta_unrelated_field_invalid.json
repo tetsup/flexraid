@@ -125,7 +125,7 @@
           ]
         },
         "distribution-state-changed": {
-          "detectionPoint": "startup snapshot; sync Write/Fsync/Flush/Writeback/Truncate/SetAttr/Cleanup commits; and Unlink reachability refresh via rebuildMissingLogicalFileStates",
+          "detectionPoint": "startup snapshot and confirmed Distribution read failures; clear only after committed repair or replacement",
           "updateOwner": "metricsCollector",
           "affectedFields": [
             "recoverableMissingFiles",

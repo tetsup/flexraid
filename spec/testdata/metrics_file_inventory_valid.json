@@ -1,0 +1,13 @@
+{
+  "snapshot": {
+    "sourceRevision": 42,
+    "complete": true,
+    "stripes": [
+      {"objectID":"object-a","stripeID":"stripe-0","registeredPhysicalFileCount":4,"confirmedMissingFileCount":1,"confirmedMissingFileKeys":["file-key-a"],"recoverableMissing":true,"unrecoverableMissing":false},
+      {"objectID":"object-a","stripeID":"stripe-1","registeredPhysicalFileCount":2,"confirmedMissingFileCount":0,"confirmedMissingFileKeys":[],"recoverableMissing":false,"unrecoverableMissing":false},
+      {"objectID":"object-a","stripeID":"stripe-2","registeredPhysicalFileCount":1,"confirmedMissingFileCount":1,"confirmedMissingFileKeys":["file-key-b"],"recoverableMissing":false,"unrecoverableMissing":true},
+      {"objectID":"object-b","stripeID":"stripe-0","registeredPhysicalFileCount":3,"confirmedMissingFileCount":0,"confirmedMissingFileKeys":[],"recoverableMissing":false,"unrecoverableMissing":false},
+      {"objectID":"object-c","stripeID":"stripe-0","registeredPhysicalFileCount":2,"confirmedMissingFileCount":1,"confirmedMissingFileKeys":["file-key-c"],"recoverableMissing":true,"unrecoverableMissing":false}
+    ]
+  }
+}

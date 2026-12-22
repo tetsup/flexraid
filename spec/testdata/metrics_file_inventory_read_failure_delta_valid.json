@@ -1,0 +1,12 @@
+{
+  "delta": {
+    "eventID": "read-missing:file-key-1",
+    "baseRevision": 42,
+    "targetRevision": 43,
+    "mutationID": "physical-file-read-failed",
+    "fileKey": "file-key-1",
+    "before": {"objectID":"object-a","stripeID":"stripe-0","registeredPhysicalFileCount":4,"confirmedMissingFileCount":0,"confirmedMissingFileKeys":[],"recoverableMissing":false,"unrecoverableMissing":false},
+    "after": {"objectID":"object-a","stripeID":"stripe-0","registeredPhysicalFileCount":4,"confirmedMissingFileCount":1,"confirmedMissingFileKeys":["file-key-1"],"recoverableMissing":true,"unrecoverableMissing":false},
+    "effectiveApplicationCount": 1
+  }
+}

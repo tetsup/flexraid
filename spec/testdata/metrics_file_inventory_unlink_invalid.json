@@ -1,0 +1,11 @@
+{
+  "coverage": {
+    "mutations": {
+      "namespace-unlinked": {
+        "detectionPoint": "Namespace removes reachability; physical inventory is unchanged until physical deletion commits",
+        "affectedFields": ["confirmedMissingFileCount"],
+        "updatedFields": ["confirmedMissingFileCount"]
+      }
+    }
+  }
+}
