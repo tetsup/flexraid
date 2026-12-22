@@ -345,8 +345,9 @@ func TestRuntimeMetricsContributionRejectsUnrelatedFieldsAndInvalidArithmetic(t 
 	}
 }
 
+// MetricsContractTest: directory-entry-added-removed
 // MetricsContractTest: distribution-state-changed
-func TestUnlinkRefreshesLogicalMissingFileMetricsForUnreachableFiles(t *testing.T) {
+func TestUnlinkPreservesLogicalMissingFileMetricsForUnreachableFiles(t *testing.T) {
 	fixture := newNamespaceFixture(t)
 	created, err := fixture.layer.Create(CreateRequest{ParentID: fixture.rootID, Name: "missing-file", Mode: 0644})
 	if err != nil {
@@ -379,8 +380,8 @@ func TestUnlinkRefreshesLogicalMissingFileMetricsForUnreachableFiles(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after.RecoverableMissingFileCount != 0 || after.UnrecoverableMissingFileCount != 0 {
-		t.Fatalf("missing-file counts after unlink = (%d,%d), want (0,0)", after.RecoverableMissingFileCount, after.UnrecoverableMissingFileCount)
+	if after.RecoverableMissingFileCount != before.RecoverableMissingFileCount || after.UnrecoverableMissingFileCount != before.UnrecoverableMissingFileCount {
+		t.Fatalf("missing-file counts after unlink = (%d,%d), want unchanged (%d,%d)", after.RecoverableMissingFileCount, after.UnrecoverableMissingFileCount, before.RecoverableMissingFileCount, before.UnrecoverableMissingFileCount)
 	}
 }
 

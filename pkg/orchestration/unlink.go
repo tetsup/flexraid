@@ -22,14 +22,6 @@ type UnlinkResponse struct{}
 // are kept in separate internal functions.
 func (layer *Orchestration) Unlink(request UnlinkRequest) (response UnlinkResponse, err error) {
 	started := time.Now()
-	namespaceChanged := false
-	defer func() {
-		if namespaceChanged {
-			if refreshErr := layer.refreshMissingFileStates(context.Background()); refreshErr != nil && layer.logger != nil {
-				layer.logger.Error("refresh missing-file Metrics state failed", "operation", "Unlink", "error", refreshErr)
-			}
-		}
-	}()
 	group, lockErr := layer.lockNamespaceEntries(objectLockExclusive, true, namespaceLockEntry{parentID: request.ParentID, name: request.Name})
 	if lockErr != nil {
 		return response, lockErr
@@ -47,7 +39,6 @@ func (layer *Orchestration) Unlink(request UnlinkRequest) (response UnlinkRespon
 	if err != nil {
 		return response, err
 	}
-	namespaceChanged = true
 	parent := layer.getObject(request.ParentID)
 	if err = layer.touchDirectoryLocked(request.Context, parent, time.Now()); err != nil {
 		return UnlinkResponse{}, fmt.Errorf("update parent directory timestamps: %w", err)
@@ -57,7 +48,6 @@ func (layer *Orchestration) Unlink(request UnlinkRequest) (response UnlinkRespon
 
 // MetricsMutation: symlink-target-changed
 // MetricsMutation: directory-entry-added-removed
-// MetricsMutation: distribution-state-changed
 func (layer *Orchestration) unlinkLocked(request UnlinkRequest) (response UnlinkResponse, err error) {
 	ctx := request.Context
 	if ctx == nil {
