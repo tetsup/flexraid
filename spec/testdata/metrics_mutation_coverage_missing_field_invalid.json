@@ -1,0 +1,137 @@
+{
+  "coverage": {
+    "mutations": {
+      "namespace-object-created-removed": {
+        "detectionPoint": "Orchestration.Namespace.ObjectLifecycle",
+        "updateOwner": "Orchestration",
+        "affectedFields": [
+          "namespaceObjectCount",
+          "headerIndexEntries"
+        ],
+        "updatedFields": [
+          "namespaceObjectCount",
+          "headerIndexEntries"
+        ]
+      },
+      "directory-entry-added-removed": {
+        "detectionPoint": "Orchestration.Namespace.EntryMutation",
+        "updateOwner": "Orchestration",
+        "affectedFields": [
+          "directoryEntryCount"
+        ],
+        "updatedFields": [
+          "directoryEntryCount"
+        ]
+      },
+      "symlink-target-changed": {
+        "detectionPoint": "Orchestration.Symlink.TargetMutation",
+        "updateOwner": "Orchestration",
+        "affectedFields": [
+          "symlinkTargetBytes"
+        ],
+        "updatedFields": [
+          "symlinkTargetBytes"
+        ]
+      },
+      "stripe-cache-entry-changed": {
+        "detectionPoint": "Orchestration.StripeCache.EntryMutation",
+        "updateOwner": "Orchestration",
+        "affectedFields": [
+          "stripeCacheEntries",
+          "stripeCacheDataBytes"
+        ],
+        "updatedFields": [
+          "stripeCacheEntries"
+        ]
+      },
+      "zero-range-changed": {
+        "detectionPoint": "Orchestration.ZeroRange.Mutation",
+        "updateOwner": "Orchestration",
+        "affectedFields": [
+          "zeroStripeRangeCount"
+        ],
+        "updatedFields": [
+          "zeroStripeRangeCount"
+        ]
+      },
+      "cache-lock-changed": {
+        "detectionPoint": "Orchestration.StripeCacheLock.Mutation",
+        "updateOwner": "Orchestration",
+        "affectedFields": [
+          "stripeCacheLockEntries"
+        ],
+        "updatedFields": [
+          "stripeCacheLockEntries"
+        ]
+      },
+      "deletion-queue-changed": {
+        "detectionPoint": "Orchestration.DeletionQueue.Mutation",
+        "updateOwner": "Orchestration",
+        "affectedFields": [
+          "deletionQueueEntries"
+        ],
+        "updatedFields": [
+          "deletionQueueEntries"
+        ]
+      },
+      "cleanup-candidate-changed": {
+        "detectionPoint": "Orchestration.CleanupCandidate.Mutation",
+        "updateOwner": "Orchestration",
+        "affectedFields": [
+          "cleanupCandidateCount",
+          "cleanupCandidateFileCount",
+          "cleanupCandidateFileBytes",
+          "cleanupCandidateReclaimableBytes"
+        ],
+        "updatedFields": [
+          "cleanupCandidateCount",
+          "cleanupCandidateFileCount",
+          "cleanupCandidateFileBytes",
+          "cleanupCandidateReclaimableBytes"
+        ]
+      },
+      "writeback-queue-changed": {
+        "detectionPoint": "Orchestration.WritebackQueue.Mutation",
+        "updateOwner": "Orchestration",
+        "affectedFields": [
+          "writebackQueueEntries"
+        ],
+        "updatedFields": [
+          "writebackQueueEntries"
+        ]
+      },
+      "protected-object-changed": {
+        "detectionPoint": "Orchestration.ProtectedObjects.Mutation",
+        "updateOwner": "Orchestration",
+        "affectedFields": [
+          "protectedObjectEntries"
+        ],
+        "updatedFields": [
+          "protectedObjectEntries"
+        ]
+      },
+      "initialization-warning-changed": {
+        "detectionPoint": "Orchestration.InitializationWarning.Mutation",
+        "updateOwner": "Orchestration",
+        "affectedFields": [
+          "initializationWarnings"
+        ],
+        "updatedFields": [
+          "initializationWarnings"
+        ]
+      },
+      "distribution-state-changed": {
+        "detectionPoint": "Orchestration.DistributionStateChanged",
+        "updateOwner": "Orchestration",
+        "affectedFields": [
+          "recoverableMissingFiles",
+          "unrecoverableMissingFiles"
+        ],
+        "updatedFields": [
+          "recoverableMissingFiles",
+          "unrecoverableMissingFiles"
+        ]
+      }
+    }
+  }
+}

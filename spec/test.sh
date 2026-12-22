@@ -1668,6 +1668,90 @@ run_case \
   "pass"
 
 
+run_case \
+  "metrics-aggregate-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_aggregate_valid.json" \
+  "aggregate: #MetricsAggregate" \
+  "pass"
+
+run_case \
+  "metrics-aggregate-mismatch-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_aggregate_mismatch_invalid.json" \
+  "aggregate: #MetricsAggregate" \
+  "reject"
+
+run_case \
+  "metrics-initial-state-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_initial_valid.json" \
+  "state: #MetricsInitialState" \
+  "pass"
+
+run_case \
+  "metrics-initial-state-incomplete-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_initial_incomplete_invalid.json" \
+  "state: #MetricsInitialState" \
+  "reject"
+
+run_case \
+  "metrics-mutation-coverage-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_mutation_coverage_valid.json" \
+  "coverage: #MetricsMutationCoverage" \
+  "pass"
+
+run_case \
+  "metrics-mutation-coverage-missing-field-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_mutation_coverage_missing_field_invalid.json" \
+  "coverage: #MetricsMutationCoverage" \
+  "reject"
+
+run_case \
+  "metrics-delta-replacement-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_delta_valid.json" \
+  "application: #MetricsDeltaApplication" \
+  "pass"
+
+run_case \
+  "metrics-delta-aggregate-mismatch-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_delta_aggregate_mismatch_invalid.json" \
+  "application: #MetricsDeltaApplication" \
+  "reject"
+
+run_case \
+  "metrics-initial-state-aggregate-mismatch-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_initial_aggregate_mismatch_invalid.json" \
+  "state: #MetricsInitialState" \
+  "reject"
+
+run_case \
+  "metrics-delta-unrelated-field-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_delta_unrelated_field_invalid.json" \
+  "application: #MetricsDeltaApplication" \
+  "reject"
+
+run_case \
+  "metrics-delta-duplicate-event-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_delta_duplicate_event_invalid.json" \
+  "application: #MetricsDeltaApplication" \
+  "reject"
+
+run_case \
+  "metrics-delta-double-apply-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_delta_double_apply_invalid.json" \
+  "application: #MetricsDeltaApplication" \
+  "reject"
+
 # Validate the exported API lock catalog against the public API inventory.
 python3 - "$repo_root/spec/public_api_inventory.json" "$repo_root/spec/api_lock_contracts.json" "$tmp_dir/api_lock_catalog.json" <<'PY'
 import json

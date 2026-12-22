@@ -1,0 +1,75 @@
+{
+  "state": {
+    "sourceSnapshotComplete": true,
+    "sourceRevision": 12,
+    "appliedRevision": 12,
+    "contributions": [
+      {
+        "sourceID": "root",
+        "values": {
+          "namespaceObjectCount": 1,
+          "directoryEntryCount": 1,
+          "symlinkTargetBytes": 0,
+          "stripeCacheEntries": 0,
+          "stripeCacheDataBytes": 0,
+          "zeroStripeRangeCount": 0,
+          "stripeCacheLockEntries": 0,
+          "deletionQueueEntries": 0,
+          "cleanupCandidateCount": 0,
+          "writebackQueueEntries": 0,
+          "protectedObjectEntries": 0,
+          "initializationWarnings": 0,
+          "recoverableMissingFiles": 0,
+          "unrecoverableMissingFiles": 0,
+          "headerIndexEntries": 0,
+          "cleanupCandidateFileCount": 0,
+          "cleanupCandidateFileBytes": 0,
+          "cleanupCandidateReclaimableBytes": 0
+        }
+      },
+      {
+        "sourceID": "file-a",
+        "values": {
+          "namespaceObjectCount": 1,
+          "directoryEntryCount": 2,
+          "symlinkTargetBytes": 4,
+          "stripeCacheEntries": 0,
+          "stripeCacheDataBytes": 0,
+          "zeroStripeRangeCount": 0,
+          "stripeCacheLockEntries": 0,
+          "deletionQueueEntries": 0,
+          "cleanupCandidateCount": 0,
+          "writebackQueueEntries": 0,
+          "protectedObjectEntries": 0,
+          "initializationWarnings": 0,
+          "recoverableMissingFiles": 0,
+          "unrecoverableMissingFiles": 0,
+          "headerIndexEntries": 0,
+          "cleanupCandidateFileCount": 0,
+          "cleanupCandidateFileBytes": 0,
+          "cleanupCandidateReclaimableBytes": 0
+        }
+      }
+    ],
+    "aggregate": {
+      "namespaceObjectCount": 2,
+      "directoryEntryCount": 3,
+      "symlinkTargetBytes": 4,
+      "stripeCacheEntries": 0,
+      "stripeCacheDataBytes": 0,
+      "zeroStripeRangeCount": 0,
+      "stripeCacheLockEntries": 0,
+      "deletionQueueEntries": 0,
+      "cleanupCandidateCount": 0,
+      "writebackQueueEntries": 0,
+      "protectedObjectEntries": 0,
+      "initializationWarnings": 0,
+      "recoverableMissingFiles": 0,
+      "unrecoverableMissingFiles": 0,
+      "headerIndexEntries": 0,
+      "cleanupCandidateFileCount": 0,
+      "cleanupCandidateFileBytes": 0,
+      "cleanupCandidateReclaimableBytes": 0
+    }
+  }
+}
