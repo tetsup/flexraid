@@ -14,7 +14,6 @@
     "metrics": {
       "queueOwner": "Metrics",
       "aggregationOwner": "Metrics",
-      "snapshotOwner": "Metrics",
       "queueSynchronizationDomain": "MetricsEventQueue",
       "aggregationSynchronizationDomain": "MetricsAggregation",
       "queueAndAggregationLocksIndependent": true,
@@ -22,16 +21,24 @@
       "aggregationMode": "Asynchronous",
       "eventIdentityIsIdempotent": true,
       "globalRevisionIsMonotonic": true,
-      "snapshotPublication": "AtomicImmutableSnapshot",
-      "readersObservePartialAggregation": false
+      "readersObservePartialAggregation": false,
+      "aggregateUpdateMode": "EagerDelta",
+      "readMode": "LockedAggregateRead",
+      "getMetricsComplexity": "O(1)",
+      "getMetricsTriggersAggregation": false,
+      "lazyEvaluationAllowed": false,
+      "getMetricsReadLock": "RLock",
+      "reducerWriteLock": "Lock",
+      "lockHoldWork": "BoundedDeltaOnly",
+      "initializationMayTraverse": true
     },
     "managementRead": {
       "consumer": "Management",
-      "provider": "Metrics.HealthSnapshot",
+      "provider": "Metrics.GetMetrics",
       "access": "ReadOnly",
       "readsIntermediateAggregates": false,
       "readsEventQueue": false,
-      "waitsForMetricsLock": false,
+      "waitsForMetricsLock": true,
       "waitsForAggregation": false,
       "staleOrUnavailableAs": "Unknown",
       "healthStates": [
@@ -46,7 +53,6 @@
       "requiresOrdinaryWorkDrained": true,
       "mode": "Synchronous",
       "mayInspectAuthoritativeControlState": true,
-      "mayRebuildMetricsSnapshot": true,
       "mayChangeControlState": false,
       "completionDeterminesRecoveryPolicy": false,
       "recoveryApproval": "DefinedBySeparateContract"
@@ -55,11 +61,11 @@
       "lifecycleOwner": "Management",
       "healthObservation": {
         "consumer": "Management",
-        "provider": "Metrics.HealthSnapshot",
+        "provider": "Metrics.GetMetrics",
         "access": "ReadOnly",
         "readsIntermediateAggregates": false,
         "readsEventQueue": false,
-        "waitsForMetricsLock": false,
+        "waitsForMetricsLock": true,
         "waitsForAggregation": false,
         "staleOrUnavailableAs": "Unknown",
         "healthStates": [
@@ -76,7 +82,6 @@
         "requiresOrdinaryWorkDrained": true,
         "mode": "Synchronous",
         "mayInspectAuthoritativeControlState": true,
-        "mayRebuildMetricsSnapshot": true,
         "mayChangeControlState": false,
         "completionDeterminesRecoveryPolicy": false,
         "recoveryApproval": "DefinedBySeparateContract"

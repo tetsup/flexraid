@@ -37,6 +37,17 @@ import "list"
 })
 
 // Aggregate values must equal the sum of all source contributions.
+// [MetricsEagerAggregateRead]
+#MetricsEagerAggregateRead: close({
+	updateMode:                  "EagerDelta"
+	readMode:                    "ReadLockedAggregate"
+	getMetricsComplexity:        "O(1)"
+	getMetricsPerformsTraversal: bool & false
+	getMetricsPerformsRebuild:   bool & false
+	lazyEvaluation:              bool & false
+	initializationMayTraverse:   bool & true
+})
+
 // [MetricsAggregateIntegrity]
 #MetricsAggregate: {
 	contributions: [...#MetricsContribution]
@@ -133,6 +144,8 @@ import "list"
 	after:                     #MetricsValues
 })
 
+// Reducer eagerly updates the retained final aggregate on every accepted event.
+// GetMetrics only reads that aggregate; it never evaluates pending deltas.
 // The resulting aggregate is the prior aggregate plus each source's
 // (new contribution - old contribution), exactly once per event.
 // [MetricsDeltaApplication]
@@ -311,6 +324,11 @@ import "list"
 	targetRevision:                    int & >baseRevision
 	mutationID:                        #MetricsInventoryMutationID
 	fileKey:                           string & !=""
+	versionUpdateScope:                "TargetVersionOnly"
+	stripeSummaryUpdate:               "CachedCounterDelta"
+	objectSummaryUpdate:               "CachedCounterDelta"
+	globalAggregateUpdate:             "CachedCounterDelta"
+	updateComplexity:                  "O(1)"
 	before:                            #MetricsStripeFileInventory
 	after:                             #MetricsStripeFileInventory
 	effectiveApplicationCount:         1

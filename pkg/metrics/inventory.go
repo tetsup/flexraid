@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"sync"
-	"sync/atomic"
 
 	"github.com/tetsup/flexraid/pkg/distribution"
 	"github.com/tetsup/flexraid/pkg/shared"
@@ -16,10 +15,10 @@ var (
 	ErrInventoryAlreadyBuilt   = errors.New("metrics inventory is already initialized")
 	ErrInvalidInventoryEvent   = errors.New("invalid metrics inventory event")
 	ErrInventoryEventConflict  = errors.New("metrics inventory event conflicts with current state")
-	ErrInventoryRevisionGap    = errors.New("metrics inventory event revision does not follow the current snapshot")
+	ErrInventoryRevisionGap    = errors.New("metrics inventory event revision does not follow the current aggregate")
 )
 
-// EventEnvelope binds an event to the immutable snapshot revision it replaces.
+// EventEnvelope binds an event to the aggregate revision it replaces.
 type EventEnvelope struct {
 	ID             string
 	BaseRevision   uint64
@@ -37,13 +36,18 @@ type versionIdentity struct {
 }
 
 type versionInventory struct {
-	layout  storage.LayoutID
-	files   map[storage.FileKey]struct{}
-	missing map[storage.FileKey]struct{}
+	layout        storage.LayoutID
+	files         map[storage.FileKey]struct{}
+	missing       map[storage.FileKey]struct{}
+	recoverable   bool
+	unrecoverable bool
 }
 
 type stripeInventory struct {
-	versions map[versionIdentity]*versionInventory
+	versions              map[versionIdentity]*versionInventory
+	summary               stripeSummary
+	recoverableVersions   uint64
+	unrecoverableVersions uint64
 }
 
 type stripeSummary struct {
@@ -61,10 +65,10 @@ type objectInventory struct {
 	unrecoverableStripes uint64
 }
 
-// InventorySnapshot is the immutable, constant-time Management read model.
+// InventoryMetrics contains the eagerly maintained aggregate read by GetMetrics.
 // ObjectCount includes Objects with at least one registered physical Stripe;
 // the two Missing fields count Objects, not individual missing chunks.
-type InventorySnapshot struct {
+type InventoryMetrics struct {
 	Complete                    bool
 	Revision                    uint64
 	StripeCount                 uint64
@@ -88,8 +92,7 @@ type Inventory struct {
 	lastEventID  string
 	stripes      map[stripeIdentity]*stripeInventory
 	objects      map[shared.ObjectID]*objectInventory
-	snapshot     InventorySnapshot
-	published    atomic.Pointer[InventorySnapshot]
+	metrics      InventoryMetrics
 }
 
 func NewInventory() *Inventory {
@@ -170,7 +173,11 @@ func (i *Inventory) Initialize(fileKeys []storage.FileKey) error {
 	i.stripes = stripes
 	i.objects = make(map[shared.ObjectID]*objectInventory)
 	for identity, stripe := range stripes {
-		summary := summarizeStripe(stripe)
+		for _, version := range stripe.versions {
+			refreshVersionSummary(version)
+			addVersionSummary(stripe, version)
+		}
+		summary := stripe.summary
 		object := i.objects[identity.objectID]
 		if object == nil {
 			object = &objectInventory{stripes: make(map[stripeIdentity]stripeSummary)}
@@ -180,20 +187,18 @@ func (i *Inventory) Initialize(fileKeys []storage.FileKey) error {
 		addStripeSummary(object, summary)
 	}
 	i.ready = true
-	i.snapshot = InventorySnapshot{Complete: true, StripeCount: uint64(len(i.stripes)), ObjectCount: uint64(len(i.objects))}
+	i.metrics = InventoryMetrics{Complete: true, StripeCount: uint64(len(i.stripes)), ObjectCount: uint64(len(i.objects))}
 	for _, stripe := range i.stripes {
-		summary := summarizeStripe(stripe)
-		i.snapshot.RegisteredPhysicalFileCount += summary.registered
-		i.snapshot.ConfirmedMissingFileCount += summary.missing
+		i.metrics.RegisteredPhysicalFileCount += stripe.summary.registered
+		i.metrics.ConfirmedMissingFileCount += stripe.summary.missing
 	}
 	for _, object := range i.objects {
 		if object.unrecoverableStripes > 0 {
-			i.snapshot.UnrecoverableMissingFiles++
+			i.metrics.UnrecoverableMissingFiles++
 		} else if object.recoverableStripes > 0 {
-			i.snapshot.RecoverableMissingFiles++
+			i.metrics.RecoverableMissingFiles++
 		}
 	}
-	i.publishSnapshotLocked()
 	return nil
 }
 
@@ -223,8 +228,7 @@ func (i *Inventory) Apply(envelope EventEnvelope) (ApplyResult, error) {
 	case NamespaceUnlinked:
 		i.lastRevision = envelope.TargetRevision
 		i.lastEventID = envelope.ID
-		i.snapshot.Revision = envelope.TargetRevision
-		i.publishSnapshotLocked()
+		i.metrics.Revision = envelope.TargetRevision
 		return ApplyResult{Applied: true}, nil
 	case *NamespaceUnlinked:
 		if event == nil {
@@ -232,8 +236,7 @@ func (i *Inventory) Apply(envelope EventEnvelope) (ApplyResult, error) {
 		}
 		i.lastRevision = envelope.TargetRevision
 		i.lastEventID = envelope.ID
-		i.snapshot.Revision = envelope.TargetRevision
-		i.publishSnapshotLocked()
+		i.metrics.Revision = envelope.TargetRevision
 		return ApplyResult{Applied: true}, nil
 	}
 
@@ -252,15 +255,18 @@ func (i *Inventory) Apply(envelope EventEnvelope) (ApplyResult, error) {
 		stripe = &stripeInventory{versions: make(map[versionIdentity]*versionInventory)}
 	}
 	wasActive := current != nil && len(current.versions) > 0
-	oldSummary := stripeSummary{}
-	if current != nil {
-		oldSummary = summarizeStripe(current)
-	}
+	oldSummary := stripe.summary
+	versionKey := versionIdentity{version: key.StripeVersion}
+	version := stripe.versions[versionKey]
+	oldVersionSummary := summarizeVersion(version)
 	changed, err := applyInventoryEvent(stripe, key, envelope.Event)
 	if err != nil {
 		return ApplyResult{}, err
 	}
-	newSummary := summarizeStripe(stripe)
+	version = stripe.versions[versionKey]
+	newVersionSummary := summarizeVersion(version)
+	applyVersionSummaryDelta(stripe, oldVersionSummary, newVersionSummary)
+	newSummary := stripe.summary
 	object := i.objects[key.ObjectID]
 	objectExisted := object != nil
 	if object == nil {
@@ -288,35 +294,34 @@ func (i *Inventory) Apply(envelope EventEnvelope) (ApplyResult, error) {
 	newUnrecoverable := object.unrecoverableStripes > 0
 
 	if !wasActive && isActive {
-		i.snapshot.StripeCount++
+		i.metrics.StripeCount++
 	} else if wasActive && !isActive {
-		i.snapshot.StripeCount--
+		i.metrics.StripeCount--
 	}
-	i.snapshot.RegisteredPhysicalFileCount = applyUnsignedDelta(i.snapshot.RegisteredPhysicalFileCount, oldSummary.registered, newSummary.registered)
-	i.snapshot.ConfirmedMissingFileCount = applyUnsignedDelta(i.snapshot.ConfirmedMissingFileCount, oldSummary.missing, newSummary.missing)
+	i.metrics.RegisteredPhysicalFileCount = applyUnsignedDelta(i.metrics.RegisteredPhysicalFileCount, oldSummary.registered, newSummary.registered)
+	i.metrics.ConfirmedMissingFileCount = applyUnsignedDelta(i.metrics.ConfirmedMissingFileCount, oldSummary.missing, newSummary.missing)
 	if !objectExisted && len(object.stripes) > 0 {
-		i.snapshot.ObjectCount++
+		i.metrics.ObjectCount++
 	} else if objectExisted && len(object.stripes) == 0 {
-		i.snapshot.ObjectCount--
+		i.metrics.ObjectCount--
 	}
 	if oldRecoverable != newRecoverable {
 		if newRecoverable {
-			i.snapshot.RecoverableMissingFiles++
+			i.metrics.RecoverableMissingFiles++
 		} else {
-			i.snapshot.RecoverableMissingFiles--
+			i.metrics.RecoverableMissingFiles--
 		}
 	}
 	if oldUnrecoverable != newUnrecoverable {
 		if newUnrecoverable {
-			i.snapshot.UnrecoverableMissingFiles++
+			i.metrics.UnrecoverableMissingFiles++
 		} else {
-			i.snapshot.UnrecoverableMissingFiles--
+			i.metrics.UnrecoverableMissingFiles--
 		}
 	}
 	i.lastRevision = envelope.TargetRevision
 	i.lastEventID = envelope.ID
-	i.snapshot.Revision = envelope.TargetRevision
-	i.publishSnapshotLocked()
+	i.metrics.Revision = envelope.TargetRevision
 	return ApplyResult{Applied: true, Changed: changed}, nil
 }
 
@@ -397,6 +402,7 @@ func applyInventoryEvent(stripe *stripeInventory, key storage.FileKey, event Eve
 			return false, nil
 		}
 		version.files[key] = struct{}{}
+		refreshVersionSummary(version)
 		return true, nil
 
 	case PhysicalFileRemoved, *PhysicalFileRemoved:
@@ -412,6 +418,8 @@ func applyInventoryEvent(stripe *stripeInventory, key storage.FileKey, event Eve
 		delete(version.files, key)
 		if len(version.files) == 0 {
 			delete(stripe.versions, versionKey)
+		} else {
+			refreshVersionSummary(version)
 		}
 		return true, nil
 
@@ -429,6 +437,8 @@ func applyInventoryEvent(stripe *stripeInventory, key storage.FileKey, event Eve
 		delete(version.files, key)
 		if len(version.files) == 0 {
 			delete(stripe.versions, versionKey)
+		} else {
+			refreshVersionSummary(version)
 		}
 		return true, nil
 
@@ -443,6 +453,7 @@ func applyInventoryEvent(stripe *stripeInventory, key storage.FileKey, event Eve
 			return false, nil
 		}
 		version.missing[key] = struct{}{}
+		refreshVersionSummary(version)
 		return true, nil
 
 	case PhysicalFileRestored, *PhysicalFileRestored:
@@ -456,6 +467,7 @@ func applyInventoryEvent(stripe *stripeInventory, key storage.FileKey, event Eve
 			return false, fmt.Errorf("%w: restore targets a file not marked Missing", ErrInventoryEventConflict)
 		}
 		delete(version.missing, key)
+		refreshVersionSummary(version)
 		return true, nil
 	default:
 		return false, fmt.Errorf("%w: unsupported event type %T", ErrInvalidInventoryEvent, event)
@@ -466,31 +478,78 @@ func sameInventoryLayout(left, right storage.LayoutID) bool {
 	return left.Type == right.Type && left.DriveCount == right.DriveCount
 }
 
-func summarizeStripe(stripe *stripeInventory) stripeSummary {
-	var summary stripeSummary
-	for _, version := range stripe.versions {
-		summary.registered += uint64(len(version.files))
-		summary.missing += uint64(len(version.missing))
-		if len(version.missing) == 0 {
-			continue
-		}
-		available := len(version.files) - len(version.missing)
-		required := int(version.layout.DriveCount)
-		if version.layout.Type == 'P' {
-			required--
-		} else {
-			required = 1
-		}
-		if available >= required {
-			summary.recoverable = true
-		} else {
-			summary.unrecoverable = true
-		}
+func summarizeVersion(version *versionInventory) stripeSummary {
+	if version == nil {
+		return stripeSummary{}
+	}
+	return stripeSummary{
+		registered:    uint64(len(version.files)),
+		missing:       uint64(len(version.missing)),
+		recoverable:   version.recoverable,
+		unrecoverable: version.unrecoverable,
+	}
+}
+
+func refreshVersionSummary(version *versionInventory) {
+	if version == nil {
+		return
+	}
+	version.recoverable = false
+	version.unrecoverable = false
+	missing := len(version.missing)
+	if missing == 0 {
+		return
+	}
+	available := len(version.files) - missing
+	required := int(version.layout.DriveCount)
+	if version.layout.Type == 'P' {
+		required--
+	} else {
+		required = 1
+	}
+	if available >= required {
+		version.recoverable = true
+	} else {
+		version.unrecoverable = true
+	}
+}
+
+func addVersionSummary(stripe *stripeInventory, version *versionInventory) {
+	summary := summarizeVersion(version)
+	stripe.summary.registered += summary.registered
+	stripe.summary.missing += summary.missing
+	if summary.recoverable {
+		stripe.recoverableVersions++
 	}
 	if summary.unrecoverable {
-		summary.recoverable = false
+		stripe.unrecoverableVersions++
 	}
-	return summary
+	stripe.summary.recoverable = stripe.recoverableVersions > 0
+	stripe.summary.unrecoverable = stripe.unrecoverableVersions > 0
+	if stripe.summary.unrecoverable {
+		stripe.summary.recoverable = false
+	}
+}
+
+func applyVersionSummaryDelta(stripe *stripeInventory, before, after stripeSummary) {
+	stripe.summary.registered = applyUnsignedDelta(stripe.summary.registered, before.registered, after.registered)
+	stripe.summary.missing = applyUnsignedDelta(stripe.summary.missing, before.missing, after.missing)
+	if before.recoverable != after.recoverable {
+		if after.recoverable {
+			stripe.recoverableVersions++
+		} else {
+			stripe.recoverableVersions--
+		}
+	}
+	if before.unrecoverable != after.unrecoverable {
+		if after.unrecoverable {
+			stripe.unrecoverableVersions++
+		} else {
+			stripe.unrecoverableVersions--
+		}
+	}
+	stripe.summary.recoverable = stripe.recoverableVersions > 0 && stripe.unrecoverableVersions == 0
+	stripe.summary.unrecoverable = stripe.unrecoverableVersions > 0
 }
 
 func addStripeSummary(object *objectInventory, summary stripeSummary) {
@@ -538,17 +597,13 @@ func applyUnsignedDelta(total, before, after uint64) uint64 {
 	return total - (before - after)
 }
 
-func (i *Inventory) publishSnapshotLocked() {
-	snapshot := i.snapshot
-	i.published.Store(&snapshot)
-}
-
-// Snapshot returns the last fully published immutable aggregate without
-// acquiring the inventory state lock or traversing Stripe/Object maps.
-func (i *Inventory) Snapshot() (InventorySnapshot, error) {
-	snapshot := i.published.Load()
-	if snapshot == nil {
-		return InventorySnapshot{}, ErrInventoryNotInitialized
+// MetricsEagerAggregateRead: GetMetrics returns the eagerly maintained aggregate. The read lock protects
+// the same values updated by Apply; no aggregation or inventory traversal occurs.
+func (i *Inventory) GetMetrics() (InventoryMetrics, error) {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	if !i.ready {
+		return InventoryMetrics{}, ErrInventoryNotInitialized
 	}
-	return *snapshot, nil
+	return i.metrics, nil
 }

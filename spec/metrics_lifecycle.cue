@@ -16,13 +16,12 @@ package spec
 	controlReadsMetricsForCorrectnessDecisions: bool & false
 })
 
-// Metrics owns an independent event queue, aggregation state, and published
-// snapshots. The aggregator must never acquire Control locks.
+// Metrics owns an independent event queue and eagerly maintained aggregate.
+// The reducer must never acquire Control locks.
 // [MetricsIndependentProcessing]
 #MetricsIndependentProcessing: close({
 	queueOwner:                          "Metrics"
 	aggregationOwner:                    "Metrics"
-	snapshotOwner:                       "Metrics"
 	queueSynchronizationDomain:          "MetricsEventQueue"
 	aggregationSynchronizationDomain:    "MetricsAggregation"
 	queueAndAggregationLocksIndependent: bool & true
@@ -30,7 +29,15 @@ package spec
 	aggregationMode:                     "Asynchronous"
 	eventIdentityIsIdempotent:           bool & true
 	globalRevisionIsMonotonic:           bool & true
-	snapshotPublication:                 "AtomicImmutableSnapshot"
+	aggregateUpdateMode:                 "EagerDelta"
+	readMode:                            "LockedAggregateRead"
+	getMetricsComplexity:                "O(1)"
+	getMetricsTriggersAggregation:       bool & false
+	lazyEvaluationAllowed:               bool & false
+	getMetricsReadLock:                  "RLock"
+	reducerWriteLock:                    "Lock"
+	lockHoldWork:                        "BoundedDeltaOnly"
+	initializationMayTraverse:           bool & true
 	readersObservePartialAggregation:    bool & false
 })
 
@@ -39,11 +46,11 @@ package spec
 // [MetricsManagementReadBoundary]
 #MetricsManagementReadBoundary: close({
 	consumer:                    "Management"
-	provider:                    "Metrics.HealthSnapshot"
+	provider:                    "Metrics.GetMetrics"
 	access:                      "ReadOnly"
 	readsIntermediateAggregates: bool & false
 	readsEventQueue:             bool & false
-	waitsForMetricsLock:         bool & false
+	waitsForMetricsLock:         bool & true
 	waitsForAggregation:         bool & false
 	staleOrUnavailableAs:        "Unknown"
 	healthStates: ["Healthy", "Degraded", "Critical", "Unknown"]
@@ -58,7 +65,6 @@ package spec
 	requiresOrdinaryWorkDrained:         bool & true
 	mode:                                "Synchronous"
 	mayInspectAuthoritativeControlState: bool & true
-	mayRebuildMetricsSnapshot:           bool & true
 	mayChangeControlState:               bool & false
 	completionDeterminesRecoveryPolicy:  bool & false
 	recoveryApproval:                    "DefinedBySeparateContract"

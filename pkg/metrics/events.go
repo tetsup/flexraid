@@ -28,7 +28,7 @@ type Event interface {
 }
 
 // Publisher accepts an event into the Metrics-owned queue. Publish returns
-// after queue insertion; it must not wait for aggregation or snapshot updates.
+// after queue insertion; it must not wait for aggregation or aggregate updates.
 // Context cancellation applies only before acceptance; accepted events remain queued.
 // The queue owns stable event identity and a globally monotonic revision.
 type Publisher interface {

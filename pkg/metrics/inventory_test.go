@@ -39,9 +39,9 @@ func applyInventoryEventForTest(t *testing.T, inventory *Inventory, id string, r
 	return result
 }
 
-func snapshotInventoryForTest(t *testing.T, inventory *Inventory) InventorySnapshot {
+func getInventoryMetricsForTest(t *testing.T, inventory *Inventory) InventoryMetrics {
 	t.Helper()
-	snapshot, err := inventory.Snapshot()
+	snapshot, err := inventory.GetMetrics()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestInventoryInitializeBuildsRegisteredFilesWithoutRestoringMissing(t *test
 		t.Fatal(err)
 	}
 
-	snapshot := snapshotInventoryForTest(t, inventory)
+	snapshot := getInventoryMetricsForTest(t, inventory)
 	if !snapshot.Complete || snapshot.ObjectCount != 1 || snapshot.StripeCount != 2 {
 		t.Fatalf("unexpected initial snapshot: %+v", snapshot)
 	}
@@ -91,7 +91,7 @@ func TestInventoryMissingEventsUpdateStripeAndObjectContributions(t *testing.T) 
 	if !result.Applied || !result.Changed {
 		t.Fatalf("first Missing event result = %+v", result)
 	}
-	snapshot := snapshotInventoryForTest(t, inventory)
+	snapshot := getInventoryMetricsForTest(t, inventory)
 	if snapshot.ConfirmedMissingFileCount != 1 || snapshot.RecoverableMissingFiles != 1 || snapshot.UnrecoverableMissingFiles != 0 {
 		t.Fatalf("one missing mirror copy should remain recoverable: %+v", snapshot)
 	}
@@ -100,7 +100,7 @@ func TestInventoryMissingEventsUpdateStripeAndObjectContributions(t *testing.T) 
 	if !result.Applied || !result.Changed {
 		t.Fatalf("second Missing event result = %+v", result)
 	}
-	snapshot = snapshotInventoryForTest(t, inventory)
+	snapshot = getInventoryMetricsForTest(t, inventory)
 	if snapshot.ConfirmedMissingFileCount != 2 || snapshot.RecoverableMissingFiles != 0 || snapshot.UnrecoverableMissingFiles != 1 {
 		t.Fatalf("all mirror copies missing should be unrecoverable: %+v", snapshot)
 	}
@@ -117,13 +117,13 @@ func TestInventoryParityRecoverabilityUsesDataThreshold(t *testing.T) {
 	}
 
 	applyInventoryEventForTest(t, inventory, "parity-missing-1", 1, PhysicalFileMissingConfirmed{FileKey: data1})
-	snapshot := snapshotInventoryForTest(t, inventory)
+	snapshot := getInventoryMetricsForTest(t, inventory)
 	if snapshot.RecoverableMissingFiles != 1 || snapshot.UnrecoverableMissingFiles != 0 {
 		t.Fatalf("one missing parity stripe chunk should be recoverable: %+v", snapshot)
 	}
 
 	applyInventoryEventForTest(t, inventory, "parity-missing-2", 2, PhysicalFileMissingConfirmed{FileKey: data2})
-	snapshot = snapshotInventoryForTest(t, inventory)
+	snapshot = getInventoryMetricsForTest(t, inventory)
 	if snapshot.RecoverableMissingFiles != 0 || snapshot.UnrecoverableMissingFiles != 1 {
 		t.Fatalf("two missing parity stripe chunks should be unrecoverable: %+v", snapshot)
 	}
@@ -142,14 +142,14 @@ func TestInventoryRestoreAndMissingRemovalUpdateCounts(t *testing.T) {
 
 	applyInventoryEventForTest(t, inventory, "missing", 1, PhysicalFileMissingConfirmed{FileKey: first})
 	applyInventoryEventForTest(t, inventory, "restored", 2, PhysicalFileRestored{FileKey: first})
-	snapshot := snapshotInventoryForTest(t, inventory)
+	snapshot := getInventoryMetricsForTest(t, inventory)
 	if snapshot.ConfirmedMissingFileCount != 0 || snapshot.RecoverableMissingFiles != 0 || snapshot.UnrecoverableMissingFiles != 0 {
 		t.Fatalf("restore did not clear Missing contribution: %+v", snapshot)
 	}
 
 	applyInventoryEventForTest(t, inventory, "missing-again", 3, PhysicalFileMissingConfirmed{FileKey: first})
 	applyInventoryEventForTest(t, inventory, "remove-missing", 4, PhysicalFileRemovedMissing{FileKey: first})
-	snapshot = snapshotInventoryForTest(t, inventory)
+	snapshot = getInventoryMetricsForTest(t, inventory)
 	if snapshot.RegisteredPhysicalFileCount != 1 || snapshot.ConfirmedMissingFileCount != 0 {
 		t.Fatalf("removing a Missing file did not update inventory: %+v", snapshot)
 	}
@@ -169,7 +169,7 @@ func TestInventoryPresentRemovalDoesNotCreateMissingState(t *testing.T) {
 	}
 
 	applyInventoryEventForTest(t, inventory, "remove-present", 1, PhysicalFileRemoved{FileKey: first})
-	snapshot := snapshotInventoryForTest(t, inventory)
+	snapshot := getInventoryMetricsForTest(t, inventory)
 	if snapshot.RegisteredPhysicalFileCount != 1 || snapshot.ConfirmedMissingFileCount != 0 {
 		t.Fatalf("present removal changed wrong inventory fields: %+v", snapshot)
 	}
@@ -191,7 +191,7 @@ func TestInventoryRejectsInvalidTransitionsWithoutPartialMutation(t *testing.T) 
 	if !errors.Is(err, ErrInventoryEventConflict) {
 		t.Fatalf("invalid removal error = %v, want conflict", err)
 	}
-	snapshot := snapshotInventoryForTest(t, inventory)
+	snapshot := getInventoryMetricsForTest(t, inventory)
 	if snapshot.RegisteredPhysicalFileCount != 1 || snapshot.ConfirmedMissingFileCount != 0 || snapshot.Revision != 0 {
 		t.Fatalf("invalid event partially changed inventory: %+v", snapshot)
 	}
@@ -211,7 +211,7 @@ func TestInventoryIgnoresStaleRevisionAndKeepsUnlinkInventoryUnchanged(t *testin
 	if result.Applied {
 		t.Fatalf("stale event was applied: %+v", result)
 	}
-	snapshot := snapshotInventoryForTest(t, inventory)
+	snapshot := getInventoryMetricsForTest(t, inventory)
 	if snapshot.RegisteredPhysicalFileCount != 1 || snapshot.ConfirmedMissingFileCount != 0 || snapshot.Revision != 1 {
 		t.Fatalf("Unlink or stale delivery changed inventory: %+v", snapshot)
 	}
@@ -242,7 +242,7 @@ func TestInventoryPhysicalFileCreatedAddsOnlyItsStripeContribution(t *testing.T)
 	if !result.Applied || !result.Changed {
 		t.Fatalf("create result = %+v", result)
 	}
-	snapshot := snapshotInventoryForTest(t, inventory)
+	snapshot := getInventoryMetricsForTest(t, inventory)
 	if snapshot.ObjectCount != 1 || snapshot.StripeCount != 2 || snapshot.RegisteredPhysicalFileCount != 2 {
 		t.Fatalf("new Stripe contribution was not added: %+v", snapshot)
 	}
@@ -260,13 +260,13 @@ func TestInventoryObjectRollupUsesUnrecoverablePrecedenceAcrossStripes(t *testin
 
 	applyInventoryEventForTest(t, inventory, "recoverable", 1, PhysicalFileMissingConfirmed{FileKey: recoverableFirst})
 	applyInventoryEventForTest(t, inventory, "unrecoverable", 2, PhysicalFileMissingConfirmed{FileKey: unrecoverable})
-	snapshot := snapshotInventoryForTest(t, inventory)
+	snapshot := getInventoryMetricsForTest(t, inventory)
 	if snapshot.RecoverableMissingFiles != 0 || snapshot.UnrecoverableMissingFiles != 1 {
 		t.Fatalf("Unrecoverable Stripe did not take precedence: %+v", snapshot)
 	}
 
 	applyInventoryEventForTest(t, inventory, "restore", 3, PhysicalFileRestored{FileKey: unrecoverable})
-	snapshot = snapshotInventoryForTest(t, inventory)
+	snapshot = getInventoryMetricsForTest(t, inventory)
 	if snapshot.RecoverableMissingFiles != 1 || snapshot.UnrecoverableMissingFiles != 0 {
 		t.Fatalf("Object did not return to Recoverable after restoration: %+v", snapshot)
 	}
@@ -281,7 +281,7 @@ func TestInventoryRemovingLastPhysicalFileRemovesEmptyStripeAndObject(t *testing
 	}
 
 	applyInventoryEventForTest(t, inventory, "remove", 1, PhysicalFileRemoved{FileKey: key})
-	snapshot := snapshotInventoryForTest(t, inventory)
+	snapshot := getInventoryMetricsForTest(t, inventory)
 	if snapshot.ObjectCount != 0 || snapshot.StripeCount != 0 || snapshot.RegisteredPhysicalFileCount != 0 {
 		t.Fatalf("empty inventory owners were retained: %+v", snapshot)
 	}
@@ -321,7 +321,7 @@ func TestInventoryRejectsRevisionGapsAndEventIDReuse(t *testing.T) {
 		t.Fatalf("event ID reuse error = %v, want %v", err, ErrInvalidInventoryEvent)
 	}
 
-	snapshot := snapshotInventoryForTest(t, inventory)
+	snapshot := getInventoryMetricsForTest(t, inventory)
 	if snapshot.Revision != 1 || snapshot.ConfirmedMissingFileCount != 1 {
 		t.Fatalf("rejected deliveries changed the snapshot: %+v", snapshot)
 	}
@@ -348,7 +348,7 @@ func TestInventoryInitializeFromDistributionDetailSnapshot(t *testing.T) {
 	if err := inventory.InitializeFromDistribution(source); err != nil {
 		t.Fatal(err)
 	}
-	snapshot := snapshotInventoryForTest(t, inventory)
+	snapshot := getInventoryMetricsForTest(t, inventory)
 	if snapshot.RegisteredPhysicalFileCount != 2 || snapshot.ConfirmedMissingFileCount != 0 {
 		t.Fatalf("startup restored Distribution Missing diagnostics: %+v", snapshot)
 	}
@@ -388,13 +388,14 @@ func TestInventoryAcceptsPointerEventsForEveryEventKind(t *testing.T) {
 			t.Fatalf("pointer event %d was not applied", index+1)
 		}
 	}
-	snapshot := snapshotInventoryForTest(t, inventory)
+	snapshot := getInventoryMetricsForTest(t, inventory)
 	if snapshot.Revision != uint64(len(events)) || snapshot.RegisteredPhysicalFileCount != 1 || snapshot.ConfirmedMissingFileCount != 0 {
 		t.Fatalf("pointer event sequence produced wrong inventory: %+v", snapshot)
 	}
 }
 
-func TestInventorySnapshotCanBeReadConcurrentlyWithDeltaUpdates(t *testing.T) {
+// MetricsEagerAggregateRead: reads the retained aggregate concurrently with eager reducer updates.
+func TestInventoryMetricsCanBeReadConcurrentlyWithDeltaUpdates(t *testing.T) {
 	objectID := inventoryObjectID(15)
 	first := mirrorFile(objectID, 1, 1, 1)
 	second := mirrorFile(objectID, 1, 1, 2)
@@ -408,7 +409,7 @@ func TestInventorySnapshotCanBeReadConcurrentlyWithDeltaUpdates(t *testing.T) {
 	go func() {
 		defer close(done)
 		for index := 0; index < 1000; index++ {
-			snapshot, err := inventory.Snapshot()
+			snapshot, err := inventory.GetMetrics()
 			if err != nil {
 				readErr <- err
 				return
@@ -440,8 +441,8 @@ func TestInventoryInitializeRejectsDuplicateAndInvalidFileKeys(t *testing.T) {
 	if err := duplicateInventory.Initialize([]storage.FileKey{key, key}); !errors.Is(err, ErrInvalidInventoryEvent) {
 		t.Fatalf("duplicate seed error = %v, want %v", err, ErrInvalidInventoryEvent)
 	}
-	if _, err := duplicateInventory.Snapshot(); !errors.Is(err, ErrInventoryNotInitialized) {
-		t.Fatalf("failed initialization published a snapshot: %v", err)
+	if _, err := duplicateInventory.GetMetrics(); !errors.Is(err, ErrInventoryNotInitialized) {
+		t.Fatalf("failed initialization exposed metrics: %v", err)
 	}
 
 	invalid := key
@@ -490,7 +491,7 @@ func TestInventoryRejectsRestoringAFileThatIsNotMissing(t *testing.T) {
 	if !errors.Is(err, ErrInventoryEventConflict) {
 		t.Fatalf("restore-present error = %v, want %v", err, ErrInventoryEventConflict)
 	}
-	snapshot := snapshotInventoryForTest(t, inventory)
+	snapshot := getInventoryMetricsForTest(t, inventory)
 	if snapshot.Revision != 0 || snapshot.RegisteredPhysicalFileCount != 1 || snapshot.ConfirmedMissingFileCount != 0 {
 		t.Fatalf("invalid restore changed inventory: %+v", snapshot)
 	}

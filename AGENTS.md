@@ -726,13 +726,13 @@ frcon
 - I/O の物理操作統計・エラー統計は物理ドライブごと、かつ操作ごとに集計する。Distribution / Orchestration / Management はそれぞれ自身の操作ごとに成功数・失敗数を持つ。上位操作の失敗と下位操作の失敗は別々の事象として記録し、単純加算して同じ失敗として扱わない。
 - 読み取りエラーは発生回数とユニーク対象数を分離する。物理層では物理ファイル（FileKey）単位で、ドライブごと・I/O 操作ごとにエラー対象のユニーク数と発生回数を記録する。同じ物理ファイルへの再試行はユニーク数を増やさず、発生回数だけを増やす。
 - 物理ファイルの欠損状態は FileKey を識別子とするメモリ上の状態リストで保持し、ドライブごとに復旧可能な欠損ファイルと復旧不可能な欠損ファイルのユニーク数を分けて集計する。読み取りエラーが発生したことだけで欠損と断定せず、確認された欠損状態・復旧判定を別に保持する。
-- 論理層では ObjectID 単位で、読み取りエラーのユニーク数・発生回数、復旧可能な欠損を持つ論理ファイル数、復旧不可能な欠損を持つ論理ファイル数を分けて集計する。論理ファイルの復旧可能性は Stripe / Chunk の物理状態から論理ファイルとして判定し、物理ファイルの件数を単純合算しない。 `Orchestration.GetMetrics` は論理操作別の成功・失敗数、累積所要時間、直近 1,000 件の成功・失敗・所要時間・エラー種別を返す。ObjectID ごとの読み取りエラー発生数・ユニーク数と直近 1,000 件の発生数・ユニーク数・エラー種別も返す。登録物理ファイル件数は Stripe 単位でメモ化し、Object 単位の件数は所属 Stripe の寄与から保持・更新する。論理欠損対象は ObjectID 単位の Metrics 寄与として保持する。起動時は一貫した Distribution の詳細 Stripe / Version メタデータ snapshot から件数を初期構築するが、実ファイルの欠損確認は行わない。以後は物理ファイルの作成・削除・修復と、通常 Read 経路で確認された欠損結果だけを Stripe 単位の差分として適用し、該当 Object の寄与を置換する。`GetMetrics` は保持済み snapshot を返し、全 Object の再走査・欠損状態の再構築を行わない。読み取りエラー履歴・累積カウンターは再起動後に復元しない。Context のキャンセル・期限切れはデータ読み取りエラー対象に含めない。
+- 論理層では ObjectID 単位で、読み取りエラーのユニーク数・発生回数、復旧可能な欠損を持つ論理ファイル数、復旧不可能な欠損を持つ論理ファイル数を分けて集計する。論理ファイルの復旧可能性は Stripe / Chunk の物理状態から論理ファイルとして判定し、物理ファイルの件数を単純合算しない。 `Orchestration.GetMetrics` は論理操作別の成功・失敗数、累積所要時間、直近 1,000 件の成功・失敗・所要時間・エラー種別を返す。ObjectID ごとの読み取りエラー発生数・ユニーク数と直近 1,000 件の発生数・ユニーク数・エラー種別も返す。登録物理ファイル件数は Stripe 単位でメモ化し、Object 単位の件数は所属 Stripe の寄与から保持・更新する。論理欠損対象は ObjectID 単位の Metrics 寄与として保持する。起動時は一貫した Distribution の詳細 Stripe / Version メタデータ snapshot から件数を初期構築するが、実ファイルの欠損確認は行わない。以後は物理ファイルの作成・削除・修復と、通常 Read 経路で確認された欠損結果だけを Stripe 単位の差分として適用し、該当 Object の寄与を置換する。`GetMetrics` は Reducer がイベント適用時に差分更新した最終集計値を RLock で読み取る。読み取り時の遅延評価・全 Object の再走査・欠損状態の再構築を行わない。読み取りエラー履歴・累積カウンターは再起動後に復元しない。Context のキャンセル・期限切れはデータ読み取りエラー対象に含めない。
 - 各レイヤー・各操作について、累積の成功数・失敗数・エラー発生回数に加え、直近 1,000 処理の成功数・失敗数・エラー発生回数を保持する。直近 1,000 処理は操作単位で独立した固定長履歴とし、I/O はさらに物理ドライブごとに分ける。処理が 1,000 件未満の場合は存在する全件を対象とし、分母となる実処理数も返す。
 - 欠損対象リスト、ユニークエラー対象リスト、累積カウンター、直近 1,000 処理の履歴はメモリ上だけに保持する。再起動後の復元・永続化は行わず、確認済み Missing 状態は起動時のストレージ走査から推測・復元しない。起動後の通常 Read 経路で欠損が確認された時点から追跡する。
 - 必要な監視カウンターは外部の監視側が Status / Inspect 等の取得 API を定期的に呼び出して保存する。FlexRAID 自身は監視カウンターを永続化しない。詳細な個別事象の履歴が必要な場合はログを使用し、集計カウンターの代わりに無制限のイベント履歴をメモリ保持しない。
 - ログには調査に必要な操作名、レイヤー、対象識別子（物理ファイル・ドライブ・Object 等、該当する範囲）、結果、エラー、および所要時間を記録する。ログは詳細履歴の参照手段であり、監視用カウンターはログを再解析して生成する設計にしない。
 - カウンター・状態リスト・リングバッファは同時 I/O / 操作から安全に更新・snapshot 取得できるよう同期する。公開 API は内部 map / slice を共有せず、整合したコピーを返す。
-- [MetricsInitialState] 起動時の Metrics は、完全な一貫性を持つ一つのソース状態 revision から初期構築する。初期構築が完了するまでは snapshot として公開せず、初期状態と集計値を一致させる。
+- [MetricsInitialState] 起動時の Metrics は、完全な一貫性を持つ一つのソース状態 revision から初期構築する。初期構築が完了するまでは GetMetrics で公開せず、初期状態と集計値を一致させる。
 - [MetricsMutationCoverage] Metrics に影響する状態変更は、変更種別ごとに検知箇所・更新責務・影響する Metrics 項目を定義し、変更経路から差分更新までを追跡可能にする。変更種別の正本と影響項目は `spec/metrics.cue` の `#MetricsMutationCoverage` とする。
 - [MetricsIdempotency] 同一の状態変更イベントが再配送・再試行されても、そのイベントの Metrics 寄与は一度だけ反映する。イベント識別子と適用済み状態を用い、重複適用による二重計上を防ぐ。
 - [MetricsAggregateIntegrity] 公開する集計値は、現在の全 source 寄与の合計と常に一致させる。個別寄与と集計値は同じ更新境界で整合させる。
@@ -740,7 +740,7 @@ frcon
 - [MetricsFileInventory] Distribution の物理ファイル件数は Stripe 単位のメモ化情報として保持し、Object 単位の件数と論理 Missing 分類は所属 Stripe の寄与から算出・保持する。Object の論理 Missing 分類は一つでも Unrecoverable な Stripe があれば Unrecoverable、そうでなく Recoverable な Stripe があれば Recoverable とする。
 - [MetricsInventoryMutationCoverage] 物理ファイル作成・Missing 状態に応じた削除・Read で確認した欠損・修復の各イベントについて、Stripe inventory と FileKey 単位の Missing フラグの変更項目を定義する。Unlink は Namespace 到達可能性だけを変更し、登録物理ファイル件数・Missing 状態を変更しない。
 - [MetricsStripeDelta] Stripe inventory の差分は同一 Stripe の旧寄与を新寄与へ一度だけ置換し、該当 Object の集計だけを更新する。他 Object の Stripe / Object inventory を走査しない。
-- `GetMetrics` は初期化済みの保持 snapshot のコピーのみを返し、Distribution / Namespace / Stripe Cache / Cleanup inventory の再走査や全 Object Lock の取得を行わない。
+- `GetMetrics` は初期化済みの保持集計値を RLock で読み取るだけとし、O(1) で完了する。読み取り時の遅延評価、Distribution / Namespace / Stripe Cache / Cleanup inventory の再走査、全 Object Lock の取得を行わない。
 - Namespace / queue / protected-object / warning / file-cache の各変更経路は、変更が成立した境界で Metrics collector を更新する。file-cache の source contribution は ObjectID 単位で旧寄与を新寄与に置換し、revision が古い更新や同一 event の再適用を拒否する。
 - Distribution 由来の missing-file 分類は、通常 Read 経路で物理ファイルの欠損が確認された場合にだけ更新し、修復・置換のコミット時に解除する。Unlink は Namespace の到達可能性と Cleanup 候補だけを変更し、登録物理ファイル件数・Missing 状態・論理欠損分類を変更しない。登録物理ファイル件数は Stripe 単位で保持し、Object 単位の件数・論理欠損分類は該当 Stripe の差分から更新する。Cleanup candidate の件数・物理サイズ・解放見込みは候補キューの再構築時に同じ snapshot として更新する。候補キュー自体の全件再構築の廃止は別の変更として扱う。
 - `spec/check-metrics-links.sh` は CUE の mutation ID が Go 実装コメントと Go テストコメントの両方に存在することを CI で照合する。このコメント照合は ID の付け忘れを検出するが、AST による未注釈の state write 検出や、コメントが示す実装経路の意味的な正しさまでは保証しない。
