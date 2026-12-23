@@ -3,10 +3,13 @@ set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cue_file="$repo_root/spec/metrics.cue"
-source_root="$repo_root/pkg/orchestration"
+source_root="$repo_root/pkg"
 
-mapfile -t cue_ids < <(sed -n '/#MetricsMutationCoverage:/,/^})/p' "$cue_file" | sed -n 's/^[[:space:]]*"\([a-z0-9-]*\)":.*/\1/p' | sort -u)
-mapfile -t implementation_ids < <(find "$source_root" -type f -name '*.go' ! -name '*_test.go' -print0 | xargs -0 grep -hoE 'MetricsMutation: [a-z0-9-]+' | awk '{print $2}' | sort -u)
+mapfile -t cue_ids < <({
+  sed -n '/#MetricsMutationCoverage:/,/^})/p' "$cue_file"
+  sed -n '/#MetricsInventoryMutationCoverage:/,/^})/p' "$cue_file"
+} | sed -n 's/^[[:space:]]*"\([a-z0-9-]*\)":.*/\1/p' | sort -u)
+mapfile -t implementation_ids < <(find "$source_root" -type f -name '*.go' ! -name '*_test.go' -print0 | xargs -0 grep -hoE 'Metrics(Mutation|InventoryMutation): [a-z0-9-]+' | awk '{print $2}' | sort -u)
 mapfile -t test_ids < <(find "$source_root" -type f -name '*_test.go' -print0 | xargs -0 grep -hoE 'MetricsContractTest: [a-z0-9-]+' | awk '{print $2}' | sort -u)
 
 if ((${#cue_ids[@]} == 0)); then
