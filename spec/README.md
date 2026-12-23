@@ -21,6 +21,7 @@ produce, recover, and maintain those states.
 - `api_lock_contracts.cue` / `api_lock_contracts.json`: the lock scope of every exported API in the mechanically checked inventory, including explicit empty lock sets and Management-to-Orchestration delegation.
 - `cleanup_recovery.cue`: Stripe recovery states, Version cleanup classification (including retained physical Stripes outside the latest logical Stripe count), and runtime cleanup eligibility decisions.
 - `metrics.cue`: complete startup snapshots, per-source metric contributions, the required mutation-to-metric coverage catalog, idempotent delta delivery, contribution replacement, and aggregate consistency.
+- `metrics_lifecycle.cue`: Control-to-Metrics event publication boundary, independently synchronized asynchronous aggregation, immutable read-only Health Snapshot consumption by Management, and synchronous Metrics diagnosis while Lifecycle is in Maintenance.
 - `logical_object.cue`: composition of selected Distribution Versions with the recovered logical-file layout.
 - `lifecycle.cue`: Lifecycle phases and transitions; OperationNature catalog (including lifecycle-only Status); parallel execution condition / Background-or-Foreground mode / Foreground response profile; Management-owned Foreground-priority admission between Background processing units; callback-scoped Foreground registration; Exclusive / Stop admission closure and drain; Bookkeeping execution between Exclusive units; AdmissionMatrix derived from the same execution conditions; phase-specific Snapshot integrity; per-Map-entry consecutive integrity-anomaly counters; and system-wide Failed conditions.
 - `drive_state.cue`: per-drive physical observations, observation certainty, and derived I/O / Cleanup control permissions.
@@ -858,6 +859,27 @@ eviction paths. Distribution missing-file classifications are refreshed after sy
 Write/Fsync/Flush/Writeback/Truncate/SetAttr commits, Cleanup mutations, and
 Unlink reachability changes; detailed Cleanup candidate metrics are refreshed
 when the candidate queue is rebuilt.
+
+`metrics_lifecycle.cue` separates the authoritative Control state from diagnostic
+Metrics state. Control publishes an identified, revisioned event before releasing
+its state lock, but does not wait for Metrics aggregation or its aggregation lock.
+Metrics owns the event queue, aggregation state, and immutable published snapshot;
+the aggregator never acquires Control locks. Management reads only the terminal
+Health Snapshot, read-only and without waiting for Metrics locks or aggregation.
+Health states (Healthy / Degraded / Critical / Unknown) are observations, not
+Lifecycle phases and cannot directly mutate Lifecycle.
+
+During normal operation, Metrics aggregation is asynchronous. Once Management
+has drained ordinary work and entered Maintenance, it may request synchronous
+diagnosis against authoritative Control state and rebuild the Metrics snapshot.
+Diagnosis does not itself define or grant permission to recover; recovery
+conditions remain a separate contract. The existing Lifecycle transition into
+Maintenance remains Draining → Maintenance after active work has drained.
+
+These are CUE architecture contracts; they do not claim that the Go runtime has
+already been migrated to the independent Metrics layer or that event publication
+is currently non-blocking. The implementation and runtime tests must establish
+those properties separately.
 
 `spec/check-metrics-links.sh` checks that every CUE mutation ID has both a Go
 implementation annotation and a Go test annotation, and rejects unknown IDs.

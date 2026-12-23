@@ -1794,6 +1794,33 @@ run_case \
   $'delta: #MetricsStripeInventoryDelta\ncheck: delta.mutationID == "physical-file-read-failed" && delta.fileKey == "file-key-1" && delta.before.registeredPhysicalFileCount == delta.after.registeredPhysicalFileCount && delta.after.confirmedMissingFileCount == delta.before.confirmedMissingFileCount + 1 && len(delta.after.confirmedMissingFileKeys) == len(delta.before.confirmedMissingFileKeys) + 1 && delta.effectiveApplicationCount == 1' \
   "pass"
 
+run_case \
+  "metrics-lifecycle-architecture-valid" \
+  "spec/metrics_lifecycle.cue" \
+  "spec/testdata/metrics_lifecycle_architecture_valid.json" \
+  "architecture: #MetricsLifecycleArchitecture" \
+  "pass" \
+  "spec/metrics.cue" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "metrics-lifecycle-control-blocked-invalid" \
+  "spec/metrics_lifecycle.cue" \
+  "spec/testdata/metrics_lifecycle_control_blocked_invalid.json" \
+  "architecture: #MetricsLifecycleArchitecture" \
+  "reject" \
+  "spec/metrics.cue" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "metrics-lifecycle-management-mutable-invalid" \
+  "spec/metrics_lifecycle.cue" \
+  "spec/testdata/metrics_lifecycle_management_mutable_invalid.json" \
+  "architecture: #MetricsLifecycleArchitecture" \
+  "reject" \
+  "spec/metrics.cue" \
+  "spec/lifecycle.cue"
+
 # Validate the exported API lock catalog against the public API inventory.
 python3 - "$repo_root/spec/public_api_inventory.json" "$repo_root/spec/api_lock_contracts.json" "$tmp_dir/api_lock_catalog.json" <<'PY'
 import json

@@ -1,0 +1,93 @@
+{
+  "architecture": {
+    "controlToMetrics": {
+      "controlOwnsAuthoritativeState": true,
+      "metricsOwnsEventsAndDiagnosticState": true,
+      "eventPublicationOccursBeforeControlUnlock": true,
+      "controlWaitsForAggregation": false,
+      "controlWaitsForMetricsAggregationLock": false,
+      "eventPublicationIsNonBlocking": true,
+      "eventLossIsSilent": false,
+      "eventHasStableIdentityAndRevision": true,
+      "controlReadsMetricsForCorrectnessDecisions": false
+    },
+    "metrics": {
+      "queueOwner": "Metrics",
+      "aggregationOwner": "Metrics",
+      "snapshotOwner": "Metrics",
+      "queueSynchronizationDomain": "MetricsEventQueue",
+      "aggregationSynchronizationDomain": "MetricsAggregation",
+      "queueAndAggregationLocksIndependent": true,
+      "aggregatorAcquiresControlLocks": false,
+      "aggregationMode": "Asynchronous",
+      "eventIdentityIsIdempotent": true,
+      "perSourceRevisionIsMonotonic": true,
+      "snapshotPublication": "AtomicImmutableSnapshot",
+      "readersObservePartialAggregation": false
+    },
+    "managementRead": {
+      "consumer": "Management",
+      "provider": "Metrics.HealthSnapshot",
+      "access": "ReadOnly",
+      "readsIntermediateAggregates": false,
+      "readsEventQueue": false,
+      "waitsForMetricsLock": false,
+      "waitsForAggregation": false,
+      "staleOrUnavailableAs": "Unknown",
+      "healthStates": [
+        "Healthy",
+        "Degraded",
+        "Critical",
+        "Unknown"
+      ]
+    },
+    "maintenance": {
+      "allowedLifecyclePhase": "Maintenance",
+      "requiresOrdinaryWorkDrained": true,
+      "mode": "Synchronous",
+      "mayInspectAuthoritativeControlState": true,
+      "mayRebuildMetricsSnapshot": true,
+      "mayChangeControlState": false,
+      "completionDeterminesRecoveryPolicy": false,
+      "recoveryApproval": "DefinedBySeparateContract"
+    },
+    "lifecycle": {
+      "lifecycleOwner": "Management",
+      "healthObservation": {
+        "consumer": "Management",
+        "provider": "Metrics.HealthSnapshot",
+        "access": "Mutable",
+        "readsIntermediateAggregates": false,
+        "readsEventQueue": false,
+        "waitsForMetricsLock": false,
+        "waitsForAggregation": false,
+        "staleOrUnavailableAs": "Unknown",
+        "healthStates": [
+          "Healthy",
+          "Degraded",
+          "Critical",
+          "Unknown"
+        ]
+      },
+      "healthCanMutateLifecycleDirectly": false,
+      "managementAppliesLifecyclePolicy": true,
+      "maintenanceDiagnosis": {
+        "allowedLifecyclePhase": "Maintenance",
+        "requiresOrdinaryWorkDrained": true,
+        "mode": "Synchronous",
+        "mayInspectAuthoritativeControlState": true,
+        "mayRebuildMetricsSnapshot": true,
+        "mayChangeControlState": false,
+        "completionDeterminesRecoveryPolicy": false,
+        "recoveryApproval": "DefinedBySeparateContract"
+      },
+      "recoveryConditions": "DefinedSeparately",
+      "maintenanceEntryTransition": {
+        "from": "Draining",
+        "to": "Maintenance",
+        "trigger": "ActiveWorkDrained"
+      },
+      "healthStateIsLifecyclePhase": false
+    }
+  }
+}

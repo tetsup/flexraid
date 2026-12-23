@@ -1,0 +1,87 @@
+package spec
+
+// Control publishes diagnostic events while its own state transition is protected.
+// Event publication is the only synchronous Metrics interaction on this path;
+// aggregation is never part of the Control critical section.
+// [MetricsControlBoundary]
+#MetricsControlBoundary: close({
+	controlOwnsAuthoritativeState:              bool & true
+	metricsOwnsEventsAndDiagnosticState:        bool & true
+	eventPublicationOccursBeforeControlUnlock:  bool & true
+	controlWaitsForAggregation:                 bool & false
+	controlWaitsForMetricsAggregationLock:      bool & false
+	eventPublicationIsNonBlocking:              bool & true
+	eventLossIsSilent:                          bool & false
+	eventHasStableIdentityAndRevision:          bool & true
+	controlReadsMetricsForCorrectnessDecisions: bool & false
+})
+
+// Metrics owns an independent event queue, aggregation state, and published
+// snapshots. The aggregator must never acquire Control locks.
+// [MetricsIndependentProcessing]
+#MetricsIndependentProcessing: close({
+	queueOwner:                          "Metrics"
+	aggregationOwner:                    "Metrics"
+	snapshotOwner:                       "Metrics"
+	queueSynchronizationDomain:          "MetricsEventQueue"
+	aggregationSynchronizationDomain:    "MetricsAggregation"
+	queueAndAggregationLocksIndependent: bool & true
+	aggregatorAcquiresControlLocks:      bool & false
+	aggregationMode:                     "Asynchronous"
+	eventIdentityIsIdempotent:           bool & true
+	perSourceRevisionIsMonotonic:        bool & true
+	snapshotPublication:                 "AtomicImmutableSnapshot"
+	readersObservePartialAggregation:    bool & false
+})
+
+// Management consumes only the terminal health view, never Metrics internals.
+// A stale or unavailable view is Unknown rather than implicitly Healthy.
+// [MetricsManagementReadBoundary]
+#MetricsManagementReadBoundary: close({
+	consumer:                    "Management"
+	provider:                    "Metrics.HealthSnapshot"
+	access:                      "ReadOnly"
+	readsIntermediateAggregates: bool & false
+	readsEventQueue:             bool & false
+	waitsForMetricsLock:         bool & false
+	waitsForAggregation:         bool & false
+	staleOrUnavailableAs:        "Unknown"
+	healthStates: ["Healthy", "Degraded", "Critical", "Unknown"]
+})
+
+// Normal operation uses asynchronous observations. Maintenance may request a
+// synchronous diagnosis after ordinary work has drained. Diagnosis completion
+// and permission to resume normal operation are deliberately separate contracts.
+// [MetricsMaintenanceDiagnosis]
+#MetricsMaintenanceDiagnosis: close({
+	allowedLifecyclePhase:               #LifecyclePhase & "Maintenance"
+	requiresOrdinaryWorkDrained:         bool & true
+	mode:                                "Synchronous"
+	mayInspectAuthoritativeControlState: bool & true
+	mayRebuildMetricsSnapshot:           bool & true
+	mayChangeControlState:               bool & false
+	completionDeterminesRecoveryPolicy:  bool & false
+	recoveryApproval:                    "DefinedBySeparateContract"
+})
+
+// Lifecycle remains Management-owned. Metrics health is an input observation,
+// not an owner of Lifecycle and not an implicit transition command.
+// [ManagementHealthDrivenLifecycle]
+#ManagementHealthDrivenLifecycle: close({
+	lifecycleOwner: "Management"
+	maintenanceEntryTransition: #Transition & {from: "Draining", to: "Maintenance", trigger: "ActiveWorkDrained"}
+	healthStateIsLifecyclePhase:      bool & false
+	healthObservation:                #MetricsManagementReadBoundary
+	healthCanMutateLifecycleDirectly: bool & false
+	managementAppliesLifecyclePolicy: bool & true
+	maintenanceDiagnosis:             #MetricsMaintenanceDiagnosis
+	recoveryConditions:               "DefinedSeparately"
+})
+
+#MetricsLifecycleArchitecture: close({
+	controlToMetrics: #MetricsControlBoundary
+	metrics:          #MetricsIndependentProcessing
+	managementRead:   #MetricsManagementReadBoundary
+	maintenance:      #MetricsMaintenanceDiagnosis
+	lifecycle:        #ManagementHealthDrivenLifecycle
+})
