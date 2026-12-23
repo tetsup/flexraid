@@ -21,7 +21,7 @@
       "aggregatorAcquiresControlLocks": false,
       "aggregationMode": "Asynchronous",
       "eventIdentityIsIdempotent": true,
-      "perSourceRevisionIsMonotonic": true,
+      "globalRevisionIsMonotonic": true,
       "snapshotPublication": "AtomicImmutableSnapshot",
       "readersObservePartialAggregation": false
     },

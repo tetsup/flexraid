@@ -1,12 +1,74 @@
 {
   "coverage": {
     "mutations": {
-      "physical-file-created": {"detectionPoint":"Distribution commits a new physical file","affectedFields":["registeredPhysicalFileCount"],"updatedFields":["registeredPhysicalFileCount"]},
-      "physical-file-removed-present": {"detectionPoint":"Distribution commits deletion of a registered file not marked missing","affectedFields":["registeredPhysicalFileCount"],"updatedFields":["registeredPhysicalFileCount"]},
-      "physical-file-removed-missing": {"detectionPoint":"Distribution commits deletion of a file already marked missing","affectedFields":["registeredPhysicalFileCount","confirmedMissingFileKeys","confirmedMissingFileCount"],"updatedFields":["registeredPhysicalFileCount","confirmedMissingFileKeys","confirmedMissingFileCount"]},
-      "physical-file-read-failed": {"detectionPoint":"Normal read path confirms a physical file is missing","affectedFields":["confirmedMissingFileKeys","confirmedMissingFileCount","recoverability"],"updatedFields":["confirmedMissingFileKeys","confirmedMissingFileCount","recoverability"]},
-      "physical-file-restored": {"detectionPoint":"Distribution commits repair or replacement of a previously missing physical file","affectedFields":["confirmedMissingFileKeys","confirmedMissingFileCount","recoverability"],"updatedFields":["confirmedMissingFileKeys","confirmedMissingFileCount","recoverability"]},
-      "namespace-unlinked": {"detectionPoint":"Namespace removes reachability; physical inventory is unchanged until physical deletion commits","affectedFields":[],"updatedFields":[]}
+      "physical-file-created": {
+        "detectionPoint": "Distribution commits a new physical file",
+        "affectedFields": [
+          "registeredPhysicalFileCount",
+          "registeredPhysicalFileKeys"
+        ],
+        "updatedFields": [
+          "registeredPhysicalFileCount",
+          "registeredPhysicalFileKeys"
+        ]
+      },
+      "physical-file-removed-present": {
+        "detectionPoint": "Distribution commits deletion of a registered file not marked missing",
+        "affectedFields": [
+          "registeredPhysicalFileCount",
+          "registeredPhysicalFileKeys"
+        ],
+        "updatedFields": [
+          "registeredPhysicalFileCount",
+          "registeredPhysicalFileKeys"
+        ]
+      },
+      "physical-file-removed-missing": {
+        "detectionPoint": "Distribution commits deletion of a file already marked missing",
+        "affectedFields": [
+          "registeredPhysicalFileCount",
+          "registeredPhysicalFileKeys",
+          "confirmedMissingFileKeys",
+          "confirmedMissingFileCount"
+        ],
+        "updatedFields": [
+          "registeredPhysicalFileCount",
+          "registeredPhysicalFileKeys",
+          "confirmedMissingFileKeys",
+          "confirmedMissingFileCount"
+        ]
+      },
+      "physical-file-read-failed": {
+        "detectionPoint": "Normal read path confirms a physical file is missing",
+        "affectedFields": [
+          "confirmedMissingFileKeys",
+          "confirmedMissingFileCount",
+          "recoverability"
+        ],
+        "updatedFields": [
+          "confirmedMissingFileKeys",
+          "confirmedMissingFileCount",
+          "recoverability"
+        ]
+      },
+      "physical-file-restored": {
+        "detectionPoint": "Distribution commits repair or replacement of a previously missing physical file",
+        "affectedFields": [
+          "confirmedMissingFileKeys",
+          "confirmedMissingFileCount",
+          "recoverability"
+        ],
+        "updatedFields": [
+          "confirmedMissingFileKeys",
+          "confirmedMissingFileCount",
+          "recoverability"
+        ]
+      },
+      "namespace-unlinked": {
+        "detectionPoint": "Namespace removes reachability; physical inventory is unchanged until physical deletion commits",
+        "affectedFields": [],
+        "updatedFields": []
+      }
     }
   }
 }

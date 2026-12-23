@@ -1788,6 +1788,20 @@ run_case \
   "reject"
 
 run_case \
+  "metrics-file-inventory-registered-count-mismatch-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_file_inventory_registered_count_mismatch_invalid.json" \
+  "snapshot: #MetricsFileInventorySnapshot" \
+  "reject"
+
+run_case \
+  "metrics-file-inventory-missing-key-unregistered-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_file_inventory_missing_key_unregistered_invalid.json" \
+  "snapshot: #MetricsFileInventorySnapshot" \
+  "reject"
+
+run_case \
   "metrics-file-inventory-read-failure-delta-valid" \
   "spec/metrics.cue" \
   "spec/testdata/metrics_file_inventory_read_failure_delta_valid.json" \

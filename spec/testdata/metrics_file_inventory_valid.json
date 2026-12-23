@@ -3,11 +3,79 @@
     "sourceRevision": 42,
     "complete": true,
     "stripes": [
-      {"objectID":"object-a","stripeID":"stripe-0","registeredPhysicalFileCount":4,"confirmedMissingFileCount":1,"confirmedMissingFileKeys":["file-key-a"],"recoverableMissing":true,"unrecoverableMissing":false},
-      {"objectID":"object-a","stripeID":"stripe-1","registeredPhysicalFileCount":2,"confirmedMissingFileCount":0,"confirmedMissingFileKeys":[],"recoverableMissing":false,"unrecoverableMissing":false},
-      {"objectID":"object-a","stripeID":"stripe-2","registeredPhysicalFileCount":1,"confirmedMissingFileCount":1,"confirmedMissingFileKeys":["file-key-b"],"recoverableMissing":false,"unrecoverableMissing":true},
-      {"objectID":"object-b","stripeID":"stripe-0","registeredPhysicalFileCount":3,"confirmedMissingFileCount":0,"confirmedMissingFileKeys":[],"recoverableMissing":false,"unrecoverableMissing":false},
-      {"objectID":"object-c","stripeID":"stripe-0","registeredPhysicalFileCount":2,"confirmedMissingFileCount":1,"confirmedMissingFileKeys":["file-key-c"],"recoverableMissing":true,"unrecoverableMissing":false}
+      {
+        "objectID": "object-a",
+        "stripeID": "stripe-0",
+        "registeredPhysicalFileCount": 4,
+        "confirmedMissingFileCount": 1,
+        "confirmedMissingFileKeys": [
+          "file-key-a"
+        ],
+        "recoverableMissing": true,
+        "unrecoverableMissing": false,
+        "registeredPhysicalFileKeys": [
+          "file-key-a",
+          "file-key-a2",
+          "file-key-a3",
+          "file-key-a4"
+        ]
+      },
+      {
+        "objectID": "object-a",
+        "stripeID": "stripe-1",
+        "registeredPhysicalFileCount": 2,
+        "confirmedMissingFileCount": 0,
+        "confirmedMissingFileKeys": [],
+        "recoverableMissing": false,
+        "unrecoverableMissing": false,
+        "registeredPhysicalFileKeys": [
+          "file-key-a5",
+          "file-key-a6"
+        ]
+      },
+      {
+        "objectID": "object-a",
+        "stripeID": "stripe-2",
+        "registeredPhysicalFileCount": 1,
+        "confirmedMissingFileCount": 1,
+        "confirmedMissingFileKeys": [
+          "file-key-b"
+        ],
+        "recoverableMissing": false,
+        "unrecoverableMissing": true,
+        "registeredPhysicalFileKeys": [
+          "file-key-b"
+        ]
+      },
+      {
+        "objectID": "object-b",
+        "stripeID": "stripe-0",
+        "registeredPhysicalFileCount": 3,
+        "confirmedMissingFileCount": 0,
+        "confirmedMissingFileKeys": [],
+        "recoverableMissing": false,
+        "unrecoverableMissing": false,
+        "registeredPhysicalFileKeys": [
+          "file-key-b2",
+          "file-key-b3",
+          "file-key-b4"
+        ]
+      },
+      {
+        "objectID": "object-c",
+        "stripeID": "stripe-0",
+        "registeredPhysicalFileCount": 2,
+        "confirmedMissingFileCount": 1,
+        "confirmedMissingFileKeys": [
+          "file-key-c"
+        ],
+        "recoverableMissing": true,
+        "unrecoverableMissing": false,
+        "registeredPhysicalFileKeys": [
+          "file-key-c",
+          "file-key-c2"
+        ]
+      }
     ]
   }
 }

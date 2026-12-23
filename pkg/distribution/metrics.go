@@ -67,12 +67,14 @@ type ObjectMetrics struct {
 	Stripes          []StripeVersionMetrics
 }
 type StripeVersionMetrics struct {
-	StripeID            storage.StripeID
-	Version             storage.StripeVersion
-	Layout              Layout
-	ChunkSize           uint32
-	ExpectedChunkCount  uint64
-	PresentChunkCount   uint64
+	StripeID           storage.StripeID
+	Version            storage.StripeVersion
+	Layout             Layout
+	ChunkSize          uint32
+	ExpectedChunkCount uint64
+	PresentChunkCount  uint64
+	// RegisteredFileKeys is populated only when IncludeDetails is requested.
+	RegisteredFileKeys  []storage.FileKey
 	MissingChunkIndexes []uint8
 	Invalid             bool
 	Recoverable         bool
@@ -373,6 +375,14 @@ func (d *Distribution) GetMetrics(request GetMetricsRequest) (response GetMetric
 				for _, versionID := range versionIDs {
 					version := versions[versionID]
 					entry := StripeVersionMetrics{StripeID: key.stripeID, Version: versionID, Layout: version.method.layout(), ChunkSize: version.chunkSize, ExpectedChunkCount: uint64(len(expectedChunkNos(version.method))), PresentChunkCount: uint64(len(version.chunks)), Invalid: version.invalid, Recoverable: version.recoverable, Current: current != nil && current.version == versionID, Corrupted: version.invalid || !version.recoverable || (current != nil && current.version == versionID && current.corrupted)}
+					for _, location := range version.chunks {
+						entry.RegisteredFileKeys = append(entry.RegisteredFileKeys, location.key)
+					}
+					sort.Slice(entry.RegisteredFileKeys, func(i, j int) bool {
+						left, _ := entry.RegisteredFileKeys[i].Path()
+						right, _ := entry.RegisteredFileKeys[j].Path()
+						return left < right
+					})
 					for missing := range version.missing {
 						entry.MissingChunkIndexes = append(entry.MissingChunkIndexes, uint8(missing))
 					}

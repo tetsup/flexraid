@@ -183,7 +183,8 @@ import "list"
 	objectID:                    string & !=""
 	stripeID:                    string & !=""
 	registeredPhysicalFileCount: int & >=0
-	confirmedMissingFileCount:   int & >=0
+	registeredPhysicalFileKeys: [...(string & !="")]
+	confirmedMissingFileCount: int & >=0
 	confirmedMissingFileKeys: [...(string & !="")]
 	recoverableMissing:       bool
 	unrecoverableMissing:     bool
@@ -206,6 +207,7 @@ import "list"
 // Objects are not visited. An Object is unrecoverable if any Stripe is.
 // [MetricsFileInventory]
 #MetricsFileInventorySnapshot: close({
+	// Global Metrics event-stream revision used as the next delta's base.
 	sourceRevision: int & >=0
 	complete:       bool
 	stripes: [...#MetricsStripeFileInventory]
@@ -214,9 +216,12 @@ import "list"
 	_uniqueStripes: true & (len(stripeIDs) == len(stripes))
 	for _, stripe in stripes {
 		_objectExists:                true & (stripe.objectID != "")
+		_registeredCountMatchesKeys:  true & (stripe.registeredPhysicalFileCount == len(stripe.registeredPhysicalFileKeys))
 		_missingCountWithinInventory: true & (stripe.confirmedMissingFileCount <= stripe.registeredPhysicalFileCount)
 		_missingKeysMatchCount:       true & (stripe.confirmedMissingFileCount == len(stripe.confirmedMissingFileKeys))
+		_uniqueRegisteredKeys: true & (len({for _, key in stripe.registeredPhysicalFileKeys {(key): true}}) == len(stripe.registeredPhysicalFileKeys))
 		_uniqueMissingKeys: true & (len({for _, key in stripe.confirmedMissingFileKeys {(key): true}}) == len(stripe.confirmedMissingFileKeys))
+		for _, key in stripe.confirmedMissingFileKeys {_missingKeyIsRegistered: true & list.Contains(stripe.registeredPhysicalFileKeys, key)}
 		if stripe.confirmedMissingFileCount == 0 {
 			_noMissingClassification: true & (!stripe.recoverableMissing && !stripe.unrecoverableMissing)
 		}
@@ -251,7 +256,7 @@ import "list"
 	}
 })
 
-#MetricsInventoryField:      "registeredPhysicalFileCount" | "confirmedMissingFileKeys" | "confirmedMissingFileCount" | "recoverability"
+#MetricsInventoryField:      "registeredPhysicalFileCount" | "registeredPhysicalFileKeys" | "confirmedMissingFileKeys" | "confirmedMissingFileCount" | "recoverability"
 #MetricsInventoryMutationID: "physical-file-created" | "physical-file-removed-present" | "physical-file-removed-missing" | "physical-file-read-failed" | "physical-file-restored" | "namespace-unlinked"
 #MetricsInventoryMutation: close({
 	detectionPoint: string & !=""
@@ -266,18 +271,18 @@ import "list"
 	mutations: close({
 		"physical-file-created": #MetricsInventoryMutation & {
 			detectionPoint: "Distribution commits a new physical file"
-			affectedFields: ["registeredPhysicalFileCount"]
-			updatedFields: ["registeredPhysicalFileCount"]
+			affectedFields: ["registeredPhysicalFileCount", "registeredPhysicalFileKeys"]
+			updatedFields: ["registeredPhysicalFileCount", "registeredPhysicalFileKeys"]
 		}
 		"physical-file-removed-present": #MetricsInventoryMutation & {
 			detectionPoint: "Distribution commits deletion of a registered file not marked missing"
-			affectedFields: ["registeredPhysicalFileCount"]
-			updatedFields: ["registeredPhysicalFileCount"]
+			affectedFields: ["registeredPhysicalFileCount", "registeredPhysicalFileKeys"]
+			updatedFields: ["registeredPhysicalFileCount", "registeredPhysicalFileKeys"]
 		}
 		"physical-file-removed-missing": #MetricsInventoryMutation & {
 			detectionPoint: "Distribution commits deletion of a file already marked missing"
-			affectedFields: ["registeredPhysicalFileCount", "confirmedMissingFileKeys", "confirmedMissingFileCount"]
-			updatedFields: ["registeredPhysicalFileCount", "confirmedMissingFileKeys", "confirmedMissingFileCount"]
+			affectedFields: ["registeredPhysicalFileCount", "registeredPhysicalFileKeys", "confirmedMissingFileKeys", "confirmedMissingFileCount"]
+			updatedFields: ["registeredPhysicalFileCount", "registeredPhysicalFileKeys", "confirmedMissingFileKeys", "confirmedMissingFileCount"]
 		}
 		"physical-file-read-failed": #MetricsInventoryMutation & {
 			detectionPoint: "Normal read path confirms a physical file is missing"
@@ -301,17 +306,21 @@ import "list"
 // only the containing Object summary and the global logical-missing counters.
 // [MetricsStripeDelta]
 #MetricsStripeInventoryDelta: close({
-	eventID:                       string & !=""
-	baseRevision:                  int & >=0
-	targetRevision:                int & >baseRevision
-	mutationID:                    #MetricsInventoryMutationID
-	fileKey:                       string & !=""
-	before:                        #MetricsStripeFileInventory
-	after:                         #MetricsStripeFileInventory
-	effectiveApplicationCount:     1
-	_sameStripe:                   true & (before.objectID == after.objectID && before.stripeID == after.stripeID)
-	_beforeCountMatchesKeys:       true & (before.confirmedMissingFileCount == len(before.confirmedMissingFileKeys))
-	_afterCountMatchesKeys:        true & (after.confirmedMissingFileCount == len(after.confirmedMissingFileKeys))
+	eventID:                           string & !=""
+	baseRevision:                      int & >=0
+	targetRevision:                    int & >baseRevision
+	mutationID:                        #MetricsInventoryMutationID
+	fileKey:                           string & !=""
+	before:                            #MetricsStripeFileInventory
+	after:                             #MetricsStripeFileInventory
+	effectiveApplicationCount:         1
+	_sameStripe:                       true & (before.objectID == after.objectID && before.stripeID == after.stripeID)
+	_beforeRegisteredCountMatchesKeys: true & (before.registeredPhysicalFileCount == len(before.registeredPhysicalFileKeys))
+	_afterRegisteredCountMatchesKeys:  true & (after.registeredPhysicalFileCount == len(after.registeredPhysicalFileKeys))
+	_beforeCountMatchesKeys:           true & (before.confirmedMissingFileCount == len(before.confirmedMissingFileKeys))
+	_afterCountMatchesKeys:            true & (after.confirmedMissingFileCount == len(after.confirmedMissingFileKeys))
+	for _, key in before.confirmedMissingFileKeys {_beforeMissingKeyRegistered: true & list.Contains(before.registeredPhysicalFileKeys, key)}
+	for _, key in after.confirmedMissingFileKeys {_afterMissingKeyRegistered: true & list.Contains(after.registeredPhysicalFileKeys, key)}
 	_beforeMissingWithinInventory: true & (before.confirmedMissingFileCount <= before.registeredPhysicalFileCount)
 	_afterMissingWithinInventory:  true & (after.confirmedMissingFileCount <= after.registeredPhysicalFileCount)
 })

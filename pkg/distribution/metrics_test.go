@@ -49,6 +49,22 @@ func TestGetMetricsTracksOperationsAndState(t *testing.T) {
 	if _, ok := got.Operations["GetMetrics"]; ok {
 		t.Fatal("GetMetrics must not count itself")
 	}
+	detailed, err := created.Layer.GetMetrics(GetMetricsRequest{Context: ctx, IncludeDetails: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(detailed.Objects) != 1 || len(detailed.Objects[0].Stripes) != 1 {
+		t.Fatalf("detailed inventory snapshot: %+v", detailed.Objects)
+	}
+	registered := detailed.Objects[0].Stripes[0].RegisteredFileKeys
+	if len(registered) != 2 {
+		t.Fatalf("registered FileKeys = %v, want two physical files", registered)
+	}
+	for _, key := range registered {
+		if key.ObjectID != id || key.StripeID != 3 {
+			t.Fatalf("unexpected registered FileKey: %+v", key)
+		}
+	}
 }
 
 func TestGetMetricsCountsRecoverableMissingChunk(t *testing.T) {

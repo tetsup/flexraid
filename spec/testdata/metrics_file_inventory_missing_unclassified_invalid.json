@@ -3,7 +3,23 @@
     "sourceRevision": 43,
     "complete": true,
     "stripes": [
-      {"objectID":"object-a","stripeID":"stripe-0","registeredPhysicalFileCount":4,"confirmedMissingFileCount":1,"confirmedMissingFileKeys":["file-key-a"],"recoverableMissing":false,"unrecoverableMissing":false}
+      {
+        "objectID": "object-a",
+        "stripeID": "stripe-0",
+        "registeredPhysicalFileCount": 4,
+        "confirmedMissingFileCount": 1,
+        "confirmedMissingFileKeys": [
+          "file-key-a"
+        ],
+        "recoverableMissing": false,
+        "unrecoverableMissing": false,
+        "registeredPhysicalFileKeys": [
+          "file-key-a",
+          "file-key-b",
+          "file-key-c",
+          "file-key-d"
+        ]
+      }
     ]
   }
 }

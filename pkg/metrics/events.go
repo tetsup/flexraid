@@ -20,8 +20,8 @@ const (
 )
 
 // Event is a closed set of facts that Control can publish to Metrics.
-// Event identity and source revision are assigned by the Metrics queue when
-// the event is accepted, not assembled by Control.
+// Event identity and revision are envelope metadata assigned by Metrics,
+// not assembled by Control.
 type Event interface {
 	Kind() EventKind
 	metricsEvent()
@@ -30,7 +30,7 @@ type Event interface {
 // Publisher accepts an event into the Metrics-owned queue. Publish returns
 // after queue insertion; it must not wait for aggregation or snapshot updates.
 // Context cancellation applies only before acceptance; accepted events remain queued.
-// The queue owns stable event identity and monotonically increasing per-source revisions.
+// The queue owns stable event identity and a globally monotonic revision.
 type Publisher interface {
 	Publish(context.Context, Event) error
 }

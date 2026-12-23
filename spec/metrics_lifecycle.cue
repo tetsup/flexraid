@@ -29,7 +29,7 @@ package spec
 	aggregatorAcquiresControlLocks:      bool & false
 	aggregationMode:                     "Asynchronous"
 	eventIdentityIsIdempotent:           bool & true
-	perSourceRevisionIsMonotonic:        bool & true
+	globalRevisionIsMonotonic:           bool & true
 	snapshotPublication:                 "AtomicImmutableSnapshot"
 	readersObservePartialAggregation:    bool & false
 })
