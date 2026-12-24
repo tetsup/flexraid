@@ -213,9 +213,9 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - Cleanup、Recovery、Scrub 等のレイヤー横断の管理ワークフローでは、必要な論理判断を Orchestration に依頼し、物理ストライプ処理を Distribution に依頼する。意味上 Orchestration を通すべき通常データ操作を、Management から Distribution へ迂回させない。
 - Orchestration / Distribution の内部状態を直接変更しない。各レイヤーが公開する API を通じて操作し、状態の所有者と排他制御の所有者を分離する。
 - Management は Lifecycle / Scheduler による受付可否・優先順位・drain を調停する。独立した Background queue は `Management.RegisterBackgroundWorker` で登録し、低い priority 値を先に選択する。Worker の `RunUnit` は一つの安全単位だけを実行し、Worker 自身は実行ループを持たない。通常のファイルシステム操作を一つのグローバル実行ロックで直列化しない。Management の `stateMu` は初期化済みレイヤー参照・状態フラグの公開と短時間の Snapshot に限り、下位レイヤー API の実行中は保持しない。論理状態の競合は Orchestration が所有する Object ロックグループで保護し、FUSE callback 自身は排他ロックを取得しない。Exclusive / Stop 等は新規操作の受付を止め、実行中の操作が Object ロックグループを解放して完了するのを待つ。
-- Management 自身の操作メトリクスは Management が所有・集計する。監視 API の応答を構成するときは、Orchestration・Distribution・I/O がそれぞれ所有するメトリクス snapshot を各層の公開取得 API から直接取得する。下位層のメトリクスを別の下位層へ渡して再集計させない。Management は表示・集約の窓口であり、各層の統計の所有者にはならない。
+- Management を含む全レイヤーの診断メトリクスは pkg/metrics の単一 Reducer が一元的に所有・集計する。各レイヤーは事象の発生元として型付きイベントを Publish し、他レイヤーの診断集計値を所有・再集計しない。Management は監視応答の構成を担うが、診断集計値を独自に保持しない。Lifecycle、Admission、Scheduler、Worker の実行可否・優先順位など制御に使う状態は診断メトリクスに置き換えず、各制御責務を持つレイヤーが所有する。
 - Cleanup の候補・分類・実行状態は Orchestration が所有し、Management の Background dispatcher が Cleanup の安全単位を実行する。Distribution に独立した Cleanup worker を設けず、Distribution は Orchestration から指定された物理 Version の処理 API を提供する。Management は Cleanup worker の実行単位を選択・Admission し、Orchestration の Object ロックグループ規則を迂回しない。Cleanup の進捗は永続化せず、起動時・再開時に Orchestration が現在状態から候補を再構築する。
-- Management は Background dispatcher を所有し、Writeback / Cleanup 等の独立した Queue / Worker の次の安全単位を選択する。各 Worker は自レイヤーの Queue と候補状態を所有し、Management は候補一覧を複製しない。Management は各単位の実行前に Worker メトリクスを使って優先順位を再評価する。初期優先順位は Writeback を Cleanup より高くする。Worker 失敗時は選択順の最後尾へ移し、他 Worker を先に試す。各 Background 安全単位の開始前に Foreground の実行・待機を確認し、存在する場合は1秒待って再確認する。存在しない場合は待機せず優先順位を調停して一つの安全単位を実行する。安全単位の完了後は直ちに Foreground の確認へ戻り、Foreground が到着しない限り連続実行する。Queue が空の場合の再確認間隔は1秒とする。通常のファイルシステム操作をグローバルロックで直列化せず、論理 Object の競合は Orchestration の Object ロックグループで保護する。
+- Management は Background dispatcher を所有し、Writeback / Cleanup 等の独立した Queue / Worker の次の安全単位を選択する。各 Worker は自レイヤーの Queue と候補状態を所有し、Management は候補一覧を複製しない。Management は各単位の実行前に Worker が公開する制御用の候補・実行状態を使って優先順位を再評価する。診断メトリクスを制御状態の正本として使用しない。初期優先順位は Writeback を Cleanup より高くする。Worker 失敗時は選択順の最後尾へ移し、他 Worker を先に試す。各 Background 安全単位の開始前に Foreground の実行・待機を確認し、存在する場合は1秒待って再確認する。存在しない場合は待機せず優先順位を調停して一つの安全単位を実行する。安全単位の完了後は直ちに Foreground の確認へ戻り、Foreground が到着しない限り連続実行する。Queue が空の場合の再確認間隔は1秒とする。通常のファイルシステム操作をグローバルロックで直列化せず、論理 Object の競合は Orchestration の Object ロックグループで保護する。
 - [ExecutionSchedulerState] Scheduler の共有状態は active / waiting Foreground 数、active Background safe unit 数、Exclusive admission closure、queued / active Exclusive、Stop 要求を保持する。Background safe unit は全 worker を通じて最大一つとする。Background と Foreground は同時実行でき、競合する論理データは Orchestration のロックで調停する。Exclusive 実行中に Bookkeeping が待機する状態は許容する。
 - [ExecutionAdmission] 新規通常 Foreground は Exclusive / Stop による admission closure 後は拒否する。Bookkeeping は closure 後も受け付ける。closure 前に admission 登録済みの Foreground は、キュー投入が Exclusive 要求より後になっても Draining / Maintenance 中は `AcceptedBeforeClosure` として受理し、Exclusive safe unit の開始前または safe unit 間で完了させる。Failed への遷移後にこの例外で通常操作を再開しない。Background は各 safe unit の開始時に active / waiting Foreground がなく、Exclusive admission が開いている場合に限り待機なしで開始できる。Foreground が active / waiting の場合は1秒後に再確認する。実行中 Background safe unit は Foreground の開始を妨げず、Foreground は実際に競合する下位レイヤーのロックだけを待つ。
 - [ExclusiveAdmission] Exclusive / Stop は新規 admission を閉じた後、受付済み Foreground と active Background safe unit がすべて drain され、Exclusive が実行中でない場合に限り次の Exclusive safe unit を開始する。Bookkeeping は Exclusive safe unit の間に処理し、完了後の次の Exclusive unit は Bookkeeping の完了を待つ。
@@ -226,8 +226,8 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 #### Maintenance Policy / Executor
 
 - Management が Background として実行する最適化処理は、実行判断を行う `MaintenancePolicy` と、判断された作業を実行する `MaintenanceExecutor` に分離する。Maintenance は Background 全般の別名ではなく、Management が実行主体となる保守作業を対象とする。Orchestration が実行主体となる Cleanup はこの Policy / Executor の対象外とする。
-- `MaintenancePolicy` は、各 `MaintenanceWorkProvider` が提示する作業候補、Management が候補情報から集計したメトリクス、I/O から取得したドライブ状態、Foreground の受付・実行状況などの Snapshot を入力とし、`MaintenancePlan` を決定する。候補一覧は作業の出所であり、メトリクスは候補の量・物理的な負荷・実行可能性などを集計した判断材料である。Policy は作業の具体的な実行方法を持たず、Executor は省電力・優先度などの判断ロジックを持たない。Cleanup の候補選定・実行判断は Management の Policy に持ち込まない。
-- `MaintenanceWorkProvider` は自レイヤーが所有する状態から、作業候補と計画・実行に必要な情報を読み取り専用 Snapshot として提供する。Management は候補の所有者にならず、候補一覧やレイヤー内部状態を独立した正として複製しない。候補情報と下位レイヤーの物理情報からメトリクスを集計するのは Management の責務とし、実行時には所有レイヤーの公開 API を使用する。
+- `MaintenancePolicy` は、各 `MaintenanceWorkProvider` が提示する作業候補、I/O から取得したドライブ状態、Foreground の受付・実行状況などの制御 Snapshot を入力とし、`MaintenancePlan` を決定する。診断メトリクスは pkg/metrics の Reducer が集計し、Policy の制御状態の正本にはしない。候補一覧は作業の出所であり、Policy は作業の具体的な実行方法を持たず、Executor は省電力・優先度などの判断ロジックを持たない。Cleanup の候補選定・実行判断は Management の Policy に持ち込まない。
+- `MaintenanceWorkProvider` は自レイヤーが所有する状態から、作業候補と計画・実行に必要な情報を読み取り専用 Snapshot として提供する。Management は候補の所有者にならず、候補一覧やレイヤー内部状態を独立した正として複製しない。診断用の候補数・物理サイズ・解放見込み等は、変更イベントを受けた Metrics Reducer が保持・差分更新する。実行時には所有レイヤーの公開 API を使用する。
 - `MaintenancePlan` は順序付きの `MaintenanceBatch` と `MaintenanceWorkItem` で構成する。Batch は Policy が決めた作業のグルーピングであり、ロック範囲ではない。WorkItem は Provider ID、Provider が識別する Work ID、および Policy が判断に使った Disk ID 情報を保持する。
 - `MaintenanceExecutor` は Plan の Batch / WorkItem の順序を変更せず、各 WorkItem について Provider の最小安全単位を一度ずつ実行する。Provider はその WorkItem が完了したかを返し、未完了なら次回も同じ WorkItem を続ける。Executor は計画外の作業を追加せず、Disk ID に対応するドライブ状態を再取得・再判定せず、SpinUp / SpinDown もしない。
 - MaintenanceExecutor は Plan の Batch / WorkItem の順序を維持し、Provider の最小安全単位を実行する。各単位の前後で Scheduler の Background admission permit を取得・解放する。Scheduler は Foreground / Exclusive / Stop との受付・優先順位を調停するが、通常ファイル操作の Object ロックを代替するグローバル排他ロックを設けない。Provider が Object の論理状態を参照・変更する場合は Orchestration の Object ロックグループ規則に従う。
@@ -259,7 +259,7 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - [ReleaseObjectLockCondition] Release は通常の openCount 更新に Object ロックを取得しない。論理削除済み File の最後の open handle を閉じ、削除キューへ登録する場合だけ backing File Object の排他ロックを取得し、取得後に openCount と Deleted 状態を再確認する。
 - [WriteObjectLockCondition] 空データの Write は Object / Stripe のロックを取得しない。非空 Write は backing File Object の排他ロックと必要な Stripe Cache ロックを取得する。
 - [RenameAncestorLockCondition] Rename は source が Directory の場合に限り、Directory descendant 検証で実際にたどる destination ParentID の祖先を共有ロックする。File / HardLink / Symlink の Rename では strict ancestor をロックしない。
-- [CleanupCandidateSnapshotLockScope] Cleanup 候補の再構築・Metrics 用候補評価は読み取り処理として Object と runtimeFile の共有ロックを使い、Stripe Cache Map の参照は stripeCacheMu で保護する。実際の物理 Cleanup は別途排他ロックを取得する。候補キュー Mutex を保持したまま Object ロックを待たない。
+- [CleanupCandidateSnapshotLockScope] Cleanup 候補の初期構築・再構築は読み取り処理として Object と runtimeFile の共有ロックを使い、Stripe Cache Map の参照は stripeCacheMu で保護する。通常の Metrics 更新・取得のために候補全体を再評価・走査しない。候補の変更成立時にイベントを Publish し、Metrics Reducer が診断用候補集計を差分更新する。実際の物理 Cleanup は別途排他ロックを取得する。候補キュー Mutex を保持したまま Object ロックを待たない。
 - [HardLinkCount] 各 backing File の reachable な直接名と HardLink 名の合計は runtimeFile に保持し、backing File の排他 Object ロックおよび runtimeFile.mu の下で Link / Unlink / Rename の遷移時に増減させる。初期化時に Namespace から再構築し、GetAttr はこの値を参照する。通常 API で Namespace 全体を走査して HardLink 数を再計算しない。
 - [OrchestrationMapSynchronization] ObjectMap / HeaderMap / DeletionQueueMap / ProtectedObjectsMap / CleanupCandidateQueue は、それぞれ独立した Map 専用 Mutex で保護する。DirectoryChildrenMap は親 runtimeObject の Object ロック、StripeCacheMap は backing runtimeFile と Stripe Cache の同期で保護する。Map Mutex は Map の Snapshot / Get / Put / Delete の短時間だけ保持し、Object ロック取得待ち・物理 I/O・下位レイヤー呼び出し中に保持しない。Object ロック取得前の Map Snapshot は Map 構造のコピーとして取得し、Object ロック取得後に参照・更新する対象の同一性を再検証する。
 - [OrchestrationAuxiliaryStateSynchronization] InitializationWarnings は専用 RWMutex で保護し、読み取りはロック下での件数取得または detached copy の取得、更新はロック下で行う。内部 slice をロック外で直接走査・変更しない。
@@ -329,7 +329,7 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - 復旧はチャンクの欠落または物理読み取りエラーにより取得できない場合を対象とする。読み取れたデータ同士の内容比較や、全データチャンクが読めた場合のパリティ不一致だけを理由にデータを訂正しない。チェックサム等によるサイレント破損・改ざん検出は保証しない。
 - Distribution は ObjectID + StripeID ごとの最新有効 Version、Version ごとの Chunk / FileKey、配置・復旧状態を所有する。Foreground の Read / Write / Recovery は同一 ObjectID + StripeID の Distribution Stripe ロックで保護する。Read 同士は並行可能とし、Write / Recovery など状態を変更する操作は排他的に実行する。
 - Distribution の共有 map（objects / versions / stripe lock registry）へのアクセスは map RWMutex で保護する。map の参照だけなら RLock、追加・更新・削除なら Lock を使う。map ロックは map の参照・更新中だけ保持し、物理 I/O、Stripe ロックの取得待ち、Chunk の復元・分割などの処理中は保持しない。Stripe ロックの参照を map から取得したら map ロックを解放してから Stripe ロックを待つ。Stripe lock registry の entry は、参照中のロックが別インスタンスへ置き換わらない寿命管理を行う。
-- [DistributionReadOnlyMapSnapshot] `ListObjects` / `ListStripeInfos` / `ObjectDriveIndexes` / `GetMetrics` は Distribution map の読み取り専用 Snapshot を返す。map の参照中は共有ロックを使い、他の Snapshot 読み取りを排他しない。
+- [DistributionReadOnlyMapSnapshot] `ListObjects` / `ListStripeInfos` / `ObjectDriveIndexes` は Distribution map の読み取り専用 Snapshot を返す。map の参照中は共有ロックを使い、他の Snapshot 読み取りを排他しない。メトリクス取得は Distribution map を走査せず、Metrics Reducer が保持する集計 Snapshot を読む。
 - Distribution の map は物理状態の索引であり、論理ファイルの Stripe payload cache ではない。通常の索引には FileKey / Version / Chunk / 配置 / 長さ等のメタデータを保持し、全 Chunk payload を常時保持しない。物理読み込み時の payload は Stripe 単位のローカルバッファで復元し、呼び出し元へ返した後に Distribution が不要な payload を保持し続けない。
 - Distribution の Stripe ロックは、選択中 Version の確定、Stripe の状態変更・commit、および複数 Version にまたがる判断など、同一 Stripe の状態整合性を保護する。個別 Version の物理 Chunk へのアクセスは Version ロックでも保護する。異なる ObjectID + StripeID の処理は、共有 map ロックやデバイス側の制約がない限り並行可能とする。
 - [ConcurrentMutationSafety] 同時実行可能な処理ペアが同じ物理状態範囲を変更する場合、両処理が取得するロックは同時保持できない関係でなければならない。変更対象の重複は Object → Stripe → Version の包含関係で判定し、異なるロック識別子は同じデータを保護しているとはみなさない。
@@ -347,8 +347,8 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - 候補キュー Mutex は Object ロック取得前に解放し、Object / Stripe / Version ロックの取得待ちや物理 I/O と同時に保持しない。処理結果の再登録も物理処理とロック解放の後に行い、候補キューとデータロックの入れ子を作らない。
 - Orchestration の Cleanup は旧 Version、異常・復元不能 Version、論理範囲外の物理 Stripe、および論理削除 Object の物理データを対象とする。最新の復元可能 Version は削除対象にしない。最新 Version の欠損がある Stripe は保全・削除の分類規則に従って扱い、Watermark と Header による判断を省略しない。Stripe 0 を最後にする制約は、Header を含む論理削除 Object 全体の物理削除にのみ適用する。
 - 配置ポリシーは決定せず、Orchestration から渡された配置方針を実際のチャンク配置に反映する。
-- Distribution は Stripe / Chunk の読み書き、Version 選択、復旧、欠損・破損判定、Cleanup など、Distribution 自身の公開操作と内部処理で発生した事象を Distribution の統計として保持・集計する。物理ファイル単位の I/O 成否・エラー回数・物理ドライブ別 I/O 統計は I/O の所有物であり、Distribution に渡して再集計させない。Distribution の統計取得 API は Distribution 自身の統計だけを snapshot として返す。
-- Cleanup 候補件数・物理ファイル長・処理方法別の見込みは Orchestration が保持する分類結果と Distribution の物理配置 Snapshot から集計する。Distribution の `GetMetrics` は Cleanup の論理候補や削除可否を独自に算出しない。削除による物理解放見込みは DeleteOldVersion の物理ファイル長だけを加算し、PreserveAbnormal は解放見込みに含めない。ファイル長はファイルシステムの実割当ブロック数を保証しない。
+- Distribution は Stripe / Chunk の読み書き、Version 選択、復旧、欠損・破損判定、Cleanup など、自身の公開操作と内部処理で発生した事象を型付きイベントとして Metrics Reducer に Publish する。物理ファイル単位の I/O 成否・エラー回数・物理ドライブ別 I/O 統計は I/O がイベントを Publish し、Distribution 側で重複集計しない。Distribution の GetMetrics は Reducer が保持する Distribution 領域の値を返し、Distribution 内部 map を走査して集計しない。
+- Cleanup 候補件数・物理ファイル長・処理方法別の見込みは、Orchestration が候補変更の成立境界で Publish するイベントを Metrics Reducer が保持・差分更新する。Distribution の `GetMetrics` は Cleanup の論理候補や削除可否を独自に算出しない。削除による物理解放見込みは DeleteOldVersion の物理ファイル長だけを加算し、PreserveAbnormal は解放見込みに含めない。ファイル長はファイルシステムの実割当ブロック数を保証しない。
 
 ### I/O
 
@@ -359,7 +359,7 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - デバイス能力・監視項目の対応可否は Initialization 時に一度プローブして確定する。SSD / 回転媒体の種別、スピンドルの有無、SMART 対応、SMART 全体ヘルス判定、温度取得可否、スピン状態・電源状態など、実際に判別できる情報だけを保持する。取得できない情報を推測で補完しない。SMART はデバイス自身の全体ヘルス判定と温度だけを対象とし、SMART 属性一覧・閾値・エラーログは収集しない。
 - 監視値は取得特性に応じて扱う。要求時に低コストかつ非侵襲的に取得できる値はその都度取得する。ドライブが稼働中でなければ取得できない値は、通常の物理 I/O によりドライブが稼働した機会に取得する。I/O は物理 I/O 活動を把握し、前回取得から 1 分以上経過した対象値を稼働中に更新する監視ループを管理する。監視のために電源状態を先に問い合わせて稼働可否を判定したり、監視だけを目的にスリープ中のドライブへアクセスして起動させたりしない。
 - 監視値には取得元・最終取得時刻・取得状態を付け、未対応・取得不能・未取得を区別する。スピン状態や電源状態を取得できない場合も推測しない。
-- 物理ファイル操作の成功・失敗・所要時間、読み取りエラー発生回数、FileKey のエラーユニーク数、直近 1,000 処理はドライブ別・操作別に I/O が集計する。I/O の監視統計を取得する公開 API は `GetMetrics` 一つとし、独立した snapshot を返す。GetMetrics 自身は物理操作カウンターに含めない。
+- 物理ファイル操作の成功・失敗・所要時間、読み取りエラー発生回数、FileKey のエラーユニーク数、直近 1,000 処理は、I/O がドライブ別・操作別の型付きイベントとして Publish し、Metrics Reducer が集計する。I/O の GetMetrics は Reducer が保持する I/O 領域の値を返す。GetMetrics 自身は物理操作カウンターに含めない。
 - I/O は物理操作・デバイス状態取得・デバイス制御の機構を提供する。Cleanup の候補選定・分類・許可判断は Orchestration の責務とし、I/O はそれらのポリシーを持たない。SpinDown など Cleanup 以外の電源運用ポリシーは Management が担当する。
 
 ### FUSE
@@ -399,7 +399,7 @@ I/O -> Platform
 - Distribution と Management は Platform から OS 固有のファイルシステム容量・デバイス情報を取得できる。Management は Platform を通じてドライブ状態の観測・制御を行う。Platform はそれらの判断ポリシーを持たない。
 - OS 固有のデバイス・容量処理は Platform に集約し、物理ファイル操作は I/O の公開 API に統一する。各実装は `pkg/platform/` と `pkg/io/` にそれぞれ隔離する。
 - Management から Distribution への直接呼び出しは、管理タスク・監視など、論理ファイル操作を必要としない責務に限る。通常のファイルデータ操作を Orchestration 経由から迂回させない。
-- 下位層は上位層の型・状態・実装を参照しない。下位層から上位層への callback で依存グラフに逆向きの辺を作らない。結果・統計は下位層の公開 API を通じて上位層が取得する。
+- 下位層は上位層の型・状態・実装を参照しない。下位層から上位層への callback で依存グラフに逆向きの辺を作らない。操作結果は下位層の公開 API を通じて上位層が取得する。診断メトリクスは各レイヤーが Metrics Publisher にイベントを Publish し、上位層を経由せず Metrics Reducer が一元集計する。
 - 依存関係は DAG とし、循環依存を作らない。
 
 ### 現行実装からの移行
@@ -459,7 +459,7 @@ I/O -> Platform
 - [BackgroundWritebackFailure] Writeback の Commit が失敗した場合は Watermark を進めず、対象 Object の Dirty State を解除しない。Management は失敗した Worker を次の選択順の最後尾へ移し、他の実行可能 Worker を先に選択する。異常時のフォールバック動作は別途定義し、この再試行順序に含めない。
 - [BackgroundWritebackFsync] Fsync は Writeback Queue を参照・変更せず、Dirty State と既存の Object / Stripe Lock によって永続化する。Fsync が Dirty State を解除した後に Worker が古い Queue item を取得した場合、Worker はロック取得後の Dirty State 再確認で Clean を検出して何もせず終了する。
 - [BackgroundWorkIndependence] Writeback と Cleanup はそれぞれ独立した Queue / Worker とし、互いの処理を呼び出さず、同一の処理単位として連結しない。一方の Worker が保持する Object / Stripe Lock を他方の処理まで保持しない。Management が共通 Scheduler を通じて実行機会を調停する。
-- [BackgroundWorkArbitration] Writeback と Cleanup の実行優先順位は Management Background dispatcher が各安全単位の実行前に最新メトリクスを用いて決定する。初期方針は Writeback を Cleanup より優先する。メトリクスに基づく優先順位変更の判断ロジックおよび閾値は別途定義し、この仕様では固定しない。
+- [BackgroundWorkArbitration] Writeback と Cleanup の実行優先順位は Management Background dispatcher が各安全単位の実行前に Worker が公開する最新の制御用候補・実行状態を用いて決定する。診断メトリクスは制御判断の正本にしない。初期方針は Writeback を Cleanup より優先する。制御用の候補・実行状態に基づく優先順位変更の判断ロジックおよび閾値は別途定義し、この仕様では固定しない。
 - [CacheEvictionEligibility] キャッシュは dirty ではなく、かつ対象 Object がロックされていない場合に限り、解放可能とする。解放可否の判定と解放は、Object の利用・ロック取得との競合で使用中のキャッシュを解放しないよう同期する。
 - [CacheMemoryBound] Runtime Object Cache のメモリ使用量は実装で定める上限を超えてはならず、上限を超えないよう解放可能なキャッシュを適宜解放する。解放方式・順序・タイミングの具体的なアルゴリズムは規定しない。
 - Cache の Get / Put / Delete を含む各操作は、対象 ObjectID の Object ロックグループを先に取得してから Map ロックを取得する。ロック順序は常に Object ロックグループ → Map RWMutex とし、Map ロックを保持したまま Object ロックグループの取得を待たない。
@@ -712,40 +712,36 @@ frcon
 - `frcon` と `flexraid` はそれぞれ正式な実行ファイル名とし、長い別名やシンボリックリンクによるエイリアスを前提にしない。
 - Go のコマンド配置は `cmd/frcon` と `cmd/flexraid` を基本とし、生成される実行ファイル名も各ディレクトリ名に合わせる。
 
-### レイヤー別メトリクス API と所有権
+### Metrics Reducer とイベント契約
 
-- Management / Orchestration / Distribution / I/O の各レイヤーは、監視統計を取得する公開関数を一つだけ提供し、関数名は `GetMetrics` とする。Request / Response 型は各レイヤー固有とし、取得結果は内部状態を共有しない整合した snapshot とする。個別統計ごとの公開 getter を増やさず、追加項目は同じ `GetMetrics` Response に含める。
-- 各レイヤーの統計は、その事象が発生したレイヤー自身が保持・集計する。下位レイヤーの物理ファイル統計やエラー履歴を上位レイヤーへ渡して再集計させない。上位レイヤーの操作結果と下位レイヤーの操作結果は、それぞれ独立した操作結果として記録する。
-- Management は各レイヤーの `GetMetrics` を直接呼び出して snapshot を取得し、監視応答としてまとめる。Management は統計の所有者ではなく、他レイヤーの内部 map / slice を直接参照しない。物理 I/O 統計は I/O の GetMetrics から取得し、Management が設定上の drive_name と対応付ける。Distribution を経由して物理 I/O 統計を取得したり、Distribution に物理 I/O 統計を転送したりしない。
-- I/O は物理ドライブ上で実行した物理ファイル操作の統計を所有する。Distribution は Stripe / Chunk の操作・復旧・欠損判定等、Distribution 内で発生した事象の統計を所有する。Orchestration は Object / 論理ファイル単位の操作・欠損判定等の統計を所有する。Management は Management 自身の公開操作の統計を所有する。
-- 既存の個別統計取得 API は `GetMetrics` に統合する。特定レイヤーの統計を別のレイヤーの統計として再公開しない。
-
-### 実行統計・欠損状態・エラー観測
-
-- 各レイヤーは、自身が公開する各操作（コマンド/API）について成功数・失敗数を個別に集計する。操作名とレイヤーを集計キーに含め、異なる操作やレイヤーの結果を一つの総数へ潰さない。Management は自身の操作統計を所有し、下位レイヤーの統計は各所有レイヤーから snapshot として取得・集約する。
-- I/O の物理操作統計・エラー統計は物理ドライブごと、かつ操作ごとに集計する。Distribution / Orchestration / Management はそれぞれ自身の操作ごとに成功数・失敗数を持つ。上位操作の失敗と下位操作の失敗は別々の事象として記録し、単純加算して同じ失敗として扱わない。
-- 読み取りエラーは発生回数とユニーク対象数を分離する。物理層では物理ファイル（FileKey）単位で、ドライブごと・I/O 操作ごとにエラー対象のユニーク数と発生回数を記録する。同じ物理ファイルへの再試行はユニーク数を増やさず、発生回数だけを増やす。
-- 物理ファイルの欠損状態は FileKey を識別子とするメモリ上の状態リストで保持し、ドライブごとに復旧可能な欠損ファイルと復旧不可能な欠損ファイルのユニーク数を分けて集計する。読み取りエラーが発生したことだけで欠損と断定せず、確認された欠損状態・復旧判定を別に保持する。
-- 論理層では ObjectID 単位で、読み取りエラーのユニーク数・発生回数、復旧可能な欠損を持つ論理ファイル数、復旧不可能な欠損を持つ論理ファイル数を分けて集計する。論理ファイルの復旧可能性は Stripe / Chunk の物理状態から論理ファイルとして判定し、物理ファイルの件数を単純合算しない。 `Orchestration.GetMetrics` は論理操作別の成功・失敗数、累積所要時間、直近 1,000 件の成功・失敗・所要時間・エラー種別を返す。ObjectID ごとの読み取りエラー発生数・ユニーク数と直近 1,000 件の発生数・ユニーク数・エラー種別も返す。登録物理ファイル件数は Stripe 単位でメモ化し、Object 単位の件数は所属 Stripe の寄与から保持・更新する。論理欠損分類は物理 Inventory Reducer が FileKey / Stripe / Object の寄与から保持する。起動時は一貫した Distribution の詳細 Stripe / Version メタデータ snapshot から Inventory を初期構築するが、実ファイルの欠損確認は行わない。以後は物理ファイルの作成・削除・修復と、通常 Read 経路で確認された欠損結果を FileKey 単位のイベントとして適用し、該当 Stripe / Object の寄与を置換する。`GetMetrics` は Reducer がイベント適用時に差分更新した最終集計値を RLock で読み取る。読み取り時の遅延評価・全 Object の再走査・欠損状態の再構築を行わない。読み取りエラー履歴・累積カウンターは再起動後に復元しない。Context のキャンセル・期限切れはデータ読み取りエラー対象に含めない。
-- 各レイヤー・各操作について、累積の成功数・失敗数・エラー発生回数に加え、直近 1,000 処理の成功数・失敗数・エラー発生回数を保持する。直近 1,000 処理は操作単位で独立した固定長履歴とし、I/O はさらに物理ドライブごとに分ける。処理が 1,000 件未満の場合は存在する全件を対象とし、分母となる実処理数も返す。
+- Management / Orchestration / Distribution / I/O の全レイヤーの診断メトリクスは、pkg/metrics の単一 Metrics Reducer が所有・集計する。各レイヤーは事象の発生元として型付きイベントを Publish し、レイヤー内に診断用 collector や集計済みカウンターを別途保持しない。イベント発行元は集計結果を直接変更せず、Reducer 以外が集計状態を更新しない。
+- Metrics はレイヤー横断の診断集計の唯一の所有者とする。内部では Runtime / Management / Orchestration / Distribution / I/O / Inventory など責務ごとの構造体・Map を保持してよいが、公開する集計状態・イベントキュー・Reducer は一元化する。Map は動的な識別子別集計に、構造体は固定項目の集計に使用する。制御状態・業務状態・永続データを Metrics に移管しない。
+- 各イベントは一意なイベント ID、イベント種別、発生元、安定した source identity、および変更対象の型付き payload を持つ。操作統計はレイヤーと操作名を識別し、I/O 統計は物理ドライブと操作名を識別する。異なるレイヤー・操作・ドライブの結果を同じ集計キーに混在させない。
+- 各レイヤーの操作完了、I/O 完了・失敗、読み取りエラー、Distribution の Chunk / Stripe / Version 変更、Integrity / Recovery の観測、Runtime gauge の変更、Cleanup candidate の変更は、事象の確定境界で対応するイベントを Publish する。上位操作と下位操作は別々の事象として記録し、それぞれの操作結果として集計する。
+- Management 自身の公開操作の診断統計もイベントとして Publish し、Metrics Reducer が集計する。Lifecycle、Admission、Scheduler、Background dispatcher、Worker の生存・実行・待機・優先順位など、制御に使用する状態は診断メトリクスと分離し、各制御責務を持つレイヤーが正本として保持する。Management の Status / Inspect API の情報契約は後続の Status / Inspect 節に従う。
+- 既存の個別統計取得 API は各レイヤーの GetMetrics に統合する。GetMetrics は Metrics Reducer が保持する該当領域の値を取得し、各レイヤーの collector や内部 map を走査して集計しない。Management は監視応答を構成するが、診断統計を再集計しない。物理 I/O 統計と設定上の drive_name の対応付けなど、表示用の関連付けは Management が行ってよい。
+- 各レイヤー・各操作について、累積の成功数・失敗数・エラー発生回数、累積所要時間、および直近 1,000 処理の成功数・失敗数・エラー発生回数・所要時間を Reducer が保持する。直近 1,000 処理はレイヤー・操作単位で独立した固定長履歴とし、I/O はさらに物理ドライブごとに分ける。処理が 1,000 件未満の場合は存在する全件を対象とし、分母となる実処理数も返す。
+- 読み取りエラーは発生回数とユニーク対象数を分離する。物理層では FileKey 単位で、ドライブ別・I/O 操作別にユニーク数と発生回数を記録する。同じ物理ファイルへの再試行はユニーク数を増やさず、発生回数だけを増やす。論理層では ObjectID 単位で同様に集計する。Context cancellation / deadline exceeded はデータ読み取りエラーに含めない。
+- 物理ファイルの欠損状態は FileKey を識別子とする Reducer 管理の Inventory として保持し、ドライブごとに復旧可能・復旧不可能な欠損ファイルのユニーク数を集計する。読み取りエラーだけで欠損と断定せず、確認された欠損状態・復旧判定を別のイベントとして扱う。
+- 論理層の Recoverable / Unrecoverable Missing は Stripe / Chunk の物理状態から論理ファイル単位で判定し、物理ファイル件数を単純合算しない。登録物理ファイル件数は Stripe 単位で保持し、Object 単位の件数と論理 Missing 分類は所属 Stripe の寄与から Reducer が差分更新する。Object の論理 Missing 分類は一つでも Unrecoverable な Stripe があれば Unrecoverable、そうでなく Recoverable な Stripe があれば Recoverable とする。
 - 欠損対象リスト、ユニークエラー対象リスト、累積カウンター、直近 1,000 処理の履歴はメモリ上だけに保持する。再起動後の復元・永続化は行わず、確認済み Missing 状態は起動時のストレージ走査から推測・復元しない。起動後の通常 Read 経路で欠損が確認された時点から追跡する。
-- 必要な監視カウンターは外部の監視側が Status / Inspect 等の取得 API を定期的に呼び出して保存する。FlexRAID 自身は監視カウンターを永続化しない。詳細な個別事象の履歴が必要な場合はログを使用し、集計カウンターの代わりに無制限のイベント履歴をメモリ保持しない。
-- ログには調査に必要な操作名、レイヤー、対象識別子（物理ファイル・ドライブ・Object 等、該当する範囲）、結果、エラー、および所要時間を記録する。ログは詳細履歴の参照手段であり、監視用カウンターはログを再解析して生成する設計にしない。
-- カウンター・状態リスト・リングバッファは同時 I/O / 操作から安全に更新・snapshot 取得できるよう同期する。公開 API は内部 map / slice を共有せず、整合したコピーを返す。
-- [MetricsInitialState] 起動時の Runtime source contribution は一貫した初期 snapshot から構築し、`RuntimeInitialState` として Inventory の現在 revision に合わせて一度だけ bootstrap する。`EventQueue.InitializeRuntimeState` は受理済み物理イベントを drain し、Publish / Reducer を一時的に止めて同一 revision の Inventory aggregate と Runtime aggregate を設定する。初期構築完了前に `GetMetrics` を公開しない。Cleanup candidate の初期詳細は `cleanup-candidates` source contribution に含める。
-- [MetricsMutationCoverage] Runtime state Metrics の各状態変更は、変更種別・イベント種別・発生元・安定した source identity・payload 型・Reducer の更新責務・影響項目を定義し、変更確定境界から差分適用までを追跡可能にする。正本は spec/metrics.cue の #MetricsMutationCoverage とする。
+- 監視カウンターは外部の監視側が Status / Inspect 等の取得 API を定期的に呼び出して保存する。FlexRAID 自身は診断カウンターを永続化しない。詳細な個別事象の履歴が必要な場合はログを使用し、集計カウンターの代わりに無制限のイベント履歴をメモリ保持しない。
+- ログには調査に必要な操作名、レイヤー、対象識別子（物理ファイル・ドライブ・Object 等、該当する範囲）、結果、エラー、および所要時間を記録する。ログは詳細履歴の参照手段であり、監視用カウンターはログを再解析して生成しない。
+- Reducer の状態は同時 Publish / Apply / GetMetrics から安全にアクセスできるよう同期する。公開 API は内部 Map / slice を共有せず、整合した detached copy を返す。Reducer の排他区間はイベント適用と保持値の取得に限定し、物理 I/O・レイヤー間 API 呼び出し・ログ出力などを含めない。
+- [MetricsInitialState] 起動時の各レイヤーの初期集計寄与は、一貫した初期 Snapshot から構築し、イベント適用と競合しない単一の初期化境界で Reducer に bootstrap する。初期構築完了前に GetMetrics を公開しない。Inventory の初期状態は Distribution の詳細 Stripe / Version メタデータから構築するが、実ファイルの欠損確認は行わない。Cleanup candidate の初期詳細も初期寄与に含める。
+- [MetricsMutationCoverage] Metrics 対象状態の各変更は、変更種別・イベント種別・発生元・安定した source identity・payload 型・Reducer の更新責務・影響項目を定義し、変更確定境界から差分適用までを追跡可能にする。正本は spec/metrics.cue の #MetricsMutationCoverage とする。
 - [MetricsIdempotency] 同一の状態変更イベントが再配送・再試行されても、そのイベントの Metrics 寄与は一度だけ反映する。イベント識別子と適用済み状態を用い、重複適用による二重計上を防ぐ。
-- [MetricsAggregateIntegrity] 公開する集計値は、Runtime source contribution の合計と Inventory aggregate の合成値として保持し、各所有者の正本と常に一致させる。Runtime contribution は Namespace / Cache / Queue 等の runtime-owned gauge だけを持ち、Recoverable / Unrecoverable Missing の分類を重複保持しない。Missing 分類は物理 Inventory aggregate のみが所有し、同じ event revision で公開 aggregate に反映する。
-- [MetricsDeltaApplication] 差分イベントは対象 source の旧寄与を新寄与で置換し、宣言された変更種別の影響項目だけを変更する。基準 revision から対象 revision への適用を一度だけ行い、削除・変更後に旧状態の寄与を残さない。初期構築と差分更新は同じ寄与・集計モデルを使用する。
-- [MetricsFileInventory] Distribution の物理ファイル件数は Stripe 単位のメモ化情報として保持し、Object 単位の件数と論理 Missing 分類は所属 Stripe の寄与から算出・保持する。Object の論理 Missing 分類は一つでも Unrecoverable な Stripe があれば Unrecoverable、そうでなく Recoverable な Stripe があれば Recoverable とする。
-- [MetricsInventoryMutationCoverage] 物理ファイル作成・Present/Missing に応じた削除・Read で確認した欠損・修復・Namespace Unlink の各イベントについて、型付き payload、発生元、Stripe inventory / FileKey 単位の変更項目を定義する。物理イベントは FileKey を、Unlink は ObjectID を運ぶ。物理イベントは Object 単位の Recoverable / Unrecoverable Missing 件数も更新対象とし、その唯一の所有者は Metrics EventReducer とする。発生元は CUE の `eventSource` を正とし、変更確定境界で Metrics Publisher に登録する。イベント発生元は Inventory を直接変更せず、Inventory.Apply を呼ぶのは Metrics の単一 Reducer だけとする。Unlink は Namespace 到達可能性だけを変更し、登録物理ファイル件数・Missing 状態を変更しない。
+- [MetricsAggregateIntegrity] 公開する集計値は各レイヤーから Publish された寄与を Reducer が合成した値とし、各事象の確定済み状態と一致させる。診断メトリクスは制御状態の正本にせず、制御状態から診断値を逆算して制御判断に使用しない。
+- [MetricsDeltaApplication] 差分イベントは対象 source の旧寄与を新寄与で置換し、宣言された変更種別の影響項目だけを変更する。イベントの適用を一度だけ行い、削除・変更後に旧状態の寄与を残さない。初期構築と差分更新は同じ寄与・集計モデルを使用する。
+- [MetricsFileInventory] Distribution の物理ファイル件数は Stripe 単位の寄与として保持し、Object 単位の件数と論理 Missing 分類は所属 Stripe の寄与から Reducer が算出・保持する。
+- [MetricsInventoryMutationCoverage] 物理ファイル作成・Present / Missing に応じた削除・Read で確認した欠損・修復・Namespace Unlink の各イベントについて、型付き payload、発生元、Stripe inventory / FileKey 単位の変更項目を定義する。物理イベントは FileKey を、Unlink は ObjectID を運ぶ。物理イベントは Object 単位の Recoverable / Unrecoverable Missing 件数も更新対象とし、その唯一の所有者は Metrics Reducer とする。発生元は CUE の eventSource を正とし、変更確定境界で Metrics Publisher に登録する。イベント発生元は Inventory を直接変更せず、Inventory.Apply を呼ぶのは Metrics の単一 Reducer だけとする。Unlink は Namespace 到達可能性だけを変更し、登録物理ファイル件数・Missing 状態を変更しない。
 - [MetricsStripeDelta] Stripe inventory の差分は同一 Stripe の旧寄与を新寄与へ一度だけ置換し、該当 Object の集計だけを更新する。他 Object の Stripe / Object inventory を走査しない。
 - [MetricsIndependentProcessing] Metrics EventQueue は unbounded FIFO とし、Publish はイベントのキュー登録までで戻る。単一 Reducer が登録順に revision を割り当てて適用し、Reducer ロックと Queue ロックを独立させる。Close は受理済みイベントを drain して終了し、適用エラーは記録・通知する。
-- [MetricsEagerAggregateRead] SummaryOnly の GetMetrics は `GetRuntimeAggregate` で保持集計値だけを O(1) 取得する。詳細 GetMetrics は一度の `GetSnapshot` で同一 revision の Runtime / Inventory / CleanupCandidates / Operations / ReadErrors を読み取る。どちらも遅延評価や Distribution / Namespace / Stripe Cache / Cleanup inventory の再走査、全 Object Lock の取得を行わない。診断情報は保持済みリングバッファ・Map・リストから応答分だけをコピーし、そのコピー量は返却データ量に比例する。
-- [MetricsRuntimeEventContract] Namespace / queue / protected-object / warning / file-cache の全 Runtime state Metrics 変更経路は、変更成立境界で CUE 定義に対応する型付き contribution patch event を Publish する。Orchestration 側の source cache は絶対値 payload を作るための source-owned 値だけを保持し、集計値・Operation 履歴・ReadError 履歴を保持しない。event は安定した source identity と mutation が所有する変更後の項目値だけを持ち、Reducer が保持する Runtime-only source contribution に patch を適用してから旧寄与との差分を計算する。Runtime contribution に Recoverable / Unrecoverable Missing を含めない。これらは Physical Inventory event reducer の aggregate から導出する。Cleanup candidate event は集計値と同じ境界の候補詳細リストを含む。`cleanupCandidateCount` は論理候補数、候補詳細は Drive / Method 単位に集約したリストであり、両者の件数は一致しない場合がある。
-- [MetricsOperationEvent] Orchestration の各操作完了は operation 名・成否・所要時間・失敗種別を持つ event として Publish する。全期間の成功/失敗件数・所要時間と直近 1,000 件の窓は Reducer が同時に更新する。成功時は成功数のみ、失敗時は失敗数と該当 error type のみを増やし、処理時間は必ず一度だけ加算する。
-- [MetricsReadErrorEvent] Read の診断対象エラーは ObjectID・エラー種別を持つ event として Publish する。context cancellation / deadline exceeded は Read error 集計へ登録しない。全期間の Object 別件数・ユニーク Object 数と直近 1,000 件の窓は Reducer が更新する。同一 Object の再発は occurrence のみを増やし、新規 Object の初回発生時だけ unique Object 数を増やす。
-- Distribution 由来の Missing は、通常 Read 経路で物理ファイルの欠損が確認された場合にだけ記録し、修復・置換のコミット時に解除する。起動時の物理ファイル列挙から Missing を推測しない。物理ファイルイベントは登録件数・Missing 件数・recoverability・Object 単位の論理欠損分類を同じ Reducer 内で更新する。Unlink は Namespace の到達可能性と Cleanup 候補だけを変更し、登録物理ファイル件数・Missing 状態・論理欠損分類を変更しない。登録物理ファイル件数は Stripe 単位で保持し、Object 単位の件数・論理欠損分類は該当 Stripe の差分から更新する。Cleanup candidate の件数・物理サイズ・解放見込み・候補詳細は同一イベントで置換する。候補キュー自体の全件再構築の廃止は別の変更として扱う。
+- [MetricsEagerAggregateRead] SummaryOnly の GetMetrics は Reducer が保持する集計値を RLock で O(1) 取得する。詳細 GetMetrics は一度の Snapshot 取得で同一 revision の各領域を読み取る。いずれも遅延評価や Distribution / Namespace / Stripe Cache / Cleanup inventory の再走査、全 Object Lock の取得を行わない。診断情報は保持済みリングバッファ・Map・リストから応答分だけをコピーし、そのコピー量は返却データ量に比例する。
+- [MetricsRuntimeEventContract] Namespace / queue / protected-object / warning / file-cache の全 Runtime state Metrics 変更経路は、変更成立境界で CUE 定義に対応する型付き contribution patch event を Publish する。Orchestration 側の source cache はイベント payload を構成するために必要な source-owned 値だけを保持し、集計値・Operation 履歴・ReadError 履歴を保持しない。event は安定した source identity と mutation が所有する変更後の項目値だけを持ち、Reducer が保持する source contribution に patch を適用してから旧寄与との差分を計算する。Cleanup candidate event は集計値と同じ境界の候補詳細リストを含む。
+- [MetricsOperationEvent] 全レイヤーの各操作完了はレイヤー・operation 名・成否・所要時間・失敗種別を持つ event として Publish する。I/O は物理 drive identity も含める。全期間の成功 / 失敗件数・所要時間と直近 1,000 件の窓は Reducer が同時に更新する。成功時は成功数のみ、失敗時は失敗数と該当 error type のみを増やし、処理時間は必ず一度だけ加算する。
+- [MetricsReadErrorEvent] Read の診断対象エラーは対象 ObjectID または FileKey・エラー種別・発生元を持つ event として Publish する。context cancellation / deadline exceeded は Read error 集計へ登録しない。全期間の対象別件数・ユニーク対象数と直近 1,000 件の窓は Reducer が更新する。同一対象の再発は occurrence のみを増やし、新規対象の初回発生時だけ unique 数を増やす。
+- Distribution 由来の Missing は、通常 Read 経路で物理ファイルの欠損が確認された場合にだけ記録し、修復・置換のコミット時に解除する。起動時の物理ファイル列挙から Missing を推測しない。物理ファイルイベントは登録件数・Missing 件数・recoverability・Object 単位の論理欠損分類を同じ Reducer 内で更新する。Unlink は Namespace の到達可能性と Cleanup 候補だけを変更し、登録物理ファイル件数・Missing 状態・論理欠損分類を変更しない。Cleanup candidate の件数・物理サイズ・解放見込み・候補詳細は同一イベントで置換する。
 - spec/check-metrics-links.sh は CUE の mutation ID と event kind が Go 実装コメント・Go テストコメントの両方に存在することを CI で照合する。このコメント照合は ID / kind の付け忘れを検出するが、AST による未注釈の state write 検出や、コメントが示す実装経路の意味的な正しさまでは保証しない。
 
 ### Status / Inspect の情報契約

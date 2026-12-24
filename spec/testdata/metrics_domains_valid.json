@@ -1,0 +1,46 @@
+{
+  "contract": {
+    "domains": [
+      "Orchestration",
+      "Distribution",
+      "IO",
+      "Management"
+    ],
+    "domainEventKinds": [
+      "domain-operation-completed",
+      "distribution-chunk-operation-completed",
+      "distribution-cache-contribution-replaced",
+      "distribution-stripe-summary-contribution-replaced",
+      "distribution-integrity-error-observed",
+      "distribution-recovery-completed",
+      "io-read-error-file-observed"
+    ],
+    "singleQueueOwner": "Metrics.EventQueue",
+    "singleReducerOwner": "Metrics.EventReducer",
+    "allDomainEventsShareGlobalRevision": true,
+    "allDomainAggregatesAreReducerOwned": true,
+    "controlStateIsDiagnosticInput": false,
+    "getMetricsReadsRetainedState": true,
+    "getMetricsTriggersCollection": false,
+    "summaryAggregateReadComplexity": "O(1)",
+    "detailCopyComplexity": "O(ReturnedDetailSize)",
+    "operationRecentWindowCapacity": 1000,
+    "distributionChunkRecentWindowCapacity": 1000,
+    "ioRecentWindowCapacity": 1000,
+    "managementBackgroundWorkersRemainControlState": true,
+    "queuedEventUnion": "ExistingRuntimeInventoryOperationEventsPlusAllDomainEvents"
+  },
+  "management": {
+    "operationMetricsOwner": "Metrics.EventReducer",
+    "backgroundWorkerControlStateOwner": "Management.BackgroundDispatcher",
+    "backgroundWorkerControlStateInDiagnosticAggregate": false
+  },
+  "event": {
+    "eventKind": "domain-operation-completed",
+    "domain": "Distribution",
+    "operationName": "ReadStripe",
+    "durationNanos": 1000000,
+    "success": true,
+    "errorType": ""
+  }
+}

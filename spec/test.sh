@@ -2146,6 +2146,127 @@ else
   ((failed += 1))
 fi
 
+
+run_case \
+  "metrics-all-layers-domains-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_valid.json" \
+  $'contract: #MetricsAllLayersContract\nmanagement: #MetricsManagementContract\nevent: #MetricsDomainOperationEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-all-layers-control-state-invalid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_control_state_invalid.json" \
+  "management: #MetricsManagementContract" \
+  "reject" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-chunk-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_chunk_valid.json" \
+  $'event: #MetricsDistributionChunkEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-io-read-error-file-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_io_read_error_valid.json" \
+  $'event: #MetricsIOReadErrorFileEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-io-read-error-file-event-invalid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_io_read_error_invalid.json" \
+  $'event: #MetricsIOReadErrorFileEvent' \
+  "reject" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-management-domain-operation-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_management_operation_valid.json" \
+  $'event: #MetricsDomainOperationEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-management-unknown-operation-invalid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_unknown_management_operation_invalid.json" \
+  $'event: #MetricsDomainOperationEvent' \
+  "reject" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-integrity-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_integrity_valid.json" \
+  $'event: #MetricsDistributionIntegrityEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-recovery-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_recovery_valid.json" \
+  $'event: #MetricsDistributionRecoveryEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-unified-queue-envelope-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_unified_envelope_valid.json" \
+  $'envelope: #MetricsUnifiedQueuedEventEnvelope' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-cache-contribution-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_cache_valid.json" \
+  $'event: #MetricsDistributionCacheContributionEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-stripe-summary-contribution-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_stripe_summary_valid.json" \
+  $'event: #MetricsDistributionStripeContributionEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-cache-aggregate-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_cache_aggregate_valid.json" \
+  $'aggregate: #MetricsDistributionCacheAggregate' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-cache-aggregate-mismatch-invalid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_cache_aggregate_invalid.json" \
+  $'aggregate: #MetricsDistributionCacheAggregate' \
+  "reject" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-stripe-aggregate-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_stripe_aggregate_valid.json" \
+  $'aggregate: #MetricsDistributionStripeAggregate' \
+  "pass" \
+  "spec/metrics.cue"
+
 echo "CUE validation: ${passed} passed, ${failed} failed"
 if (( failed > 0 )); then
   exit 1
