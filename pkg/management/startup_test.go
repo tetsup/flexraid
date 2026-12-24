@@ -3,6 +3,7 @@ package management
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"syscall"
 	"testing"
@@ -489,5 +490,82 @@ func TestSetDistributionStartsMetricsEventQueueBeforeOperations(t *testing.T) {
 	layer.metricsQueue.Close()
 	if err := layer.metricsQueue.Wait(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSetDistributionConnectsExistingOrchestrationGetMetricsToReducer(t *testing.T) {
+	ctx := context.Background()
+	ioLayers := make([]*physicalio.IO, 2)
+	disks := make([]DriveConfig, len(ioLayers))
+	for index := range ioLayers {
+		root := t.TempDir()
+		ioLayers[index] = physicalio.New(physicalio.NewRequest{Root: root}).Layer
+		disks[index] = DriveConfig{Root: root, Mountpoint: t.TempDir(), WWN: fmt.Sprintf("wwn-metrics-connect-%d", index)}
+	}
+	distributed, err := distribution.New(distribution.NewRequest{Context: ctx, IOs: ioLayers})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := orchestration.CreateRoot(orchestration.CreateRootRequest{Context: ctx, Distribution: distributed.Layer, Mode: 0755})
+	if err != nil {
+		t.Fatal(err)
+	}
+	layer, err := New(NewRequest{
+		Orchestration:  root.Layer,
+		IOs:            ioLayers,
+		Config:         Config{Disks: disks},
+		Initialization: InitializationTaskFunc(func(context.Context) (bool, error) { return false, nil }),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := layer.SetDistribution(distributed.Layer); err != nil {
+		t.Fatal(err)
+	}
+	if layer.metricsQueue == nil {
+		t.Fatal("Metrics reducer queue was not initialized")
+	}
+	t.Cleanup(func() {
+		layer.metricsQueue.Close()
+		if err := layer.metricsQueue.Wait(context.Background()); err != nil {
+			t.Errorf("wait for Metrics reducer: %v", err)
+		}
+	})
+	if err := layer.metricsQueue.WaitIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	initial, err := root.Layer.GetMetrics(orchestration.GetMetricsRequest{Context: ctx, SummaryOnly: true})
+	if err != nil {
+		t.Fatalf("GetMetrics after late Distribution wiring: %v", err)
+	}
+	if initial.RuntimeMemory.NamespaceObjectCount != 1 {
+		t.Fatalf("initial reducer Namespace count = %d, want root only", initial.RuntimeMemory.NamespaceObjectCount)
+	}
+	if _, err := root.Layer.Create(orchestration.CreateRequest{Context: ctx, ParentID: root.RootID, Name: "reducer-connected"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := layer.metricsQueue.WaitIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := root.Layer.GetMetrics(orchestration.GetMetricsRequest{Context: ctx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.RuntimeMemory.NamespaceObjectCount != 2 || updated.RuntimeMemory.HeaderIndexEntries != 2 || updated.RuntimeMemory.DirectoryEntryCount != 1 {
+		t.Fatalf("GetMetrics did not return post-event reducer aggregate: %+v", updated.RuntimeMemory)
+	}
+	if updated.Operations["Create"].SuccessCount != 1 {
+		t.Fatalf("GetMetrics did not return reducer-owned Operation counters: %+v", updated.Operations)
+	}
+	if err := layer.metricsQueue.WaitIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The next read must retain the first GetMetrics operation as a reducer event.
+	retained, err := root.Layer.GetMetrics(orchestration.GetMetricsRequest{Context: ctx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retained.Operations["GetMetrics"].SuccessCount == 0 {
+		t.Fatalf("GetMetrics operation was not reduced: %+v", retained.Operations)
 	}
 }
