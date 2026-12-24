@@ -11,7 +11,7 @@ mapfile -t cue_ids < <({
 } | sed -n 's/^[[:space:]]*"\([a-z0-9-]*\)":.*/\1/p' | sort -u)
 mapfile -t implementation_ids < <(find "$source_root" -type f -name '*.go' ! -name '*_test.go' -print0 | xargs -0 grep -hoE 'Metrics(Mutation|InventoryMutation): [a-z0-9-]+' | awk '{print $2}' | sort -u)
 mapfile -t test_ids < <(find "$source_root" -type f -name '*_test.go' -print0 | xargs -0 grep -hoE 'MetricsContractTest: [a-z0-9-]+' | awk '{print $2}' | sort -u)
-mapfile -t cue_event_kinds < <(sed -n '/queuedEventKinds:/p' "$cue_file" | grep -oE '"[a-z0-9-]+"' | tr -d '"' | sort -u)
+mapfile -t cue_event_kinds < <({ sed -n '/queuedEventKinds:/p' "$cue_file"; sed -n '/domainEventKinds:/p' "$repo_root/spec/metrics_domains.cue"; } | grep -oE '"[a-z0-9-]+"' | tr -d '"' | sort -u)
 mapfile -t implementation_event_kinds < <(find "$source_root" -type f -name '*.go' ! -name '*_test.go' -print0 | xargs -0 grep -hoE 'MetricsEventKind: [a-z0-9-]+' | awk '{print $2}' | sort -u)
 mapfile -t test_event_kinds < <(find "$source_root" -type f -name '*_test.go' -print0 | xargs -0 grep -hoE 'MetricsEventContractTest: [a-z0-9-]+' | awk '{print $2}' | sort -u)
 

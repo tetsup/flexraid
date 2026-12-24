@@ -1,0 +1,26 @@
+{
+  "event": {
+    "eventKind": "domain-operation-baseline-initialized",
+    "domain": "IO",
+    "driveID": "drive-a",
+    "operationName": "Read",
+    "successCount": 3,
+    "failureCount": 1,
+    "readErrorCount": 1,
+    "totalDurationNanos": 4000,
+    "recent": [
+      {
+        "success": true,
+        "durationNanos": 1000,
+        "readErrorCount": 0
+      },
+      {
+        "success": false,
+        "durationNanos": 3000,
+        "readErrorCount": 1
+      }
+    ],
+    "minDurationNanos": 1000,
+    "maxDurationNanos": 3000
+  }
+}

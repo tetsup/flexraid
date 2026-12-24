@@ -101,18 +101,21 @@ func TestRepeatedWriteReadsDirtyStripeCacheWithoutDistributionReload(t *testing.
 	if _, err := fixture.layer.Write(WriteRequest{Context: ctx, Handle: handle, ObjectID: fixture.fileID, Offset: 10, Data: []byte("first")}); err != nil {
 		t.Fatalf("first Write: %v", err)
 	}
+	waitForMetricsEvents(t, fixture.layer)
 	metricsAfterFirstWrite, err := fixture.layer.distribution.GetMetrics(distribution.GetMetricsRequest{Context: ctx})
 	if err != nil {
 		t.Fatal(err)
 	}
 	readCount := metricsAfterFirstWrite.Operations["ReadStripe"].SuccessCount
 	if readCount == 0 {
-		t.Fatal("initial partial write did not load the existing Stripe")
+		snapshot := metricsInventorySnapshotForTest(t, fixture.layer)
+		t.Fatalf("initial partial write did not load the existing Stripe: Distribution operations=%+v", snapshot.DomainOperations)
 	}
 
 	if _, err := fixture.layer.Write(WriteRequest{Context: ctx, Handle: handle, ObjectID: fixture.fileID, Offset: 11, Data: []byte("second")}); err != nil {
 		t.Fatalf("second Write: %v", err)
 	}
+	waitForMetricsEvents(t, fixture.layer)
 	metricsAfterSecondWrite, err := fixture.layer.distribution.GetMetrics(distribution.GetMetricsRequest{Context: ctx})
 	if err != nil {
 		t.Fatal(err)

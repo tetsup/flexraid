@@ -148,6 +148,7 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 		if len(partial) > 0 {
 			d.mapMu.Lock()
 			delete(d.versions[key], version)
+			d.publishObjectMetricsLocked(request.ObjectID)
 			d.mapMu.Unlock()
 		}
 	}
@@ -175,8 +176,10 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 			if versions == nil {
 				versions = make(map[storage.StripeVersion]*versionInfo)
 				d.versions[key] = versions
+				d.addVersionKeyLocked(key)
 			}
 			versions[version] = &versionInfo{method: method, chunkSize: request.ChunkSize, totalLength: uint64(len(request.Data)), hasTotalLength: true, chunks: cloneChunks(written), recoverable: false}
+			d.publishObjectMetricsLocked(request.ObjectID)
 		}
 	}
 	chunkNos := orderedChunkNos(chunks)
@@ -241,6 +244,7 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 	if versions == nil {
 		versions = make(map[storage.StripeVersion]*versionInfo)
 		d.versions[key] = versions
+		d.addVersionKeyLocked(key)
 	}
 	versions[version] = &versionInfo{method: method, chunkSize: request.ChunkSize, totalLength: uint64(len(request.Data)), hasTotalLength: true, chunks: cloneChunks(written), recoverable: true}
 	if request.StripeID == 0 && len(commitStripeIDs) > 0 {
@@ -248,6 +252,7 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 			return response, err
 		}
 	}
+	d.publishObjectMetricsLocked(request.ObjectID)
 	response.Version = version
 	return response, nil
 }

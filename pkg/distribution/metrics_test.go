@@ -7,6 +7,7 @@ import (
 	"time"
 
 	physicalio "github.com/tetsup/flexraid/pkg/io"
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/storage"
 )
 
@@ -195,5 +196,81 @@ func TestGetMetricsRetainsRuntimeUnreadableChunk(t *testing.T) {
 	}
 	if got.Chunks.Read.FailureCount == 0 {
 		t.Fatalf("read failures not counted: %+v", got.Chunks.Read)
+	}
+}
+
+func TestGetMetricsReadsReducerOwnedDistributionAggregates(t *testing.T) {
+	ctx := context.Background()
+	inventory := metrics.NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	queue, err := metrics.NewEventQueue(inventory, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go queue.Run(context.Background())
+	created, err := New(NewRequest{IOs: makeIOs(t, 2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created.Layer.SetMetricsPublisher(queue)
+	objectID := testObjectID()
+	if _, err := created.Layer.writeStripe(WriteStripeRequest{Context: ctx, ObjectID: objectID, StripeID: 7, ChunkSize: 8, Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte("metrics")}); err != nil {
+		t.Fatal(err)
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if err := queue.WaitIdle(waitCtx); err != nil {
+		t.Fatal(err)
+	}
+	got, err := created.Layer.GetMetrics(GetMetricsRequest{Context: ctx, SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CacheMemory.ObjectIndexEntries != 1 || got.CacheMemory.StripeIndexEntries != 1 || got.CacheMemory.VersionIndexEntries != 1 {
+		t.Fatalf("cache aggregate: %+v", got.CacheMemory)
+	}
+	if got.Stripes.ObjectCount != 1 || got.Stripes.StripeCount != 1 || got.Stripes.RecoverableStripeCount != 1 || got.Stripes.RecoverableVersionCount != 1 {
+		t.Fatalf("stripe aggregate: %+v", got.Stripes)
+	}
+	if got.Operations["WriteStripe"].SuccessCount != 1 || got.Chunks.Write.SuccessCount != 2 {
+		snapshot, _ := queue.GetSnapshot()
+		t.Fatalf("operation/chunk reducer metrics: %+v / %+v; revision=%d domain=%+v chunks=%+v lastErr=%v", got.Operations, got.Chunks, snapshot.Inventory.Revision, snapshot.DomainOperations, snapshot.DistributionChunks, queue.LastError())
+	}
+
+	// SummaryOnly must not wait for Distribution's metadata lock: the retained
+	// aggregate is read directly from Metrics while mapMu is unavailable.
+	created.Layer.mapMu.Lock()
+	result := make(chan error, 1)
+	go func() {
+		_, readErr := created.Layer.GetMetrics(GetMetricsRequest{Context: ctx, SummaryOnly: true})
+		result <- readErr
+	}()
+	select {
+	case readErr := <-result:
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+	case <-time.After(100 * time.Millisecond):
+		t.Fatal("SummaryOnly GetMetrics waited for Distribution mapMu")
+	}
+	created.Layer.mapMu.Unlock()
+	if _, err := created.Layer.DeleteObject(DeleteObjectRequest{Context: ctx, ObjectID: objectID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := queue.WaitIdle(waitCtx); err != nil {
+		t.Fatal(err)
+	}
+	deleted, err := created.Layer.GetMetrics(GetMetricsRequest{Context: ctx, SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deleted.CacheMemory.ObjectIndexEntries != 0 || deleted.CacheMemory.StripeIndexEntries != 0 || deleted.CacheMemory.VersionIndexEntries != 0 || deleted.Stripes.ObjectCount != 0 || deleted.Stripes.StripeCount != 0 {
+		t.Fatalf("deleted Object contribution remained: %+v / %+v", deleted.CacheMemory, deleted.Stripes)
+	}
+	queue.Close()
+	if err := queue.Wait(waitCtx); err != nil {
+		t.Fatal(err)
 	}
 }

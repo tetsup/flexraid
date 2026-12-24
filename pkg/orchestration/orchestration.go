@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -242,7 +243,7 @@ func (layer *Orchestration) publishMetricsEvent(ctx context.Context, event metri
 	if layer.metricsPublisher == nil {
 		return
 	}
-	if err := layer.metricsPublisher.Publish(ctx, event); err != nil && layer.logger != nil {
+	if err := layer.metricsPublisher.Publish(ctx, event); err != nil && !errors.Is(err, metrics.ErrEventQueueClosed) && layer.logger != nil {
 		layer.logger.Error("publish Metrics event failed", "event", event.Kind(), "error", err)
 	}
 }

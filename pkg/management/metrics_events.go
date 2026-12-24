@@ -48,6 +48,17 @@ func (layer *Management) initializeMetricsQueue(distributed *distribution.Distri
 	layer.metricsInventory = inventory
 	layer.metricsQueue = queue
 	go queue.Run(context.Background())
+	layer.publishMetricsBaseline(queue)
 	distributed.SetMetricsPublisher(queue)
+	for index, ioLayer := range layer.ios {
+		driveID := fmt.Sprintf("drive-%d", index)
+		if index < len(layer.driveOrder) {
+			driveID = layer.driveOrder[index]
+		}
+		ioLayer.SetMetricsPublisher(queue, driveID)
+	}
+	if err := queue.WaitIdle(context.Background()); err != nil {
+		return fmt.Errorf("apply initial layer Metrics baselines: %w", err)
+	}
 	return nil
 }

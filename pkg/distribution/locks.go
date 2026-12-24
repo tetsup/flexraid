@@ -4,6 +4,7 @@ import (
 	"runtime"
 	"sync"
 
+	"github.com/tetsup/flexraid/pkg/shared"
 	"github.com/tetsup/flexraid/pkg/storage"
 )
 
@@ -22,12 +23,22 @@ func (d *Distribution) lockStripe(key stripeIDKey, exclusive bool) (unlockStripe
 	if d.stripeLocks == nil {
 		d.stripeLocks = make(map[stripeIDKey]*stripeLockEntry)
 	}
+	if d.stripeLocks == nil {
+		d.stripeLocks = make(map[stripeIDKey]*stripeLockEntry)
+	}
+	if d.stripeLockCountByObject == nil {
+		d.stripeLockCountByObject = make(map[shared.ObjectID]uint64)
+	}
 	entry := d.stripeLocks[key]
 	if entry == nil {
 		entry = &stripeLockEntry{}
 		d.stripeLocks[key] = entry
 	}
 	entry.refs++ // Include waiters before releasing mapMu.
+	if entry.refs == 1 {
+		d.stripeLockCountByObject[key.objectID]++
+		d.publishObjectMetricsLocked(key.objectID)
+	}
 	for {
 		var acquired bool
 		if exclusive {
@@ -55,6 +66,12 @@ func (d *Distribution) lockStripe(key stripeIDKey, exclusive bool) (unlockStripe
 		entry.refs--
 		if entry.refs == 0 && d.stripeLocks[key] == entry {
 			delete(d.stripeLocks, key)
+			if d.stripeLockCountByObject[key.objectID] > 1 {
+				d.stripeLockCountByObject[key.objectID]--
+			} else {
+				delete(d.stripeLockCountByObject, key.objectID)
+			}
+			d.publishObjectMetricsLocked(key.objectID)
 		}
 		d.mapMu.Unlock()
 	}, d.mapMu.Unlock

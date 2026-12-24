@@ -205,3 +205,15 @@ func (q *EventQueue) GetSnapshot() (MetricsSnapshot, error) {
 func (q *EventQueue) GetRuntimeAggregate() (RuntimeAggregate, error) {
 	return q.inventory.GetRuntimeAggregate()
 }
+
+// GetDistributionAggregate returns the retained Distribution gauges without copying diagnostics.
+func (q *EventQueue) GetDistributionAggregate() (DistributionAggregate, error) {
+	return q.inventory.GetDistributionAggregate()
+}
+
+func (q *EventQueue) GetDomainOperations(domain DiagnosticDomain, driveID string) (map[string]DomainOperationMetrics, error) {
+	return q.inventory.GetDomainOperations(domain, driveID)
+}
+func (q *EventQueue) GetDistributionMetrics() (DistributionDomainMetrics, error) {
+	return q.inventory.GetDistributionMetrics()
+}

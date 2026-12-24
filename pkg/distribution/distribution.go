@@ -3,6 +3,7 @@ package distribution
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -23,20 +24,23 @@ type NewRequest struct {
 type NewResponse struct{ Layer *Distribution }
 
 type Distribution struct {
-	mapMu            sync.RWMutex
-	stripeLocks      map[stripeIDKey]*stripeLockEntry
-	versionLocks     map[versionIDKey]*versionLockEntry
-	ios              []*physicalio.IO
-	logger           *slog.Logger
-	objects          map[shared.ObjectID]map[storage.StripeID]*stripeInfo
-	versions         map[stripeIDKey]map[storage.StripeVersion]*versionInfo
-	watermarks       map[shared.ObjectID]storage.StripeVersion
-	failedObjects    map[shared.ObjectID]struct{}
-	metrics          *metricsCollector
-	trace            shared.TraceRecorder
-	metricsOnce      sync.Once
-	metricsPublisher metrics.Publisher
-	orphans          map[shared.ObjectID][]chunkLocation
+	mapMu                   sync.RWMutex
+	stripeLocks             map[stripeIDKey]*stripeLockEntry
+	versionLocks            map[versionIDKey]*versionLockEntry
+	ios                     []*physicalio.IO
+	logger                  *slog.Logger
+	objects                 map[shared.ObjectID]map[storage.StripeID]*stripeInfo
+	versions                map[stripeIDKey]map[storage.StripeVersion]*versionInfo
+	watermarks              map[shared.ObjectID]storage.StripeVersion
+	failedObjects           map[shared.ObjectID]struct{}
+	metrics                 *metricsCollector
+	trace                   shared.TraceRecorder
+	metricsOnce             sync.Once
+	metricsPublisher        metrics.Publisher
+	metricsPublisherMu      sync.RWMutex
+	versionKeysByObject     map[shared.ObjectID]map[stripeIDKey]struct{}
+	stripeLockCountByObject map[shared.ObjectID]uint64
+	orphans                 map[shared.ObjectID][]chunkLocation
 }
 type stripeIDKey struct {
 	objectID shared.ObjectID
@@ -93,7 +97,7 @@ func New(request NewRequest) (NewResponse, error) {
 		objects:    make(map[shared.ObjectID]map[storage.StripeID]*stripeInfo),
 		versions:   make(map[stripeIDKey]map[storage.StripeVersion]*versionInfo),
 		watermarks: make(map[shared.ObjectID]storage.StripeVersion), failedObjects: make(map[shared.ObjectID]struct{}),
-		metrics: newMetricsCollector(), orphans: make(map[shared.ObjectID][]chunkLocation)}
+		metrics: newMetricsCollector(), orphans: make(map[shared.ObjectID][]chunkLocation), versionKeysByObject: make(map[shared.ObjectID]map[stripeIDKey]struct{}), stripeLockCountByObject: make(map[shared.ObjectID]uint64)}
 	usable := 0
 	for index, layer := range d.ios {
 		scanResult, err := layer.ListChunks(physicalio.ListChunksRequest{Context: ctx, MetadataOnly: true, Callback: func(entry physicalio.ScanEntry) error {
@@ -120,6 +124,7 @@ func New(request NewRequest) (NewResponse, error) {
 			if versions == nil {
 				versions = make(map[storage.StripeVersion]*versionInfo)
 				d.versions[key] = versions
+				d.addVersionKeyLocked(key)
 			}
 			version := versions[entry.Key.StripeVersion]
 			if version == nil {
@@ -234,6 +239,25 @@ func versionMetadataRecoverable(version *versionInfo) bool {
 	}
 }
 
+func (d *Distribution) addVersionKeyLocked(key stripeIDKey) {
+	if d.versionKeysByObject == nil {
+		d.versionKeysByObject = make(map[shared.ObjectID]map[stripeIDKey]struct{})
+	}
+	keys := d.versionKeysByObject[key.objectID]
+	if keys == nil {
+		keys = make(map[stripeIDKey]struct{})
+		d.versionKeysByObject[key.objectID] = keys
+	}
+	keys[key] = struct{}{}
+}
+func (d *Distribution) removeVersionKeyLocked(key stripeIDKey) {
+	keys := d.versionKeysByObject[key.objectID]
+	delete(keys, key)
+	if len(keys) == 0 {
+		delete(d.versionKeysByObject, key.objectID)
+	}
+}
+
 // selectObjectVersionsLocked reconstructs every selected Stripe from physical
 // Version metadata. It is reserved for initialization and full recovery.
 // The caller holds mapMu when the selected maps are shared with runtime operations.
@@ -255,11 +279,10 @@ func (d *Distribution) selectObjectVersionsLocked(objectID shared.ObjectID) {
 	}
 
 	delete(d.objects, objectID)
-	for key := range d.versions {
-		if key.objectID == objectID {
-			d.selectStripeVersionLocked(key, watermark, hasWatermark)
-		}
+	for key := range d.versionKeysByObject[objectID] {
+		d.selectStripeVersionLocked(key, watermark, hasWatermark)
 	}
+	d.publishObjectMetricsLocked(objectID)
 }
 
 // selectStripeVersionLocked reconstructs one Stripe selection from its known
@@ -434,18 +457,44 @@ func (d *Distribution) SetTraceRecorder(recorder shared.TraceRecorder) {
 // SetMetricsPublisher connects physical-file lifecycle facts to the Metrics queue.
 func (d *Distribution) SetMetricsPublisher(publisher metrics.Publisher) {
 	d.mapMu.Lock()
+	d.metricsPublisherMu.Lock()
+	if d.metricsPublisher == publisher {
+		d.metricsPublisherMu.Unlock()
+		d.mapMu.Unlock()
+		return
+	}
 	d.metricsPublisher = publisher
+	if publisher != nil {
+		d.publishMetricsBaselineLocked(publisher)
+		objectIDs := make(map[shared.ObjectID]struct{})
+		for objectID := range d.objects {
+			objectIDs[objectID] = struct{}{}
+		}
+		for objectID := range d.versionKeysByObject {
+			objectIDs[objectID] = struct{}{}
+		}
+		for objectID := range d.orphans {
+			objectIDs[objectID] = struct{}{}
+		}
+		for objectID := range objectIDs {
+			d.publishObjectMetricsLocked(objectID)
+		}
+	}
+	d.metricsPublisherMu.Unlock()
 	d.mapMu.Unlock()
+}
+func (d *Distribution) getMetricsPublisher() metrics.Publisher {
+	d.metricsPublisherMu.RLock()
+	defer d.metricsPublisherMu.RUnlock()
+	return d.metricsPublisher
 }
 
 func (d *Distribution) publishMetricsEvent(ctx context.Context, event metrics.Event) {
-	d.mapMu.RLock()
-	publisher := d.metricsPublisher
-	d.mapMu.RUnlock()
+	publisher := d.getMetricsPublisher()
 	if publisher == nil {
 		return
 	}
-	if err := publisher.Publish(ctx, event); err != nil {
+	if err := publisher.Publish(ctx, event); err != nil && !errors.Is(err, metrics.ErrEventQueueClosed) {
 		d.logger.Error("publish Metrics event failed", "event", event.Kind(), "error", err)
 	}
 }

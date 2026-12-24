@@ -6,6 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"github.com/tetsup/flexraid/pkg/metrics"
 )
 
 func TestGetMetricsTracksOperationResultsAndUniqueReadErrors(t *testing.T) {
@@ -154,5 +157,45 @@ func TestGetMetricsRejectsNilContext(t *testing.T) {
 	layer := newTestLayer(t, t.TempDir())
 	if _, err := layer.GetMetrics(GetMetricsRequest{}); err == nil {
 		t.Fatal("expected nil context error")
+	}
+}
+
+func TestGetMetricsReadsSharedReducerPerDriveAndDeduplicatesFileKeys(t *testing.T) {
+	layer := newTestLayer(t, t.TempDir())
+	inventory := metrics.NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	queue, err := metrics.NewEventQueue(inventory, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go queue.Run(context.Background())
+	key := testFileKey(0)
+	layer.metrics.record(OperationRead, time.Millisecond, os.ErrNotExist, 2)
+	layer.metrics.recordReadErrorFile(OperationRead, key)
+	layer.SetMetricsPublisher(queue, "drive-a")
+	ctx := context.Background()
+	for i := 0; i < 2; i++ {
+		if _, readErr := layer.Read(ReadRequest{Context: ctx, Key: key}); !errors.Is(readErr, os.ErrNotExist) {
+			t.Fatalf("Read %d error = %v", i, readErr)
+		}
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if err := queue.WaitIdle(waitCtx); err != nil {
+		t.Fatal(err)
+	}
+	got, err := layer.GetMetrics(GetMetricsRequest{Context: ctx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := got.Operations[OperationRead]
+	if read.FailureCount != 3 || read.ReadErrorCount != 4 || read.UniqueReadErrorFileCount != 1 {
+		t.Fatalf("reducer IO Read metrics: %+v", read)
+	}
+	queue.Close()
+	if err := queue.Wait(waitCtx); err != nil {
+		t.Fatal(err)
 	}
 }

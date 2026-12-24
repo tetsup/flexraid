@@ -90,6 +90,7 @@ func (d *Distribution) CleanupPhysicalVersion(request CleanupPhysicalVersionRequ
 		}
 		d.mapMu.Lock()
 		d.removePhysicalCleanupLocationLocked(versionKey, location)
+		d.publishObjectMetricsLocked(request.ObjectID)
 		d.mapMu.Unlock()
 	}
 	return response, nil
@@ -131,6 +132,7 @@ func (d *Distribution) removePhysicalCleanupLocationLocked(versionKey versionIDK
 		}
 		if len(versions) == 0 {
 			delete(d.versions, versionKey.stripeIDKey)
+			d.removeVersionKeyLocked(versionKey.stripeIDKey)
 		}
 	}
 	remaining := d.orphans[versionKey.objectID][:0]

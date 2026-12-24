@@ -26,13 +26,14 @@ func TestWriteStripePublishesCreatedPhysicalFiles(t *testing.T) {
 	if _, err := created.Layer.writeStripe(WriteStripeRequest{Context: context.Background(), ObjectID: testObjectID(), StripeID: 3, ChunkSize: 8, Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte("metrics")}); err != nil {
 		t.Fatal(err)
 	}
-	if len(publisher.events) != 2 {
-		t.Fatalf("published events = %d, want 2", len(publisher.events))
-	}
+	createdCount := 0
 	for _, event := range publisher.events {
-		if _, ok := event.(metrics.PhysicalFileCreated); !ok {
-			t.Fatalf("event = %T, want PhysicalFileCreated", event)
+		if _, ok := event.(metrics.PhysicalFileCreated); ok {
+			createdCount++
 		}
+	}
+	if createdCount != 2 {
+		t.Fatalf("PhysicalFileCreated events = %d, want 2 (all events: %d)", createdCount, len(publisher.events))
 	}
 }
 
@@ -55,14 +56,17 @@ func TestReadStripePublishesMissingAndRestoredPhysicalFile(t *testing.T) {
 	if _, err := created.Layer.ReadStripe(ReadStripeRequest{Context: context.Background(), ObjectID: testObjectID(), StripeID: 4, ChunkSize: 4, RepairIOIndexes: []int{1, 0, 2}}); err != nil {
 		t.Fatal(err)
 	}
-	if len(publisher.events) != 2 {
-		t.Fatalf("published events = %d, want MissingConfirmed + Restored: %#v", len(publisher.events), publisher.events)
+	missingCount, restoredCount := 0, 0
+	for _, event := range publisher.events {
+		switch event.(type) {
+		case metrics.PhysicalFileMissingConfirmed:
+			missingCount++
+		case metrics.PhysicalFileRestored:
+			restoredCount++
+		}
 	}
-	if _, ok := publisher.events[0].(metrics.PhysicalFileMissingConfirmed); !ok {
-		t.Fatalf("first event = %T", publisher.events[0])
-	}
-	if _, ok := publisher.events[1].(metrics.PhysicalFileRestored); !ok {
-		t.Fatalf("second event = %T", publisher.events[1])
+	if missingCount != 1 || restoredCount != 1 {
+		t.Fatalf("physical transition events missing=%d restored=%d (all events: %d)", missingCount, restoredCount, len(publisher.events))
 	}
 	if _, err := ios[1].Read(physicalio.ReadRequest{Context: context.Background(), Key: key}); err != nil {
 		t.Fatalf("restored physical file is not readable: %v", err)
@@ -86,11 +90,16 @@ func TestDeletePhysicalLocationPublishesRemoval(t *testing.T) {
 	if _, err := created.Layer.deletePhysicalLocation(context.Background(), testObjectID(), location); err != nil {
 		t.Fatal(err)
 	}
-	if len(publisher.events) != 1 {
-		t.Fatalf("published events = %d", len(publisher.events))
+	removedCount := 0
+	for _, event := range publisher.events {
+		if removed, ok := event.(metrics.PhysicalFileRemoved); ok {
+			if removed.FileKey != location.key {
+				t.Fatalf("removed FileKey = %+v, want %+v", removed.FileKey, key)
+			}
+			removedCount++
+		}
 	}
-	removed, ok := publisher.events[0].(metrics.PhysicalFileRemoved)
-	if !ok || removed.FileKey != location.key {
-		t.Fatalf("event = %#v, want removal for %+v", publisher.events[0], key)
+	if removedCount != 1 {
+		t.Fatalf("PhysicalFileRemoved events = %d, want 1 (all events: %d)", removedCount, len(publisher.events))
 	}
 }

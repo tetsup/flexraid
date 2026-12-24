@@ -484,7 +484,7 @@ func TestSetDistributionStartsMetricsEventQueueBeforeOperations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.RegisteredPhysicalFileCount != 2 || got.Revision != 2 {
+	if got.RegisteredPhysicalFileCount != 2 || got.Revision < 2 {
 		t.Fatalf("Metrics inventory after source event: %+v", got)
 	}
 	layer.metricsQueue.Close()

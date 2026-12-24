@@ -5,6 +5,8 @@ import (
 	"errors"
 	"sort"
 	"time"
+
+	"github.com/tetsup/flexraid/pkg/shared"
 )
 
 type EvictChunkPayloadCacheRequest struct {
@@ -118,6 +120,16 @@ func (d *Distribution) EvictChunkPayloadCache(request EvictChunkPayloadCacheRequ
 				version.chunks[no] = location
 			}
 		}
+	}
+	objectIDs := make(map[shared.ObjectID]struct{})
+	for objectID := range d.objects {
+		objectIDs[objectID] = struct{}{}
+	}
+	for objectID := range d.versionKeysByObject {
+		objectIDs[objectID] = struct{}{}
+	}
+	for objectID := range objectIDs {
+		d.publishObjectMetricsLocked(objectID)
 	}
 	return response, nil
 }

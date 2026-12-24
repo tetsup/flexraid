@@ -50,12 +50,12 @@ func (d *Distribution) deleteObjectPhysicalData(ctx context.Context, objectID sh
 	delete(d.objects, objectID)
 	delete(d.watermarks, objectID)
 	delete(d.failedObjects, objectID)
-	for key := range d.versions {
-		if key.objectID == objectID {
-			delete(d.versions, key)
-		}
+	for key := range d.versionKeysByObject[objectID] {
+		delete(d.versions, key)
 	}
+	delete(d.versionKeysByObject, objectID)
 	delete(d.orphans, objectID)
+	d.publishObjectMetricsLocked(objectID)
 	d.mapMu.Unlock()
 	return deletedFiles, nil
 }

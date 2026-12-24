@@ -30,15 +30,14 @@ func (d *Distribution) deletePhysicalLocation(ctx context.Context, objectID shar
 	d.publishPhysicalFileRemoved(ctx, location)
 	d.mapMu.Lock()
 	d.removeObjectFileLocked(objectID, location)
+	d.publishObjectMetricsLocked(objectID)
 	d.mapMu.Unlock()
 	return deleteErr == nil, nil
 }
 
 func (d *Distribution) removeObjectFileLocked(objectID shared.ObjectID, removed chunkLocation) {
-	for key, versions := range d.versions {
-		if key.objectID != objectID {
-			continue
-		}
+	for key := range d.versionKeysByObject[objectID] {
+		versions := d.versions[key]
 		for versionNo, version := range versions {
 			for chunk, location := range version.chunks {
 				if location.ioIndex == removed.ioIndex && location.key == removed.key {
@@ -53,6 +52,7 @@ func (d *Distribution) removeObjectFileLocked(objectID shared.ObjectID, removed 
 		}
 		if len(versions) == 0 {
 			delete(d.versions, key)
+			d.removeVersionKeyLocked(key)
 		}
 	}
 	for stripeID, stripe := range d.objects[objectID] {

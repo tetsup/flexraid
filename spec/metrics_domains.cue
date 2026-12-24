@@ -8,14 +8,15 @@ import "list"
 #MetricsDiagnosticDomain: "Orchestration" | "Distribution" | "IO" | "Management"
 
 #MetricsOrchestrationOperationName: "Create" | "Mkdir" | "Symlink" | "Link" | "Unlink" | "Rmdir" | "Rename" | "Lookup" | "GetAttr" | "ReadDir" | "Open" | "Release" | "Read" | "Write" | "Truncate" | "SetAttr" | "ReadLink" | "Flush" | "Fsync" | "StatFs" | "Cleanup" | "InspectNamespace" | "GetMetrics" | "StartCleanupWorker" | "StopCleanupWorker" | "SetCleanupPermissionStore" | "WritebackNext" | "EvictCleanStripeCache"
-#MetricsDistributionOperationName:  "ReadStripe" | "WriteStripe" | "DeleteObject" | "ListObjects" | "GetStripeInfo" | "ListStripeInfos" | "SyncObject" | "GetCapacity" | "ListObjectPhysicalVersions" | "CleanupPhysicalVersion" | "ObjectDriveIndexes"
+#MetricsDistributionOperationName:  "ReadStripe" | "WriteStripe" | "DeleteObject" | "ListObjects" | "GetStripeInfo" | "ListStripeInfos" | "SyncObject" | "GetCapacity" | "ListObjectPhysicalVersions" | "CleanupPhysicalVersion" | "ObjectDriveIndexes" | "WriteStripeSet" | "EvictChunkPayloadCache"
 #MetricsIOOperationName:            "Read" | "Write" | "Delete" | "ListChunks" | "ScanHeaders" | "Preserve" | "Sync"
 #MetricsManagementOperationName:    "BackgroundDispatch" | "Cleanup" | "Create" | "EvictCleanStripeCache" | "Flush" | "Fsync" | "GetAttr" | "GetDetailedStatus" | "GetStatus" | "Inspect" | "Link" | "Lookup" | "Mkdir" | "Open" | "OrchestrationCleanup" | "OrchestrationWriteback" | "Read" | "ReadDir" | "ReadLink" | "Release" | "Rename" | "Rmdir" | "SetAttr" | "StatFs" | "Symlink" | "Truncate" | "Unlink" | "Write"
 
 #MetricsDomainOperationEvent: close({
 	eventKind:       "domain-operation-completed"
-	domain:          #MetricsDiagnosticDomain
+	domain:          "Distribution" | "IO" | "Management"
 	operationName:   string & !=""
+	driveID?:        string
 	durationNanos:   int & >=0
 	success:         bool
 	errorType:       string
@@ -26,15 +27,16 @@ import "list"
 	if !success {
 		errorType: string & !=""
 	}
-	if domain == "Orchestration" {
-		operationName: #MetricsOrchestrationOperationName
-	}
 	if domain == "Distribution" {
 		operationName: #MetricsDistributionOperationName
 	}
 	if domain == "IO" {
 		operationName:  #MetricsIOOperationName
+		driveID:        string & !=""
 		readErrorCount: int & >=0
+	}
+	if domain != "IO" {
+		driveID?: ""
 	}
 	if domain == "Management" {
 		operationName: #MetricsManagementOperationName
@@ -44,12 +46,15 @@ import "list"
 #MetricsOrchestrationOperationState: close({
 	successCount:       int & >=0
 	failureCount:       int & >=0
+	minDurationNanos:   int & >=0
+	maxDurationNanos:   int & >=0
 	totalDurationNanos: int & >=0
 	recent: close({
 		processedCount:     int & >=0 & <=1000
 		successCount:       int & >=0
 		failureCount:       int & >=0
 		totalDurationNanos: int & >=0
+		minDurationNanos:   int & >=0
 		maxDurationNanos:   int & >=0
 		errorTypes: {[string]: int & >=0}
 	})
@@ -74,12 +79,15 @@ import "list"
 #MetricsManagementOperationState: close({
 	successCount:       int & >=0
 	failureCount:       int & >=0
+	minDurationNanos:   int & >=0
+	maxDurationNanos:   int & >=0
 	totalDurationNanos: int & >=0
 	recent: close({
 		processedCount:     int & >=0 & <=1000
 		successCount:       int & >=0
 		failureCount:       int & >=0
 		totalDurationNanos: int & >=0
+		minDurationNanos:   int & >=0
 		maxDurationNanos:   int & >=0
 	})
 	_recentOutcomesMatch: true & (recent.successCount+recent.failureCount == recent.processedCount)
@@ -87,6 +95,20 @@ import "list"
 
 // Distribution's chunk-level actions have independent success/failure windows.
 #MetricsDistributionChunkKind: "Read" | "Write" | "Delete" | "Preserve" | "Sync"
+#MetricsDistributionChunkBaselineEvent: close({
+	eventKind:    "distribution-chunk-baseline-initialized"
+	operation:    #MetricsDistributionChunkKind
+	successCount: int & >=0
+	failureCount: int & >=0
+	recent: [...bool]
+	_recentLimit:          true & (len(recent) <= 1000)
+	_baselineCoversRecent: true & (successCount+failureCount >= len(recent))
+})
+#MetricsDistributionRecoveryBaselineEvent: close({
+	eventKind:    "distribution-recovery-baseline-initialized"
+	successCount: int & >=0
+	failureCount: int & >=0
+})
 #MetricsDistributionChunkEvent: close({
 	eventKind: "distribution-chunk-operation-completed"
 	operation: #MetricsDistributionChunkKind
@@ -174,15 +196,21 @@ import "list"
 // IO reports per-operation physical I/O metrics. A file key is retained as a
 // set member so uniqueReadErrorFileCount changes only on first observation.
 #MetricsIOReadErrorFileEvent: close({
-	eventKind: "io-read-error-file-observed"
-	operation: "Read" | "Write" | "Delete" | "ListChunks" | "ScanHeaders" | "Preserve" | "Sync"
-	fileKey:   string & !=""
+	eventKind:        "io-read-error-file-observed"
+	driveID:          string & !=""
+	operation:        #MetricsIOOperationName
+	fileKey:          string & !=""
+	occurrenceCount?: int & >=0
 })
 #MetricsIOOperationState: close({
+	driveID:                  string & !=""
+	operationName:            #MetricsIOOperationName
 	successCount:             int & >=0
 	failureCount:             int & >=0
 	readErrorCount:           int & >=0
 	uniqueReadErrorFileCount: int & >=0
+	minDurationNanos:         int & >=0
+	maxDurationNanos:         int & >=0
 	totalDurationNanos:       int & >=0
 	recent: close({
 		processedCount:     int & >=0 & <=1000
@@ -190,6 +218,7 @@ import "list"
 		failureCount:       int & >=0
 		readErrorCount:     int & >=0
 		totalDurationNanos: int & >=0
+		minDurationNanos:   int & >=0
 		maxDurationNanos:   int & >=0
 	})
 	_recentOutcomesMatch: true & (recent.successCount+recent.failureCount == recent.processedCount)
@@ -203,13 +232,67 @@ import "list"
 	backgroundWorkerControlStateInDiagnosticAggregate: bool & false
 })
 
-#MetricsDomainEvent: #MetricsDomainOperationEvent | #MetricsDistributionChunkEvent | #MetricsDistributionCacheContributionEvent | #MetricsDistributionStripeContributionEvent | #MetricsDistributionIntegrityEvent | #MetricsDistributionRecoveryEvent | #MetricsIOReadErrorFileEvent
+#MetricsIOOperationBaselineEvent: close({
+	eventKind:          "domain-operation-baseline-initialized"
+	domain:             "IO"
+	driveID:            string & !=""
+	operationName:      #MetricsIOOperationName
+	successCount:       int & >=0
+	failureCount:       int & >=0
+	readErrorCount:     int & >=0
+	totalDurationNanos: int & >=0
+	minDurationNanos:   int & >=0
+	maxDurationNanos:   int & >=minDurationNanos
+	recent: [...close({
+		success:        bool
+		durationNanos:  int & >=0
+		readErrorCount: int & >=0
+	})]
+	_recentLimit: true & (len(recent) <= 1000)
+})
+#MetricsManagementOperationBaselineEvent: close({
+	eventKind:          "domain-operation-baseline-initialized"
+	domain:             "Management"
+	operationName:      #MetricsManagementOperationName
+	successCount:       int & >=0
+	failureCount:       int & >=0
+	readErrorCount:     0
+	totalDurationNanos: int & >=0
+	minDurationNanos:   int & >=0
+	maxDurationNanos:   int & >=minDurationNanos
+	recent: [...close({
+		success:        bool
+		durationNanos:  int & >=0
+		readErrorCount: int & >=0
+	})]
+	_recentLimit: true & (len(recent) <= 1000)
+})
+#MetricsDistributionOperationBaselineEvent: close({
+	eventKind:          "domain-operation-baseline-initialized"
+	domain:             "Distribution"
+	operationName:      #MetricsDistributionOperationName
+	successCount:       int & >=0
+	failureCount:       int & >=0
+	readErrorCount:     0
+	totalDurationNanos: int & >=0
+	minDurationNanos:   int & >=0
+	maxDurationNanos:   int & >=minDurationNanos
+	recent: [...close({
+		success:        bool
+		durationNanos:  int & >=0
+		readErrorCount: 0
+	})]
+	_recentLimit: true & (len(recent) <= 1000)
+})
+#MetricsDomainOperationBaselineEvent: #MetricsIOOperationBaselineEvent | #MetricsManagementOperationBaselineEvent | #MetricsDistributionOperationBaselineEvent
+
+#MetricsDomainEvent: #MetricsDomainOperationBaselineEvent | #MetricsDomainOperationEvent | #MetricsDistributionChunkBaselineEvent | #MetricsDistributionRecoveryBaselineEvent | #MetricsDistributionChunkEvent | #MetricsDistributionCacheContributionEvent | #MetricsDistributionStripeContributionEvent | #MetricsDistributionIntegrityEvent | #MetricsDistributionRecoveryEvent | #MetricsIOReadErrorFileEvent
 
 #MetricsDomainReducerState: close({
 	operations: close({
 		Orchestration: {[string]: #MetricsOrchestrationOperationState}
 		Distribution: {[string]: #MetricsDistributionOperationState}
-		IO: {[string]: #MetricsIOOperationState}
+		IO: {[string]: #MetricsIOOperationState} // keyed by DriveID + operation name
 		Management: {[string]: #MetricsManagementOperationState}
 	})
 	distributionChunks: {[#MetricsDistributionChunkKind]: #MetricsDistributionChunkState}
@@ -222,7 +305,7 @@ import "list"
 
 #MetricsAllLayersContract: close({
 	domains: ["Orchestration", "Distribution", "IO", "Management"]
-	domainEventKinds: ["domain-operation-completed", "distribution-chunk-operation-completed", "distribution-cache-contribution-replaced", "distribution-stripe-summary-contribution-replaced", "distribution-integrity-error-observed", "distribution-recovery-completed", "io-read-error-file-observed"]
+	domainEventKinds: ["domain-operation-baseline-initialized", "domain-operation-completed", "distribution-chunk-baseline-initialized", "distribution-recovery-baseline-initialized", "distribution-chunk-operation-completed", "distribution-cache-contribution-replaced", "distribution-stripe-summary-contribution-replaced", "distribution-integrity-error-observed", "distribution-recovery-completed", "io-read-error-file-observed"]
 	queuedEventUnion:                              "ExistingRuntimeInventoryOperationEventsPlusAllDomainEvents"
 	singleQueueOwner:                              "Metrics.EventQueue"
 	singleReducerOwner:                            "Metrics.EventReducer"
@@ -269,9 +352,9 @@ import "list"
 	mutations: close({
 		"domain-operation-completed": #MetricsDomainMutation & {
 			eventKind:      "domain-operation-completed"
-			publisher:      "Orchestration, Distribution, IO, and Management operation completion wrappers"
-			detectionPoint: "Operation return boundary after outcome and elapsed duration are known"
-			sourceIdentity: "DiagnosticDomain+OperationName"
+			publisher:      "Distribution, IO, and Management operation completion wrappers; Orchestration uses its typed OperationCompleted event"
+			detectionPoint: "Distribution, IO, or Management operation return boundary after outcome and elapsed duration are known"
+			sourceIdentity: "DiagnosticDomain+OperationName(+DriveID for IO)"
 		}
 		"distribution-chunk-operation-completed": #MetricsDomainMutation & {
 			eventKind:      "distribution-chunk-operation-completed"

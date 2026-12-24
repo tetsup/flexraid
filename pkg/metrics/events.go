@@ -3,6 +3,7 @@ package metrics
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/tetsup/flexraid/pkg/shared"
@@ -31,7 +32,289 @@ const (
 	EventOperationCompleted EventKind = "operation-completed"
 	// MetricsEventKind: read-error-observed
 	EventReadErrorObserved EventKind = "read-error-observed"
+	// MetricsEventKind: domain-operation-completed
+	EventDomainOperationCompleted EventKind = "domain-operation-completed"
+	// MetricsEventKind: domain-operation-baseline-initialized
+	EventDomainOperationBaselineInitialized EventKind = "domain-operation-baseline-initialized"
+	// MetricsEventKind: io-read-error-file-observed
+	EventIOReadErrorFileObserved EventKind = "io-read-error-file-observed"
+	// MetricsEventKind: distribution-chunk-operation-completed
+	EventDistributionChunkCompleted EventKind = "distribution-chunk-operation-completed"
+	// MetricsEventKind: distribution-chunk-baseline-initialized
+	EventDistributionChunkBaselineInitialized EventKind = "distribution-chunk-baseline-initialized"
+	// MetricsEventKind: distribution-recovery-baseline-initialized
+	EventDistributionRecoveryBaselineInitialized EventKind = "distribution-recovery-baseline-initialized"
+	// MetricsEventKind: distribution-integrity-error-observed
+	EventDistributionIntegrityError EventKind = "distribution-integrity-error-observed"
+	// MetricsEventKind: distribution-recovery-completed
+	EventDistributionRecoveryCompleted EventKind = "distribution-recovery-completed"
+	// MetricsEventKind: distribution-cache-contribution-replaced
+	EventDistributionCacheContributionReplaced EventKind = "distribution-cache-contribution-replaced"
+	// MetricsEventKind: distribution-stripe-summary-contribution-replaced
+	EventDistributionStripeContributionReplaced EventKind = "distribution-stripe-summary-contribution-replaced"
 )
+
+type DiagnosticDomain string
+
+const (
+	DomainOrchestration DiagnosticDomain = "Orchestration"
+	DomainDistribution  DiagnosticDomain = "Distribution"
+	DomainIO            DiagnosticDomain = "IO"
+	DomainManagement    DiagnosticDomain = "Management"
+)
+
+func (domain DiagnosticDomain) valid() bool {
+	switch domain {
+	case DomainOrchestration, DomainDistribution, DomainIO, DomainManagement:
+		return true
+	default:
+		return false
+	}
+}
+
+// DomainOperationCompleted is the common operation observation for every
+// diagnostic domain. Control state is deliberately not represented here.
+type DomainOperationCompleted struct {
+	Domain         DiagnosticDomain
+	Name           string
+	DriveID        string
+	Duration       time.Duration
+	Success        bool
+	ErrorType      string
+	ReadErrorCount uint64
+}
+
+func (DomainOperationCompleted) Kind() EventKind { return EventDomainOperationCompleted }
+func (DomainOperationCompleted) metricsEvent()   {}
+func (event DomainOperationCompleted) Validate() error {
+	if !event.Domain.valid() || !validDomainOperationName(event.Domain, event.Name) || event.Duration < 0 {
+		return errors.New("invalid domain operation metrics event")
+	}
+	if event.Success && event.ErrorType != "" {
+		return errors.New("successful domain operation cannot have an error type")
+	}
+	if !event.Success && event.ErrorType == "" {
+		return errors.New("failed domain operation requires an error type")
+	}
+	if event.Domain == DomainIO && event.DriveID == "" {
+		return errors.New("IO operation requires a drive identity")
+	}
+	if event.Domain != DomainIO && (event.ReadErrorCount != 0 || event.DriveID != "") {
+		return errors.New("drive identity and read error count are only valid for IO operations")
+	}
+	return nil
+}
+
+// DomainOperationBaseline seeds a reducer from a layer's pre-connection
+// in-memory counters. It is accepted only before the first event for that key.
+type DomainOperationBaseline struct {
+	Domain         DiagnosticDomain
+	Name           string
+	DriveID        string
+	SuccessCount   uint64
+	FailureCount   uint64
+	ReadErrorCount uint64
+	TotalDuration  time.Duration
+	MinDuration    time.Duration
+	MaxDuration    time.Duration
+	Recent         []DomainOperationSample
+}
+type DomainOperationSample struct {
+	Success        bool
+	Duration       time.Duration
+	ReadErrorCount uint64
+}
+
+// MetricsEventContract: domain-operation-baseline-initialized
+func (DomainOperationBaseline) Kind() EventKind { return EventDomainOperationBaselineInitialized }
+func (DomainOperationBaseline) metricsEvent()   {}
+func (event DomainOperationBaseline) Validate() error {
+	if (event.Domain != DomainIO && event.Domain != DomainManagement && event.Domain != DomainDistribution) || !validDomainOperationName(event.Domain, event.Name) || event.TotalDuration < 0 || event.MinDuration < 0 || event.MaxDuration < event.MinDuration || len(event.Recent) > 1000 {
+		return fmt.Errorf("invalid domain operation baseline %s/%s: total=%s min=%s max=%s recent=%d", event.Domain, event.Name, event.TotalDuration, event.MinDuration, event.MaxDuration, len(event.Recent))
+	}
+	if (event.Domain == DomainIO && event.DriveID == "") || (event.Domain != DomainIO && (event.DriveID != "" || event.ReadErrorCount != 0)) {
+		return fmt.Errorf("invalid domain operation baseline identity %s/%s drive=%q readErrors=%d", event.Domain, event.Name, event.DriveID, event.ReadErrorCount)
+	}
+	for _, sample := range event.Recent {
+		if sample.Duration < 0 {
+			return errors.New("invalid baseline sample duration")
+		}
+	}
+	return nil
+}
+
+func validDomainOperationName(domain DiagnosticDomain, name string) bool {
+	switch domain {
+	case DomainOrchestration:
+		return false
+	case DomainDistribution:
+		switch name {
+		case "ReadStripe", "WriteStripe", "WriteStripeSet", "DeleteObject", "ListObjects", "GetStripeInfo", "ListStripeInfos", "SyncObject", "GetCapacity", "ListObjectPhysicalVersions", "CleanupPhysicalVersion", "ObjectDriveIndexes", "EvictChunkPayloadCache":
+			return true
+		}
+	case DomainIO:
+		switch name {
+		case "Read", "Write", "Delete", "ListChunks", "ScanHeaders", "Preserve", "Sync":
+			return true
+		}
+	case DomainManagement:
+		switch name {
+		case "BackgroundDispatch", "Cleanup", "Create", "EvictCleanStripeCache", "Flush", "Fsync", "GetAttr", "GetDetailedStatus", "GetStatus", "Inspect", "Link", "Lookup", "Mkdir", "Open", "OrchestrationCleanup", "OrchestrationWriteback", "Read", "ReadDir", "ReadLink", "Release", "Rename", "Rmdir", "SetAttr", "StatFs", "Symlink", "Truncate", "Unlink", "Write":
+			return true
+		}
+	}
+	return false
+}
+
+// IOReadErrorFileObserved records one classified physical FileKey failure.
+// Repeated observations increase occurrences but not the unique FileKey count.
+type IOReadErrorFileObserved struct {
+	Operation       string
+	DriveID         string
+	FileKey         storage.FileKey
+	OccurrenceCount uint64
+}
+
+func (IOReadErrorFileObserved) Kind() EventKind { return EventIOReadErrorFileObserved }
+func (IOReadErrorFileObserved) metricsEvent()   {}
+func (event IOReadErrorFileObserved) Validate() error {
+	if !validDomainOperationName(DomainIO, event.Operation) || event.DriveID == "" || validateObjectID(event.FileKey.ObjectID) != nil {
+		return errors.New("invalid IO read-error FileKey event")
+	}
+	if _, err := event.FileKey.LayoutID.String(); err != nil {
+		return errors.New("invalid IO read-error FileKey layout")
+	}
+	return nil
+}
+
+type DistributionCacheContribution struct {
+	ObjectIndexEntries  uint64
+	StripeIndexEntries  uint64
+	VersionIndexEntries uint64
+	OrphanChunkEntries  uint64
+	StripeLockEntries   uint64
+	CachedChunkCount    uint64
+	CachedChunkBytes    uint64
+}
+type DistributionStripeContribution struct {
+	ObjectCount               uint64
+	StripeCount               uint64
+	RecoverableStripeCount    uint64
+	UnrecoverableStripeCount  uint64
+	CorruptedStripeCount      uint64
+	RecoverableVersionCount   uint64
+	UnrecoverableVersionCount uint64
+	IncompleteVersionCount    uint64
+	MissingChunkCount         uint64
+	OrphanChunkCount          uint64
+}
+type DistributionCacheContributionChanged struct {
+	SourceID     string
+	Contribution DistributionCacheContribution
+}
+
+func (DistributionCacheContributionChanged) Kind() EventKind {
+	return EventDistributionCacheContributionReplaced
+}
+func (DistributionCacheContributionChanged) metricsEvent() {}
+func (event DistributionCacheContributionChanged) Validate() error {
+	if event.SourceID == "" {
+		return errors.New("Distribution cache contribution source is required")
+	}
+	return nil
+}
+
+type DistributionStripeContributionChanged struct {
+	SourceID     string
+	Contribution DistributionStripeContribution
+}
+
+func (DistributionStripeContributionChanged) Kind() EventKind {
+	return EventDistributionStripeContributionReplaced
+}
+func (DistributionStripeContributionChanged) metricsEvent() {}
+func (event DistributionStripeContributionChanged) Validate() error {
+	if event.SourceID == "" {
+		return errors.New("Distribution stripe contribution source is required")
+	}
+	return nil
+}
+
+type DistributionChunkOperation string
+
+const (
+	DistributionChunkRead     DistributionChunkOperation = "Read"
+	DistributionChunkWrite    DistributionChunkOperation = "Write"
+	DistributionChunkDelete   DistributionChunkOperation = "Delete"
+	DistributionChunkPreserve DistributionChunkOperation = "Preserve"
+	DistributionChunkSync     DistributionChunkOperation = "Sync"
+)
+
+type DistributionChunkOperationCompleted struct {
+	Operation DistributionChunkOperation
+	Success   bool
+}
+
+func (DistributionChunkOperationCompleted) Kind() EventKind { return EventDistributionChunkCompleted }
+func (DistributionChunkOperationCompleted) metricsEvent()   {}
+func (event DistributionChunkOperationCompleted) Validate() error {
+	switch event.Operation {
+	case DistributionChunkRead, DistributionChunkWrite, DistributionChunkDelete, DistributionChunkPreserve, DistributionChunkSync:
+		return nil
+	}
+	return errors.New("invalid Distribution chunk operation")
+}
+
+type DistributionChunkBaselineInitialized struct {
+	Operation    DistributionChunkOperation
+	SuccessCount uint64
+	FailureCount uint64
+	Recent       []bool
+}
+
+func (DistributionChunkBaselineInitialized) Kind() EventKind {
+	return EventDistributionChunkBaselineInitialized
+}
+func (DistributionChunkBaselineInitialized) metricsEvent() {}
+func (event DistributionChunkBaselineInitialized) Validate() error {
+	if (event.Operation != DistributionChunkRead && event.Operation != DistributionChunkWrite && event.Operation != DistributionChunkDelete && event.Operation != DistributionChunkPreserve && event.Operation != DistributionChunkSync) || len(event.Recent) > 1000 || event.SuccessCount > ^uint64(0)-event.FailureCount || event.SuccessCount+event.FailureCount < uint64(len(event.Recent)) {
+		return errors.New("invalid Distribution chunk baseline")
+	}
+	return nil
+}
+
+type DistributionRecoveryBaselineInitialized struct {
+	SuccessCount uint64
+	FailureCount uint64
+}
+
+func (DistributionRecoveryBaselineInitialized) Kind() EventKind {
+	return EventDistributionRecoveryBaselineInitialized
+}
+func (DistributionRecoveryBaselineInitialized) metricsEvent() {}
+func (event DistributionRecoveryBaselineInitialized) Validate() error {
+	if event.SuccessCount > ^uint64(0)-event.FailureCount {
+		return errors.New("invalid Distribution recovery baseline")
+	}
+	return nil
+}
+
+type DistributionIntegrityErrorObserved struct{ Count uint64 }
+
+func (DistributionIntegrityErrorObserved) Kind() EventKind { return EventDistributionIntegrityError }
+func (DistributionIntegrityErrorObserved) metricsEvent()   {}
+func (event DistributionIntegrityErrorObserved) Validate() error {
+	if event.Count == 0 {
+		return errors.New("integrity error count must be positive")
+	}
+	return nil
+}
+
+type DistributionRecoveryCompleted struct{ Success bool }
+
+func (DistributionRecoveryCompleted) Kind() EventKind { return EventDistributionRecoveryCompleted }
+func (DistributionRecoveryCompleted) metricsEvent()   {}
+func (DistributionRecoveryCompleted) Validate() error { return nil }
 
 // MutationID identifies a state mutation described by the CUE event contract.
 type MutationID string
@@ -91,6 +374,21 @@ type InventoryMutationEvent interface {
 // The queue owns stable event identity and a globally monotonic revision.
 type Publisher interface {
 	Publish(context.Context, Event) error
+}
+
+// SnapshotProvider exposes a detached view of the same reducer that accepts
+// events. Layer GetMetrics methods use it instead of consulting local collectors.
+type SnapshotProvider interface {
+	GetSnapshot() (MetricsSnapshot, error)
+}
+type DistributionAggregateProvider interface {
+	GetDistributionAggregate() (DistributionAggregate, error)
+}
+type DomainMetricsProvider interface {
+	GetDomainOperations(DiagnosticDomain, string) (map[string]DomainOperationMetrics, error)
+}
+type DistributionMetricsProvider interface {
+	GetDistributionMetrics() (DistributionDomainMetrics, error)
 }
 
 type NamespaceObjectContribution struct {

@@ -7,7 +7,10 @@
       "Management"
     ],
     "domainEventKinds": [
+      "domain-operation-baseline-initialized",
       "domain-operation-completed",
+      "distribution-chunk-baseline-initialized",
+      "distribution-recovery-baseline-initialized",
       "distribution-chunk-operation-completed",
       "distribution-cache-contribution-replaced",
       "distribution-stripe-summary-contribution-replaced",
