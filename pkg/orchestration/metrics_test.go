@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tetsup/flexraid/pkg/distribution"
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/shared"
 )
 
@@ -19,6 +20,7 @@ func TestGetMetricsTracksLogicalOperationsAndReadErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	layer := createdRoot.Layer
+	attachMetricsEventReducerForTest(t, layer)
 	file, err := layer.Create(CreateRequest{ParentID: createdRoot.RootID, Name: "metrics-file"})
 	if err != nil {
 		t.Fatal(err)
@@ -41,6 +43,8 @@ func TestGetMetricsTracksLogicalOperationsAndReadErrors(t *testing.T) {
 			t.Fatalf("readStripeValidated(%s) = %v, want ErrStripeNotFound", objectID, readErr)
 		}
 	}
+
+	waitForMetricsEvents(t, layer)
 
 	got, err := layer.GetMetrics(GetMetricsRequest{Context: context.Background()})
 	if err != nil {
@@ -65,65 +69,13 @@ func TestGetMetricsTracksLogicalOperationsAndReadErrors(t *testing.T) {
 	// Returned maps and slices must not alias collector state.
 	delete(got.Operations, "Create")
 	got.ReadErrors.ByObject[0].OccurrenceCount = 999
+	waitForMetricsEvents(t, layer)
 	next, err := layer.GetMetrics(GetMetricsRequest{Context: context.Background()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if next.Operations["Create"].SuccessCount != 1 || next.ReadErrors.ByObject[0].OccurrenceCount == 999 {
 		t.Fatalf("GetMetrics returned aliased state: %+v", next)
-	}
-}
-
-func TestLogicalFileMissingStateUsesStripeRecoverability(t *testing.T) {
-	fileID := testID("32345678-9abc-4def-8abc-1234567890ab")
-	fileHeader := testHeader(objectKindFile, fileID, nil, nil, "file")
-	fileHeader.Layout = layout{Mode: layoutModeMirror, ChunkSize: 64, DataChunks: 2}
-	fileHeader.Size = 128
-
-	cases := []struct {
-		name            string
-		stripes         []distribution.StripeVersionMetrics
-		wantMissing     bool
-		wantRecoverable bool
-	}{
-		{
-			name: "current version missing one chunk but recoverable",
-			stripes: []distribution.StripeVersionMetrics{{
-				StripeID: 0, Current: true, Recoverable: true, Corrupted: true,
-				ExpectedChunkCount: 2, PresentChunkCount: 1, MissingChunkIndexes: []uint8{1},
-			}},
-			wantMissing: true, wantRecoverable: true,
-		},
-		{
-			name: "current version unrecoverable",
-			stripes: []distribution.StripeVersionMetrics{{
-				StripeID: 0, Current: true, Recoverable: false, Corrupted: true,
-				ExpectedChunkCount: 2, PresentChunkCount: 0, MissingChunkIndexes: []uint8{0, 1},
-			}},
-			wantMissing: true, wantRecoverable: false,
-		},
-		{
-			name: "no current version but recoverable version remains",
-			stripes: []distribution.StripeVersionMetrics{{
-				StripeID: 0, Recoverable: true,
-			}},
-			wantMissing: true, wantRecoverable: true,
-		},
-		{
-			name:        "stripe absent",
-			wantMissing: true, wantRecoverable: false,
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			gotMissing, gotRecoverable := logicalFileMissingState(fileHeader, distribution.ObjectMetrics{
-				ObjectID: fileID, Stripes: tc.stripes,
-			})
-			if gotMissing != tc.wantMissing || gotRecoverable != tc.wantRecoverable {
-				t.Fatalf("logicalFileMissingState() = (%v,%v), want (%v,%v)",
-					gotMissing, gotRecoverable, tc.wantMissing, tc.wantRecoverable)
-			}
-		})
 	}
 }
 
@@ -144,29 +96,49 @@ func TestGetMetricsRequiresLiveContext(t *testing.T) {
 }
 
 func TestOrchestrationMetricsRecentWindowIsBounded(t *testing.T) {
-	collector := newMetricsCollector()
-	layer := &Orchestration{metrics: collector}
+	inventory := metrics.NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	queue, err := metrics.NewEventQueue(inventory, func(err error) { t.Errorf("metrics reducer: %v", err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	go queue.Run(context.Background())
+	t.Cleanup(func() {
+		queue.Close()
+		if err := queue.Wait(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	layer := &Orchestration{metrics: newRuntimeMetricsSources(), metricsPublisher: queue}
 	objectA := testID("32345678-9abc-4def-8abc-1234567890ab")
 	objectB := testID("42345678-9abc-4def-8abc-1234567890ab")
 	for i := 0; i < recentMetricsLimit+5; i++ {
-		var err error
+		var operationErr error
 		if i%2 == 0 {
-			err = distribution.ErrStripeNotFound
+			operationErr = distribution.ErrStripeNotFound
 		}
-		collector.recordOperation("Read", time.Duration(i), err)
+		layer.recordOperation("Read", time.Now().Add(-time.Duration(i)), operationErr)
 		if i%2 == 0 {
-			layer.recordReadError(objectA, err)
+			layer.recordReadError(objectA, operationErr)
 		} else {
 			layer.recordReadError(objectB, distribution.ErrDataCorrupted)
 		}
 	}
-	operations, readErrors := collector.snapshot()
-	recent := operations["Read"].Recent
+	if err := queue.WaitIdle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := queue.GetSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	recent := snapshot.Operations[metrics.OperationRead].Recent
 	if recent.ProcessedCount != recentMetricsLimit || recent.SuccessCount != 500 || recent.FailureCount != 500 {
 		t.Fatalf("recent operation window = %+v", recent)
 	}
-	if readErrors.Recent.OccurrenceCount != recentMetricsLimit || readErrors.Recent.UniqueObjectCount != 2 {
-		t.Fatalf("recent read-error window = %+v", readErrors.Recent)
+	if snapshot.ReadErrors.Recent.OccurrenceCount != recentMetricsLimit || snapshot.ReadErrors.Recent.UniqueObjectCount != 2 {
+		t.Fatalf("recent read-error window = %+v", snapshot.ReadErrors.Recent)
 	}
 }
 
@@ -175,6 +147,7 @@ func TestOrchestrationMetricsRecentWindowIsBounded(t *testing.T) {
 // MetricsContractTest: cache-lock-changed
 func TestGetMetricsReturnsRetainedFileCacheSnapshot(t *testing.T) {
 	fixture := newWriteFixture(t)
+	waitForMetricsEvents(t, fixture.layer)
 	before, err := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
 	if err != nil {
 		t.Fatal(err)
@@ -186,6 +159,7 @@ func TestGetMetricsReturnsRetainedFileCacheSnapshot(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	waitForMetricsEvents(t, fixture.layer)
 	after, err := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
 	if err != nil {
 		t.Fatal(err)
@@ -207,6 +181,7 @@ func TestGetMetricsReturnsRetainedFileCacheSnapshot(t *testing.T) {
 // MetricsContractTest: symlink-target-changed
 func TestGetMetricsTracksNamespaceAndSymlinkMutations(t *testing.T) {
 	fixture := newNamespaceFixture(t)
+	waitForMetricsEvents(t, fixture.layer)
 	initial, err := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
 	if err != nil {
 		t.Fatal(err)
@@ -220,6 +195,7 @@ func TestGetMetricsTracksNamespaceAndSymlinkMutations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitForMetricsEvents(t, fixture.layer)
 	current, err := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
 	if err != nil {
 		t.Fatal(err)
@@ -233,6 +209,7 @@ func TestGetMetricsTracksNamespaceAndSymlinkMutations(t *testing.T) {
 	if _, err := fixture.layer.Unlink(UnlinkRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "link"}); err != nil {
 		t.Fatal(err)
 	}
+	waitForMetricsEvents(t, fixture.layer)
 	afterRemoval, err := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
 	if err != nil {
 		t.Fatal(err)
@@ -251,137 +228,43 @@ func TestGetMetricsTracksNamespaceAndSymlinkMutations(t *testing.T) {
 	_ = link
 }
 
-// MetricsContractTest: distribution-state-changed
-func TestMissingFileMetricsRefreshAfterDistributionObjectRemoval(t *testing.T) {
+// MetricsInventoryContractTest: physical-file-removed-present
+func TestDistributionObjectRemovalUpdatesPhysicalInventoryEvents(t *testing.T) {
 	fixture := newWriteFixture(t)
-	fileObject := fixture.layer.objects[fixture.fileID]
-	rootID := *fileObject.header.ParentID
-	rootHeader := testHeader(objectKindDirectory, rootID, nil, nil, "")
-	root := &runtimeObject{header: rootHeader, children: map[string]*runtimeObject{"file": fileObject}}
-	fixture.layer.root = root
-	fixture.layer.objects[rootID] = root
-	fixture.layer.headers = map[shared.ObjectID]header{rootID: rootHeader, fixture.fileID: fileObject.header}
-	if err := fixture.layer.refreshMetricsSnapshot(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	before, err := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if before.RecoverableMissingFileCount != 0 || before.UnrecoverableMissingFileCount != 0 {
-		t.Fatalf("initial missing-file metrics = (%d,%d), want (0,0)", before.RecoverableMissingFileCount, before.UnrecoverableMissingFileCount)
+	before := metricsInventorySnapshotForTest(t, fixture.layer)
+	if before.Inventory.RegisteredPhysicalFileCount == 0 {
+		t.Fatal("fixture has no registered physical files")
 	}
 	if _, err := fixture.layer.distribution.DeleteObject(distribution.DeleteObjectRequest{Context: context.Background(), ObjectID: fixture.fileID}); err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.layer.refreshMissingFileStates(context.Background()); err != nil {
-		t.Fatal(err)
+	after := metricsInventorySnapshotForTest(t, fixture.layer)
+	if after.Inventory.RegisteredPhysicalFileCount >= before.Inventory.RegisteredPhysicalFileCount {
+		t.Fatalf("registered physical files did not decrease after DeleteObject: before=%d after=%d", before.Inventory.RegisteredPhysicalFileCount, after.Inventory.RegisteredPhysicalFileCount)
 	}
-	after, err := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if after.UnrecoverableMissingFileCount != 1 || after.RecoverableMissingFileCount != 0 {
-		t.Fatalf("missing-file metrics after Distribution removal = (%d,%d), want (0,1)", after.RecoverableMissingFileCount, after.UnrecoverableMissingFileCount)
+	if after.Inventory.ConfirmedMissingFileCount != before.Inventory.ConfirmedMissingFileCount {
+		t.Fatalf("DeleteObject incorrectly changed confirmed Missing count: before=%d after=%d", before.Inventory.ConfirmedMissingFileCount, after.Inventory.ConfirmedMissingFileCount)
 	}
 }
 
-// MetricsContractTest: namespace-object-created-removed
-func TestRuntimeMetricsContributionReplacementIsIdempotentAndExact(t *testing.T) {
-	collector := newMetricsCollector()
-	initial := RuntimeMemoryMetrics{NamespaceObjectCount: 2, HeaderIndexEntries: 2}
-	if !collector.applyRuntimeContribution("event-1", "namespace-object-created-removed", "namespace", 1, initial) {
-		t.Fatal("initial source contribution was rejected")
-	}
-	if collector.runtimeMemory != initial {
-		t.Fatalf("initial aggregate = %+v, want %+v", collector.runtimeMemory, initial)
-	}
-
-	if collector.applyRuntimeContribution("event-1", "namespace-object-created-removed", "namespace", 1, initial) {
-		t.Fatal("duplicate event was applied more than once")
-	}
-	if collector.applyRuntimeContribution("stale-event", "namespace-object-created-removed", "namespace", 1, initial) {
-		t.Fatal("stale revision was applied")
-	}
-
-	next := RuntimeMemoryMetrics{NamespaceObjectCount: 5, HeaderIndexEntries: 4}
-	if !collector.applyRuntimeContribution("event-2", "namespace-object-created-removed", "namespace", 2, next) {
-		t.Fatal("source replacement was rejected")
-	}
-	if collector.runtimeMemory != next {
-		t.Fatalf("aggregate after replacement = %+v, want %+v", collector.runtimeMemory, next)
-	}
-	if len(collector.runtimeContributions) != 1 {
-		t.Fatalf("source contribution count = %d, want one replacement", len(collector.runtimeContributions))
-	}
-
-	aggregate, ok := aggregateRuntimeContributions(collector.runtimeContributions)
-	if !ok || aggregate != collector.runtimeMemory {
-		t.Fatalf("aggregate from unique sources = (%+v,%v), retained aggregate = %+v", aggregate, ok, collector.runtimeMemory)
-	}
-}
-
-// MetricsContractTest: namespace-object-created-removed
-func TestRuntimeMetricsContributionRejectsUnrelatedFieldsAndInvalidArithmetic(t *testing.T) {
-	collector := newMetricsCollector()
-	initial := RuntimeMemoryMetrics{NamespaceObjectCount: 1}
-	if !collector.applyRuntimeContribution("event-1", "namespace-object-created-removed", "namespace", 1, initial) {
-		t.Fatal("initial source contribution was rejected")
-	}
-
-	unrelated := RuntimeMemoryMetrics{NamespaceObjectCount: 1, DirectoryEntryCount: 1}
-	if collector.applyRuntimeContribution("event-2", "namespace-object-created-removed", "namespace", 2, unrelated) {
-		t.Fatal("mutation changed a field outside its declared coverage")
-	}
-	if collector.runtimeMemory != initial {
-		t.Fatalf("rejected mutation changed aggregate: %+v", collector.runtimeMemory)
-	}
-
-	if _, ok := applyMetricDelta(0, 1, 0); ok {
-		t.Fatal("aggregate underflow was silently clamped")
-	}
-	if _, ok := applyMetricDelta(^uint64(0), 0, 1); ok {
-		t.Fatal("aggregate overflow was accepted")
-	}
-}
-
-// MetricsContractTest: directory-entry-added-removed
-// MetricsContractTest: distribution-state-changed
-func TestUnlinkPreservesLogicalMissingFileMetricsForUnreachableFiles(t *testing.T) {
+// MetricsInventoryContractTest: namespace-unlinked
+func TestUnlinkDoesNotChangePhysicalInventory(t *testing.T) {
 	fixture := newNamespaceFixture(t)
-	created, err := fixture.layer.Create(CreateRequest{ParentID: fixture.rootID, Name: "missing-file", Mode: 0644})
+	created, err := fixture.layer.Create(CreateRequest{ParentID: fixture.rootID, Name: "unlink-file", Mode: 0644})
 	if err != nil {
 		t.Fatal(err)
 	}
-	collector := fixture.layer.metrics
-	collector.mu.Lock()
-	collector.recoverableMissingFiles[created.ObjectID] = struct{}{}
-	collector.mu.Unlock()
-	collector.updateRuntimeSource("distribution-missing-files", "distribution-state-changed", func(value *RuntimeMemoryMetrics) {
-		value.RecoverableMissingFiles = 1
-	})
-	before, err := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if before.RecoverableMissingFileCount != 1 {
-		t.Fatalf("initial missing-file count = %d, want one", before.RecoverableMissingFileCount)
-	}
+	before := metricsInventorySnapshotForTest(t, fixture.layer)
 	object := fixture.layer.getObject(created.ObjectID)
 	if object == nil || object.header.ParentID == nil {
 		t.Fatal("fixture File is not linked into Namespace")
 	}
-	if _, err := fixture.layer.Unlink(UnlinkRequest{
-		Context: context.Background(), ParentID: *object.header.ParentID, Name: object.header.Name,
-	}); err != nil {
+	if _, err := fixture.layer.Unlink(UnlinkRequest{Context: context.Background(), ParentID: *object.header.ParentID, Name: object.header.Name}); err != nil {
 		t.Fatal(err)
 	}
-	after, err := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if after.RecoverableMissingFileCount != before.RecoverableMissingFileCount || after.UnrecoverableMissingFileCount != before.UnrecoverableMissingFileCount {
-		t.Fatalf("missing-file counts after unlink = (%d,%d), want unchanged (%d,%d)", after.RecoverableMissingFileCount, after.UnrecoverableMissingFileCount, before.RecoverableMissingFileCount, before.UnrecoverableMissingFileCount)
+	after := metricsInventorySnapshotForTest(t, fixture.layer)
+	if after.Inventory.RegisteredPhysicalFileCount < before.Inventory.RegisteredPhysicalFileCount || after.Inventory.ConfirmedMissingFileCount != before.Inventory.ConfirmedMissingFileCount {
+		t.Fatalf("Unlink removed physical inventory or changed Missing classification: before=%+v after=%+v", before.Inventory, after.Inventory)
 	}
 }
 
@@ -406,5 +289,58 @@ func TestGetMetricsDoesNotAcquireAllObjectLocks(t *testing.T) {
 		group.Unlock()
 		<-completed
 		t.Fatal("GetMetrics waited for the all-Object lock")
+	}
+}
+
+type aggregateOnlyMetricsPublisher struct {
+	aggregate metrics.RuntimeAggregate
+}
+
+func (publisher aggregateOnlyMetricsPublisher) Publish(context.Context, metrics.Event) error {
+	return nil
+}
+func (publisher aggregateOnlyMetricsPublisher) GetRuntimeAggregate() (metrics.RuntimeAggregate, error) {
+	return publisher.aggregate, nil
+}
+
+func TestGetMetricsSummaryOnlyReadsO1ReducerAggregate(t *testing.T) {
+	publisher := aggregateOnlyMetricsPublisher{aggregate: metrics.RuntimeAggregate{
+		RuntimeValues:             metrics.RuntimeValues{NamespaceObjectCount: 42, DirectoryEntryCount: 17},
+		RecoverableMissingFiles:   3,
+		UnrecoverableMissingFiles: 2,
+	}}
+	layer := &Orchestration{metricsPublisher: publisher}
+	got, err := layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RuntimeMemory.NamespaceObjectCount != 42 || got.RuntimeMemory.DirectoryEntryCount != 17 || got.RecoverableMissingFileCount != 3 || got.UnrecoverableMissingFileCount != 2 {
+		t.Fatalf("summary metrics = %+v", got)
+	}
+}
+
+func TestRenameReplacingDirectoryPublishesEntryCountChange(t *testing.T) {
+	fixture := newNamespaceFixture(t)
+	if _, err := fixture.layer.Mkdir(MkdirRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "source", Mode: 0755}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.layer.Mkdir(MkdirRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "destination", Mode: 0755}); err != nil {
+		t.Fatal(err)
+	}
+	waitForMetricsEvents(t, fixture.layer)
+	before, err := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.layer.Rename(RenameRequest{Context: context.Background(), SourceParentID: fixture.rootID, SourceName: "source", DestinationParentID: fixture.rootID, DestinationName: "destination"}); err != nil {
+		t.Fatal(err)
+	}
+	waitForMetricsEvents(t, fixture.layer)
+	after, err := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.RuntimeMemory.DirectoryEntryCount+1 != before.RuntimeMemory.DirectoryEntryCount {
+		t.Fatalf("DirectoryEntryCount after replacing an empty directory = %d, before=%d", after.RuntimeMemory.DirectoryEntryCount, before.RuntimeMemory.DirectoryEntryCount)
 	}
 }

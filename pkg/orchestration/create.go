@@ -3,6 +3,7 @@ package orchestration
 import (
 	"context"
 	"fmt"
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"os"
 	"time"
 
@@ -126,7 +127,7 @@ func (layer *Orchestration) createLocked(request CreateRequest) (response Create
 	}
 	parent.children[request.Name] = object
 	if layer.metrics != nil {
-		layer.metrics.updateRuntimeSource("namespace", "directory-entry-added-removed", func(memory *RuntimeMemoryMetrics) { memory.DirectoryEntryCount++ })
+		layer.updateRuntimeSource("namespace", metrics.MutationDirectoryEntryAddedRemoved, func(memory *RuntimeMemoryMetrics) { memory.DirectoryEntryCount++ })
 	}
 	layer.putObject(objectID, object)
 	layer.putHeader(objectID, objectHeader)

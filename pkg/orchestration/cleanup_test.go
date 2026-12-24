@@ -253,6 +253,7 @@ func newPhysicalCleanupFixture(t *testing.T) (*Orchestration, []*physicalio.IO, 
 	if err != nil {
 		t.Fatal(err)
 	}
+	attachMetricsEventReducerForTest(t, started.Layer)
 	return started.Layer, ios, fileID
 }
 
@@ -311,6 +312,7 @@ func TestCleanupDeletesOldStripeZeroVersionsForEveryObjectKind(t *testing.T) {
 		t.Fatal(err)
 	}
 	layer := restarted.Layer
+	attachMetricsEventReducerForTest(t, layer)
 
 	for name, objectID := range map[string]shared.ObjectID{
 		"Directory": directory.ObjectID,
@@ -335,6 +337,8 @@ func TestCleanupDeletesOldStripeZeroVersionsForEveryObjectKind(t *testing.T) {
 			t.Fatalf("%s fixture does not have old and latest Stripe 0 versions: %+v", name, inventory.Versions)
 		}
 	}
+
+	waitForMetricsEvents(t, layer)
 
 	metrics, err := layer.GetMetrics(GetMetricsRequest{Context: context.Background()})
 	if err != nil {
@@ -634,6 +638,7 @@ func TestCleanupBackgroundUnitKeepsContinuationStateInOrchestration(t *testing.T
 
 func TestOrchestrationMetricsOwnCleanupCandidateInventory(t *testing.T) {
 	layer, _, _ := newPhysicalCleanupFixture(t)
+	waitForMetricsEvents(t, layer)
 	metrics, err := layer.GetMetrics(GetMetricsRequest{Context: context.Background()})
 	if err != nil {
 		t.Fatal(err)

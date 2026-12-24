@@ -25,23 +25,14 @@ type WriteResponse struct {
 }
 
 // Write updates logical file content in the shared stripe cache.
-// MetricsMutation: distribution-state-changed
 func (layer *Orchestration) Write(request WriteRequest) (response WriteResponse, err error) {
 	started := time.Now()
-	distributionChanged := false
-	defer func() {
-		if distributionChanged {
-			if refreshErr := layer.refreshMissingFileStates(context.Background()); refreshErr != nil && layer.logger != nil {
-				layer.logger.Error("refresh missing-file Metrics state failed", "operation", "Write", "error", refreshErr)
-			}
-		}
-	}()
 	defer layer.updateFileRuntimeMetrics(request.ObjectID)
 	defer func() {
 		layer.recordOperationWithMetadata("Write", started, err, shared.TraceMetadata{ObjectID: request.ObjectID.String()})
 	}()
 	if len(request.Data) == 0 {
-		return layer.writeLocked(request, &distributionChanged)
+		return layer.writeLocked(request)
 	}
 	finishLockWait := layer.startTraceSpan("WriteLockWait")
 	group, lockErr := layer.lockFileObjectsWithModes(request.ObjectID, objectLockShared, objectLockExclusive)
@@ -50,10 +41,10 @@ func (layer *Orchestration) Write(request WriteRequest) (response WriteResponse,
 		return response, lockErr
 	}
 	defer group.Unlock()
-	return layer.writeLocked(request, &distributionChanged)
+	return layer.writeLocked(request)
 }
 
-func (layer *Orchestration) writeLocked(request WriteRequest, distributionChanged *bool) (response WriteResponse, err error) {
+func (layer *Orchestration) writeLocked(request WriteRequest) (response WriteResponse, err error) {
 	ctx := request.Context
 	if ctx == nil {
 		ctx = context.Background()
@@ -249,7 +240,6 @@ func (layer *Orchestration) writeLocked(request WriteRequest, distributionChange
 		var persisted uint32
 		persisted, err = layer.persistDirtyStripesLocked(ctx, staged, true)
 		if persisted > 0 {
-			*distributionChanged = true
 		}
 		finishCommit(err)
 		if err != nil {

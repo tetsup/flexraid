@@ -22,6 +22,12 @@ package spec
 #MetricsIndependentProcessing: close({
 	queueOwner:                          "Metrics"
 	aggregationOwner:                    "Metrics"
+	queueImplementation:                 "UnboundedFIFO"
+	queueConsumerCount:                  1
+	publishCompletion:                   "AcceptedIntoQueue"
+	eventRevisionAssignedBy:             "Reducer"
+	acceptedEventsDrainedOnClose:        bool & true
+	reducerErrorsAreReported:            bool & true
 	queueSynchronizationDomain:          "MetricsEventQueue"
 	aggregationSynchronizationDomain:    "MetricsAggregation"
 	queueAndAggregationLocksIndependent: bool & true

@@ -3,6 +3,7 @@ package orchestration
 import (
 	"bytes"
 	"fmt"
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"sort"
 	"sync"
 	"time"
@@ -509,7 +510,7 @@ func (layer *Orchestration) putObject(id shared.ObjectID, object *runtimeObject)
 	layer.objects[id] = object
 	layer.objectMapMu.Unlock()
 	if !existed && layer.metrics != nil {
-		layer.metrics.updateRuntimeSource("namespace", "namespace-object-created-removed", func(memory *RuntimeMemoryMetrics) { memory.NamespaceObjectCount++ })
+		layer.updateRuntimeSource("namespace", metrics.MutationNamespaceObjectCreatedRemoved, func(memory *RuntimeMemoryMetrics) { memory.NamespaceObjectCount++ })
 	}
 	if object != nil && object.header.Kind == objectKindFile && object.file != nil && layer.metrics != nil {
 		layer.updateFileRuntimeMetrics(object.file.objectID)
@@ -523,10 +524,10 @@ func (layer *Orchestration) deleteObject(id shared.ObjectID) {
 	delete(layer.objects, id)
 	layer.objectMapMu.Unlock()
 	if existed && object != nil && object.header.Kind == objectKindFile && object.file != nil && layer.metrics != nil {
-		layer.metrics.removeFileRuntimeMetrics(object.file.objectID)
+		layer.removeFileRuntimeMetrics(object.file.objectID)
 	}
 	if existed && layer.metrics != nil {
-		layer.metrics.updateRuntimeSource("namespace", "namespace-object-created-removed", func(memory *RuntimeMemoryMetrics) {
+		layer.updateRuntimeSource("namespace", metrics.MutationNamespaceObjectCreatedRemoved, func(memory *RuntimeMemoryMetrics) {
 			if memory.NamespaceObjectCount > 0 {
 				memory.NamespaceObjectCount--
 			}
@@ -570,7 +571,7 @@ func (layer *Orchestration) putHeader(id shared.ObjectID, value header) {
 	layer.headers[id] = value
 	layer.headerMapMu.Unlock()
 	if !existed && layer.metrics != nil {
-		layer.metrics.updateRuntimeSource("namespace", "namespace-object-created-removed", func(memory *RuntimeMemoryMetrics) { memory.HeaderIndexEntries++ })
+		layer.updateRuntimeSource("namespace", metrics.MutationNamespaceObjectCreatedRemoved, func(memory *RuntimeMemoryMetrics) { memory.HeaderIndexEntries++ })
 	}
 }
 func (layer *Orchestration) headerCount() int {
@@ -584,7 +585,7 @@ func (layer *Orchestration) deleteHeader(id shared.ObjectID) {
 	delete(layer.headers, id)
 	layer.headerMapMu.Unlock()
 	if existed && layer.metrics != nil {
-		layer.metrics.updateRuntimeSource("namespace", "namespace-object-created-removed", func(memory *RuntimeMemoryMetrics) {
+		layer.updateRuntimeSource("namespace", metrics.MutationNamespaceObjectCreatedRemoved, func(memory *RuntimeMemoryMetrics) {
 			if memory.HeaderIndexEntries > 0 {
 				memory.HeaderIndexEntries--
 			}
@@ -608,7 +609,7 @@ func (layer *Orchestration) addProtected(id shared.ObjectID) {
 	layer.protectedObjects[id] = struct{}{}
 	layer.protectedObjectsMu.Unlock()
 	if !existed && layer.metrics != nil {
-		layer.metrics.updateRuntimeSource("protected-objects", "protected-object-changed", func(memory *RuntimeMemoryMetrics) { memory.ProtectedObjectEntries++ })
+		layer.updateRuntimeSource("protected-objects", metrics.MutationProtectedObjectChanged, func(memory *RuntimeMemoryMetrics) { memory.ProtectedObjectEntries++ })
 	}
 }
 func (layer *Orchestration) snapshotProtected() map[shared.ObjectID]struct{} {
@@ -637,7 +638,7 @@ func (layer *Orchestration) enqueueDeletion(id shared.ObjectID) {
 	layer.deletionQueue[id] = struct{}{}
 	layer.deletionQueueMu.Unlock()
 	if !existed && layer.metrics != nil {
-		layer.metrics.updateRuntimeSource("deletion-queue", "deletion-queue-changed", func(memory *RuntimeMemoryMetrics) { memory.DeletionQueueEntries++ })
+		layer.updateRuntimeSource("deletion-queue", metrics.MutationDeletionQueueChanged, func(memory *RuntimeMemoryMetrics) { memory.DeletionQueueEntries++ })
 	}
 }
 
@@ -648,7 +649,7 @@ func (layer *Orchestration) removeDeletion(id shared.ObjectID) {
 	delete(layer.deletionQueue, id)
 	layer.deletionQueueMu.Unlock()
 	if existed && layer.metrics != nil {
-		layer.metrics.updateRuntimeSource("deletion-queue", "deletion-queue-changed", func(memory *RuntimeMemoryMetrics) {
+		layer.updateRuntimeSource("deletion-queue", metrics.MutationDeletionQueueChanged, func(memory *RuntimeMemoryMetrics) {
 			if memory.DeletionQueueEntries > 0 {
 				memory.DeletionQueueEntries--
 			}

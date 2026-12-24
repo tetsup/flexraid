@@ -18,13 +18,6 @@ type FlushResponse struct{ PersistedStripes uint32 }
 func (o *Orchestration) Flush(r FlushRequest) (response FlushResponse, err error) {
 	started := time.Now()
 	defer func() {
-		if response.PersistedStripes > 0 {
-			if refreshErr := o.refreshMissingFileStates(context.Background()); refreshErr != nil && o.logger != nil {
-				o.logger.Error("refresh missing-file Metrics state failed", "operation", "Flush", "error", refreshErr)
-			}
-		}
-	}()
-	defer func() {
 		if r.Handle == nil {
 			return
 		}
@@ -160,7 +153,6 @@ type FsyncRequest struct {
 }
 type FsyncResponse struct{ PersistedStripes uint32 }
 
-// MetricsMutation: distribution-state-changed
 func (o *Orchestration) Fsync(r FsyncRequest) (response FsyncResponse, err error) {
 	started := time.Now()
 	group, lockErr := o.lockHandleObject(r.Handle, objectLockExclusive)
@@ -175,13 +167,6 @@ func (o *Orchestration) Fsync(r FsyncRequest) (response FsyncResponse, err error
 		o.recordOperationWithMetadata("Fsync", started, err, shared.TraceMetadata{ObjectID: objectID})
 		if err != nil && o.logger != nil {
 			o.logger.Error("file fsync failed", "object_id", objectID, "error", err)
-		}
-	}()
-	defer func() {
-		if response.PersistedStripes > 0 {
-			if refreshErr := o.refreshMissingFileStates(context.Background()); refreshErr != nil && o.logger != nil {
-				o.logger.Error("refresh missing-file Metrics state failed", "operation", "Fsync", "error", refreshErr)
-			}
 		}
 	}()
 	defer group.Unlock()

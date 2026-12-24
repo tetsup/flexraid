@@ -10,6 +10,7 @@ import (
 
 	"github.com/tetsup/flexraid/pkg/distribution"
 	physicalio "github.com/tetsup/flexraid/pkg/io"
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/shared"
 )
 
@@ -44,10 +45,11 @@ func newNamespaceFixture(t *testing.T) namespaceFixture {
 	layer.objects = map[shared.ObjectID]*runtimeObject{rootID: root}
 	layer.root = root
 	layer.headers = map[shared.ObjectID]header{rootID: rootHeader}
-	layer.metrics = newMetricsCollector()
-	if err := layer.refreshMetricsSnapshot(context.Background()); err != nil {
+	layer.metrics = newRuntimeMetricsSources()
+	if err := layer.initializeRuntimeMetricSources(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	attachMetricsEventReducerForTest(t, layer)
 	return namespaceFixture{layer: layer, ios: ios, roots: roots, rootID: rootID}
 }
 
@@ -237,5 +239,40 @@ func TestNamespaceCreationDerivesNlinkFromCurrentChildren(t *testing.T) {
 	}
 	if got := getNlink(fixture.rootID); got != 3 {
 		t.Fatalf("root Nlink after Symlink = %d, want 3", got)
+	}
+}
+
+type namespaceEventPublisher struct{ events []metrics.Event }
+
+func (p *namespaceEventPublisher) Publish(_ context.Context, event metrics.Event) error {
+	p.events = append(p.events, event)
+	return nil
+}
+
+func TestUnlinkPublishesNamespaceUnlinkedEvent(t *testing.T) {
+	fixture := newNamespaceFixture(t)
+	publisher := &namespaceEventPublisher{}
+	if err := fixture.layer.SetMetricsPublisher(publisher); err != nil {
+		t.Fatal(err)
+	}
+	created, err := fixture.layer.Symlink(SymlinkRequest{ParentID: fixture.rootID, Name: "link", Target: "target"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publisher.events = nil
+	if _, err := fixture.layer.Unlink(UnlinkRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "link"}); err != nil {
+		t.Fatal(err)
+	}
+	var unlinkedFound, operationFound bool
+	for _, event := range publisher.events {
+		switch value := event.(type) {
+		case metrics.NamespaceUnlinked:
+			unlinkedFound = value.ObjectID == created.ObjectID
+		case metrics.OperationCompleted:
+			operationFound = value.Name == metrics.OperationUnlink && value.Success
+		}
+	}
+	if !unlinkedFound || !operationFound {
+		t.Fatalf("published events = %#v, want NamespaceUnlinked and successful Unlink completion", publisher.events)
 	}
 }

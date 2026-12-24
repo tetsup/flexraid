@@ -3,6 +3,7 @@ package orchestration
 import (
 	"context"
 	"fmt"
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"os"
 	"strings"
 	"syscall"
@@ -114,8 +115,8 @@ func (layer *Orchestration) symlinkLocked(request SymlinkRequest) (response Syml
 	}
 	parent.children[request.Name] = object
 	if layer.metrics != nil {
-		layer.metrics.updateRuntimeSource("namespace", "directory-entry-added-removed", func(memory *RuntimeMemoryMetrics) { memory.DirectoryEntryCount++ })
-		layer.metrics.updateRuntimeSource("namespace", "symlink-target-changed", func(memory *RuntimeMemoryMetrics) { memory.SymlinkTargetBytes += uint64(len(request.Target)) })
+		layer.updateRuntimeSource("namespace", metrics.MutationDirectoryEntryAddedRemoved, func(memory *RuntimeMemoryMetrics) { memory.DirectoryEntryCount++ })
+		layer.updateRuntimeSource("namespace", metrics.MutationSymlinkTargetChanged, func(memory *RuntimeMemoryMetrics) { memory.SymlinkTargetBytes += uint64(len(request.Target)) })
 	}
 	layer.putObject(objectID, object)
 	layer.putHeader(objectID, objectHeader)

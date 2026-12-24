@@ -85,6 +85,9 @@ func (d *Distribution) CleanupPhysicalVersion(request CleanupPhysicalVersionRequ
 			return response, err
 		}
 		response.FilesProcessed++
+		if request.Method == CleanupMethodDeleteOldVersion {
+			d.publishPhysicalFileRemoved(ctx, location)
+		}
 		d.mapMu.Lock()
 		d.removePhysicalCleanupLocationLocked(versionKey, location)
 		d.mapMu.Unlock()

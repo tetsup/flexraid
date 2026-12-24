@@ -1,0 +1,11 @@
+{
+  "event": {
+    "eventKind": "runtime-contribution-replaced",
+    "mutationID": "namespace-object-created-removed",
+    "sourceID": "namespace",
+    "contribution": {
+      "namespaceObjectCount": 1,
+      "headerIndexEntries": 1
+    }
+  }
+}

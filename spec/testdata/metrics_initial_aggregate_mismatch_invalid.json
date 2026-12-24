@@ -19,8 +19,6 @@
           "writebackQueueEntries": 0,
           "protectedObjectEntries": 0,
           "initializationWarnings": 0,
-          "recoverableMissingFiles": 0,
-          "unrecoverableMissingFiles": 0,
           "headerIndexEntries": 0,
           "cleanupCandidateFileCount": 0,
           "cleanupCandidateFileBytes": 0,
@@ -42,8 +40,6 @@
           "writebackQueueEntries": 0,
           "protectedObjectEntries": 0,
           "initializationWarnings": 0,
-          "recoverableMissingFiles": 0,
-          "unrecoverableMissingFiles": 0,
           "headerIndexEntries": 0,
           "cleanupCandidateFileCount": 0,
           "cleanupCandidateFileBytes": 0,
@@ -70,6 +66,16 @@
       "cleanupCandidateFileCount": 0,
       "cleanupCandidateFileBytes": 0,
       "cleanupCandidateReclaimableBytes": 0
+    },
+    "inventoryAggregate": {
+      "complete": true,
+      "revision": 12,
+      "stripeCount": 0,
+      "objectCount": 0,
+      "registeredPhysicalFileCount": 0,
+      "confirmedMissingFileCount": 0,
+      "recoverableMissingFiles": 0,
+      "unrecoverableMissingFiles": 0
     }
   }
 }

@@ -1,0 +1,73 @@
+{
+  "state": {
+    "runtime": {
+      "sourceSnapshotComplete": true,
+      "sourceRevision": 7,
+      "appliedRevision": 7,
+      "contributions": [],
+      "aggregate": {
+        "namespaceObjectCount": 0,
+        "headerIndexEntries": 0,
+        "directoryEntryCount": 0,
+        "symlinkTargetBytes": 0,
+        "stripeCacheEntries": 0,
+        "stripeCacheDataBytes": 0,
+        "zeroStripeRangeCount": 0,
+        "stripeCacheLockEntries": 0,
+        "deletionQueueEntries": 0,
+        "cleanupCandidateCount": 0,
+        "cleanupCandidateFileCount": 0,
+        "cleanupCandidateFileBytes": 0,
+        "cleanupCandidateReclaimableBytes": 0,
+        "writebackQueueEntries": 0,
+        "protectedObjectEntries": 0,
+        "initializationWarnings": 0,
+        "recoverableMissingFiles": 1,
+        "unrecoverableMissingFiles": 0
+      },
+      "inventoryAggregate": {
+        "complete": true,
+        "revision": 7,
+        "stripeCount": 1,
+        "objectCount": 1,
+        "registeredPhysicalFileCount": 2,
+        "confirmedMissingFileCount": 1,
+        "recoverableMissingFiles": 1,
+        "unrecoverableMissingFiles": 0
+      }
+    },
+    "inventory": {
+      "sourceRevision": 7,
+      "complete": true,
+      "stripes": [
+        {
+          "objectID": "123e4567-e89b-42d3-a456-426614174000",
+          "stripeID": 0,
+          "registeredPhysicalFileCount": 2,
+          "registeredPhysicalFileKeys": [
+            "file-a",
+            "file-b"
+          ],
+          "confirmedMissingFileCount": 1,
+          "confirmedMissingFileKeys": [
+            "file-a"
+          ],
+          "recoverableMissing": true,
+          "unrecoverableMissing": false
+        }
+      ]
+    },
+    "inventoryAggregate": {
+      "complete": true,
+      "revision": 7,
+      "stripeCount": 1,
+      "objectCount": 1,
+      "registeredPhysicalFileCount": 2,
+      "confirmedMissingFileCount": 1,
+      "recoverableMissingFiles": 1,
+      "unrecoverableMissingFiles": 0
+    },
+    "sourceRevision": 7,
+    "appliedRevision": 7
+  }
+}

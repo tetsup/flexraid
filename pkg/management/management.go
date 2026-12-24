@@ -10,6 +10,7 @@ import (
 
 	"github.com/tetsup/flexraid/pkg/distribution"
 	physicalio "github.com/tetsup/flexraid/pkg/io"
+	metrics "github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/orchestration"
 	"github.com/tetsup/flexraid/pkg/shared"
 )
@@ -36,6 +37,8 @@ type Management struct {
 	scheduler                     *Scheduler
 	foregroundSequence            atomic.Uint64
 	metrics                       *metricsCollector
+	metricsInventory              *metrics.Inventory
+	metricsQueue                  *metrics.EventQueue
 	trace                         *traceRecorder
 	grpcMu                        sync.Mutex
 	grpcServer                    grpcServer
@@ -122,6 +125,16 @@ func New(request NewRequest) (*Management, error) {
 		)
 	}
 
+	if request.Distribution != nil {
+		if err := layer.initializeMetricsQueue(request.Distribution); err != nil {
+			return nil, err
+		}
+		if request.Orchestration != nil {
+			if err := request.Orchestration.SetMetricsPublisher(layer.metricsQueue); err != nil {
+				return nil, err
+			}
+		}
+	}
 	return layer, nil
 }
 

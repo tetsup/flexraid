@@ -6,13 +6,14 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/tetsup/flexraid/pkg/distribution"
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/shared"
-	"github.com/tetsup/flexraid/pkg/storage"
 )
 
 const recentMetricsLimit = 1000
@@ -94,260 +95,116 @@ type GetMetricsResponse struct {
 	UnrecoverableMissingFileCount uint64
 }
 
-type operationSample struct {
-	success   bool
-	duration  time.Duration
-	errorType string
+type runtimeMetricsSources struct {
+	publishMu                sync.Mutex
+	mu                       sync.RWMutex
+	initialSnapshotComplete  bool
+	contributions            map[string]RuntimeMemoryMetrics
+	cleanupCandidateSnapshot []CleanupCandidateMetrics
 }
 
-type operationMetricState struct {
-	successCount  uint64
-	failureCount  uint64
-	totalDuration time.Duration
-	samples       [recentMetricsLimit]operationSample
-	next          int
-	count         int
-}
-
-type readErrorSample struct {
-	objectID  shared.ObjectID
-	errorType string
-}
-
-type metricsCollector struct {
-	mu                        sync.RWMutex
-	operations                map[string]*operationMetricState
-	readErrorOccurrences      uint64
-	readErrorObjects          map[shared.ObjectID]uint64
-	readErrorSamples          [recentMetricsLimit]readErrorSample
-	readErrorNext             int
-	readErrorCount            int
-	recoverableMissingFiles   map[shared.ObjectID]struct{}
-	unrecoverableMissingFiles map[shared.ObjectID]struct{}
-	runtimeMemory             RuntimeMemoryMetrics
-	cleanupCandidateSnapshot  []CleanupCandidateMetrics
-	fileRuntimeMetrics        map[shared.ObjectID]RuntimeMemoryMetrics
-	runtimeContributions      map[string]runtimeMetricsContribution
-	runtimeRevision           uint64
-	snapshotReady             bool
-}
-
-func newMetricsCollector() *metricsCollector {
-	collector := &metricsCollector{
-		operations:                make(map[string]*operationMetricState),
-		readErrorObjects:          make(map[shared.ObjectID]uint64),
-		recoverableMissingFiles:   make(map[shared.ObjectID]struct{}),
-		unrecoverableMissingFiles: make(map[shared.ObjectID]struct{}),
-		fileRuntimeMetrics:        make(map[shared.ObjectID]RuntimeMemoryMetrics),
-		runtimeContributions:      make(map[string]runtimeMetricsContribution),
-	}
-	for _, name := range []string{
-		"Create", "Mkdir", "Symlink", "Link", "Unlink", "Rmdir", "Rename",
-		"Lookup", "GetAttr", "ReadDir", "Open", "Release", "Read", "Write",
-		"Truncate", "SetAttr", "ReadLink", "Flush", "Fsync", "StatFs", "Cleanup",
-		"InspectNamespace", "GetMetrics", "StartCleanupWorker", "StopCleanupWorker", "SetCleanupPermissionStore", "WritebackNext", "EvictCleanStripeCache",
-	} {
-		collector.operations[name] = &operationMetricState{}
-	}
-	return collector
-}
-
-var runtimeMetricsMutationFields = map[string]map[string]struct{}{
-	"namespace-object-created-removed": {"NamespaceObjectCount": {}, "HeaderIndexEntries": {}},
-	"directory-entry-added-removed":    {"DirectoryEntryCount": {}},
-	"symlink-target-changed":           {"SymlinkTargetBytes": {}},
-	"stripe-cache-entry-changed":       {"StripeCacheEntries": {}, "StripeCacheDataBytes": {}},
-	"zero-range-changed":               {"ZeroStripeRangeCount": {}},
-	"cache-lock-changed":               {"StripeCacheLockEntries": {}},
-	"deletion-queue-changed":           {"DeletionQueueEntries": {}},
-	"cleanup-candidate-changed":        {"CleanupCandidateCount": {}, "CleanupCandidateFileCount": {}, "CleanupCandidateFileBytes": {}, "CleanupCandidateReclaimableBytes": {}},
-	"writeback-queue-changed":          {"WritebackQueueEntries": {}},
-	"protected-object-changed":         {"ProtectedObjectEntries": {}},
-	"initialization-warning-changed":   {"InitializationWarnings": {}},
-	"distribution-state-changed":       {"RecoverableMissingFiles": {}, "UnrecoverableMissingFiles": {}},
-}
-
-func runtimeMetricValues(value RuntimeMemoryMetrics) map[string]uint64 {
-	return map[string]uint64{
-		"NamespaceObjectCount": value.NamespaceObjectCount, "HeaderIndexEntries": value.HeaderIndexEntries,
-		"DirectoryEntryCount": value.DirectoryEntryCount, "SymlinkTargetBytes": value.SymlinkTargetBytes,
-		"StripeCacheEntries": value.StripeCacheEntries, "StripeCacheDataBytes": value.StripeCacheDataBytes,
-		"ZeroStripeRangeCount": value.ZeroStripeRangeCount, "StripeCacheLockEntries": value.StripeCacheLockEntries,
-		"DeletionQueueEntries": value.DeletionQueueEntries, "CleanupCandidateCount": value.CleanupCandidateCount,
-		"CleanupCandidateFileCount": value.CleanupCandidateFileCount, "CleanupCandidateFileBytes": value.CleanupCandidateFileBytes,
-		"CleanupCandidateReclaimableBytes": value.CleanupCandidateReclaimableBytes,
-		"WritebackQueueEntries":            value.WritebackQueueEntries, "ProtectedObjectEntries": value.ProtectedObjectEntries,
-		"InitializationWarnings":  value.InitializationWarnings,
-		"RecoverableMissingFiles": value.RecoverableMissingFiles, "UnrecoverableMissingFiles": value.UnrecoverableMissingFiles,
+func newRuntimeMetricsSources() *runtimeMetricsSources {
+	return &runtimeMetricsSources{
+		contributions: make(map[string]RuntimeMemoryMetrics),
 	}
 }
 
-type runtimeMetricsContribution struct {
-	revision uint64
-	eventID  string
-	values   RuntimeMemoryMetrics
-}
-
-// applyRuntimeContribution replaces one source's contribution. Replayed or
-// stale events are ignored, so the same event cannot add its delta twice.
-func (c *metricsCollector) applyRuntimeContribution(eventID, mutationID, sourceID string, revision uint64, next RuntimeMemoryMetrics) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.applyRuntimeContributionLocked(eventID, mutationID, sourceID, revision, next)
-}
-
-func (c *metricsCollector) applyRuntimeContributionLocked(eventID, mutationID, sourceID string, revision uint64, next RuntimeMemoryMetrics) bool {
-	if eventID == "" || mutationID == "" || sourceID == "" || revision == 0 {
-		return false
+// updateRuntimeSource records the next source-owned patch and publishes it.
+// This cache contains no aggregate counters or diagnostic history; the event
+// reducer is the sole owner of all externally readable Metrics state.
+func (layer *Orchestration) updateRuntimeSource(sourceID string, mutationID metrics.MutationID, update func(*RuntimeMemoryMetrics)) {
+	if layer.metrics == nil {
+		return
 	}
-	if c.runtimeContributions == nil {
-		c.runtimeContributions = make(map[string]runtimeMetricsContribution)
-	}
-	previous := c.runtimeContributions[sourceID]
-	if revision <= previous.revision || eventID == previous.eventID {
-		return false
-	}
-	affected, knownMutation := runtimeMetricsMutationFields[mutationID]
-	if !knownMutation {
-		return false
-	}
-	beforeValues, afterValues := runtimeMetricValues(previous.values), runtimeMetricValues(next)
-	for field, before := range beforeValues {
-		if before != afterValues[field] {
-			if _, allowed := affected[field]; !allowed {
-				return false
-			}
-		}
-	}
-	aggregate := c.runtimeMemory
-	if !applyRuntimeMetricsDelta(&aggregate, previous.values, next) {
-		return false
-	}
-	c.runtimeMemory = aggregate
-	c.runtimeContributions[sourceID] = runtimeMetricsContribution{revision: revision, eventID: eventID, values: next}
-	if revision > c.runtimeRevision {
-		c.runtimeRevision = revision
-	}
-	return true
-}
-
-func (c *metricsCollector) updateRuntimeSource(sourceID, mutationID string, update func(*RuntimeMemoryMetrics)) {
-	c.mu.Lock()
-	previous := c.runtimeContributions[sourceID]
-	next := previous.values
+	layer.metrics.publishMu.Lock()
+	defer layer.metrics.publishMu.Unlock()
+	layer.metrics.mu.Lock()
+	next := layer.metrics.contributions[sourceID]
 	update(&next)
-	c.runtimeRevision++
-	revision := c.runtimeRevision
-	eventID := fmt.Sprintf("%s:%s:%d", mutationID, sourceID, revision)
-	c.applyRuntimeContributionLocked(eventID, mutationID, sourceID, revision, next)
-	c.mu.Unlock()
+	layer.metrics.contributions[sourceID] = next
+	layer.metrics.mu.Unlock()
+	layer.publishRuntimeContribution(sourceID, mutationID, next)
 }
 
-func (c *metricsCollector) nextRuntimeRevision() uint64 {
-	c.mu.Lock()
-	c.runtimeRevision++
-	revision := c.runtimeRevision
-	c.mu.Unlock()
-	return revision
+func metricsCleanupMethod(method distribution.CleanupMethod) (metrics.CleanupMethod, error) {
+	switch method {
+	case distribution.CleanupMethodDeleteOldVersion:
+		return metrics.CleanupMethodDeleteOldVersion, nil
+	case distribution.CleanupMethodPreserveAbnormal:
+		return metrics.CleanupMethodPreserveAbnormal, nil
+	default:
+		return 0, fmt.Errorf("unknown Distribution cleanup method %d", method)
+	}
 }
 
-func (c *metricsCollector) removeFileRuntimeMetrics(objectID shared.ObjectID) {
-	c.replaceFileRuntimeMetrics(objectID, RuntimeMemoryMetrics{})
-	c.mu.Lock()
-	delete(c.fileRuntimeMetrics, objectID)
-	c.mu.Unlock()
+// publishRuntimeContribution converts a source-owned absolute patch into its
+// typed event. The source cache above only computes the next patch; aggregate
+// state is exclusively owned by the Metrics reducer.
+func (layer *Orchestration) publishRuntimeContribution(sourceID string, mutationID metrics.MutationID, value RuntimeMemoryMetrics) {
+	switch mutationID {
+	case metrics.MutationNamespaceObjectCreatedRemoved:
+		layer.publishMetricsEvent(context.Background(), metrics.NamespaceObjectContributionChanged{Contribution: metrics.NamespaceObjectContribution{NamespaceObjectCount: value.NamespaceObjectCount, HeaderIndexEntries: value.HeaderIndexEntries}})
+	case metrics.MutationDirectoryEntryAddedRemoved:
+		layer.publishMetricsEvent(context.Background(), metrics.DirectoryEntryContributionChanged{Contribution: metrics.DirectoryEntryContribution{DirectoryEntryCount: value.DirectoryEntryCount}})
+	case metrics.MutationSymlinkTargetChanged:
+		layer.publishMetricsEvent(context.Background(), metrics.SymlinkTargetContributionChanged{Contribution: metrics.SymlinkTargetContribution{SymlinkTargetBytes: value.SymlinkTargetBytes}})
+	case metrics.MutationStripeCacheEntryChanged, metrics.MutationZeroRangeChanged, metrics.MutationCacheLockChanged:
+		separator := strings.IndexByte(sourceID, ':')
+		if separator < 0 {
+			return
+		}
+		parsed, err := shared.ParseObjectID(sourceID[separator+1:])
+		if err != nil {
+			return
+		}
+		objectID := parsed
+		switch mutationID {
+		case metrics.MutationStripeCacheEntryChanged:
+			layer.publishMetricsEvent(context.Background(), metrics.StripeCacheContributionChanged{ObjectID: objectID, Contribution: metrics.StripeCacheContribution{StripeCacheEntries: value.StripeCacheEntries, StripeCacheDataBytes: value.StripeCacheDataBytes}})
+		case metrics.MutationZeroRangeChanged:
+			layer.publishMetricsEvent(context.Background(), metrics.ZeroRangeContributionChanged{ObjectID: objectID, Contribution: metrics.ZeroRangeContribution{ZeroStripeRangeCount: value.ZeroStripeRangeCount}})
+		case metrics.MutationCacheLockChanged:
+			layer.publishMetricsEvent(context.Background(), metrics.CacheLockContributionChanged{ObjectID: objectID, Contribution: metrics.CacheLockContribution{StripeCacheLockEntries: value.StripeCacheLockEntries}})
+		}
+	case metrics.MutationDeletionQueueChanged:
+		layer.publishMetricsEvent(context.Background(), metrics.DeletionQueueContributionChanged{Contribution: metrics.DeletionQueueContribution{DeletionQueueEntries: value.DeletionQueueEntries}})
+	case metrics.MutationCleanupCandidateChanged:
+		layer.metrics.mu.RLock()
+		candidates := append([]CleanupCandidateMetrics(nil), layer.metrics.cleanupCandidateSnapshot...)
+		layer.metrics.mu.RUnlock()
+		details := make([]metrics.CleanupCandidate, 0, len(candidates))
+		for _, candidate := range candidates {
+			method, err := metricsCleanupMethod(candidate.Method)
+			if err != nil {
+				if layer.logger != nil {
+					layer.logger.Error("publish cleanup candidate Metrics event", "error", err)
+				}
+				return
+			}
+			details = append(details, metrics.CleanupCandidate{Method: method, DriveIndex: candidate.DriveIndex, FileCount: candidate.FileCount, FileBytes: candidate.FileBytes, ReclaimableBytes: candidate.ReclaimableBytes})
+		}
+		layer.publishMetricsEvent(context.Background(), metrics.CleanupCandidateContributionChanged{Contribution: metrics.CleanupCandidateContribution{CleanupCandidateCount: value.CleanupCandidateCount, CleanupCandidateFileCount: value.CleanupCandidateFileCount, CleanupCandidateFileBytes: value.CleanupCandidateFileBytes, CleanupCandidateReclaimableBytes: value.CleanupCandidateReclaimableBytes}, CleanupCandidates: details})
+	case metrics.MutationWritebackQueueChanged:
+		layer.publishMetricsEvent(context.Background(), metrics.WritebackQueueContributionChanged{Contribution: metrics.WritebackQueueContribution{WritebackQueueEntries: value.WritebackQueueEntries}})
+	case metrics.MutationProtectedObjectChanged:
+		layer.publishMetricsEvent(context.Background(), metrics.ProtectedObjectContributionChanged{Contribution: metrics.ProtectedObjectContribution{ProtectedObjectEntries: value.ProtectedObjectEntries}})
+	case metrics.MutationInitializationWarningChanged:
+		layer.publishMetricsEvent(context.Background(), metrics.InitializationWarningContributionChanged{Contribution: metrics.InitializationWarningContribution{InitializationWarnings: value.InitializationWarnings}})
+	}
 }
 
-func (c *metricsCollector) replaceFileRuntimeMetrics(objectID shared.ObjectID, next RuntimeMemoryMetrics) {
+func (layer *Orchestration) removeFileRuntimeMetrics(objectID shared.ObjectID) {
+	layer.replaceFileRuntimeMetrics(objectID, RuntimeMemoryMetrics{})
+}
+
+func (layer *Orchestration) replaceFileRuntimeMetrics(objectID shared.ObjectID, next RuntimeMemoryMetrics) {
 	key := objectID.String()
-	c.updateRuntimeSource("file-cache:"+key, "stripe-cache-entry-changed", func(value *RuntimeMemoryMetrics) {
+	layer.updateRuntimeSource("file-cache:"+key, metrics.MutationStripeCacheEntryChanged, func(value *RuntimeMemoryMetrics) {
 		value.StripeCacheEntries = next.StripeCacheEntries
 		value.StripeCacheDataBytes = next.StripeCacheDataBytes
 	})
-	c.updateRuntimeSource("file-zero-ranges:"+key, "zero-range-changed", func(value *RuntimeMemoryMetrics) { value.ZeroStripeRangeCount = next.ZeroStripeRangeCount })
-	c.updateRuntimeSource("file-cache-locks:"+key, "cache-lock-changed", func(value *RuntimeMemoryMetrics) { value.StripeCacheLockEntries = next.StripeCacheLockEntries })
-	c.mu.Lock()
-	c.fileRuntimeMetrics[objectID] = next
-	c.mu.Unlock()
-}
-
-func applyMetricDelta(aggregate, previous, next uint64) (uint64, bool) {
-	if next >= previous {
-		delta := next - previous
-		if ^uint64(0)-aggregate < delta {
-			return 0, false
-		}
-		return aggregate + delta, true
-	}
-	delta := previous - next
-	if delta > aggregate {
-		return 0, false
-	}
-	return aggregate - delta, true
-}
-
-func applyRuntimeMetricsDelta(aggregate *RuntimeMemoryMetrics, previous, next RuntimeMemoryMetrics) bool {
-	updated := *aggregate
-	apply := func(current *uint64, old, value uint64) bool {
-		result, ok := applyMetricDelta(*current, old, value)
-		if ok {
-			*current = result
-		}
-		return ok
-	}
-	if !apply(&updated.NamespaceObjectCount, previous.NamespaceObjectCount, next.NamespaceObjectCount) ||
-		!apply(&updated.HeaderIndexEntries, previous.HeaderIndexEntries, next.HeaderIndexEntries) ||
-		!apply(&updated.DirectoryEntryCount, previous.DirectoryEntryCount, next.DirectoryEntryCount) ||
-		!apply(&updated.SymlinkTargetBytes, previous.SymlinkTargetBytes, next.SymlinkTargetBytes) ||
-		!apply(&updated.StripeCacheEntries, previous.StripeCacheEntries, next.StripeCacheEntries) ||
-		!apply(&updated.StripeCacheDataBytes, previous.StripeCacheDataBytes, next.StripeCacheDataBytes) ||
-		!apply(&updated.ZeroStripeRangeCount, previous.ZeroStripeRangeCount, next.ZeroStripeRangeCount) ||
-		!apply(&updated.StripeCacheLockEntries, previous.StripeCacheLockEntries, next.StripeCacheLockEntries) ||
-		!apply(&updated.DeletionQueueEntries, previous.DeletionQueueEntries, next.DeletionQueueEntries) ||
-		!apply(&updated.CleanupCandidateCount, previous.CleanupCandidateCount, next.CleanupCandidateCount) ||
-		!apply(&updated.CleanupCandidateFileCount, previous.CleanupCandidateFileCount, next.CleanupCandidateFileCount) ||
-		!apply(&updated.CleanupCandidateFileBytes, previous.CleanupCandidateFileBytes, next.CleanupCandidateFileBytes) ||
-		!apply(&updated.CleanupCandidateReclaimableBytes, previous.CleanupCandidateReclaimableBytes, next.CleanupCandidateReclaimableBytes) ||
-		!apply(&updated.WritebackQueueEntries, previous.WritebackQueueEntries, next.WritebackQueueEntries) ||
-		!apply(&updated.ProtectedObjectEntries, previous.ProtectedObjectEntries, next.ProtectedObjectEntries) ||
-		!apply(&updated.InitializationWarnings, previous.InitializationWarnings, next.InitializationWarnings) ||
-		!apply(&updated.RecoverableMissingFiles, previous.RecoverableMissingFiles, next.RecoverableMissingFiles) ||
-		!apply(&updated.UnrecoverableMissingFiles, previous.UnrecoverableMissingFiles, next.UnrecoverableMissingFiles) {
-		return false
-	}
-	*aggregate = updated
-	return true
-}
-
-func aggregateRuntimeContributions(contributions map[string]runtimeMetricsContribution) (RuntimeMemoryMetrics, bool) {
-	var aggregate RuntimeMemoryMetrics
-	for _, contribution := range contributions {
-		if !applyRuntimeMetricsDelta(&aggregate, RuntimeMemoryMetrics{}, contribution.values) {
-			return RuntimeMemoryMetrics{}, false
-		}
-	}
-	return aggregate, true
-}
-
-func (c *metricsCollector) recordOperation(name string, duration time.Duration, err error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	state := c.operations[name]
-	if state == nil {
-		state = &operationMetricState{}
-		c.operations[name] = state
-	}
-	if err == nil {
-		state.successCount++
-	} else {
-		state.failureCount++
-	}
-	state.totalDuration += duration
-	state.samples[state.next] = operationSample{success: err == nil, duration: duration, errorType: metricErrorType(err)}
-	state.next = (state.next + 1) % recentMetricsLimit
-	if state.count < recentMetricsLimit {
-		state.count++
-	}
+	layer.updateRuntimeSource("file-zero-ranges:"+key, metrics.MutationZeroRangeChanged, func(value *RuntimeMemoryMetrics) { value.ZeroStripeRangeCount = next.ZeroStripeRangeCount })
+	layer.updateRuntimeSource("file-cache-locks:"+key, metrics.MutationCacheLockChanged, func(value *RuntimeMemoryMetrics) { value.StripeCacheLockEntries = next.StripeCacheLockEntries })
 }
 
 func (layer *Orchestration) startTraceSpan(operation string) func(error) {
@@ -370,38 +227,42 @@ func (layer *Orchestration) recordOperationWithMetadata(name string, started tim
 			layer.trace.Record("Orchestration."+name, started, err)
 		}
 	}
-	if layer.metrics != nil {
-		layer.metrics.recordOperation(name, time.Since(started), err)
-	}
+	duration := time.Since(started)
+	layer.publishMetricsEvent(context.Background(), metrics.OperationCompleted{
+		Name: metrics.OperationName(name), Duration: duration,
+		Success: err == nil, ErrorType: func() string {
+			if err == nil {
+				return ""
+			}
+			return metricErrorType(err)
+		}(),
+	})
 }
 
 func (layer *Orchestration) recordOperation(name string, started time.Time, err error) {
 	if layer.trace != nil {
 		layer.trace.Record("Orchestration."+name, started, err)
 	}
-	if layer.metrics == nil {
-		return
-	}
-	layer.metrics.recordOperation(name, time.Since(started), err)
+	duration := time.Since(started)
+	layer.publishMetricsEvent(context.Background(), metrics.OperationCompleted{
+		Name: metrics.OperationName(name), Duration: duration,
+		Success: err == nil, ErrorType: func() string {
+			if err == nil {
+				return ""
+			}
+			return metricErrorType(err)
+		}(),
+	})
 }
 
 func (layer *Orchestration) recordReadError(objectID shared.ObjectID, err error) {
-	if err == nil || layer.metrics == nil {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return
 	}
-	collector := layer.metrics
-	collector.mu.Lock()
-	defer collector.mu.Unlock()
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return
-	}
-	collector.readErrorOccurrences++
-	collector.readErrorObjects[objectID]++
-	collector.readErrorSamples[collector.readErrorNext] = readErrorSample{objectID: objectID, errorType: metricErrorType(err)}
-	collector.readErrorNext = (collector.readErrorNext + 1) % recentMetricsLimit
-	if collector.readErrorCount < recentMetricsLimit {
-		collector.readErrorCount++
-	}
+	errorType := metricErrorType(err)
+	layer.publishMetricsEvent(context.Background(), metrics.ReadErrorObserved{
+		ObjectID: objectID, ErrorType: errorType,
+	})
 }
 
 func metricErrorType(err error) string {
@@ -429,92 +290,29 @@ func metricErrorType(err error) string {
 	}
 }
 
-func (c *metricsCollector) snapshot() (map[string]OperationMetrics, ReadErrorMetrics) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.snapshotLocked()
+func runtimeMetricsFromAggregate(runtime metrics.RuntimeAggregate) RuntimeMemoryMetrics {
+	return RuntimeMemoryMetrics{
+		NamespaceObjectCount:             runtime.NamespaceObjectCount,
+		HeaderIndexEntries:               runtime.HeaderIndexEntries,
+		DirectoryEntryCount:              runtime.DirectoryEntryCount,
+		StripeCacheEntries:               runtime.StripeCacheEntries,
+		StripeCacheLockEntries:           runtime.StripeCacheLockEntries,
+		StripeCacheDataBytes:             runtime.StripeCacheDataBytes,
+		ZeroStripeRangeCount:             runtime.ZeroStripeRangeCount,
+		SymlinkTargetBytes:               runtime.SymlinkTargetBytes,
+		DeletionQueueEntries:             runtime.DeletionQueueEntries,
+		CleanupCandidateCount:            runtime.CleanupCandidateCount,
+		CleanupCandidateFileCount:        runtime.CleanupCandidateFileCount,
+		CleanupCandidateFileBytes:        runtime.CleanupCandidateFileBytes,
+		CleanupCandidateReclaimableBytes: runtime.CleanupCandidateReclaimableBytes,
+		WritebackQueueEntries:            runtime.WritebackQueueEntries,
+		ProtectedObjectEntries:           runtime.ProtectedObjectEntries,
+		InitializationWarnings:           runtime.InitializationWarnings,
+		RecoverableMissingFiles:          runtime.RecoverableMissingFiles,
+		UnrecoverableMissingFiles:        runtime.UnrecoverableMissingFiles,
+	}
 }
 
-func (c *metricsCollector) snapshotLocked() (map[string]OperationMetrics, ReadErrorMetrics) {
-
-	operations := make(map[string]OperationMetrics, len(c.operations))
-	for name, state := range c.operations {
-		value := OperationMetrics{
-			SuccessCount:  state.successCount,
-			FailureCount:  state.failureCount,
-			TotalDuration: state.totalDuration,
-			Recent:        RecentOperationMetrics{ErrorTypes: make(map[string]uint64)},
-		}
-		for i := 0; i < state.count; i++ {
-			index := (state.next - state.count + i + recentMetricsLimit) % recentMetricsLimit
-			sample := state.samples[index]
-			value.Recent.ProcessedCount++
-			value.Recent.TotalDuration += sample.duration
-			if sample.success {
-				value.Recent.SuccessCount++
-			} else {
-				value.Recent.FailureCount++
-				value.Recent.ErrorTypes[sample.errorType]++
-			}
-			if sample.duration > value.Recent.MaxDuration {
-				value.Recent.MaxDuration = sample.duration
-			}
-		}
-		operations[name] = value
-	}
-
-	readErrors := ReadErrorMetrics{
-		OccurrenceCount:   c.readErrorOccurrences,
-		UniqueObjectCount: uint64(len(c.readErrorObjects)),
-		ByObject:          make([]ObjectReadErrorMetrics, 0, len(c.readErrorObjects)),
-		Recent:            RecentReadErrorMetrics{ErrorTypes: make(map[string]uint64)},
-	}
-	for objectID, count := range c.readErrorObjects {
-		readErrors.ByObject = append(readErrors.ByObject, ObjectReadErrorMetrics{ObjectID: objectID, OccurrenceCount: count})
-	}
-	sort.Slice(readErrors.ByObject, func(i, j int) bool {
-		return readErrors.ByObject[i].ObjectID.String() < readErrors.ByObject[j].ObjectID.String()
-	})
-	recentObjects := make(map[shared.ObjectID]struct{})
-	for i := 0; i < c.readErrorCount; i++ {
-		index := (c.readErrorNext - c.readErrorCount + i + recentMetricsLimit) % recentMetricsLimit
-		sample := c.readErrorSamples[index]
-		readErrors.Recent.OccurrenceCount++
-		recentObjects[sample.objectID] = struct{}{}
-		readErrors.Recent.ErrorTypes[sample.errorType]++
-	}
-	readErrors.Recent.UniqueObjectCount = uint64(len(recentObjects))
-	return operations, readErrors
-}
-
-// refreshMissingFileStates rebuilds the non-persistent logical missing-file index
-// from the Distribution-owned physical Stripe/Version snapshot.
-func (layer *Orchestration) refreshMissingFileStates(ctx context.Context) error {
-	if ctx == nil {
-		return fmt.Errorf("context is required")
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	metrics, err := layer.distribution.GetMetrics(distribution.GetMetricsRequest{Context: ctx, IncludeDetails: true})
-	if err != nil {
-		return fmt.Errorf("get Distribution metrics: %w", err)
-	}
-	objects := make(map[shared.ObjectID]distribution.ObjectMetrics, len(metrics.Objects))
-	for _, object := range metrics.Objects {
-		objects[object.ObjectID] = object
-	}
-	group, lockErr := layer.lockAllObjects(objectLockShared)
-	if lockErr != nil {
-		return lockErr
-	}
-	layer.rebuildMissingLogicalFileStates(objects)
-	group.Unlock()
-	return nil
-}
-
-// GetMetrics returns Orchestration-owned logical operation and availability metrics.
-// Logical missing-file state is derived from Distribution's Stripe/Version snapshot.
 func (layer *Orchestration) GetMetrics(request GetMetricsRequest) (response GetMetricsResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("GetMetrics", started, err) }()
@@ -524,52 +322,74 @@ func (layer *Orchestration) GetMetrics(request GetMetricsRequest) (response GetM
 	if err = request.Context.Err(); err != nil {
 		return response, err
 	}
-	if layer.metrics == nil {
-		return response, fmt.Errorf("metrics collector is not initialized")
-	}
-
-	layer.metrics.mu.RLock()
-	defer layer.metrics.mu.RUnlock()
-	if !layer.metrics.snapshotReady {
-		return response, fmt.Errorf("metrics snapshot is not initialized")
-	}
-	response.RuntimeMemory = layer.metrics.runtimeMemory
-	response.RecoverableMissingFileCount = layer.metrics.runtimeMemory.RecoverableMissingFiles
-	response.UnrecoverableMissingFileCount = layer.metrics.runtimeMemory.UnrecoverableMissingFiles
 	if request.SummaryOnly {
+		reader, ok := layer.metricsPublisher.(interface {
+			GetRuntimeAggregate() (metrics.RuntimeAggregate, error)
+		})
+		if !ok {
+			return response, fmt.Errorf("metrics event reducer is not initialized")
+		}
+		runtime, snapshotErr := reader.GetRuntimeAggregate()
+		if snapshotErr != nil {
+			return response, snapshotErr
+		}
+		response.RuntimeMemory = runtimeMetricsFromAggregate(runtime)
+		response.RecoverableMissingFileCount = runtime.RecoverableMissingFiles
+		response.UnrecoverableMissingFileCount = runtime.UnrecoverableMissingFiles
 		return response, nil
 	}
-	response.CleanupCandidates = append([]CleanupCandidateMetrics(nil), layer.metrics.cleanupCandidateSnapshot...)
-	response.Operations, response.ReadErrors = layer.metrics.snapshotLocked()
+	snapshotReader, ok := layer.metricsPublisher.(interface {
+		GetSnapshot() (metrics.MetricsSnapshot, error)
+	})
+	if !ok {
+		return response, fmt.Errorf("metrics event reducer does not expose diagnostics")
+	}
+	snapshot, snapshotErr := snapshotReader.GetSnapshot()
+	if snapshotErr != nil {
+		return response, snapshotErr
+	}
+	response.RuntimeMemory = runtimeMetricsFromAggregate(snapshot.Runtime)
+	response.RecoverableMissingFileCount = snapshot.Runtime.RecoverableMissingFiles
+	response.UnrecoverableMissingFileCount = snapshot.Runtime.UnrecoverableMissingFiles
+	response.CleanupCandidates = make([]CleanupCandidateMetrics, 0, len(snapshot.CleanupCandidates))
+	for _, candidate := range snapshot.CleanupCandidates {
+		method := distribution.CleanupMethodDeleteOldVersion
+		if candidate.Method == metrics.CleanupMethodPreserveAbnormal {
+			method = distribution.CleanupMethodPreserveAbnormal
+		}
+		response.CleanupCandidates = append(response.CleanupCandidates, CleanupCandidateMetrics{Method: method, DriveIndex: candidate.DriveIndex, FileCount: candidate.FileCount, FileBytes: candidate.FileBytes, ReclaimableBytes: candidate.ReclaimableBytes})
+	}
+	response.Operations = make(map[string]OperationMetrics, len(snapshot.Operations))
+	for name, operation := range snapshot.Operations {
+		response.Operations[string(name)] = OperationMetrics{SuccessCount: operation.SuccessCount, FailureCount: operation.FailureCount, TotalDuration: operation.TotalDuration, Recent: RecentOperationMetrics{ProcessedCount: operation.Recent.ProcessedCount, SuccessCount: operation.Recent.SuccessCount, FailureCount: operation.Recent.FailureCount, TotalDuration: operation.Recent.TotalDuration, MaxDuration: operation.Recent.MaxDuration, ErrorTypes: operation.Recent.ErrorTypes}}
+	}
+	response.ReadErrors = ReadErrorMetrics{OccurrenceCount: snapshot.ReadErrors.OccurrenceCount, UniqueObjectCount: snapshot.ReadErrors.UniqueObjectCount, ByObject: make([]ObjectReadErrorMetrics, len(snapshot.ReadErrors.ByObject)), Recent: RecentReadErrorMetrics{OccurrenceCount: snapshot.ReadErrors.Recent.OccurrenceCount, UniqueObjectCount: snapshot.ReadErrors.Recent.UniqueObjectCount, ErrorTypes: snapshot.ReadErrors.Recent.ErrorTypes}}
+	for index, item := range snapshot.ReadErrors.ByObject {
+		response.ReadErrors.ByObject[index] = ObjectReadErrorMetrics{ObjectID: item.ObjectID, OccurrenceCount: item.OccurrenceCount}
+	}
 	return response, nil
 }
 
-// refreshMetricsSnapshot rebuilds the retained state snapshot at a mutation
-// boundary. GetMetrics itself only copies this snapshot and never traverses
-// Namespace, Cache, Distribution, or Cleanup inventory.
-func (layer *Orchestration) refreshMetricsSnapshot(ctx context.Context) error {
+// initializeRuntimeMetricSources captures one consistent initial set of source contributions.
+// Subsequent changes are published as typed events; GetMetrics reads only the reducer.
+func (layer *Orchestration) initializeRuntimeMetricSources(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	distributionMetrics, err := layer.distribution.GetMetrics(distribution.GetMetricsRequest{
-		Context: ctx, IncludeDetails: true,
-	})
-	if err != nil {
-		return fmt.Errorf("get Distribution metrics: %w", err)
-	}
-	objectMetrics := make(map[shared.ObjectID]distribution.ObjectMetrics, len(distributionMetrics.Objects))
-	for _, object := range distributionMetrics.Objects {
-		objectMetrics[object.ObjectID] = object
+	layer.metrics.mu.RLock()
+	initialized := layer.metrics.initialSnapshotComplete
+	layer.metrics.mu.RUnlock()
+	if initialized || layer.metricsPublisher != nil {
+		return fmt.Errorf("initial Runtime Metrics sources are already initialized or published")
 	}
 	group, err := layer.lockAllObjects(objectLockShared)
 	if err != nil {
 		return err
 	}
-	layer.rebuildMissingLogicalFileStates(objectMetrics)
-	memory := layer.runtimeMemorySnapshotLocked()
+	memory := layer.captureInitialRuntimeMetricsLocked()
 	fileMetrics := layer.captureFileRuntimeMetrics()
 	group.Unlock()
 
@@ -592,11 +412,10 @@ func (layer *Orchestration) refreshMetricsSnapshot(ctx context.Context) error {
 	layer.cleanupCandidateMu.Unlock()
 
 	layer.metrics.mu.Lock()
-	layer.metrics.runtimeMemory = memory
-	layer.metrics.fileRuntimeMetrics = fileMetrics
-	layer.metrics.runtimeContributions = make(map[string]runtimeMetricsContribution, len(fileMetrics)*3+7)
+	layer.metrics.contributions = make(map[string]RuntimeMemoryMetrics, len(fileMetrics)*3+7)
+	layer.metrics.initialSnapshotComplete = false
 	seed := func(sourceID string, values RuntimeMemoryMetrics) {
-		layer.metrics.runtimeContributions[sourceID] = runtimeMetricsContribution{revision: 1, eventID: "initial:" + sourceID, values: values}
+		layer.metrics.contributions[sourceID] = values
 	}
 	seed("namespace", RuntimeMemoryMetrics{NamespaceObjectCount: memory.NamespaceObjectCount, HeaderIndexEntries: memory.HeaderIndexEntries, DirectoryEntryCount: memory.DirectoryEntryCount, SymlinkTargetBytes: memory.SymlinkTargetBytes})
 	seed("deletion-queue", RuntimeMemoryMetrics{DeletionQueueEntries: memory.DeletionQueueEntries})
@@ -604,27 +423,19 @@ func (layer *Orchestration) refreshMetricsSnapshot(ctx context.Context) error {
 	seed("writeback-queue", RuntimeMemoryMetrics{WritebackQueueEntries: memory.WritebackQueueEntries})
 	seed("protected-objects", RuntimeMemoryMetrics{ProtectedObjectEntries: memory.ProtectedObjectEntries})
 	seed("initialization-warnings", RuntimeMemoryMetrics{InitializationWarnings: memory.InitializationWarnings})
-	seed("distribution-missing-files", RuntimeMemoryMetrics{RecoverableMissingFiles: memory.RecoverableMissingFiles, UnrecoverableMissingFiles: memory.UnrecoverableMissingFiles})
 	for objectID, values := range fileMetrics {
 		key := objectID.String()
 		seed("file-cache:"+key, RuntimeMemoryMetrics{StripeCacheEntries: values.StripeCacheEntries, StripeCacheDataBytes: values.StripeCacheDataBytes})
 		seed("file-zero-ranges:"+key, RuntimeMemoryMetrics{ZeroStripeRangeCount: values.ZeroStripeRangeCount})
 		seed("file-cache-locks:"+key, RuntimeMemoryMetrics{StripeCacheLockEntries: values.StripeCacheLockEntries})
 	}
-	aggregate, ok := aggregateRuntimeContributions(layer.metrics.runtimeContributions)
-	if !ok {
-		layer.metrics.mu.Unlock()
-		return fmt.Errorf("initial Metrics contributions overflow uint64")
-	}
-	layer.metrics.runtimeMemory = aggregate
-	layer.metrics.runtimeRevision = 1
 	layer.metrics.cleanupCandidateSnapshot = append([]CleanupCandidateMetrics(nil), candidates...)
-	layer.metrics.snapshotReady = true
+	layer.metrics.initialSnapshotComplete = true
 	layer.metrics.mu.Unlock()
 	return nil
 }
 
-func (layer *Orchestration) runtimeMemorySnapshotLocked() RuntimeMemoryMetrics {
+func (layer *Orchestration) captureInitialRuntimeMetricsLocked() RuntimeMemoryMetrics {
 	var result RuntimeMemoryMetrics
 	result.NamespaceObjectCount = uint64(layer.objectCount())
 	result.HeaderIndexEntries = uint64(layer.headerCount())
@@ -635,93 +446,11 @@ func (layer *Orchestration) runtimeMemorySnapshotLocked() RuntimeMemoryMetrics {
 	result.WritebackQueueEntries = layer.writebackQueueLength()
 	result.ProtectedObjectEntries = uint64(layer.protectedCount())
 	result.InitializationWarnings = uint64(layer.initializationWarningCount())
-	layer.metrics.mu.RLock()
-	result.RecoverableMissingFiles = uint64(len(layer.metrics.recoverableMissingFiles))
-	result.UnrecoverableMissingFiles = uint64(len(layer.metrics.unrecoverableMissingFiles))
-	layer.metrics.mu.RUnlock()
-	seenFiles := make(map[shared.ObjectID]struct{})
 	for _, object := range layer.snapshotObjects() {
 		result.DirectoryEntryCount += uint64(len(object.children))
 		result.SymlinkTargetBytes += uint64(len(object.linkTarget))
-		if object.file == nil {
-			continue
-		}
-		if _, exists := seenFiles[object.file.objectID]; exists {
-			continue
-		}
-		seenFiles[object.file.objectID] = struct{}{}
-		object.file.mu.RLock()
-		object.file.stripeCacheMu.Lock()
-		result.StripeCacheEntries += uint64(len(object.file.stripeCache))
-		result.ZeroStripeRangeCount += uint64(len(object.file.zeroStripeRanges))
-		for _, entry := range object.file.stripeCache {
-			if entry != nil {
-				result.StripeCacheDataBytes += uint64(len(entry.data))
-			}
-		}
-		object.file.stripeCacheMu.Unlock()
-		result.StripeCacheLockEntries += stripeCacheLockEntryCount(object.file)
-		object.file.mu.RUnlock()
 	}
 	return result
-}
-
-// MetricsMutation: distribution-state-changed
-func (layer *Orchestration) rebuildMissingLogicalFileStates(
-	distributionObjects map[shared.ObjectID]distribution.ObjectMetrics,
-) {
-	recoverableFiles := make(map[shared.ObjectID]struct{})
-	unrecoverableFiles := make(map[shared.ObjectID]struct{})
-	reachableFiles := make(map[shared.ObjectID]struct{})
-	queue := []*runtimeObject{layer.rootObject()}
-	visited := make(map[shared.ObjectID]struct{})
-	for len(queue) > 0 {
-		object := queue[0]
-		queue = queue[1:]
-		if object == nil || object.header.Deleted {
-			continue
-		}
-		if _, exists := visited[object.header.ObjectID]; exists {
-			continue
-		}
-		visited[object.header.ObjectID] = struct{}{}
-		switch object.header.Kind {
-		case objectKindFile:
-			reachableFiles[object.header.ObjectID] = struct{}{}
-		case objectKindHardLink:
-			if object.file != nil {
-				reachableFiles[object.file.objectID] = struct{}{}
-			}
-		case objectKindDirectory:
-			for _, child := range object.children {
-				queue = append(queue, child)
-			}
-		}
-	}
-
-	for objectID := range reachableFiles {
-		object := layer.getObject(objectID)
-		if object == nil || object.file == nil {
-			continue
-		}
-		missing, recoverable := logicalFileMissingState(object.file.header, distributionObjects[objectID])
-		if !missing {
-			continue
-		}
-		if recoverable {
-			recoverableFiles[objectID] = struct{}{}
-		} else {
-			unrecoverableFiles[objectID] = struct{}{}
-		}
-	}
-	layer.metrics.mu.Lock()
-	layer.metrics.recoverableMissingFiles = recoverableFiles
-	layer.metrics.unrecoverableMissingFiles = unrecoverableFiles
-	layer.metrics.mu.Unlock()
-	layer.metrics.updateRuntimeSource("distribution-missing-files", "distribution-state-changed", func(memory *RuntimeMemoryMetrics) {
-		memory.RecoverableMissingFiles = uint64(len(recoverableFiles))
-		memory.UnrecoverableMissingFiles = uint64(len(unrecoverableFiles))
-	})
 }
 
 func (layer *Orchestration) captureFileRuntimeMetrics() map[shared.ObjectID]RuntimeMemoryMetrics {
@@ -777,7 +506,7 @@ func (layer *Orchestration) updateFileRuntimeMetrics(objectID shared.ObjectID) {
 	file.stripeCacheMu.Unlock()
 	value.StripeCacheLockEntries = stripeCacheLockEntryCount(file)
 	file.mu.RUnlock()
-	layer.metrics.replaceFileRuntimeMetrics(file.objectID, value)
+	layer.replaceFileRuntimeMetrics(file.objectID, value)
 }
 
 func stripeCacheLockEntryCount(file *runtimeFile) uint64 {
@@ -791,55 +520,6 @@ func stripeCacheLockEntryCount(file *runtimeFile) uint64 {
 	count := uint64(len(set.locks))
 	set.mu.Unlock()
 	return count
-}
-
-func logicalFileMissingState(fileHeader header, metrics distribution.ObjectMetrics) (missing, recoverable bool) {
-	first, err := geometryFor(fileHeader, 0)
-	if err != nil {
-		return true, false
-	}
-	expectedStripes := uint64(1)
-	if fileHeader.Size > first.Capacity {
-		if first.Layout.Type == distribution.LayoutMirror || fileHeader.Layout.ChunkSize == 0 {
-			return true, false
-		}
-		regularCapacity := uint64(fileHeader.Layout.ChunkSize) * uint64(first.Layout.NumChunks)
-		if regularCapacity == 0 {
-			return true, false
-		}
-		remaining := fileHeader.Size - first.Capacity
-		expectedStripes += 1 + (remaining-1)/regularCapacity
-	}
-	byStripe := make(map[storage.StripeID][]distribution.StripeVersionMetrics)
-	for _, stripe := range metrics.Stripes {
-		byStripe[stripe.StripeID] = append(byStripe[stripe.StripeID], stripe)
-	}
-	for stripeID := uint64(0); stripeID < expectedStripes; stripeID++ {
-		versions := byStripe[storage.StripeID(stripeID)]
-		var current *distribution.StripeVersionMetrics
-		for i := range versions {
-			if versions[i].Current {
-				current = &versions[i]
-				break
-			}
-		}
-		if current == nil {
-			for i := range versions {
-				if versions[i].Recoverable && !versions[i].Invalid {
-					return true, true
-				}
-			}
-			return true, false
-		}
-		if current.PresentChunkCount < current.ExpectedChunkCount || len(current.MissingChunkIndexes) > 0 || current.Corrupted {
-			missing = true
-			if !current.Recoverable {
-				return true, false
-			}
-			recoverable = true
-		}
-	}
-	return missing, recoverable
 }
 
 func (layer *Orchestration) cleanupCandidateMetrics(ctx context.Context) ([]CleanupCandidateMetrics, error) {

@@ -27,6 +27,7 @@ func (d *Distribution) deletePhysicalLocation(ctx context.Context, objectID shar
 		return false, deleteErr
 	}
 
+	d.publishPhysicalFileRemoved(ctx, location)
 	d.mapMu.Lock()
 	d.removeObjectFileLocked(objectID, location)
 	d.mapMu.Unlock()

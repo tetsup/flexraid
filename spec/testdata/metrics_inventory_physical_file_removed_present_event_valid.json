@@ -1,0 +1,12 @@
+{
+  "event": {
+    "eventKind": "physical-file-removed-present",
+    "mutationID": "physical-file-removed-present",
+    "fileKey": {
+      "objectID": "123e4567-e89b-42d3-a456-426614174000",
+      "stripeVersion": 7,
+      "layoutID": "M2D1",
+      "stripeID": 1
+    }
+  }
+}

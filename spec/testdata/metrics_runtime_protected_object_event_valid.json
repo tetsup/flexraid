@@ -1,0 +1,10 @@
+{
+  "event": {
+    "eventKind": "runtime-contribution-replaced",
+    "mutationID": "protected-object-changed",
+    "sourceID": "protected-objects",
+    "contribution": {
+      "protectedObjectEntries": 1
+    }
+  }
+}

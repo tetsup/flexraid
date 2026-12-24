@@ -1,0 +1,10 @@
+{
+  "event": {
+    "eventKind": "runtime-contribution-replaced",
+    "mutationID": "initialization-warning-changed",
+    "sourceID": "initialization-warnings",
+    "contribution": {
+      "initializationWarnings": 1
+    }
+  }
+}

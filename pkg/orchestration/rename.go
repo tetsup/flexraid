@@ -7,6 +7,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/shared"
 )
 
@@ -255,6 +256,13 @@ func (layer *Orchestration) removeRenameDestination(ctx context.Context, parent,
 		object.header = next
 		layer.putHeader(next.ObjectID, next)
 		delete(parent.children, next.Name)
+		if layer.metrics != nil {
+			layer.updateRuntimeSource("namespace", metrics.MutationDirectoryEntryAddedRemoved, func(memory *RuntimeMemoryMetrics) {
+				if memory.DirectoryEntryCount > 0 {
+					memory.DirectoryEntryCount--
+				}
+			})
+		}
 		layer.enqueueDeletion(next.ObjectID)
 		return nil
 	default:

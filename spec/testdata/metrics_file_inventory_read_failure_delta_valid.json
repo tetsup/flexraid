@@ -4,10 +4,15 @@
     "baseRevision": 42,
     "targetRevision": 43,
     "mutationID": "physical-file-read-failed",
-    "fileKey": "file-key-1",
+    "fileKey": {
+      "objectID": "123e4567-e89b-42d3-a456-426614174000",
+      "stripeVersion": 7,
+      "layoutID": "M2D1",
+      "stripeID": 0
+    },
     "before": {
-      "objectID": "object-a",
-      "stripeID": "stripe-0",
+      "objectID": "123e4567-e89b-42d3-a456-426614174000",
+      "stripeID": 0,
       "registeredPhysicalFileCount": 4,
       "confirmedMissingFileCount": 0,
       "confirmedMissingFileKeys": [],
@@ -21,8 +26,8 @@
       ]
     },
     "after": {
-      "objectID": "object-a",
-      "stripeID": "stripe-0",
+      "objectID": "123e4567-e89b-42d3-a456-426614174000",
+      "stripeID": 0,
       "registeredPhysicalFileCount": 4,
       "confirmedMissingFileCount": 1,
       "confirmedMissingFileKeys": [

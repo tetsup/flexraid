@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	physicalio "github.com/tetsup/flexraid/pkg/io"
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/shared"
 	"github.com/tetsup/flexraid/pkg/storage"
 )
@@ -22,19 +23,20 @@ type NewRequest struct {
 type NewResponse struct{ Layer *Distribution }
 
 type Distribution struct {
-	mapMu         sync.RWMutex
-	stripeLocks   map[stripeIDKey]*stripeLockEntry
-	versionLocks  map[versionIDKey]*versionLockEntry
-	ios           []*physicalio.IO
-	logger        *slog.Logger
-	objects       map[shared.ObjectID]map[storage.StripeID]*stripeInfo
-	versions      map[stripeIDKey]map[storage.StripeVersion]*versionInfo
-	watermarks    map[shared.ObjectID]storage.StripeVersion
-	failedObjects map[shared.ObjectID]struct{}
-	metrics       *metricsCollector
-	trace         shared.TraceRecorder
-	metricsOnce   sync.Once
-	orphans       map[shared.ObjectID][]chunkLocation
+	mapMu            sync.RWMutex
+	stripeLocks      map[stripeIDKey]*stripeLockEntry
+	versionLocks     map[versionIDKey]*versionLockEntry
+	ios              []*physicalio.IO
+	logger           *slog.Logger
+	objects          map[shared.ObjectID]map[storage.StripeID]*stripeInfo
+	versions         map[stripeIDKey]map[storage.StripeVersion]*versionInfo
+	watermarks       map[shared.ObjectID]storage.StripeVersion
+	failedObjects    map[shared.ObjectID]struct{}
+	metrics          *metricsCollector
+	trace            shared.TraceRecorder
+	metricsOnce      sync.Once
+	metricsPublisher metrics.Publisher
+	orphans          map[shared.ObjectID][]chunkLocation
 }
 type stripeIDKey struct {
 	objectID shared.ObjectID
@@ -426,5 +428,46 @@ func (d *Distribution) SetTraceRecorder(recorder shared.TraceRecorder) {
 	d.trace = recorder
 	for _, layer := range d.ios {
 		layer.SetTraceRecorder(recorder)
+	}
+}
+
+// SetMetricsPublisher connects physical-file lifecycle facts to the Metrics queue.
+func (d *Distribution) SetMetricsPublisher(publisher metrics.Publisher) {
+	d.mapMu.Lock()
+	d.metricsPublisher = publisher
+	d.mapMu.Unlock()
+}
+
+func (d *Distribution) publishMetricsEvent(ctx context.Context, event metrics.Event) {
+	d.mapMu.RLock()
+	publisher := d.metricsPublisher
+	d.mapMu.RUnlock()
+	if publisher == nil {
+		return
+	}
+	if err := publisher.Publish(ctx, event); err != nil {
+		d.logger.Error("publish Metrics event failed", "event", event.Kind(), "error", err)
+	}
+}
+
+func (d *Distribution) publishPhysicalFileRemoved(ctx context.Context, location chunkLocation) {
+	d.mapMu.RLock()
+	missing := false
+	key := stripeIDKey{objectID: location.key.ObjectID, stripeID: location.key.StripeID}
+	if versions := d.versions[key]; versions != nil {
+		if version := versions[location.key.StripeVersion]; version != nil {
+			for number, existing := range version.chunks {
+				if existing.key == location.key && existing.ioIndex == location.ioIndex {
+					_, missing = version.missing[number]
+					break
+				}
+			}
+		}
+	}
+	d.mapMu.RUnlock()
+	if missing {
+		d.publishMetricsEvent(ctx, metrics.PhysicalFileRemovedMissing{FileKey: location.key})
+	} else {
+		d.publishMetricsEvent(ctx, metrics.PhysicalFileRemoved{FileKey: location.key})
 	}
 }

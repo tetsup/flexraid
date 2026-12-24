@@ -71,10 +71,11 @@ func newWriteFixture(t *testing.T) writeFixture {
 			linkID: {header: testHeader(objectKindHardLink, linkID, &parentID, &fileID, "alias"), file: file},
 		},
 	}
-	layer.metrics = newMetricsCollector()
-	if err := layer.refreshMetricsSnapshot(ctx); err != nil {
+	layer.metrics = newRuntimeMetricsSources()
+	if err := layer.initializeRuntimeMetricSources(ctx); err != nil {
 		t.Fatal(err)
 	}
+	attachMetricsEventReducerForTest(t, layer)
 	return writeFixture{ios: ios, roots: roots, layer: layer, fileID: fileID, linkID: linkID, payload: payload, headerData: append([]byte(nil), headerData...)}
 }
 
@@ -281,13 +282,14 @@ func TestWriteSyncModesPersistBeforeReturning(t *testing.T) {
 	} {
 		t.Run(mode.name, func(t *testing.T) {
 			fixture := newWriteFixture(t)
-			beforeRevision := fixture.layer.metrics.runtimeContributions["distribution-missing-files"].revision
+			beforeFiles := metricsInventorySnapshotForTest(t, fixture.layer).Inventory.RegisteredPhysicalFileCount
 			writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_WRONLY)|mode.flag)
 			if got, err := fixture.layer.Write(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Data: []byte("x")}); err != nil || got.Written != 1 {
 				t.Fatalf("synchronous Write = %+v, %v; want one byte, success", got, err)
 			}
-			if afterRevision := fixture.layer.metrics.runtimeContributions["distribution-missing-files"].revision; afterRevision <= beforeRevision {
-				t.Fatalf("synchronous Write did not refresh logical missing-file metrics: revision %d -> %d", beforeRevision, afterRevision)
+			afterFiles := metricsInventorySnapshotForTest(t, fixture.layer).Inventory.RegisteredPhysicalFileCount
+			if afterFiles <= beforeFiles {
+				t.Fatalf("synchronous Write did not publish physical-file inventory events: files %d -> %d", beforeFiles, afterFiles)
 			}
 			distributionMetrics, err := fixture.layer.distribution.GetMetrics(distribution.GetMetricsRequest{Context: context.Background()})
 			if err != nil {
@@ -376,20 +378,20 @@ func TestTruncateReplansAndZeroFillsGrowth(t *testing.T) {
 
 func TestFsyncCommitsDirtyCacheWithoutResynchronizing(t *testing.T) {
 	fixture := newWriteFixture(t)
-	beforeRevision := fixture.layer.metrics.runtimeContributions["distribution-missing-files"].revision
+	beforeFiles := metricsInventorySnapshotForTest(t, fixture.layer).Inventory.RegisteredPhysicalFileCount
 	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
 	if _, err := fixture.layer.Write(WriteRequest{Handle: writer, ObjectID: fixture.fileID, Data: []byte("sync")}); err != nil {
 		t.Fatalf("Write: %v", err)
 	}
-	if currentRevision := fixture.layer.metrics.runtimeContributions["distribution-missing-files"].revision; currentRevision != beforeRevision {
-		t.Fatalf("buffered Write refreshed Distribution-derived metrics: revision %d -> %d", beforeRevision, currentRevision)
+	if currentFiles := metricsInventorySnapshotForTest(t, fixture.layer).Inventory.RegisteredPhysicalFileCount; currentFiles != beforeFiles {
+		t.Fatalf("buffered Write published physical-file events before Commit: files %d -> %d", beforeFiles, currentFiles)
 	}
 	result, err := fixture.layer.Fsync(FsyncRequest{Handle: writer})
 	if err != nil || result.PersistedStripes == 0 {
 		t.Fatalf("Fsync dirty cache = %+v, %v; want committed stripes", result, err)
 	}
-	if afterRevision := fixture.layer.metrics.runtimeContributions["distribution-missing-files"].revision; afterRevision <= beforeRevision {
-		t.Fatalf("Fsync did not refresh logical missing-file metrics: revision %d -> %d", beforeRevision, afterRevision)
+	if afterFiles := metricsInventorySnapshotForTest(t, fixture.layer).Inventory.RegisteredPhysicalFileCount; afterFiles <= beforeFiles {
+		t.Fatalf("Fsync did not publish physical-file inventory events: files %d -> %d", beforeFiles, afterFiles)
 	}
 	file := fixture.layer.objects[fixture.fileID].file
 	for stripeID, entry := range file.stripeCache {
@@ -834,6 +836,7 @@ func TestWritebackQueueLengthIsIncludedInRuntimeMetrics(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	waitForMetricsEvents(t, fixture.layer)
 	metrics, err := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
 	if err != nil {
 		t.Fatal(err)

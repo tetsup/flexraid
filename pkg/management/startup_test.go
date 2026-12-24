@@ -11,6 +11,8 @@ import (
 	"github.com/tetsup/flexraid/pkg/distribution"
 	physicalio "github.com/tetsup/flexraid/pkg/io"
 	"github.com/tetsup/flexraid/pkg/orchestration"
+	"github.com/tetsup/flexraid/pkg/shared"
+	"github.com/tetsup/flexraid/pkg/storage"
 )
 
 func TestManagementStartupLifecycleReachesReady(t *testing.T) {
@@ -438,5 +440,54 @@ func TestInspectIncludesLogicalNamespaceSnapshot(t *testing.T) {
 	}
 	if audit.Namespace.Objects[0].ObjectID != root.RootID || !audit.Namespace.Objects[0].Reachable {
 		t.Fatalf("root object audit: %+v", audit.Namespace.Objects[0])
+	}
+}
+
+func TestSetDistributionStartsMetricsEventQueueBeforeOperations(t *testing.T) {
+	ioLayers := make([]*physicalio.IO, 2)
+	for index := range ioLayers {
+		ioLayers[index] = physicalio.New(physicalio.NewRequest{Root: t.TempDir()}).Layer
+	}
+	distributed, err := distribution.New(distribution.NewRequest{IOs: ioLayers})
+	if err != nil {
+		t.Fatal(err)
+	}
+	layer, err := New(NewRequest{
+		IOs:            ioLayers,
+		Config:         Config{Disks: []DriveConfig{{Root: t.TempDir(), Mountpoint: t.TempDir(), WWN: "queue-1"}, {Root: t.TempDir(), Mountpoint: t.TempDir(), WWN: "queue-2"}}},
+		Initialization: InitializationTaskFunc(func(context.Context) (bool, error) { return false, nil }),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := layer.SetDistribution(distributed.Layer); err != nil {
+		t.Fatal(err)
+	}
+	if layer.metricsQueue == nil || layer.metricsInventory == nil {
+		t.Fatal("SetDistribution did not initialize Metrics queue and inventory")
+	}
+	if _, err := distributed.Layer.WriteStripeSet(distribution.WriteStripeSetRequest{
+		Context: context.Background(), ObjectID: shared.ObjectID{1}, Version: 1, StripeIDs: []storage.StripeID{0},
+		LoadStripe: func(context.Context, storage.StripeID) (distribution.WriteStripeRequest, error) {
+			return distribution.WriteStripeRequest{Context: context.Background(), ObjectID: shared.ObjectID{1}, StripeID: 0, ChunkSize: 8, Layout: distribution.Layout{Type: distribution.LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte("queued")}, nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := layer.metricsQueue.WaitIdle(ctx); err != nil {
+		t.Fatalf("wait for Metrics reducer: %v", err)
+	}
+	got, err := layer.metricsInventory.GetMetrics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RegisteredPhysicalFileCount != 2 || got.Revision != 2 {
+		t.Fatalf("Metrics inventory after source event: %+v", got)
+	}
+	layer.metricsQueue.Close()
+	if err := layer.metricsQueue.Wait(ctx); err != nil {
+		t.Fatal(err)
 	}
 }

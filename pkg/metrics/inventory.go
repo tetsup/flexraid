@@ -3,19 +3,22 @@ package metrics
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"sync"
+	"time"
 
-	"github.com/tetsup/flexraid/pkg/distribution"
 	"github.com/tetsup/flexraid/pkg/shared"
 	"github.com/tetsup/flexraid/pkg/storage"
 )
 
 var (
-	ErrInventoryNotInitialized = errors.New("metrics inventory is not initialized")
-	ErrInventoryAlreadyBuilt   = errors.New("metrics inventory is already initialized")
-	ErrInvalidInventoryEvent   = errors.New("invalid metrics inventory event")
-	ErrInventoryEventConflict  = errors.New("metrics inventory event conflicts with current state")
-	ErrInventoryRevisionGap    = errors.New("metrics inventory event revision does not follow the current aggregate")
+	ErrInventoryNotInitialized         = errors.New("metrics inventory is not initialized")
+	ErrInventoryAlreadyBuilt           = errors.New("metrics inventory is already initialized")
+	ErrInvalidInventoryEvent           = errors.New("invalid metrics inventory event")
+	ErrInventoryEventConflict          = errors.New("metrics inventory event conflicts with current state")
+	ErrInventoryRevisionGap            = errors.New("metrics inventory event revision does not follow the current aggregate")
+	ErrRuntimeInitialStateAlreadyBuilt = errors.New("metrics runtime initial state is already initialized")
+	ErrRuntimeInitialStateInvalid      = errors.New("metrics runtime initial state is invalid")
 )
 
 // EventEnvelope binds an event to the aggregate revision it replaces.
@@ -86,49 +89,41 @@ type ApplyResult struct {
 }
 
 type Inventory struct {
-	mu           sync.RWMutex
-	ready        bool
-	lastRevision uint64
-	lastEventID  string
-	stripes      map[stripeIdentity]*stripeInventory
-	objects      map[shared.ObjectID]*objectInventory
-	metrics      InventoryMetrics
+	mu                     sync.RWMutex
+	ready                  bool
+	runtimeInitialized     bool
+	lastRevision           uint64
+	lastEventID            string
+	stripes                map[stripeIdentity]*stripeInventory
+	objects                map[shared.ObjectID]*objectInventory
+	metrics                InventoryMetrics
+	runtimeContributions   map[string]RuntimeValues
+	runtimeAggregate       RuntimeAggregate
+	cleanupCandidates      []CleanupCandidate
+	operations             map[OperationName]*operationState
+	readErrorOccurrences   uint64
+	readErrorObjects       map[shared.ObjectID]uint64
+	readErrorSamples       [recentMetricsLimit]readErrorSample
+	readErrorNext          int
+	readErrorCount         int
+	recentReadErrorObjects map[shared.ObjectID]uint64
+	recentReadErrorTypes   map[string]uint64
 }
 
 func NewInventory() *Inventory {
-	return &Inventory{
-		stripes: make(map[stripeIdentity]*stripeInventory),
-		objects: make(map[shared.ObjectID]*objectInventory),
+	inventory := &Inventory{
+		stripes:                make(map[stripeIdentity]*stripeInventory),
+		objects:                make(map[shared.ObjectID]*objectInventory),
+		runtimeContributions:   make(map[string]RuntimeValues),
+		operations:             make(map[OperationName]*operationState),
+		readErrorObjects:       make(map[shared.ObjectID]uint64),
+		recentReadErrorObjects: make(map[shared.ObjectID]uint64),
+		recentReadErrorTypes:   make(map[string]uint64),
 	}
-}
-
-// InitializeFromDistribution consumes the detailed metadata snapshot directly.
-// The caller must request IncludeDetails; this method never performs a second
-// Distribution query or restores Missing state from diagnostic metadata.
-func (i *Inventory) InitializeFromDistribution(snapshot distribution.GetMetricsResponse) error {
-	if uint64(len(snapshot.Objects)) != snapshot.Stripes.ObjectCount {
-		return fmt.Errorf("%w: Distribution detail snapshot is incomplete", ErrInvalidInventoryEvent)
+	for _, name := range allOperationNames() {
+		inventory.operations[name] = &operationState{recent: RecentOperationMetrics{ErrorTypes: make(map[string]uint64)}}
 	}
-	var fileKeys []storage.FileKey
-	for _, object := range snapshot.Objects {
-		for _, stripe := range object.Stripes {
-			if uint64(len(stripe.RegisteredFileKeys)) != stripe.PresentChunkCount {
-				return fmt.Errorf("%w: incomplete registered FileKey list in Distribution detail snapshot", ErrInvalidInventoryEvent)
-			}
-			expectedDriveCount := stripe.Layout.NumChunks
-			if stripe.Layout.Type == distribution.LayoutParity {
-				expectedDriveCount++
-			}
-			for _, key := range stripe.RegisteredFileKeys {
-				if key.ObjectID != object.ObjectID || key.StripeID != stripe.StripeID || key.StripeVersion != stripe.Version ||
-					byte(key.LayoutID.Type) != byte(stripe.Layout.Type) || key.LayoutID.DriveCount != expectedDriveCount {
-					return fmt.Errorf("%w: inconsistent Distribution FileKey in detail snapshot", ErrInvalidInventoryEvent)
-				}
-				fileKeys = append(fileKeys, key)
-			}
-		}
-	}
-	return i.Initialize(fileKeys)
+	return inventory
 }
 
 // Initialize builds the initial registered-file inventory from one complete
@@ -199,7 +194,136 @@ func (i *Inventory) Initialize(fileKeys []storage.FileKey) error {
 			i.metrics.RecoverableMissingFiles++
 		}
 	}
+	i.runtimeAggregate.RecoverableMissingFiles = i.metrics.RecoverableMissingFiles
+	i.runtimeAggregate.UnrecoverableMissingFiles = i.metrics.UnrecoverableMissingFiles
 	return nil
+}
+
+// InitializeRuntimeState installs the Orchestration-owned source contributions
+// against the same applied revision as the already initialized physical inventory.
+// It is a one-time bootstrap operation; subsequent changes must use typed events.
+func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) error {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if !i.ready {
+		return ErrInventoryNotInitialized
+	}
+	if i.runtimeInitialized {
+		return ErrRuntimeInitialStateAlreadyBuilt
+	}
+	initial, err := buildRuntimeInitialState(i.lastRevision, i.metrics, contributions)
+	if err != nil {
+		return err
+	}
+	if initial.AppliedRevision != i.lastRevision || initial.InventoryAggregate != i.metrics {
+		return fmt.Errorf("%w: source and inventory revisions do not match", ErrRuntimeInitialStateInvalid)
+	}
+	retained := make(map[string]RuntimeValues, len(initial.Contributions))
+	for _, contribution := range initial.Contributions {
+		retained[contribution.SourceID] = contribution.Values
+	}
+	i.runtimeContributions = retained
+	for _, contribution := range initial.Contributions {
+		if contribution.SourceID == "cleanup-candidates" {
+			i.cleanupCandidates = append([]CleanupCandidate(nil), contribution.CleanupCandidates...)
+			break
+		}
+	}
+	i.runtimeAggregate = initial.Aggregate
+	i.runtimeInitialized = true
+	return nil
+}
+
+func buildRuntimeInitialState(revision uint64, inventory InventoryMetrics, contributions []RuntimeContribution) (RuntimeInitialState, error) {
+	if !inventory.Complete || inventory.Revision != revision {
+		return RuntimeInitialState{}, fmt.Errorf("%w: complete inventory at source revision %d is required", ErrRuntimeInitialStateInvalid, revision)
+	}
+	seen := make(map[string]struct{}, len(contributions))
+	var aggregate RuntimeValues
+	cleanupSourceFound := false
+	retained := append([]RuntimeContribution(nil), contributions...)
+	for _, contribution := range retained {
+		if contribution.SourceID == "" {
+			return RuntimeInitialState{}, fmt.Errorf("%w: source ID is required", ErrRuntimeInitialStateInvalid)
+		}
+		if _, exists := seen[contribution.SourceID]; exists {
+			return RuntimeInitialState{}, fmt.Errorf("%w: duplicate source %q", ErrRuntimeInitialStateInvalid, contribution.SourceID)
+		}
+		seen[contribution.SourceID] = struct{}{}
+		var err error
+		aggregate, err = addRuntimeValues(aggregate, contribution.Values)
+		if err != nil {
+			return RuntimeInitialState{}, err
+		}
+		if contribution.SourceID == "cleanup-candidates" {
+			cleanupSourceFound = true
+			validation := CleanupCandidateContributionChanged{
+				Contribution: CleanupCandidateContribution{
+					CleanupCandidateCount:            contribution.Values.CleanupCandidateCount,
+					CleanupCandidateFileCount:        contribution.Values.CleanupCandidateFileCount,
+					CleanupCandidateFileBytes:        contribution.Values.CleanupCandidateFileBytes,
+					CleanupCandidateReclaimableBytes: contribution.Values.CleanupCandidateReclaimableBytes,
+				},
+				CleanupCandidates: contribution.CleanupCandidates,
+			}
+			if err := validation.Validate(); err != nil {
+				return RuntimeInitialState{}, fmt.Errorf("%w: initial cleanup candidate details: %v", ErrRuntimeInitialStateInvalid, err)
+			}
+		} else if len(contribution.CleanupCandidates) != 0 {
+			return RuntimeInitialState{}, fmt.Errorf("%w: cleanup details on non-cleanup source %q", ErrRuntimeInitialStateInvalid, contribution.SourceID)
+		}
+	}
+	if !cleanupSourceFound && (aggregate.CleanupCandidateCount != 0 || aggregate.CleanupCandidateFileCount != 0 || aggregate.CleanupCandidateFileBytes != 0 || aggregate.CleanupCandidateReclaimableBytes != 0) {
+		return RuntimeInitialState{}, fmt.Errorf("%w: cleanup aggregate has no cleanup-candidates source", ErrRuntimeInitialStateInvalid)
+	}
+	runtimeAggregate := RuntimeAggregate{RuntimeValues: aggregate, RecoverableMissingFiles: inventory.RecoverableMissingFiles, UnrecoverableMissingFiles: inventory.UnrecoverableMissingFiles}
+	return RuntimeInitialState{
+		SourceSnapshotComplete: true,
+		SourceRevision:         revision,
+		AppliedRevision:        revision,
+		Contributions:          retained,
+		InventoryAggregate:     inventory,
+		Aggregate:              runtimeAggregate,
+	}, nil
+}
+
+func addRuntimeValues(left, right RuntimeValues) (RuntimeValues, error) {
+	add := func(a, b uint64) (uint64, error) {
+		if ^uint64(0)-a < b {
+			return 0, fmt.Errorf("%w: runtime aggregate overflow", ErrRuntimeInitialStateInvalid)
+		}
+		return a + b, nil
+	}
+	var result RuntimeValues
+	fields := []struct {
+		left, right uint64
+		target      *uint64
+	}{
+		{left.NamespaceObjectCount, right.NamespaceObjectCount, &result.NamespaceObjectCount},
+		{left.HeaderIndexEntries, right.HeaderIndexEntries, &result.HeaderIndexEntries},
+		{left.DirectoryEntryCount, right.DirectoryEntryCount, &result.DirectoryEntryCount},
+		{left.SymlinkTargetBytes, right.SymlinkTargetBytes, &result.SymlinkTargetBytes},
+		{left.StripeCacheEntries, right.StripeCacheEntries, &result.StripeCacheEntries},
+		{left.StripeCacheDataBytes, right.StripeCacheDataBytes, &result.StripeCacheDataBytes},
+		{left.ZeroStripeRangeCount, right.ZeroStripeRangeCount, &result.ZeroStripeRangeCount},
+		{left.StripeCacheLockEntries, right.StripeCacheLockEntries, &result.StripeCacheLockEntries},
+		{left.DeletionQueueEntries, right.DeletionQueueEntries, &result.DeletionQueueEntries},
+		{left.CleanupCandidateCount, right.CleanupCandidateCount, &result.CleanupCandidateCount},
+		{left.CleanupCandidateFileCount, right.CleanupCandidateFileCount, &result.CleanupCandidateFileCount},
+		{left.CleanupCandidateFileBytes, right.CleanupCandidateFileBytes, &result.CleanupCandidateFileBytes},
+		{left.CleanupCandidateReclaimableBytes, right.CleanupCandidateReclaimableBytes, &result.CleanupCandidateReclaimableBytes},
+		{left.WritebackQueueEntries, right.WritebackQueueEntries, &result.WritebackQueueEntries},
+		{left.ProtectedObjectEntries, right.ProtectedObjectEntries, &result.ProtectedObjectEntries},
+		{left.InitializationWarnings, right.InitializationWarnings, &result.InitializationWarnings},
+	}
+	for _, field := range fields {
+		value, err := add(field.left, field.right)
+		if err != nil {
+			return RuntimeValues{}, err
+		}
+		*field.target = value
+	}
+	return result, nil
 }
 
 // Apply replaces only the affected Stripe contribution and its containing
@@ -225,18 +349,51 @@ func (i *Inventory) Apply(envelope EventEnvelope) (ApplyResult, error) {
 	}
 
 	switch event := envelope.Event.(type) {
+	case RuntimeContributionEvent:
+		changed, err := i.applyRuntimeContributionLocked(event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case OperationCompleted:
+		if err := i.applyOperationEventLocked(event); err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: true}, nil
+	case *OperationCompleted:
+		if event == nil {
+			return ApplyResult{}, ErrInvalidInventoryEvent
+		}
+		if err := i.applyOperationEventLocked(*event); err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: true}, nil
+	case ReadErrorObserved:
+		if err := i.applyReadErrorEventLocked(event); err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: true}, nil
+	case *ReadErrorObserved:
+		if event == nil {
+			return ApplyResult{}, ErrInvalidInventoryEvent
+		}
+		if err := i.applyReadErrorEventLocked(*event); err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: true}, nil
 	case NamespaceUnlinked:
-		i.lastRevision = envelope.TargetRevision
-		i.lastEventID = envelope.ID
-		i.metrics.Revision = envelope.TargetRevision
+		i.commitRevision(envelope)
 		return ApplyResult{Applied: true}, nil
 	case *NamespaceUnlinked:
 		if event == nil {
 			return ApplyResult{}, ErrInvalidInventoryEvent
 		}
-		i.lastRevision = envelope.TargetRevision
-		i.lastEventID = envelope.ID
-		i.metrics.Revision = envelope.TargetRevision
+		i.commitRevision(envelope)
 		return ApplyResult{Applied: true}, nil
 	}
 
@@ -319,10 +476,505 @@ func (i *Inventory) Apply(envelope EventEnvelope) (ApplyResult, error) {
 			i.metrics.UnrecoverableMissingFiles--
 		}
 	}
+	i.runtimeAggregate.RecoverableMissingFiles = i.metrics.RecoverableMissingFiles
+	i.runtimeAggregate.UnrecoverableMissingFiles = i.metrics.UnrecoverableMissingFiles
+	i.commitRevision(envelope)
+	return ApplyResult{Applied: true, Changed: changed}, nil
+}
+
+const recentMetricsLimit = 1000
+
+type operationSample struct {
+	success   bool
+	duration  time.Duration
+	errorType string
+}
+
+type operationState struct {
+	successCount  uint64
+	failureCount  uint64
+	totalDuration time.Duration
+	samples       [recentMetricsLimit]operationSample
+	next          int
+	count         int
+	recent        RecentOperationMetrics
+}
+
+type readErrorSample struct {
+	objectID  shared.ObjectID
+	errorType string
+}
+
+type RecentOperationMetrics struct {
+	ProcessedCount uint64
+	SuccessCount   uint64
+	FailureCount   uint64
+	TotalDuration  time.Duration
+	MaxDuration    time.Duration
+	ErrorTypes     map[string]uint64
+}
+
+type OperationMetrics struct {
+	SuccessCount  uint64
+	FailureCount  uint64
+	TotalDuration time.Duration
+	Recent        RecentOperationMetrics
+}
+
+type ObjectReadErrorMetrics struct {
+	ObjectID        shared.ObjectID
+	OccurrenceCount uint64
+}
+
+type RecentReadErrorMetrics struct {
+	OccurrenceCount   uint64
+	UniqueObjectCount uint64
+	ErrorTypes        map[string]uint64
+}
+
+type ReadErrorMetrics struct {
+	OccurrenceCount   uint64
+	UniqueObjectCount uint64
+	ByObject          []ObjectReadErrorMetrics
+	Recent            RecentReadErrorMetrics
+}
+
+type MetricsSnapshot struct {
+	Inventory         InventoryMetrics
+	Runtime           RuntimeAggregate
+	CleanupCandidates []CleanupCandidate
+	Operations        map[OperationName]OperationMetrics
+	ReadErrors        ReadErrorMetrics
+}
+
+func allOperationNames() []OperationName {
+	return []OperationName{
+		OperationCreate, OperationMkdir, OperationSymlink, OperationLink, OperationUnlink,
+		OperationRmdir, OperationRename, OperationLookup, OperationGetAttr, OperationReadDir,
+		OperationOpen, OperationRelease, OperationRead, OperationWrite, OperationTruncate,
+		OperationSetAttr, OperationReadLink, OperationFlush, OperationFsync, OperationStatFs,
+		OperationCleanup, OperationInspectNamespace, OperationGetMetrics, OperationStartCleanupWorker,
+		OperationStopCleanupWorker, OperationSetCleanupPermissionStore, OperationWritebackNext,
+		OperationEvictCleanStripeCache,
+	}
+}
+
+func (i *Inventory) commitRevision(envelope EventEnvelope) {
 	i.lastRevision = envelope.TargetRevision
 	i.lastEventID = envelope.ID
 	i.metrics.Revision = envelope.TargetRevision
-	return ApplyResult{Applied: true, Changed: changed}, nil
+}
+
+func (i *Inventory) applyRuntimeContributionLocked(event RuntimeContributionEvent) (bool, error) {
+	if !i.runtimeInitialized {
+		return false, ErrRuntimeInitialStateInvalid
+	}
+	switch value := event.(type) {
+	case *NamespaceObjectContributionChanged:
+		if value == nil {
+			return false, ErrInvalidInventoryEvent
+		}
+	case *DirectoryEntryContributionChanged:
+		if value == nil {
+			return false, ErrInvalidInventoryEvent
+		}
+	case *SymlinkTargetContributionChanged:
+		if value == nil {
+			return false, ErrInvalidInventoryEvent
+		}
+	case *StripeCacheContributionChanged:
+		if value == nil {
+			return false, ErrInvalidInventoryEvent
+		}
+	case *ZeroRangeContributionChanged:
+		if value == nil {
+			return false, ErrInvalidInventoryEvent
+		}
+	case *CacheLockContributionChanged:
+		if value == nil {
+			return false, ErrInvalidInventoryEvent
+		}
+	case *DeletionQueueContributionChanged:
+		if value == nil {
+			return false, ErrInvalidInventoryEvent
+		}
+	case *CleanupCandidateContributionChanged:
+		if value == nil {
+			return false, ErrInvalidInventoryEvent
+		}
+	case *WritebackQueueContributionChanged:
+		if value == nil {
+			return false, ErrInvalidInventoryEvent
+		}
+	case *ProtectedObjectContributionChanged:
+		if value == nil {
+			return false, ErrInvalidInventoryEvent
+		}
+	case *InitializationWarningContributionChanged:
+		if value == nil {
+			return false, ErrInvalidInventoryEvent
+		}
+	}
+	sourceID := event.SourceID()
+	if sourceID == "" {
+		return false, fmt.Errorf("%w: runtime source identity is required", ErrInvalidInventoryEvent)
+	}
+	before := i.runtimeContributions[sourceID]
+	after := before
+	var nextCandidates []CleanupCandidate
+	candidatesChanged := false
+	switch value := event.(type) {
+	case NamespaceObjectContributionChanged:
+		after.NamespaceObjectCount = value.Contribution.NamespaceObjectCount
+		after.HeaderIndexEntries = value.Contribution.HeaderIndexEntries
+	case *NamespaceObjectContributionChanged:
+		if value == nil {
+			return false, ErrInvalidInventoryEvent
+		}
+		after.NamespaceObjectCount = value.Contribution.NamespaceObjectCount
+		after.HeaderIndexEntries = value.Contribution.HeaderIndexEntries
+	case DirectoryEntryContributionChanged:
+		after.DirectoryEntryCount = value.Contribution.DirectoryEntryCount
+	case *DirectoryEntryContributionChanged:
+		if value == nil {
+			return false, ErrInvalidInventoryEvent
+		}
+		after.DirectoryEntryCount = value.Contribution.DirectoryEntryCount
+	case SymlinkTargetContributionChanged:
+		after.SymlinkTargetBytes = value.Contribution.SymlinkTargetBytes
+	case *SymlinkTargetContributionChanged:
+		if value == nil {
+			return false, ErrInvalidInventoryEvent
+		}
+		after.SymlinkTargetBytes = value.Contribution.SymlinkTargetBytes
+	case StripeCacheContributionChanged:
+		if err := validateObjectID(value.ObjectID); err != nil {
+			return false, err
+		}
+		after.StripeCacheEntries = value.Contribution.StripeCacheEntries
+		after.StripeCacheDataBytes = value.Contribution.StripeCacheDataBytes
+	case *StripeCacheContributionChanged:
+		if value == nil {
+			return false, ErrInvalidInventoryEvent
+		}
+		if err := validateObjectID(value.ObjectID); err != nil {
+			return false, err
+		}
+		after.StripeCacheEntries = value.Contribution.StripeCacheEntries
+		after.StripeCacheDataBytes = value.Contribution.StripeCacheDataBytes
+	case ZeroRangeContributionChanged:
+		if err := validateObjectID(value.ObjectID); err != nil {
+			return false, err
+		}
+		after.ZeroStripeRangeCount = value.Contribution.ZeroStripeRangeCount
+	case *ZeroRangeContributionChanged:
+		if value == nil {
+			return false, ErrInvalidInventoryEvent
+		}
+		if err := validateObjectID(value.ObjectID); err != nil {
+			return false, err
+		}
+		after.ZeroStripeRangeCount = value.Contribution.ZeroStripeRangeCount
+	case CacheLockContributionChanged:
+		if err := validateObjectID(value.ObjectID); err != nil {
+			return false, err
+		}
+		after.StripeCacheLockEntries = value.Contribution.StripeCacheLockEntries
+	case *CacheLockContributionChanged:
+		if value == nil {
+			return false, ErrInvalidInventoryEvent
+		}
+		if err := validateObjectID(value.ObjectID); err != nil {
+			return false, err
+		}
+		after.StripeCacheLockEntries = value.Contribution.StripeCacheLockEntries
+	case DeletionQueueContributionChanged:
+		after.DeletionQueueEntries = value.Contribution.DeletionQueueEntries
+	case *DeletionQueueContributionChanged:
+		if value == nil {
+			return false, ErrInvalidInventoryEvent
+		}
+		after.DeletionQueueEntries = value.Contribution.DeletionQueueEntries
+	case CleanupCandidateContributionChanged:
+		if err := value.Validate(); err != nil {
+			return false, err
+		}
+		after.CleanupCandidateCount = value.Contribution.CleanupCandidateCount
+		after.CleanupCandidateFileCount = value.Contribution.CleanupCandidateFileCount
+		after.CleanupCandidateFileBytes = value.Contribution.CleanupCandidateFileBytes
+		after.CleanupCandidateReclaimableBytes = value.Contribution.CleanupCandidateReclaimableBytes
+		nextCandidates = append([]CleanupCandidate(nil), value.CleanupCandidates...)
+		candidatesChanged = true
+	case *CleanupCandidateContributionChanged:
+		if value == nil {
+			return false, ErrInvalidInventoryEvent
+		}
+		if err := value.Validate(); err != nil {
+			return false, err
+		}
+		after.CleanupCandidateCount = value.Contribution.CleanupCandidateCount
+		after.CleanupCandidateFileCount = value.Contribution.CleanupCandidateFileCount
+		after.CleanupCandidateFileBytes = value.Contribution.CleanupCandidateFileBytes
+		after.CleanupCandidateReclaimableBytes = value.Contribution.CleanupCandidateReclaimableBytes
+		nextCandidates = append([]CleanupCandidate(nil), value.CleanupCandidates...)
+		candidatesChanged = true
+	case WritebackQueueContributionChanged:
+		after.WritebackQueueEntries = value.Contribution.WritebackQueueEntries
+	case *WritebackQueueContributionChanged:
+		if value == nil {
+			return false, ErrInvalidInventoryEvent
+		}
+		after.WritebackQueueEntries = value.Contribution.WritebackQueueEntries
+	case ProtectedObjectContributionChanged:
+		after.ProtectedObjectEntries = value.Contribution.ProtectedObjectEntries
+	case *ProtectedObjectContributionChanged:
+		if value == nil {
+			return false, ErrInvalidInventoryEvent
+		}
+		after.ProtectedObjectEntries = value.Contribution.ProtectedObjectEntries
+	case InitializationWarningContributionChanged:
+		after.InitializationWarnings = value.Contribution.InitializationWarnings
+	case *InitializationWarningContributionChanged:
+		if value == nil {
+			return false, ErrInvalidInventoryEvent
+		}
+		after.InitializationWarnings = value.Contribution.InitializationWarnings
+	default:
+		return false, fmt.Errorf("%w: unsupported runtime event %T", ErrInvalidInventoryEvent, event)
+	}
+	if before != after {
+		updated := i.runtimeAggregate
+		if !applyRuntimeContributionDelta(&updated, before, after) {
+			return false, fmt.Errorf("%w: runtime aggregate delta underflow or overflow", ErrInvalidInventoryEvent)
+		}
+		i.runtimeAggregate = updated
+		i.runtimeContributions[sourceID] = after
+	}
+	if candidatesChanged {
+		candidatesChanged = !equalCleanupCandidates(i.cleanupCandidates, nextCandidates)
+		if candidatesChanged {
+			i.cleanupCandidates = nextCandidates
+		}
+	}
+	return before != after || candidatesChanged, nil
+}
+
+func applyRuntimeContributionDelta(aggregate *RuntimeAggregate, before, after RuntimeValues) bool {
+	updated := *aggregate
+	apply := func(current *uint64, old, next uint64) bool {
+		value, ok := applyMetricDelta(*current, old, next)
+		if ok {
+			*current = value
+		}
+		return ok
+	}
+	if !apply(&updated.NamespaceObjectCount, before.NamespaceObjectCount, after.NamespaceObjectCount) ||
+		!apply(&updated.HeaderIndexEntries, before.HeaderIndexEntries, after.HeaderIndexEntries) ||
+		!apply(&updated.DirectoryEntryCount, before.DirectoryEntryCount, after.DirectoryEntryCount) ||
+		!apply(&updated.SymlinkTargetBytes, before.SymlinkTargetBytes, after.SymlinkTargetBytes) ||
+		!apply(&updated.StripeCacheEntries, before.StripeCacheEntries, after.StripeCacheEntries) ||
+		!apply(&updated.StripeCacheDataBytes, before.StripeCacheDataBytes, after.StripeCacheDataBytes) ||
+		!apply(&updated.ZeroStripeRangeCount, before.ZeroStripeRangeCount, after.ZeroStripeRangeCount) ||
+		!apply(&updated.StripeCacheLockEntries, before.StripeCacheLockEntries, after.StripeCacheLockEntries) ||
+		!apply(&updated.DeletionQueueEntries, before.DeletionQueueEntries, after.DeletionQueueEntries) ||
+		!apply(&updated.CleanupCandidateCount, before.CleanupCandidateCount, after.CleanupCandidateCount) ||
+		!apply(&updated.CleanupCandidateFileCount, before.CleanupCandidateFileCount, after.CleanupCandidateFileCount) ||
+		!apply(&updated.CleanupCandidateFileBytes, before.CleanupCandidateFileBytes, after.CleanupCandidateFileBytes) ||
+		!apply(&updated.CleanupCandidateReclaimableBytes, before.CleanupCandidateReclaimableBytes, after.CleanupCandidateReclaimableBytes) ||
+		!apply(&updated.WritebackQueueEntries, before.WritebackQueueEntries, after.WritebackQueueEntries) ||
+		!apply(&updated.ProtectedObjectEntries, before.ProtectedObjectEntries, after.ProtectedObjectEntries) ||
+		!apply(&updated.InitializationWarnings, before.InitializationWarnings, after.InitializationWarnings) {
+		return false
+	}
+	*aggregate = updated
+	return true
+}
+
+func applyMetricDelta(total, before, after uint64) (uint64, bool) {
+	if after >= before {
+		delta := after - before
+		if ^uint64(0)-total < delta {
+			return 0, false
+		}
+		return total + delta, true
+	}
+	delta := before - after
+	if total < delta {
+		return 0, false
+	}
+	return total - delta, true
+}
+
+func (i *Inventory) applyOperationEventLocked(event OperationCompleted) error {
+	if err := event.Validate(); err != nil {
+		return err
+	}
+	state := i.operations[event.Name]
+	if state == nil {
+		return fmt.Errorf("%w: unknown operation %q", ErrInvalidInventoryEvent, event.Name)
+	}
+	if event.Duration > 0 && state.totalDuration > time.Duration(1<<63-1)-event.Duration {
+		return fmt.Errorf("%w: operation duration overflow", ErrInvalidInventoryEvent)
+	}
+	if event.Success {
+		if state.successCount == ^uint64(0) {
+			return fmt.Errorf("%w: operation success count overflow", ErrInvalidInventoryEvent)
+		}
+		state.successCount++
+	} else {
+		if state.failureCount == ^uint64(0) {
+			return fmt.Errorf("%w: operation failure count overflow", ErrInvalidInventoryEvent)
+		}
+		state.failureCount++
+	}
+	state.totalDuration += event.Duration
+	sample := operationSample{success: event.Success, duration: event.Duration, errorType: event.ErrorType}
+	if state.count == recentMetricsLimit {
+		evicted := state.samples[state.next]
+		state.samples[state.next] = operationSample{}
+		i.removeOperationSample(state, evicted)
+	} else {
+		state.count++
+		state.recent.ProcessedCount++
+	}
+	state.samples[state.next] = sample
+	state.next = (state.next + 1) % recentMetricsLimit
+	state.recent.ProcessedCount = uint64(state.count)
+	if sample.success {
+		state.recent.SuccessCount++
+	} else {
+		state.recent.FailureCount++
+		state.recent.ErrorTypes[sample.errorType]++
+	}
+	state.recent.TotalDuration += sample.duration
+	if sample.duration > state.recent.MaxDuration {
+		state.recent.MaxDuration = sample.duration
+	}
+	return nil
+}
+
+func (i *Inventory) removeOperationSample(state *operationState, sample operationSample) {
+	if sample.success {
+		state.recent.SuccessCount--
+	} else {
+		state.recent.FailureCount--
+		if state.recent.ErrorTypes[sample.errorType] <= 1 {
+			delete(state.recent.ErrorTypes, sample.errorType)
+		} else {
+			state.recent.ErrorTypes[sample.errorType]--
+		}
+	}
+	state.recent.TotalDuration -= sample.duration
+	if sample.duration == state.recent.MaxDuration {
+		state.recent.MaxDuration = 0
+		for _, retained := range state.samples {
+			if retained.duration > state.recent.MaxDuration {
+				state.recent.MaxDuration = retained.duration
+			}
+		}
+	}
+}
+
+func (i *Inventory) applyReadErrorEventLocked(event ReadErrorObserved) error {
+	if err := event.Validate(); err != nil {
+		return err
+	}
+	if i.readErrorOccurrences == ^uint64(0) || i.readErrorObjects[event.ObjectID] == ^uint64(0) {
+		return fmt.Errorf("%w: read error count overflow", ErrInvalidInventoryEvent)
+	}
+	i.readErrorOccurrences++
+	i.readErrorObjects[event.ObjectID]++
+	sample := readErrorSample{objectID: event.ObjectID, errorType: event.ErrorType}
+	if i.readErrorCount == recentMetricsLimit {
+		evicted := i.readErrorSamples[i.readErrorNext]
+		if i.recentReadErrorObjects[evicted.objectID] <= 1 {
+			delete(i.recentReadErrorObjects, evicted.objectID)
+		} else {
+			i.recentReadErrorObjects[evicted.objectID]--
+		}
+		if i.recentReadErrorTypes[evicted.errorType] <= 1 {
+			delete(i.recentReadErrorTypes, evicted.errorType)
+		} else {
+			i.recentReadErrorTypes[evicted.errorType]--
+		}
+	} else {
+		i.readErrorCount++
+	}
+	i.readErrorSamples[i.readErrorNext] = sample
+	i.readErrorNext = (i.readErrorNext + 1) % recentMetricsLimit
+	i.recentReadErrorObjects[event.ObjectID]++
+	i.recentReadErrorTypes[event.ErrorType]++
+	return nil
+}
+
+// GetRuntimeAggregate returns the retained runtime+inventory gauge aggregate in O(1).
+func (i *Inventory) GetRuntimeAggregate() (RuntimeAggregate, error) {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	if !i.ready {
+		return RuntimeAggregate{}, ErrInventoryNotInitialized
+	}
+	return i.runtimeAggregate, nil
+}
+
+// GetSnapshot returns retained gauges and copied diagnostic data.
+func (i *Inventory) GetSnapshot() (MetricsSnapshot, error) {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	if !i.ready {
+		return MetricsSnapshot{}, ErrInventoryNotInitialized
+	}
+	result := MetricsSnapshot{
+		Inventory:         i.metrics,
+		Runtime:           i.runtimeAggregate,
+		CleanupCandidates: append([]CleanupCandidate(nil), i.cleanupCandidates...),
+		Operations:        make(map[OperationName]OperationMetrics, len(i.operations)),
+	}
+	for name, state := range i.operations {
+		recent := state.recent
+		recent.ErrorTypes = cloneCounts(state.recent.ErrorTypes)
+		result.Operations[name] = OperationMetrics{
+			SuccessCount: state.successCount, FailureCount: state.failureCount,
+			TotalDuration: state.totalDuration, Recent: recent,
+		}
+	}
+	result.ReadErrors = ReadErrorMetrics{
+		OccurrenceCount:   i.readErrorOccurrences,
+		UniqueObjectCount: uint64(len(i.readErrorObjects)),
+		Recent: RecentReadErrorMetrics{
+			OccurrenceCount:   uint64(i.readErrorCount),
+			UniqueObjectCount: uint64(len(i.recentReadErrorObjects)),
+			ErrorTypes:        cloneCounts(i.recentReadErrorTypes),
+		},
+	}
+	result.ReadErrors.ByObject = make([]ObjectReadErrorMetrics, 0, len(i.readErrorObjects))
+	for objectID, count := range i.readErrorObjects {
+		result.ReadErrors.ByObject = append(result.ReadErrors.ByObject, ObjectReadErrorMetrics{ObjectID: objectID, OccurrenceCount: count})
+	}
+	sort.Slice(result.ReadErrors.ByObject, func(a, b int) bool {
+		return result.ReadErrors.ByObject[a].ObjectID.String() < result.ReadErrors.ByObject[b].ObjectID.String()
+	})
+	return result, nil
+}
+
+func equalCleanupCandidates(left, right []CleanupCandidate) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index] != right[index] {
+			return false
+		}
+	}
+	return true
+}
+
+func cloneCounts(source map[string]uint64) map[string]uint64 {
+	result := make(map[string]uint64, len(source))
+	for key, value := range source {
+		result[key] = value
+	}
+	return result
 }
 
 func inventoryEventFileKey(event Event) (storage.FileKey, bool) {

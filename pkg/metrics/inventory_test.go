@@ -4,8 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
-	"github.com/tetsup/flexraid/pkg/distribution"
 	"github.com/tetsup/flexraid/pkg/shared"
 	"github.com/tetsup/flexraid/pkg/storage"
 )
@@ -37,6 +37,13 @@ func applyInventoryEventForTest(t *testing.T, inventory *Inventory, id string, r
 		t.Fatalf("Apply(%s): %v", id, err)
 	}
 	return result
+}
+
+func initializeRuntimeStateForTest(t *testing.T, inventory *Inventory) {
+	t.Helper()
+	if err := inventory.InitializeRuntimeState(nil); err != nil {
+		t.Fatalf("InitializeRuntimeState: %v", err)
+	}
 }
 
 func getInventoryMetricsForTest(t *testing.T, inventory *Inventory) InventoryMetrics {
@@ -327,42 +334,20 @@ func TestInventoryRejectsRevisionGapsAndEventIDReuse(t *testing.T) {
 	}
 }
 
-func TestInventoryInitializeFromDistributionDetailSnapshot(t *testing.T) {
+func TestInventoryInitializeFromCompleteRegisteredFileKeys(t *testing.T) {
 	objectID := inventoryObjectID(13)
 	first := mirrorFile(objectID, 1, 2, 1)
 	second := mirrorFile(objectID, 1, 2, 2)
-	source := distribution.GetMetricsResponse{
-		Stripes: distribution.StripeMetrics{ObjectCount: 1},
-		Objects: []distribution.ObjectMetrics{{
-			ObjectID: objectID,
-			Stripes: []distribution.StripeVersionMetrics{{
-				StripeID: 1, Version: 2,
-				Layout:              distribution.Layout{Type: distribution.LayoutMirror, NumChunks: 2},
-				PresentChunkCount:   2,
-				RegisteredFileKeys:  []storage.FileKey{first, second},
-				MissingChunkIndexes: []uint8{0},
-			}},
-		}},
-	}
 	inventory := NewInventory()
-	if err := inventory.InitializeFromDistribution(source); err != nil {
+	if err := inventory.Initialize([]storage.FileKey{first, second}); err != nil {
 		t.Fatal(err)
 	}
 	snapshot := getInventoryMetricsForTest(t, inventory)
 	if snapshot.RegisteredPhysicalFileCount != 2 || snapshot.ConfirmedMissingFileCount != 0 {
-		t.Fatalf("startup restored Distribution Missing diagnostics: %+v", snapshot)
+		t.Fatalf("startup unexpectedly restored Missing diagnostics: %+v", snapshot)
 	}
 }
 
-func TestInventoryInitializeFromDistributionRejectsIncompleteDetails(t *testing.T) {
-	inventory := NewInventory()
-	err := inventory.InitializeFromDistribution(distribution.GetMetricsResponse{
-		Stripes: distribution.StripeMetrics{ObjectCount: 1},
-	})
-	if !errors.Is(err, ErrInvalidInventoryEvent) {
-		t.Fatalf("incomplete snapshot error = %v, want %v", err, ErrInvalidInventoryEvent)
-	}
-}
 func TestInventoryAcceptsPointerEventsForEveryEventKind(t *testing.T) {
 	objectID := inventoryObjectID(14)
 	base := mirrorFile(objectID, 1, 1, 1)
@@ -453,29 +438,6 @@ func TestInventoryInitializeRejectsDuplicateAndInvalidFileKeys(t *testing.T) {
 	}
 }
 
-func TestInventoryRejectsInconsistentDistributionFileKey(t *testing.T) {
-	objectID := inventoryObjectID(17)
-	key := mirrorFile(objectID, 1, 1, 1)
-	source := distribution.GetMetricsResponse{
-		Stripes: distribution.StripeMetrics{ObjectCount: 1},
-		Objects: []distribution.ObjectMetrics{{
-			ObjectID: objectID,
-			Stripes: []distribution.StripeVersionMetrics{{
-				StripeID: 1, Version: 1,
-				Layout:            distribution.Layout{Type: distribution.LayoutMirror, NumChunks: 2},
-				PresentChunkCount: 1,
-				RegisteredFileKeys: []storage.FileKey{
-					{ObjectID: objectID, StripeID: 2, StripeVersion: 1, LayoutID: key.LayoutID},
-				},
-			}},
-		}},
-	}
-	inventory := NewInventory()
-	if err := inventory.InitializeFromDistribution(source); !errors.Is(err, ErrInvalidInventoryEvent) {
-		t.Fatalf("inconsistent Distribution key error = %v, want %v", err, ErrInvalidInventoryEvent)
-	}
-}
-
 func TestInventoryRejectsRestoringAFileThatIsNotMissing(t *testing.T) {
 	objectID := inventoryObjectID(18)
 	key := mirrorFile(objectID, 1, 1, 1)
@@ -494,5 +456,286 @@ func TestInventoryRejectsRestoringAFileThatIsNotMissing(t *testing.T) {
 	snapshot := getInventoryMetricsForTest(t, inventory)
 	if snapshot.Revision != 0 || snapshot.RegisteredPhysicalFileCount != 1 || snapshot.ConfirmedMissingFileCount != 0 {
 		t.Fatalf("invalid restore changed inventory: %+v", snapshot)
+	}
+}
+
+func mustMetricsUUID(t *testing.T, value string) shared.ObjectID {
+	t.Helper()
+	id, err := shared.ParseObjectID(value)
+	if err != nil {
+		t.Fatalf("ParseObjectID(%q): %v", value, err)
+	}
+	return id
+}
+
+func TestRuntimeContributionEventsReduceEveryOwnedMetric(t *testing.T) {
+	objectID := mustMetricsUUID(t, "123e4567-e89b-42d3-a456-426614174000")
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	initializeRuntimeStateForTest(t, inventory)
+
+	events := []Event{
+		NamespaceObjectContributionChanged{Contribution: NamespaceObjectContribution{NamespaceObjectCount: 2, HeaderIndexEntries: 3}},
+		DirectoryEntryContributionChanged{Contribution: DirectoryEntryContribution{DirectoryEntryCount: 4}},
+		SymlinkTargetContributionChanged{Contribution: SymlinkTargetContribution{SymlinkTargetBytes: 10}},
+		StripeCacheContributionChanged{ObjectID: objectID, Contribution: StripeCacheContribution{StripeCacheEntries: 2, StripeCacheDataBytes: 8192}},
+		ZeroRangeContributionChanged{ObjectID: objectID, Contribution: ZeroRangeContribution{ZeroStripeRangeCount: 3}},
+		CacheLockContributionChanged{ObjectID: objectID, Contribution: CacheLockContribution{StripeCacheLockEntries: 1}},
+		DeletionQueueContributionChanged{Contribution: DeletionQueueContribution{DeletionQueueEntries: 2}},
+		CleanupCandidateContributionChanged{
+			Contribution: CleanupCandidateContribution{
+				CleanupCandidateCount: 1, CleanupCandidateFileCount: 2,
+				CleanupCandidateFileBytes: 8192, CleanupCandidateReclaimableBytes: 4096,
+			},
+			CleanupCandidates: []CleanupCandidate{{
+				Method: CleanupMethodDeleteOldVersion, DriveIndex: 0,
+				FileCount: 2, FileBytes: 8192, ReclaimableBytes: 4096,
+			}},
+		},
+		WritebackQueueContributionChanged{Contribution: WritebackQueueContribution{WritebackQueueEntries: 4}},
+		ProtectedObjectContributionChanged{Contribution: ProtectedObjectContribution{ProtectedObjectEntries: 5}},
+		InitializationWarningContributionChanged{Contribution: InitializationWarningContribution{InitializationWarnings: 6}},
+	}
+
+	for index, event := range events {
+		result, err := inventory.Apply(EventEnvelope{
+			ID: fmt.Sprintf("runtime-%d", index+1), BaseRevision: uint64(index), TargetRevision: uint64(index + 1), Event: event,
+		})
+		if err != nil {
+			t.Fatalf("Apply(%s): %v", event.Kind(), err)
+		}
+		if !result.Applied || !result.Changed {
+			t.Fatalf("Apply(%s) = %+v, want changed", event.Kind(), result)
+		}
+	}
+
+	snapshot, err := inventory.GetSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := snapshot.Runtime
+	want := RuntimeAggregate{
+		RuntimeValues: RuntimeValues{
+			NamespaceObjectCount: 2, HeaderIndexEntries: 3, DirectoryEntryCount: 4,
+			SymlinkTargetBytes: 10, StripeCacheEntries: 2, StripeCacheDataBytes: 8192,
+			ZeroStripeRangeCount: 3, StripeCacheLockEntries: 1, DeletionQueueEntries: 2,
+			CleanupCandidateCount: 1, CleanupCandidateFileCount: 2, CleanupCandidateFileBytes: 8192,
+			CleanupCandidateReclaimableBytes: 4096, WritebackQueueEntries: 4,
+			ProtectedObjectEntries: 5, InitializationWarnings: 6,
+		},
+	}
+	if got != want {
+		t.Fatalf("runtime aggregate = %+v, want %+v", got, want)
+	}
+	if len(snapshot.CleanupCandidates) != 1 || snapshot.CleanupCandidates[0].ReclaimableBytes != 4096 {
+		t.Fatalf("cleanup candidate detail was not retained: %+v", snapshot.CleanupCandidates)
+	}
+	if snapshot.Inventory.Revision != uint64(len(events)) {
+		t.Fatalf("inventory revision = %d, want %d", snapshot.Inventory.Revision, len(events))
+	}
+}
+
+func TestRuntimeContributionPatchPreservesOtherSourceFieldsAndIsIdempotent(t *testing.T) {
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	initializeRuntimeStateForTest(t, inventory)
+	first := EventEnvelope{
+		ID: "namespace-1", BaseRevision: 0, TargetRevision: 1,
+		Event: NamespaceObjectContributionChanged{Contribution: NamespaceObjectContribution{NamespaceObjectCount: 2, HeaderIndexEntries: 4}},
+	}
+	if _, err := inventory.Apply(first); err != nil {
+		t.Fatal(err)
+	}
+	second := EventEnvelope{
+		ID: "directory-1", BaseRevision: 1, TargetRevision: 2,
+		Event: DirectoryEntryContributionChanged{Contribution: DirectoryEntryContribution{DirectoryEntryCount: 7}},
+	}
+	if _, err := inventory.Apply(second); err != nil {
+		t.Fatal(err)
+	}
+	replay, err := inventory.Apply(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replay.Applied || replay.Changed {
+		t.Fatalf("replayed event changed reducer state: %+v", replay)
+	}
+	got, err := inventory.GetRuntimeAggregate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.NamespaceObjectCount != 2 || got.HeaderIndexEntries != 4 || got.DirectoryEntryCount != 7 {
+		t.Fatalf("patch changed unrelated fields or replayed: %+v", got)
+	}
+}
+
+func TestRuntimeContributionRejectsInvalidCleanupDetailsWithoutMutation(t *testing.T) {
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	initializeRuntimeStateForTest(t, inventory)
+	event := CleanupCandidateContributionChanged{
+		Contribution: CleanupCandidateContribution{CleanupCandidateCount: 1, CleanupCandidateFileCount: 2},
+		CleanupCandidates: []CleanupCandidate{{
+			Method: CleanupMethodDeleteOldVersion, DriveIndex: 0, FileCount: 1,
+		}},
+	}
+	_, err := inventory.Apply(EventEnvelope{ID: "invalid-cleanup", TargetRevision: 1, Event: event})
+	if err == nil {
+		t.Fatal("expected inconsistent candidate details to fail")
+	}
+	metrics, snapshotErr := inventory.GetSnapshot()
+	if snapshotErr != nil {
+		t.Fatal(snapshotErr)
+	}
+	if metrics.Inventory.Revision != 0 || metrics.Runtime.CleanupCandidateCount != 0 || len(metrics.CleanupCandidates) != 0 {
+		t.Fatalf("invalid event mutated reducer state: %+v", metrics)
+	}
+}
+
+func TestOperationReducerMaintainsLifetimeAndRecentWindow(t *testing.T) {
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	events := []OperationCompleted{
+		{Name: OperationRead, Duration: 5 * time.Millisecond, Success: true},
+		{Name: OperationRead, Duration: 7 * time.Millisecond, Success: false, ErrorType: "io"},
+	}
+	for index, event := range events {
+		if _, err := inventory.Apply(EventEnvelope{
+			ID: fmt.Sprintf("operation-%d", index+1), BaseRevision: uint64(index), TargetRevision: uint64(index + 1), Event: event,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot, err := inventory.GetSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := snapshot.Operations[OperationRead]
+	if got.SuccessCount != 1 || got.FailureCount != 1 || got.TotalDuration != 12*time.Millisecond {
+		t.Fatalf("lifetime operation metrics = %+v", got)
+	}
+	if got.Recent.ProcessedCount != 2 || got.Recent.SuccessCount != 1 || got.Recent.FailureCount != 1 ||
+		got.Recent.TotalDuration != 12*time.Millisecond || got.Recent.ErrorTypes["io"] != 1 {
+		t.Fatalf("recent operation metrics = %+v", got.Recent)
+	}
+}
+
+func TestOperationReducerEvictsOldestSampleAndRecomputesRecentMaximum(t *testing.T) {
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	for index := 0; index < recentMetricsLimit; index++ {
+		duration := time.Millisecond
+		if index == 0 {
+			duration = time.Second
+		}
+		if _, err := inventory.Apply(EventEnvelope{
+			ID: fmt.Sprintf("operation-%d", index+1), BaseRevision: uint64(index), TargetRevision: uint64(index + 1),
+			Event: OperationCompleted{Name: OperationRead, Duration: duration, Success: true},
+		}); err != nil {
+			t.Fatalf("apply operation %d: %v", index, err)
+		}
+	}
+	if _, err := inventory.Apply(EventEnvelope{
+		ID: "operation-overflow", BaseRevision: recentMetricsLimit, TargetRevision: recentMetricsLimit + 1,
+		Event: OperationCompleted{Name: OperationRead, Duration: 5 * time.Millisecond, Success: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := inventory.GetSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := snapshot.Operations[OperationRead]
+	if got.SuccessCount != recentMetricsLimit+1 || got.Recent.ProcessedCount != recentMetricsLimit {
+		t.Fatalf("lifetime/recent counts = %d/%d", got.SuccessCount, got.Recent.ProcessedCount)
+	}
+	if got.Recent.MaxDuration != 5*time.Millisecond {
+		t.Fatalf("recent max duration = %s, want 5ms after evicting previous max", got.Recent.MaxDuration)
+	}
+}
+
+func TestReadErrorReducerTracksPerObjectAndRecentWindowEviction(t *testing.T) {
+	first := mustMetricsUUID(t, "123e4567-e89b-42d3-a456-426614174000")
+	second := mustMetricsUUID(t, "223e4567-e89b-42d3-a456-426614174001")
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	for index := 0; index < recentMetricsLimit+1; index++ {
+		objectID := second
+		if index == 0 {
+			objectID = first
+		}
+		if _, err := inventory.Apply(EventEnvelope{
+			ID: fmt.Sprintf("read-error-%d", index+1), BaseRevision: uint64(index), TargetRevision: uint64(index + 1),
+			Event: ReadErrorObserved{ObjectID: objectID, ErrorType: "io"},
+		}); err != nil {
+			t.Fatalf("apply read error %d: %v", index, err)
+		}
+	}
+	snapshot, err := inventory.GetSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := snapshot.ReadErrors
+	if got.OccurrenceCount != recentMetricsLimit+1 || got.UniqueObjectCount != 2 || len(got.ByObject) != 2 {
+		t.Fatalf("lifetime read-error metrics = %+v", got)
+	}
+	if got.Recent.OccurrenceCount != recentMetricsLimit || got.Recent.UniqueObjectCount != 1 || got.Recent.ErrorTypes["io"] != recentMetricsLimit {
+		t.Fatalf("recent read-error metrics = %+v", got.Recent)
+	}
+}
+
+func TestInventoryInitializeRuntimeStateRetainsGroupedCleanupDetailsAtInventoryRevision(t *testing.T) {
+	objectID := inventoryObjectID(44)
+	first := mirrorFile(objectID, 3, 1, 1)
+	second := mirrorFile(objectID, 3, 1, 2)
+	inventory := NewInventory()
+	if err := inventory.Initialize([]storage.FileKey{first, second}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inventory.Apply(EventEnvelope{ID: "initial-missing", TargetRevision: 1, Event: PhysicalFileMissingConfirmed{FileKey: first}}); err != nil {
+		t.Fatal(err)
+	}
+	contributions := []RuntimeContribution{
+		{SourceID: "namespace", Values: RuntimeValues{NamespaceObjectCount: 3, HeaderIndexEntries: 3, DirectoryEntryCount: 2}},
+		{SourceID: "cleanup-candidates", Values: RuntimeValues{CleanupCandidateCount: 6, CleanupCandidateFileCount: 6, CleanupCandidateFileBytes: 12288, CleanupCandidateReclaimableBytes: 8192}, CleanupCandidates: []CleanupCandidate{{Method: CleanupMethodDeleteOldVersion, DriveIndex: 0, FileCount: 6, FileBytes: 12288, ReclaimableBytes: 8192}}},
+	}
+	if err := inventory.InitializeRuntimeState(contributions); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := inventory.GetSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Inventory.Revision != 1 || snapshot.Runtime.NamespaceObjectCount != 3 || snapshot.Runtime.RecoverableMissingFiles != 1 {
+		t.Fatalf("unified initial aggregate = inventory:%+v runtime:%+v", snapshot.Inventory, snapshot.Runtime)
+	}
+	if snapshot.Runtime.CleanupCandidateCount != 6 || len(snapshot.CleanupCandidates) != 1 || snapshot.CleanupCandidates[0].FileCount != 6 {
+		t.Fatalf("initial grouped cleanup details = %+v, runtime=%+v", snapshot.CleanupCandidates, snapshot.Runtime)
+	}
+	if err := inventory.InitializeRuntimeState(contributions); !errors.Is(err, ErrRuntimeInitialStateAlreadyBuilt) {
+		t.Fatalf("second runtime initialization error = %v", err)
+	}
+}
+
+func TestInventoryInitializeRuntimeStateRejectsCleanupDetailsWithoutMatchingSource(t *testing.T) {
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	err := inventory.InitializeRuntimeState([]RuntimeContribution{{SourceID: "namespace", Values: RuntimeValues{CleanupCandidateCount: 1}}})
+	if !errors.Is(err, ErrRuntimeInitialStateInvalid) {
+		t.Fatalf("InitializeRuntimeState error = %v", err)
 	}
 }

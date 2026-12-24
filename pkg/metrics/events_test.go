@@ -1,95 +1,474 @@
 package metrics
 
 import (
+	"reflect"
+	"sort"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/tetsup/flexraid/pkg/shared"
 	"github.com/tetsup/flexraid/pkg/storage"
 )
 
-var (
-	_ Event = PhysicalFileCreated{}
-	_ Event = PhysicalFileRemoved{}
-	_ Event = PhysicalFileRemovedMissing{}
-	_ Event = PhysicalFileMissingConfirmed{}
-	_ Event = PhysicalFileRestored{}
-	_ Event = NamespaceUnlinked{}
-)
-
-// MetricsContractTest: physical-file-created
-// MetricsContractTest: physical-file-removed-present
-// MetricsContractTest: physical-file-removed-missing
-// MetricsContractTest: physical-file-read-failed
-// MetricsContractTest: physical-file-restored
-func TestPhysicalFileEventsCarryOnlyFileKey(t *testing.T) {
-	key := storage.FileKey{
-		ObjectID: shared.ObjectID{
-			0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0x4d, 0xef,
-			0x8a, 0xbc, 0x12, 0x34, 0x56, 0x78, 0x90, 0xab,
-		},
-		StripeVersion: 7,
-		LayoutID: storage.LayoutID{
-			Type: 'X', DriveCount: 2, Role: storage.ChunkRoleData, Index: 1,
-		},
-		StripeID: 3,
+func mustMetricsObjectID(t *testing.T) shared.ObjectID {
+	t.Helper()
+	id, err := shared.ParseObjectID("123e4567-e89b-42d3-a456-426614174000")
+	if err != nil {
+		t.Fatalf("parse ObjectID: %v", err)
 	}
+	return id
+}
 
+// MetricsEventContractTest: runtime-contribution-replaced
+func TestRuntimeContributionEventContract(t *testing.T) {
+	objectID := mustMetricsObjectID(t)
 	tests := []struct {
-		name  string
-		event Event
-		kind  EventKind
+		name       string
+		event      RuntimeContributionEvent
+		mutationID MutationID
+		sourceID   string
 	}{
-		{"created", PhysicalFileCreated{FileKey: key}, EventPhysicalFileCreated},
-		{"removed-present", PhysicalFileRemoved{FileKey: key}, EventPhysicalFileRemovedPresent},
-		{"removed-missing", PhysicalFileRemovedMissing{FileKey: key}, EventPhysicalFileRemovedMissing},
-		{"read-failed", PhysicalFileMissingConfirmed{FileKey: key}, EventPhysicalFileReadFailed},
-		{"restored", PhysicalFileRestored{FileKey: key}, EventPhysicalFileRestored},
+		{
+			name:       "namespace object",
+			event:      NamespaceObjectContributionChanged{Contribution: NamespaceObjectContribution{NamespaceObjectCount: 2, HeaderIndexEntries: 2}},
+			mutationID: MutationNamespaceObjectCreatedRemoved,
+			sourceID:   "namespace",
+		},
+		{
+			name:       "directory entry",
+			event:      DirectoryEntryContributionChanged{Contribution: DirectoryEntryContribution{DirectoryEntryCount: 3}},
+			mutationID: MutationDirectoryEntryAddedRemoved,
+			sourceID:   "namespace",
+		},
+		{
+			name:       "symlink target",
+			event:      SymlinkTargetContributionChanged{Contribution: SymlinkTargetContribution{SymlinkTargetBytes: 64}},
+			mutationID: MutationSymlinkTargetChanged,
+			sourceID:   "namespace",
+		},
+		{
+			name:       "stripe cache",
+			event:      StripeCacheContributionChanged{ObjectID: objectID, Contribution: StripeCacheContribution{StripeCacheEntries: 1, StripeCacheDataBytes: 4096}},
+			mutationID: MutationStripeCacheEntryChanged,
+			sourceID:   "file-cache:" + objectID.String(),
+		},
+		{
+			name:       "zero range",
+			event:      ZeroRangeContributionChanged{ObjectID: objectID, Contribution: ZeroRangeContribution{ZeroStripeRangeCount: 1}},
+			mutationID: MutationZeroRangeChanged,
+			sourceID:   "file-zero-ranges:" + objectID.String(),
+		},
+		{
+			name:       "cache lock",
+			event:      CacheLockContributionChanged{ObjectID: objectID, Contribution: CacheLockContribution{StripeCacheLockEntries: 1}},
+			mutationID: MutationCacheLockChanged,
+			sourceID:   "file-cache-locks:" + objectID.String(),
+		},
+		{
+			name:       "deletion queue",
+			event:      DeletionQueueContributionChanged{Contribution: DeletionQueueContribution{DeletionQueueEntries: 1}},
+			mutationID: MutationDeletionQueueChanged,
+			sourceID:   "deletion-queue",
+		},
+		{
+			name: "cleanup candidates",
+			event: CleanupCandidateContributionChanged{
+				Contribution: CleanupCandidateContribution{
+					CleanupCandidateCount: 1, CleanupCandidateFileCount: 2,
+					CleanupCandidateFileBytes: 8192, CleanupCandidateReclaimableBytes: 8192,
+				},
+				CleanupCandidates: []CleanupCandidate{{
+					Method: CleanupMethodDeleteOldVersion, DriveIndex: 0,
+					FileCount: 2, FileBytes: 8192, ReclaimableBytes: 8192,
+				}},
+			},
+			mutationID: MutationCleanupCandidateChanged,
+			sourceID:   "cleanup-candidates",
+		},
+		{
+			name:       "writeback queue",
+			event:      WritebackQueueContributionChanged{Contribution: WritebackQueueContribution{WritebackQueueEntries: 1}},
+			mutationID: MutationWritebackQueueChanged,
+			sourceID:   "writeback-queue",
+		},
+		{
+			name:       "protected object",
+			event:      ProtectedObjectContributionChanged{Contribution: ProtectedObjectContribution{ProtectedObjectEntries: 1}},
+			mutationID: MutationProtectedObjectChanged,
+			sourceID:   "protected-objects",
+		},
+		{
+			name:       "initialization warning",
+			event:      InitializationWarningContributionChanged{Contribution: InitializationWarningContribution{InitializationWarnings: 1}},
+			mutationID: MutationInitializationWarningChanged,
+			sourceID:   "initialization-warnings",
+		},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := test.event.Kind(); got != test.kind {
-				t.Fatalf("Kind() = %q, want %q", got, test.kind)
+			if test.event.Kind() != EventRuntimeContributionChanged {
+				t.Fatalf("event kind = %q", test.event.Kind())
 			}
-			switch event := test.event.(type) {
-			case PhysicalFileCreated:
-				if event.FileKey != key {
-					t.Fatalf("FileKey = %#v, want %#v", event.FileKey, key)
-				}
-			case PhysicalFileRemoved:
-				if event.FileKey != key {
-					t.Fatalf("FileKey = %#v, want %#v", event.FileKey, key)
-				}
-			case PhysicalFileRemovedMissing:
-				if event.FileKey != key {
-					t.Fatalf("FileKey = %#v, want %#v", event.FileKey, key)
-				}
-			case PhysicalFileMissingConfirmed:
-				if event.FileKey != key {
-					t.Fatalf("FileKey = %#v, want %#v", event.FileKey, key)
-				}
-			case PhysicalFileRestored:
-				if event.FileKey != key {
-					t.Fatalf("FileKey = %#v, want %#v", event.FileKey, key)
-				}
-			default:
-				t.Fatalf("unexpected event type %T", test.event)
+			if test.event.MutationID() != test.mutationID {
+				t.Fatalf("mutation ID = %q, want %q", test.event.MutationID(), test.mutationID)
+			}
+			if test.event.SourceID() != test.sourceID {
+				t.Fatalf("source ID = %q, want %q", test.event.SourceID(), test.sourceID)
+			}
+			validatable, ok := test.event.(ValidatableEvent)
+			if !ok {
+				t.Fatal("runtime event does not expose payload validation")
+			}
+			if err := validatable.Validate(); err != nil {
+				t.Fatalf("validate runtime event: %v", err)
 			}
 		})
 	}
 }
 
-// MetricsContractTest: namespace-unlinked
-func TestNamespaceUnlinkedDoesNotCarryPhysicalInventory(t *testing.T) {
-	objectID := shared.ObjectID{
-		0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0x4d, 0xef,
-		0x8a, 0xbc, 0x12, 0x34, 0x56, 0x78, 0x90, 0xab,
+// MetricsEventContractTest: physical-file-created
+// MetricsEventContractTest: physical-file-removed-present
+// MetricsEventContractTest: physical-file-removed-missing
+// MetricsEventContractTest: physical-file-read-failed
+// MetricsEventContractTest: physical-file-restored
+// MetricsEventContractTest: namespace-unlinked
+func TestCleanupMethodValuesMatchContract(t *testing.T) {
+	if CleanupMethodDeleteOldVersion != 1 || CleanupMethodPreserveAbnormal != 2 {
+		t.Fatalf("cleanup method values = (%d, %d), want (1, 2)",
+			CleanupMethodDeleteOldVersion, CleanupMethodPreserveAbnormal)
 	}
-	event := NamespaceUnlinked{ObjectID: objectID}
-	if event.Kind() != EventNamespaceUnlinked {
-		t.Fatalf("Kind() = %q, want %q", event.Kind(), EventNamespaceUnlinked)
+}
+
+func TestCleanupCandidateEventRejectsInconsistentSummary(t *testing.T) {
+	event := CleanupCandidateContributionChanged{
+		Contribution: CleanupCandidateContribution{
+			CleanupCandidateCount: 1, CleanupCandidateFileCount: 3,
+			CleanupCandidateFileBytes: 8192, CleanupCandidateReclaimableBytes: 8192,
+		},
+		CleanupCandidates: []CleanupCandidate{{
+			Method: CleanupMethodDeleteOldVersion, DriveIndex: 0,
+			FileCount: 2, FileBytes: 8192, ReclaimableBytes: 8192,
+		}},
 	}
-	if event.ObjectID != objectID {
-		t.Fatalf("ObjectID = %v, want %v", event.ObjectID, objectID)
+	if err := event.Validate(); err == nil {
+		t.Fatal("expected inconsistent cleanup candidate summary to fail validation")
+	}
+}
+
+func TestInventoryMutationEventContract(t *testing.T) {
+	objectID := mustMetricsObjectID(t)
+	layoutID, err := storage.ParseLayoutID("M2D1")
+	if err != nil {
+		t.Fatalf("parse layout ID: %v", err)
+	}
+	fileKey := storage.FileKey{
+		ObjectID: objectID, StripeVersion: 7, LayoutID: layoutID, StripeID: 1,
+	}
+	tests := []struct {
+		name       string
+		event      InventoryMutationEvent
+		kind       EventKind
+		mutationID MutationID
+	}{
+		{"created", PhysicalFileCreated{FileKey: fileKey}, EventPhysicalFileCreated, MutationPhysicalFileCreated},
+		{"removed present", PhysicalFileRemoved{FileKey: fileKey}, EventPhysicalFileRemovedPresent, MutationPhysicalFileRemovedPresent},
+		{"removed missing", PhysicalFileRemovedMissing{FileKey: fileKey}, EventPhysicalFileRemovedMissing, MutationPhysicalFileRemovedMissing},
+		{"read missing", PhysicalFileMissingConfirmed{FileKey: fileKey}, EventPhysicalFileReadFailed, MutationPhysicalFileReadFailed},
+		{"restored", PhysicalFileRestored{FileKey: fileKey}, EventPhysicalFileRestored, MutationPhysicalFileRestored},
+		{"namespace unlinked", NamespaceUnlinked{ObjectID: objectID}, EventNamespaceUnlinked, MutationNamespaceUnlinked},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if test.event.Kind() != test.kind {
+				t.Fatalf("event kind = %q, want %q", test.event.Kind(), test.kind)
+			}
+			if test.event.MutationID() != test.mutationID {
+				t.Fatalf("mutation ID = %q, want %q", test.event.MutationID(), test.mutationID)
+			}
+			validatable, ok := test.event.(ValidatableEvent)
+			if !ok {
+				t.Fatal("inventory event does not expose validation")
+			}
+			if err := validatable.Validate(); err != nil {
+				t.Fatalf("validate event: %v", err)
+			}
+		})
+	}
+}
+
+// MetricsEventContractTest: operation-completed
+func TestOperationEventContract(t *testing.T) {
+	if got, want := len([]OperationName{
+		OperationCreate, OperationMkdir, OperationSymlink, OperationLink, OperationUnlink,
+		OperationRmdir, OperationRename, OperationLookup, OperationGetAttr, OperationReadDir,
+		OperationOpen, OperationRelease, OperationRead, OperationWrite, OperationTruncate,
+		OperationSetAttr, OperationReadLink, OperationFlush, OperationFsync, OperationStatFs,
+		OperationCleanup, OperationInspectNamespace, OperationGetMetrics, OperationStartCleanupWorker,
+		OperationStopCleanupWorker, OperationSetCleanupPermissionStore, OperationWritebackNext,
+		OperationEvictCleanStripeCache,
+	}), 28; got != want {
+		t.Fatalf("operation name count = %d, want %d", got, want)
+	}
+
+	valid := OperationCompleted{Name: OperationRead, Duration: 2 * time.Millisecond, Success: true}
+	if valid.Kind() != EventOperationCompleted {
+		t.Fatalf("event kind = %q", valid.Kind())
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("validate successful operation: %v", err)
+	}
+	failed := OperationCompleted{Name: OperationRead, Duration: time.Millisecond, ErrorType: "not_found"}
+	if err := failed.Validate(); err != nil {
+		t.Fatalf("validate failed operation: %v", err)
+	}
+	for _, invalid := range []OperationCompleted{
+		{Name: "UnlistedOperation", Success: true},
+		{Name: OperationRead, Duration: -1, Success: true},
+		{Name: OperationRead, Success: true, ErrorType: "not_found"},
+		{Name: OperationRead, Success: false},
+	} {
+		if err := invalid.Validate(); err == nil {
+			t.Fatalf("expected invalid operation event to fail: %+v", invalid)
+		}
+	}
+}
+
+// MetricsEventContractTest: read-error-observed
+func TestReadErrorEventContract(t *testing.T) {
+	objectID := mustMetricsObjectID(t)
+	valid := ReadErrorObserved{ObjectID: objectID, ErrorType: "not_found"}
+	if valid.Kind() != EventReadErrorObserved {
+		t.Fatalf("event kind = %q", valid.Kind())
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("validate read error: %v", err)
+	}
+	for _, invalid := range []ReadErrorObserved{
+		{ObjectID: objectID, ErrorType: "context_canceled"},
+		{ObjectID: objectID, ErrorType: "deadline_exceeded"},
+		{ObjectID: objectID},
+		{ErrorType: "not_found"},
+	} {
+		if err := invalid.Validate(); err == nil {
+			t.Fatalf("expected invalid read-error event to fail: %+v", invalid)
+		}
+	}
+}
+
+func TestTypedEventPayloadFieldCoverage(t *testing.T) {
+	tests := []struct {
+		name   string
+		typeOf reflect.Type
+		want   []string
+	}{
+		{"NamespaceObjectEvent", reflect.TypeOf(NamespaceObjectContributionChanged{}), []string{"contribution"}},
+		{"DirectoryEntryEvent", reflect.TypeOf(DirectoryEntryContributionChanged{}), []string{"contribution"}},
+		{"SymlinkTargetEvent", reflect.TypeOf(SymlinkTargetContributionChanged{}), []string{"contribution"}},
+		{"StripeCacheEntryEvent", reflect.TypeOf(StripeCacheContributionChanged{}), []string{"objectID", "contribution"}},
+		{"ZeroRangeEvent", reflect.TypeOf(ZeroRangeContributionChanged{}), []string{"objectID", "contribution"}},
+		{"CacheLockEvent", reflect.TypeOf(CacheLockContributionChanged{}), []string{"objectID", "contribution"}},
+		{"DeletionQueueEvent", reflect.TypeOf(DeletionQueueContributionChanged{}), []string{"contribution"}},
+		{"CleanupCandidateEvent", reflect.TypeOf(CleanupCandidateContributionChanged{}), []string{"contribution", "cleanupCandidates"}},
+		{"WritebackQueueEvent", reflect.TypeOf(WritebackQueueContributionChanged{}), []string{"contribution"}},
+		{"ProtectedObjectEvent", reflect.TypeOf(ProtectedObjectContributionChanged{}), []string{"contribution"}},
+		{"InitializationWarningEvent", reflect.TypeOf(InitializationWarningContributionChanged{}), []string{"contribution"}},
+		{"PhysicalFileCreatedEvent", reflect.TypeOf(PhysicalFileCreated{}), []string{"fileKey"}},
+		{"PhysicalFileRemovedPresentEvent", reflect.TypeOf(PhysicalFileRemoved{}), []string{"fileKey"}},
+		{"PhysicalFileRemovedMissingEvent", reflect.TypeOf(PhysicalFileRemovedMissing{}), []string{"fileKey"}},
+		{"PhysicalFileReadFailedEvent", reflect.TypeOf(PhysicalFileMissingConfirmed{}), []string{"fileKey"}},
+		{"PhysicalFileRestoredEvent", reflect.TypeOf(PhysicalFileRestored{}), []string{"fileKey"}},
+		{"NamespaceUnlinkedEvent", reflect.TypeOf(NamespaceUnlinked{}), []string{"objectID"}},
+		{"OperationEvent", reflect.TypeOf(OperationCompleted{}), []string{"name", "duration", "success", "errorType"}},
+		{"ReadErrorEvent", reflect.TypeOf(ReadErrorObserved{}), []string{"objectID", "errorType"}},
+		{"QueuedEventEnvelope", reflect.TypeOf(EventEnvelope{}), []string{"id", "baseRevision", "targetRevision", "event"}},
+		{"InventoryMetrics", reflect.TypeOf(InventoryMetrics{}), []string{"complete", "revision", "stripeCount", "objectCount", "registeredPhysicalFileCount", "confirmedMissingFileCount", "recoverableMissingFiles", "unrecoverableMissingFiles"}},
+		{"StorageFileKey", reflect.TypeOf(storage.FileKey{}), []string{"objectID", "stripeVersion", "layoutID", "stripeID"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := make([]string, test.typeOf.NumField())
+			for i := range got {
+				field := test.typeOf.Field(i).Name
+				if field == "ID" {
+					got[i] = "id"
+				} else {
+					got[i] = strings.ToLower(field[:1]) + field[1:]
+				}
+			}
+			sort.Strings(got)
+			want := append([]string(nil), test.want...)
+			sort.Strings(want)
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("Go payload fields = %v, CUE contract fields = %v", got, want)
+			}
+		})
+	}
+}
+
+func TestRuntimeValueAndReducerRecordFieldCoverage(t *testing.T) {
+	tests := []struct {
+		name   string
+		typeOf reflect.Type
+		want   []string
+	}{
+		{
+			name:   "RuntimeValues",
+			typeOf: reflect.TypeOf(RuntimeValues{}),
+			want: []string{
+				"namespaceObjectCount", "headerIndexEntries", "directoryEntryCount", "symlinkTargetBytes",
+				"stripeCacheEntries", "stripeCacheDataBytes", "zeroStripeRangeCount", "stripeCacheLockEntries",
+				"deletionQueueEntries", "cleanupCandidateCount", "cleanupCandidateFileCount",
+				"cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes", "writebackQueueEntries",
+				"protectedObjectEntries", "initializationWarnings",
+			},
+		},
+		{
+			name:   "RuntimeContribution",
+			typeOf: reflect.TypeOf(RuntimeContribution{}),
+			want:   []string{"sourceID", "values", "cleanupCandidates"},
+		},
+		{
+			name:   "NamespaceObjectContribution",
+			typeOf: reflect.TypeOf(NamespaceObjectContribution{}),
+			want:   []string{"namespaceObjectCount", "headerIndexEntries"},
+		},
+		{
+			name:   "DirectoryEntryContribution",
+			typeOf: reflect.TypeOf(DirectoryEntryContribution{}),
+			want:   []string{"directoryEntryCount"},
+		},
+		{
+			name:   "SymlinkTargetContribution",
+			typeOf: reflect.TypeOf(SymlinkTargetContribution{}),
+			want:   []string{"symlinkTargetBytes"},
+		},
+		{
+			name:   "StripeCacheContribution",
+			typeOf: reflect.TypeOf(StripeCacheContribution{}),
+			want:   []string{"stripeCacheEntries", "stripeCacheDataBytes"},
+		},
+		{
+			name:   "ZeroRangeContribution",
+			typeOf: reflect.TypeOf(ZeroRangeContribution{}),
+			want:   []string{"zeroStripeRangeCount"},
+		},
+		{
+			name:   "CacheLockContribution",
+			typeOf: reflect.TypeOf(CacheLockContribution{}),
+			want:   []string{"stripeCacheLockEntries"},
+		},
+		{
+			name:   "DeletionQueueContribution",
+			typeOf: reflect.TypeOf(DeletionQueueContribution{}),
+			want:   []string{"deletionQueueEntries"},
+		},
+		{
+			name:   "CleanupCandidateContribution",
+			typeOf: reflect.TypeOf(CleanupCandidateContribution{}),
+			want:   []string{"cleanupCandidateCount", "cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes"},
+		},
+		{
+			name:   "WritebackQueueContribution",
+			typeOf: reflect.TypeOf(WritebackQueueContribution{}),
+			want:   []string{"writebackQueueEntries"},
+		},
+		{
+			name:   "ProtectedObjectContribution",
+			typeOf: reflect.TypeOf(ProtectedObjectContribution{}),
+			want:   []string{"protectedObjectEntries"},
+		},
+		{
+			name:   "InitializationWarningContribution",
+			typeOf: reflect.TypeOf(InitializationWarningContribution{}),
+			want:   []string{"initializationWarnings"},
+		},
+		{
+			name:   "RuntimeAggregate",
+			typeOf: reflect.TypeOf(RuntimeAggregate{}),
+			want: []string{
+				"namespaceObjectCount", "headerIndexEntries", "directoryEntryCount", "symlinkTargetBytes",
+				"stripeCacheEntries", "stripeCacheDataBytes", "zeroStripeRangeCount", "stripeCacheLockEntries",
+				"deletionQueueEntries", "cleanupCandidateCount", "cleanupCandidateFileCount",
+				"cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes", "writebackQueueEntries",
+				"protectedObjectEntries", "initializationWarnings", "recoverableMissingFiles", "unrecoverableMissingFiles",
+			},
+		},
+		{
+			name:   "RuntimeInitialState",
+			typeOf: reflect.TypeOf(RuntimeInitialState{}),
+			want:   []string{"sourceSnapshotComplete", "sourceRevision", "appliedRevision", "contributions", "inventoryAggregate", "aggregate"},
+		},
+		{
+			name:   "ContributionDelta",
+			typeOf: reflect.TypeOf(ContributionDelta{}),
+			want:   []string{"eventID", "revision", "mutationID", "sourceID", "deliveryCount", "effectiveApplicationCount", "before", "after"},
+		},
+		{
+			name:   "EventEnvelope",
+			typeOf: reflect.TypeOf(EventEnvelope{}),
+			want:   []string{"id", "baseRevision", "targetRevision", "event"},
+		},
+		{
+			name:   "InventoryMetrics",
+			typeOf: reflect.TypeOf(InventoryMetrics{}),
+			want:   []string{"complete", "revision", "stripeCount", "objectCount", "registeredPhysicalFileCount", "confirmedMissingFileCount", "recoverableMissingFiles", "unrecoverableMissingFiles"},
+		},
+		{
+			name:   "CleanupCandidate",
+			typeOf: reflect.TypeOf(CleanupCandidate{}),
+			want:   []string{"method", "driveIndex", "fileCount", "fileBytes", "reclaimableBytes"},
+		},
+		{
+			name:   "StorageFileKey",
+			typeOf: reflect.TypeOf(storage.FileKey{}),
+			want:   []string{"objectID", "stripeVersion", "layoutID", "stripeID"},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var fieldNames func(reflect.Type) []string
+			fieldNames = func(typeOf reflect.Type) []string {
+				var names []string
+				for i := 0; i < typeOf.NumField(); i++ {
+					field := typeOf.Field(i)
+					if field.Anonymous {
+						names = append(names, fieldNames(field.Type)...)
+						continue
+					}
+					name := field.Name
+					if name == "ID" {
+						names = append(names, "id")
+					} else {
+						names = append(names, strings.ToLower(name[:1])+name[1:])
+					}
+				}
+				return names
+			}
+			got := fieldNames(test.typeOf)
+			sort.Strings(got)
+			want := append([]string(nil), test.want...)
+			sort.Strings(want)
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("Go fields = %v, CUE contract fields = %v", got, want)
+			}
+		})
+	}
+}
+
+func TestCleanupCandidateCountCanExceedGroupedDetailCount(t *testing.T) {
+	event := CleanupCandidateContributionChanged{
+		Contribution: CleanupCandidateContribution{
+			CleanupCandidateCount: 6, CleanupCandidateFileCount: 6,
+			CleanupCandidateFileBytes: 12288, CleanupCandidateReclaimableBytes: 12288,
+		},
+		CleanupCandidates: []CleanupCandidate{{
+			Method: CleanupMethodDeleteOldVersion, DriveIndex: 0,
+			FileCount: 6, FileBytes: 12288, ReclaimableBytes: 12288,
+		}},
+	}
+	if err := event.Validate(); err != nil {
+		t.Fatalf("validate grouped cleanup candidate summary: %v", err)
 	}
 }

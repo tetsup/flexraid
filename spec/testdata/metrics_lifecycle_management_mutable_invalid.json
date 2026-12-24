@@ -23,7 +23,13 @@
       "eventIdentityIsIdempotent": true,
       "globalRevisionIsMonotonic": true,
       "snapshotPublication": "AtomicImmutableSnapshot",
-      "readersObservePartialAggregation": false
+      "readersObservePartialAggregation": false,
+      "queueImplementation": "UnboundedFIFO",
+      "queueConsumerCount": 1,
+      "publishCompletion": "AcceptedIntoQueue",
+      "eventRevisionAssignedBy": "Reducer",
+      "acceptedEventsDrainedOnClose": true,
+      "reducerErrorsAreReported": true
     },
     "managementRead": {
       "consumer": "Management",

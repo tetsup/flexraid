@@ -1,0 +1,10 @@
+{
+  "event": {
+    "eventKind": "runtime-contribution-replaced",
+    "mutationID": "symlink-target-changed",
+    "sourceID": "namespace",
+    "contribution": {
+      "symlinkTargetBytes": 24
+    }
+  }
+}

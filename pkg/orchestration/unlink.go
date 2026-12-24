@@ -7,6 +7,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/shared"
 )
 
@@ -35,9 +36,19 @@ func (layer *Orchestration) Unlink(request UnlinkRequest) (response UnlinkRespon
 			}
 		}
 	}()
+	parentBefore := layer.getObject(request.ParentID)
+	var unlinkedObjectID shared.ObjectID
+	if parentBefore != nil {
+		if object := parentBefore.children[request.Name]; object != nil {
+			unlinkedObjectID = object.header.ObjectID
+		}
+	}
 	response, err = layer.unlinkLocked(request)
 	if err != nil {
 		return response, err
+	}
+	if unlinkedObjectID != (shared.ObjectID{}) {
+		layer.publishMetricsEvent(request.Context, metrics.NamespaceUnlinked{ObjectID: unlinkedObjectID})
 	}
 	parent := layer.getObject(request.ParentID)
 	if err = layer.touchDirectoryLocked(request.Context, parent, time.Now()); err != nil {
@@ -119,7 +130,7 @@ func (layer *Orchestration) unlinkFile(ctx context.Context, parent, object *runt
 	}
 	delete(parent.children, next.Name)
 	if layer.metrics != nil {
-		layer.metrics.updateRuntimeSource("namespace", "directory-entry-added-removed", func(memory *RuntimeMemoryMetrics) {
+		layer.updateRuntimeSource("namespace", metrics.MutationDirectoryEntryAddedRemoved, func(memory *RuntimeMemoryMetrics) {
 			if memory.DirectoryEntryCount > 0 {
 				memory.DirectoryEntryCount--
 			}
@@ -153,14 +164,14 @@ func (layer *Orchestration) unlinkNamedObject(ctx context.Context, parent, objec
 	}
 	delete(parent.children, next.Name)
 	if layer.metrics != nil {
-		layer.metrics.updateRuntimeSource("namespace", "directory-entry-added-removed", func(memory *RuntimeMemoryMetrics) {
+		layer.updateRuntimeSource("namespace", metrics.MutationDirectoryEntryAddedRemoved, func(memory *RuntimeMemoryMetrics) {
 			if memory.DirectoryEntryCount > 0 {
 				memory.DirectoryEntryCount--
 			}
 		})
 		if object.header.Kind == objectKindSymlink {
 			bytes := uint64(len(object.linkTarget))
-			layer.metrics.updateRuntimeSource("namespace", "symlink-target-changed", func(memory *RuntimeMemoryMetrics) {
+			layer.updateRuntimeSource("namespace", metrics.MutationSymlinkTargetChanged, func(memory *RuntimeMemoryMetrics) {
 				if bytes >= memory.SymlinkTargetBytes {
 					memory.SymlinkTargetBytes = 0
 				} else {
@@ -197,14 +208,14 @@ func (layer *Orchestration) unlinkHardLink(ctx context.Context, parent, object *
 	layer.putHeader(nextLink.ObjectID, nextLink)
 	delete(parent.children, nextLink.Name)
 	if layer.metrics != nil {
-		layer.metrics.updateRuntimeSource("namespace", "directory-entry-added-removed", func(memory *RuntimeMemoryMetrics) {
+		layer.updateRuntimeSource("namespace", metrics.MutationDirectoryEntryAddedRemoved, func(memory *RuntimeMemoryMetrics) {
 			if memory.DirectoryEntryCount > 0 {
 				memory.DirectoryEntryCount--
 			}
 		})
 	}
 	if layer.metrics != nil {
-		layer.metrics.updateRuntimeSource("namespace", "directory-entry-added-removed", func(memory *RuntimeMemoryMetrics) {
+		layer.updateRuntimeSource("namespace", metrics.MutationDirectoryEntryAddedRemoved, func(memory *RuntimeMemoryMetrics) {
 			if memory.DirectoryEntryCount > 0 {
 				memory.DirectoryEntryCount--
 			}

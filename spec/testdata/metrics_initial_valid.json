@@ -19,8 +19,6 @@
           "writebackQueueEntries": 0,
           "protectedObjectEntries": 0,
           "initializationWarnings": 0,
-          "recoverableMissingFiles": 0,
-          "unrecoverableMissingFiles": 0,
           "headerIndexEntries": 0,
           "cleanupCandidateFileCount": 0,
           "cleanupCandidateFileBytes": 0,
@@ -42,13 +40,41 @@
           "writebackQueueEntries": 0,
           "protectedObjectEntries": 0,
           "initializationWarnings": 0,
-          "recoverableMissingFiles": 0,
-          "unrecoverableMissingFiles": 0,
           "headerIndexEntries": 0,
           "cleanupCandidateFileCount": 0,
           "cleanupCandidateFileBytes": 0,
           "cleanupCandidateReclaimableBytes": 0
         }
+      },
+      {
+        "sourceID": "cleanup-candidates",
+        "values": {
+          "namespaceObjectCount": 0,
+          "headerIndexEntries": 0,
+          "directoryEntryCount": 0,
+          "symlinkTargetBytes": 0,
+          "stripeCacheEntries": 0,
+          "stripeCacheDataBytes": 0,
+          "zeroStripeRangeCount": 0,
+          "stripeCacheLockEntries": 0,
+          "deletionQueueEntries": 0,
+          "cleanupCandidateCount": 6,
+          "cleanupCandidateFileCount": 6,
+          "cleanupCandidateFileBytes": 12288,
+          "cleanupCandidateReclaimableBytes": 8192,
+          "writebackQueueEntries": 0,
+          "protectedObjectEntries": 0,
+          "initializationWarnings": 0
+        },
+        "cleanupCandidates": [
+          {
+            "method": 1,
+            "driveIndex": 0,
+            "fileCount": 6,
+            "fileBytes": 12288,
+            "reclaimableBytes": 8192
+          }
+        ]
       }
     ],
     "aggregate": {
@@ -60,16 +86,26 @@
       "zeroStripeRangeCount": 0,
       "stripeCacheLockEntries": 0,
       "deletionQueueEntries": 0,
-      "cleanupCandidateCount": 0,
+      "cleanupCandidateCount": 6,
       "writebackQueueEntries": 0,
       "protectedObjectEntries": 0,
       "initializationWarnings": 0,
       "recoverableMissingFiles": 0,
       "unrecoverableMissingFiles": 0,
       "headerIndexEntries": 0,
-      "cleanupCandidateFileCount": 0,
-      "cleanupCandidateFileBytes": 0,
-      "cleanupCandidateReclaimableBytes": 0
+      "cleanupCandidateFileCount": 6,
+      "cleanupCandidateFileBytes": 12288,
+      "cleanupCandidateReclaimableBytes": 8192
+    },
+    "inventoryAggregate": {
+      "complete": true,
+      "revision": 12,
+      "stripeCount": 0,
+      "objectCount": 0,
+      "registeredPhysicalFileCount": 0,
+      "confirmedMissingFileCount": 0,
+      "recoverableMissingFiles": 0,
+      "unrecoverableMissingFiles": 0
     }
   }
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	physicalio "github.com/tetsup/flexraid/pkg/io"
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/shared"
 	"github.com/tetsup/flexraid/pkg/storage"
 )
@@ -96,10 +97,11 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 			read, readErr := d.ios[location.ioIndex].Read(physicalio.ReadRequest{Context: request.Context, Key: location.key})
 			d.recordChunkOperation("Read", readErr)
 			if readErr != nil {
-				if errors.Is(readErr, context.Canceled) || errors.Is(readErr, context.DeadlineExceeded) {
+				if !errors.Is(readErr, os.ErrNotExist) {
 					return response, readErr
 				}
 				d.markChunkMissing(key, info.version, no)
+				d.publishMetricsEvent(request.Context, metrics.PhysicalFileMissingConfirmed{FileKey: location.key})
 				missing = append(missing, no)
 				continue
 			}
@@ -108,7 +110,6 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 			finishDecode(decodeErr)
 			if decodeErr != nil {
 				d.recordIntegrityError()
-				d.markChunkMissing(key, info.version, no)
 				missing = append(missing, no)
 				continue
 			}
@@ -119,7 +120,6 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 	}
 	for _, chunk := range chunks {
 		if info.method.distributionType == distributionParity && len(chunk.data) != int(request.ChunkSize) {
-			d.markChunkMissing(key, info.version, chunk.chunkNo)
 			d.recordIntegrityError()
 			d.recordRecovery(false)
 			d.mapMu.Lock()
@@ -129,7 +129,6 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 			return response, ErrDataCorrupted
 		}
 		if info.method.distributionType == distributionMirror && len(chunk.data) > int(request.ChunkSize) {
-			d.markChunkMissing(key, info.version, chunk.chunkNo)
 			d.recordIntegrityError()
 			d.recordRecovery(false)
 			d.mapMu.Lock()
@@ -266,9 +265,17 @@ func (d *Distribution) repairStripe(request ReadStripeRequest, info *stripeInfo,
 			d.recordChunkOperation("Write", err)
 			if err == nil {
 				location := chunkLocation{ioIndex: index, key: fileKey, totalLength: uint64(len(data)), sizeBytes: uint64(len(encodeChunk(uint64(len(data)), payload)))}
+				d.mapMu.RLock()
+				wasMissing := false
+				stripeKey := stripeIDKey{objectID: request.ObjectID, stripeID: request.StripeID}
+				if versions := d.versions[stripeKey]; versions != nil {
+					if version := versions[info.version]; version != nil {
+						_, wasMissing = version.missing[no]
+					}
+				}
+				d.mapMu.RUnlock()
 				d.mapMu.Lock()
 				info.chunks[no] = location
-				stripeKey := stripeIDKey{objectID: request.ObjectID, stripeID: request.StripeID}
 				if versions := d.versions[stripeKey]; versions != nil {
 					if version := versions[info.version]; version != nil {
 						version.chunks[no] = location
@@ -276,6 +283,9 @@ func (d *Distribution) repairStripe(request ReadStripeRequest, info *stripeInfo,
 					}
 				}
 				d.mapMu.Unlock()
+				if wasMissing {
+					d.publishMetricsEvent(request.Context, metrics.PhysicalFileRestored{FileKey: fileKey})
+				}
 				written = true
 				break
 			}

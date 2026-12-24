@@ -2,7 +2,7 @@ package spec
 
 import "list"
 
-// Metrics values are non-negative contributions owned by one state source.
+// Metrics values are split between runtime source contributions and the inventory aggregate.
 #MetricsValues: close({
 	namespaceObjectCount:             int & >=0
 	headerIndexEntries:               int & >=0
@@ -31,9 +31,29 @@ import "list"
 	"writebackQueueEntries" | "protectedObjectEntries" | "initializationWarnings" |
 	"recoverableMissingFiles" | "unrecoverableMissingFiles"
 
+#MetricsRuntimeValues: close({
+	namespaceObjectCount:             int & >=0
+	headerIndexEntries:               int & >=0
+	directoryEntryCount:              int & >=0
+	symlinkTargetBytes:               int & >=0
+	stripeCacheEntries:               int & >=0
+	stripeCacheDataBytes:             int & >=0
+	zeroStripeRangeCount:             int & >=0
+	stripeCacheLockEntries:           int & >=0
+	deletionQueueEntries:             int & >=0
+	cleanupCandidateCount:            int & >=0
+	cleanupCandidateFileCount:        int & >=0
+	cleanupCandidateFileBytes:        int & >=0
+	cleanupCandidateReclaimableBytes: int & >=0
+	writebackQueueEntries:            int & >=0
+	protectedObjectEntries:           int & >=0
+	initializationWarnings:           int & >=0
+})
+
 #MetricsContribution: close({
 	sourceID: string & !=""
-	values:   #MetricsValues
+	values:   #MetricsRuntimeValues
+	cleanupCandidates?: [...#MetricsCleanupCandidate]
 })
 
 // Aggregate values must equal the sum of all source contributions.
@@ -51,19 +71,21 @@ import "list"
 // [MetricsAggregateIntegrity]
 #MetricsAggregate: {
 	contributions: [...#MetricsContribution]
+	inventory: #MetricsInventoryAggregate
 	aggregate: #MetricsValues
-	let fields = [
+	let runtimeFields = [
 		"namespaceObjectCount", "headerIndexEntries", "directoryEntryCount", "symlinkTargetBytes",
 		"stripeCacheEntries", "stripeCacheDataBytes", "zeroStripeRangeCount",
 		"stripeCacheLockEntries", "deletionQueueEntries", "cleanupCandidateCount",
 		"cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes",
 		"writebackQueueEntries", "protectedObjectEntries", "initializationWarnings",
-		"recoverableMissingFiles", "unrecoverableMissingFiles",
 	]
 	aggregate: {
-		for field in fields {
+		for field in runtimeFields {
 			"\(field)": list.Sum([for _, item in contributions {item.values["\(field)"]}])
 		}
+		recoverableMissingFiles:   inventory.recoverableMissingFiles
+		unrecoverableMissingFiles: inventory.unrecoverableMissingFiles
 	}
 	let sourceIDs = {for _, item in contributions {(item.sourceID): true}}
 	_uniqueContributionSources: true & (len(sourceIDs) == len(contributions))
@@ -77,31 +99,61 @@ import "list"
 	sourceRevision:         int & >=0
 	appliedRevision:        int & >=0
 	contributions: [...#MetricsContribution]
-	aggregate:     #MetricsValues
-	_complete:     true & (sourceSnapshotComplete == true)
-	_sameRevision: true & (appliedRevision == sourceRevision)
-	let fields = [
+	inventoryAggregate: #MetricsInventoryAggregate
+	aggregate:          #MetricsValues
+	_complete:          true & (sourceSnapshotComplete == true && inventoryAggregate.complete)
+	_sameRevision:      true & (appliedRevision == sourceRevision && inventoryAggregate.revision == sourceRevision)
+	let runtimeFields = [
 		"namespaceObjectCount", "headerIndexEntries", "directoryEntryCount", "symlinkTargetBytes",
 		"stripeCacheEntries", "stripeCacheDataBytes", "zeroStripeRangeCount",
 		"stripeCacheLockEntries", "deletionQueueEntries", "cleanupCandidateCount",
 		"cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes",
 		"writebackQueueEntries", "protectedObjectEntries", "initializationWarnings",
-		"recoverableMissingFiles", "unrecoverableMissingFiles",
 	]
-	for field in fields {
-		aggregate: {
+	aggregate: {
+		for field in runtimeFields {
 			"\(field)": list.Sum([for _, item in contributions {item.values["\(field)"]}])
 		}
+		recoverableMissingFiles:   inventoryAggregate.recoverableMissingFiles
+		unrecoverableMissingFiles: inventoryAggregate.unrecoverableMissingFiles
 	}
 	let sourceIDs = {for _, item in contributions {(item.sourceID): true}}
 	_uniqueContributionSources: true & (len(sourceIDs) == len(contributions))
+	let cleanupSources = [for _, item in contributions if item.sourceID == "cleanup-candidates" {item}]
+	if len(cleanupSources) == 1 {
+		if cleanupSources[0].values.cleanupCandidateCount == 0 {
+			_noCandidateDetails: len(cleanupSources[0].cleanupCandidates) == 0
+		}
+		if cleanupSources[0].values.cleanupCandidateCount > 0 {
+			_candidateDetailsPresent: len(cleanupSources[0].cleanupCandidates) > 0
+		}
+		_cleanupCandidateFileCountMatches: true & (aggregate.cleanupCandidateFileCount == list.Sum([for _, item in cleanupSources[0].cleanupCandidates {item.fileCount}]))
+		_cleanupCandidateFileBytesMatches: true & (aggregate.cleanupCandidateFileBytes == list.Sum([for _, item in cleanupSources[0].cleanupCandidates {item.fileBytes}]))
+		_cleanupCandidateReclaimableBytesMatches: true & (aggregate.cleanupCandidateReclaimableBytes == list.Sum([for _, item in cleanupSources[0].cleanupCandidates {item.reclaimableBytes}]))
+	}
+	if len(cleanupSources) == 0 {
+		_noCleanupCandidateSummary: true & (aggregate.cleanupCandidateCount == 0 && aggregate.cleanupCandidateFileCount == 0 && aggregate.cleanupCandidateFileBytes == 0 && aggregate.cleanupCandidateReclaimableBytes == 0)
+	}
 })
 
-// Each declared mutation must identify where it is detected and which metric
-// fields it updates. The inventory itself must be maintained with the design.
+// Each runtime mutation has one typed queue event contract. The event carries
+// only the changed fields for one stable source; the reducer patches its retained
+// contribution and computes the aggregate delta. Physical Missing classification
+// is exclusively owned by the inventory aggregate.
+// [MetricsMutationCoverage]
+#MetricsRuntimeEventKind: "runtime-contribution-replaced"
+#MetricsMutationID:       "namespace-object-created-removed" | "directory-entry-added-removed" | "symlink-target-changed" |
+	"stripe-cache-entry-changed" | "zero-range-changed" | "cache-lock-changed" |
+	"deletion-queue-changed" | "cleanup-candidate-changed" | "writeback-queue-changed" |
+	"protected-object-changed" | "initialization-warning-changed"
+
 #MetricsMutation: close({
+	eventKind:      #MetricsRuntimeEventKind
 	detectionPoint: string & !=""
-	updateOwner:    string & !=""
+	eventSource:    string & !=""
+	sourceIdentity: string & !=""
+	payloadKind:    "AffectedFieldContribution" | "AffectedFieldContributionAndCandidateList"
+	updateOwner:    "Metrics.EventReducer"
 	affectedFields: [...#MetricsField]
 	updatedFields: [...#MetricsField]
 	let affected = {for _, field in affectedFields {(field): true}}
@@ -112,37 +164,365 @@ import "list"
 	_uniqueUpdated:  true & (len(updated) == len(updatedFields))
 })
 
-// [MetricsMutationCoverage]
 #MetricsMutationCoverage: close({
 	mutations: close({
-		"namespace-object-created-removed": #MetricsMutation & {detectionPoint: "putObject/deleteObject and putHeader/deleteHeader", updateOwner: "metricsCollector", affectedFields: ["namespaceObjectCount", "headerIndexEntries"], updatedFields: ["namespaceObjectCount", "headerIndexEntries"]}
-		"directory-entry-added-removed": #MetricsMutation & {detectionPoint: "Namespace children publication/removal", updateOwner: "metricsCollector", affectedFields: ["directoryEntryCount"], updatedFields: ["directoryEntryCount"]}
-		"symlink-target-changed": #MetricsMutation & {detectionPoint: "Symlink publish/removal", updateOwner: "metricsCollector", affectedFields: ["symlinkTargetBytes"], updatedFields: ["symlinkTargetBytes"]}
-		"stripe-cache-entry-changed": #MetricsMutation & {detectionPoint: "updateFileRuntimeMetrics after cache mutation", updateOwner: "metricsCollector", affectedFields: ["stripeCacheEntries", "stripeCacheDataBytes"], updatedFields: ["stripeCacheEntries", "stripeCacheDataBytes"]}
-		"zero-range-changed": #MetricsMutation & {detectionPoint: "updateFileRuntimeMetrics after zero-range mutation", updateOwner: "metricsCollector", affectedFields: ["zeroStripeRangeCount"], updatedFields: ["zeroStripeRangeCount"]}
-		"cache-lock-changed": #MetricsMutation & {detectionPoint: "updateFileRuntimeMetrics after stripe-lock-set mutation", updateOwner: "metricsCollector", affectedFields: ["stripeCacheLockEntries"], updatedFields: ["stripeCacheLockEntries"]}
-		"deletion-queue-changed": #MetricsMutation & {detectionPoint: "enqueueDeletion/removeDeletion", updateOwner: "metricsCollector", affectedFields: ["deletionQueueEntries"], updatedFields: ["deletionQueueEntries"]}
-		"cleanup-candidate-changed": #MetricsMutation & {detectionPoint: "rebuildCleanupCandidateQueue/removeCleanupCandidates", updateOwner: "metricsCollector", affectedFields: ["cleanupCandidateCount", "cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes"], updatedFields: ["cleanupCandidateCount", "cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes"]}
-		"writeback-queue-changed": #MetricsMutation & {detectionPoint: "enqueueDirtyWritebackLocked/dequeueWriteback/requeueWriteback", updateOwner: "metricsCollector", affectedFields: ["writebackQueueEntries"], updatedFields: ["writebackQueueEntries"]}
-		"protected-object-changed": #MetricsMutation & {detectionPoint: "addProtected", updateOwner: "metricsCollector", affectedFields: ["protectedObjectEntries"], updatedFields: ["protectedObjectEntries"]}
-		"initialization-warning-changed": #MetricsMutation & {detectionPoint: "addInitializationWarning", updateOwner: "metricsCollector", affectedFields: ["initializationWarnings"], updatedFields: ["initializationWarnings"]}
-		"distribution-state-changed": #MetricsMutation & {detectionPoint: "startup snapshot and confirmed Distribution read failures; clear only after committed repair or replacement", updateOwner: "metricsCollector", affectedFields: ["recoverableMissingFiles", "unrecoverableMissingFiles"], updatedFields: ["recoverableMissingFiles", "unrecoverableMissingFiles"]}
+		"namespace-object-created-removed": #MetricsMutation & {
+			eventKind:      #MetricsRuntimeEventKind
+			detectionPoint: "Successful Namespace Object and Header index insertion/removal"
+			eventSource:    "Orchestration putObject/deleteObject and putHeader/deleteHeader commit boundaries"
+			sourceIdentity: "namespace"
+			payloadKind:    "AffectedFieldContribution"
+			affectedFields: ["namespaceObjectCount", "headerIndexEntries"]
+			updatedFields: ["namespaceObjectCount", "headerIndexEntries"]
+		}
+		"directory-entry-added-removed": #MetricsMutation & {
+			eventKind:      #MetricsRuntimeEventKind
+			detectionPoint: "Successful Directory children entry insertion/removal/move"
+			eventSource:    "Orchestration Create, Mkdir, Symlink, Link, Unlink, Rmdir and Rename commit boundaries"
+			sourceIdentity: "namespace"
+			payloadKind:    "AffectedFieldContribution"
+			affectedFields: ["directoryEntryCount"]
+			updatedFields: ["directoryEntryCount"]
+		}
+		"symlink-target-changed": #MetricsMutation & {
+			eventKind:      #MetricsRuntimeEventKind
+			detectionPoint: "Successful Symlink target publication/removal"
+			eventSource:    "Orchestration Symlink and Unlink commit boundaries"
+			sourceIdentity: "namespace"
+			payloadKind:    "AffectedFieldContribution"
+			affectedFields: ["symlinkTargetBytes"]
+			updatedFields: ["symlinkTargetBytes"]
+		}
+		"stripe-cache-entry-changed": #MetricsMutation & {
+			eventKind:      #MetricsRuntimeEventKind
+			detectionPoint: "Stripe Cache entry/data bytes changed or removed"
+			eventSource:    "Orchestration file Cache mutation and eviction commit boundaries"
+			sourceIdentity: "file-cache:<ObjectID>"
+			payloadKind:    "AffectedFieldContribution"
+			affectedFields: ["stripeCacheEntries", "stripeCacheDataBytes"]
+			updatedFields: ["stripeCacheEntries", "stripeCacheDataBytes"]
+		}
+		"zero-range-changed": #MetricsMutation & {
+			eventKind:      #MetricsRuntimeEventKind
+			detectionPoint: "Zero Stripe Range set changed"
+			eventSource:    "Orchestration file zero-range mutation commit boundaries"
+			sourceIdentity: "file-zero-ranges:<ObjectID>"
+			payloadKind:    "AffectedFieldContribution"
+			affectedFields: ["zeroStripeRangeCount"]
+			updatedFields: ["zeroStripeRangeCount"]
+		}
+		"cache-lock-changed": #MetricsMutation & {
+			eventKind:      #MetricsRuntimeEventKind
+			detectionPoint: "Stripe Cache lock set changed"
+			eventSource:    "Orchestration Stripe Cache lock-set mutation commit boundaries"
+			sourceIdentity: "file-cache-locks:<ObjectID>"
+			payloadKind:    "AffectedFieldContribution"
+			affectedFields: ["stripeCacheLockEntries"]
+			updatedFields: ["stripeCacheLockEntries"]
+		}
+		"deletion-queue-changed": #MetricsMutation & {
+			eventKind:      #MetricsRuntimeEventKind
+			detectionPoint: "Deletion queue entry inserted or removed"
+			eventSource:    "Orchestration enqueueDeletion and removeDeletion commit boundaries"
+			sourceIdentity: "deletion-queue"
+			payloadKind:    "AffectedFieldContribution"
+			affectedFields: ["deletionQueueEntries"]
+			updatedFields: ["deletionQueueEntries"]
+		}
+		"cleanup-candidate-changed": #MetricsMutation & {
+			eventKind:      #MetricsRuntimeEventKind
+			detectionPoint: "Cleanup candidate set and its file/reclaimable totals replaced"
+			eventSource:    "Orchestration cleanup candidate rebuild and removal commit boundaries"
+			sourceIdentity: "cleanup-candidates"
+			payloadKind:    "AffectedFieldContributionAndCandidateList"
+			affectedFields: ["cleanupCandidateCount", "cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes"]
+			updatedFields: ["cleanupCandidateCount", "cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes"]
+		}
+		"writeback-queue-changed": #MetricsMutation & {
+			eventKind:      #MetricsRuntimeEventKind
+			detectionPoint: "Dirty writeback queue entry inserted, dequeued or requeued"
+			eventSource:    "Orchestration enqueueDirtyWritebackLocked, dequeueWriteback and requeueWriteback commit boundaries"
+			sourceIdentity: "writeback-queue"
+			payloadKind:    "AffectedFieldContribution"
+			affectedFields: ["writebackQueueEntries"]
+			updatedFields: ["writebackQueueEntries"]
+		}
+		"protected-object-changed": #MetricsMutation & {
+			eventKind:      #MetricsRuntimeEventKind
+			detectionPoint: "Object inserted into or removed from protected-object set"
+			eventSource:    "Orchestration protected-object set mutation commit boundaries"
+			sourceIdentity: "protected-objects"
+			payloadKind:    "AffectedFieldContribution"
+			affectedFields: ["protectedObjectEntries"]
+			updatedFields: ["protectedObjectEntries"]
+		}
+		"initialization-warning-changed": #MetricsMutation & {
+			eventKind:      #MetricsRuntimeEventKind
+			detectionPoint: "Initialization warning appended or cleared"
+			eventSource:    "Orchestration initialization warning mutation commit boundaries"
+			sourceIdentity: "initialization-warnings"
+			payloadKind:    "AffectedFieldContribution"
+			affectedFields: ["initializationWarnings"]
+			updatedFields: ["initializationWarnings"]
+		}
+
 	})
 })
 
-// A detected event replaces one source's old contribution with its new one.
-// Delivery may be repeated, but the event has one effective application.
+// distribution.CleanupMethod is uint8: 1=DeleteOldVersion, 2=PreserveAbnormal.
+#MetricsCleanupMethod: 1 | 2
+#MetricsCleanupCandidate: close({
+	method:           #MetricsCleanupMethod
+	driveIndex:       int & >=0
+	fileCount:        int & >=0
+	fileBytes:        int & >=0
+	reclaimableBytes: int & >=0
+})
+
+// A runtime event is a typed patch containing only the fields owned by its
+// mutation. The reducer merges this patch into the retained complete source
+// contribution, then computes the before/after delta. Queue identity/revision
+// metadata is kept in #MetricsQueuedEventEnvelope.
+#MetricsNamespaceObjectContribution: close({
+	namespaceObjectCount: int & >=0
+	headerIndexEntries:   int & >=0
+})
+#MetricsNamespaceObjectEvent: close({
+	eventKind:    #MetricsRuntimeEventKind
+	mutationID:   "namespace-object-created-removed"
+	sourceID:     "namespace"
+	contribution: #MetricsNamespaceObjectContribution
+})
+
+#MetricsDirectoryEntryContribution: close({
+	directoryEntryCount: int & >=0
+})
+#MetricsDirectoryEntryEvent: close({
+	eventKind:    #MetricsRuntimeEventKind
+	mutationID:   "directory-entry-added-removed"
+	sourceID:     "namespace"
+	contribution: #MetricsDirectoryEntryContribution
+})
+
+#MetricsSymlinkTargetContribution: close({
+	symlinkTargetBytes: int & >=0
+})
+#MetricsSymlinkTargetEvent: close({
+	eventKind:    #MetricsRuntimeEventKind
+	mutationID:   "symlink-target-changed"
+	sourceID:     "namespace"
+	contribution: #MetricsSymlinkTargetContribution
+})
+
+#MetricsStripeCacheEntryContribution: close({
+	stripeCacheEntries:   int & >=0
+	stripeCacheDataBytes: int & >=0
+})
+#MetricsStripeCacheEntryEvent: close({
+	eventKind:    #MetricsRuntimeEventKind
+	mutationID:   "stripe-cache-entry-changed"
+	sourceID:     string & =~"^file-cache:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+	contribution: #MetricsStripeCacheEntryContribution
+})
+
+#MetricsZeroRangeContribution: close({
+	zeroStripeRangeCount: int & >=0
+})
+#MetricsZeroRangeEvent: close({
+	eventKind:    #MetricsRuntimeEventKind
+	mutationID:   "zero-range-changed"
+	sourceID:     string & =~"^file-zero-ranges:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+	contribution: #MetricsZeroRangeContribution
+})
+
+#MetricsCacheLockContribution: close({
+	stripeCacheLockEntries: int & >=0
+})
+#MetricsCacheLockEvent: close({
+	eventKind:    #MetricsRuntimeEventKind
+	mutationID:   "cache-lock-changed"
+	sourceID:     string & =~"^file-cache-locks:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+	contribution: #MetricsCacheLockContribution
+})
+
+#MetricsDeletionQueueContribution: close({
+	deletionQueueEntries: int & >=0
+})
+#MetricsDeletionQueueEvent: close({
+	eventKind:    #MetricsRuntimeEventKind
+	mutationID:   "deletion-queue-changed"
+	sourceID:     "deletion-queue"
+	contribution: #MetricsDeletionQueueContribution
+})
+
+#MetricsCleanupCandidateContribution: close({
+	cleanupCandidateCount:            int & >=0
+	cleanupCandidateFileCount:        int & >=0
+	cleanupCandidateFileBytes:        int & >=0
+	cleanupCandidateReclaimableBytes: int & >=0
+})
+#MetricsCleanupCandidateEvent: close({
+	eventKind:    #MetricsRuntimeEventKind
+	mutationID:   "cleanup-candidate-changed"
+	sourceID:     "cleanup-candidates"
+	contribution: #MetricsCleanupCandidateContribution
+	cleanupCandidates: [...#MetricsCleanupCandidate]
+	_candidateDetailsPresenceMatches: (contribution.cleanupCandidateCount == 0 && len(cleanupCandidates) == 0) || (contribution.cleanupCandidateCount > 0 && len(cleanupCandidates) > 0)
+	_candidateFileCountMatches: true & (contribution.cleanupCandidateFileCount == list.Sum([for _, candidate in cleanupCandidates {candidate.fileCount}]))
+	_candidateFileBytesMatch: true & (contribution.cleanupCandidateFileBytes == list.Sum([for _, candidate in cleanupCandidates {candidate.fileBytes}]))
+	_candidateReclaimableBytesMatch: true & (contribution.cleanupCandidateReclaimableBytes == list.Sum([for _, candidate in cleanupCandidates {candidate.reclaimableBytes}]))
+})
+
+#MetricsWritebackQueueContribution: close({
+	writebackQueueEntries: int & >=0
+})
+#MetricsWritebackQueueEvent: close({
+	eventKind:    #MetricsRuntimeEventKind
+	mutationID:   "writeback-queue-changed"
+	sourceID:     "writeback-queue"
+	contribution: #MetricsWritebackQueueContribution
+})
+
+#MetricsProtectedObjectContribution: close({
+	protectedObjectEntries: int & >=0
+})
+#MetricsProtectedObjectEvent: close({
+	eventKind:    #MetricsRuntimeEventKind
+	mutationID:   "protected-object-changed"
+	sourceID:     "protected-objects"
+	contribution: #MetricsProtectedObjectContribution
+})
+
+#MetricsInitializationWarningContribution: close({
+	initializationWarnings: int & >=0
+})
+#MetricsInitializationWarningEvent: close({
+	eventKind:    #MetricsRuntimeEventKind
+	mutationID:   "initialization-warning-changed"
+	sourceID:     "initialization-warnings"
+	contribution: #MetricsInitializationWarningContribution
+})
+
+#MetricsRuntimeContributionEvent: #MetricsNamespaceObjectEvent | #MetricsDirectoryEntryEvent | #MetricsSymlinkTargetEvent | #MetricsStripeCacheEntryEvent | #MetricsZeroRangeEvent | #MetricsCacheLockEvent | #MetricsDeletionQueueEvent | #MetricsCleanupCandidateEvent | #MetricsWritebackQueueEvent | #MetricsProtectedObjectEvent | #MetricsInitializationWarningEvent
+
+// Reducer application record: the old contribution is read from reducer-owned
+// state and paired with the event's new contribution. Delivery may be repeated,
+// but the event has one effective application.
 // [MetricsIdempotency]
-#MetricsDeltaEvent: close({
+#MetricsDeltaBase: {
 	eventID:                   string & !=""
-	revision:                  int & >=0
-	mutationID:                string & !=""
-	sourceID:                  string & !=""
+	revision:                  int & >=1
 	deliveryCount:             int & >=1
 	effectiveApplicationCount: 1
-	before:                    #MetricsValues
-	after:                     #MetricsValues
-})
+	event:                     #MetricsRuntimeContributionEvent
+	mutationID:                #MetricsMutationID
+	sourceID:                  string & !=""
+	affectedFields: [...#MetricsField]
+	before: #MetricsRuntimeValues
+	after:  #MetricsRuntimeValues
+	let allFields = [
+		"namespaceObjectCount", "headerIndexEntries", "directoryEntryCount", "symlinkTargetBytes",
+		"stripeCacheEntries", "stripeCacheDataBytes", "zeroStripeRangeCount",
+		"stripeCacheLockEntries", "deletionQueueEntries", "cleanupCandidateCount",
+		"cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes",
+		"writebackQueueEntries", "protectedObjectEntries", "initializationWarnings",
+	]
+	for _, field in allFields {
+		if !list.Contains(affectedFields, field) {
+			_unaffectedFieldStable: true & (before["\(field)"] == after["\(field)"])
+		}
+	}
+}
+
+#MetricsNamespaceObjectDelta: #MetricsDeltaBase & {
+	event:      #MetricsNamespaceObjectEvent
+	mutationID: event.mutationID
+	sourceID:   event.sourceID
+	affectedFields: ["namespaceObjectCount", "headerIndexEntries"]
+	after: {
+		namespaceObjectCount: event.contribution.namespaceObjectCount
+		headerIndexEntries:   event.contribution.headerIndexEntries
+	}
+}
+#MetricsDirectoryEntryDelta: #MetricsDeltaBase & {
+	event:      #MetricsDirectoryEntryEvent
+	mutationID: event.mutationID
+	sourceID:   event.sourceID
+	affectedFields: ["directoryEntryCount"]
+	after: {directoryEntryCount: event.contribution.directoryEntryCount}
+}
+#MetricsSymlinkTargetDelta: #MetricsDeltaBase & {
+	event:      #MetricsSymlinkTargetEvent
+	mutationID: event.mutationID
+	sourceID:   event.sourceID
+	affectedFields: ["symlinkTargetBytes"]
+	after: {symlinkTargetBytes: event.contribution.symlinkTargetBytes}
+}
+#MetricsStripeCacheEntryDelta: #MetricsDeltaBase & {
+	event:      #MetricsStripeCacheEntryEvent
+	mutationID: event.mutationID
+	sourceID:   event.sourceID
+	affectedFields: ["stripeCacheEntries", "stripeCacheDataBytes"]
+	after: {
+		stripeCacheEntries:   event.contribution.stripeCacheEntries
+		stripeCacheDataBytes: event.contribution.stripeCacheDataBytes
+	}
+}
+#MetricsZeroRangeDelta: #MetricsDeltaBase & {
+	event:      #MetricsZeroRangeEvent
+	mutationID: event.mutationID
+	sourceID:   event.sourceID
+	affectedFields: ["zeroStripeRangeCount"]
+	after: {zeroStripeRangeCount: event.contribution.zeroStripeRangeCount}
+}
+#MetricsCacheLockDelta: #MetricsDeltaBase & {
+	event:      #MetricsCacheLockEvent
+	mutationID: event.mutationID
+	sourceID:   event.sourceID
+	affectedFields: ["stripeCacheLockEntries"]
+	after: {stripeCacheLockEntries: event.contribution.stripeCacheLockEntries}
+}
+#MetricsDeletionQueueDelta: #MetricsDeltaBase & {
+	event:      #MetricsDeletionQueueEvent
+	mutationID: event.mutationID
+	sourceID:   event.sourceID
+	affectedFields: ["deletionQueueEntries"]
+	after: {deletionQueueEntries: event.contribution.deletionQueueEntries}
+}
+#MetricsCleanupCandidateDelta: #MetricsDeltaBase & {
+	event:      #MetricsCleanupCandidateEvent
+	mutationID: event.mutationID
+	sourceID:   event.sourceID
+	affectedFields: ["cleanupCandidateCount", "cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes"]
+	after: {
+		cleanupCandidateCount:            event.contribution.cleanupCandidateCount
+		cleanupCandidateFileCount:        event.contribution.cleanupCandidateFileCount
+		cleanupCandidateFileBytes:        event.contribution.cleanupCandidateFileBytes
+		cleanupCandidateReclaimableBytes: event.contribution.cleanupCandidateReclaimableBytes
+	}
+}
+#MetricsWritebackQueueDelta: #MetricsDeltaBase & {
+	event:      #MetricsWritebackQueueEvent
+	mutationID: event.mutationID
+	sourceID:   event.sourceID
+	affectedFields: ["writebackQueueEntries"]
+	after: {writebackQueueEntries: event.contribution.writebackQueueEntries}
+}
+#MetricsProtectedObjectDelta: #MetricsDeltaBase & {
+	event:      #MetricsProtectedObjectEvent
+	mutationID: event.mutationID
+	sourceID:   event.sourceID
+	affectedFields: ["protectedObjectEntries"]
+	after: {protectedObjectEntries: event.contribution.protectedObjectEntries}
+}
+#MetricsInitializationWarningDelta: #MetricsDeltaBase & {
+	event:      #MetricsInitializationWarningEvent
+	mutationID: event.mutationID
+	sourceID:   event.sourceID
+	affectedFields: ["initializationWarnings"]
+	after: {initializationWarnings: event.contribution.initializationWarnings}
+}
+#MetricsDeltaEvent: #MetricsNamespaceObjectDelta | #MetricsDirectoryEntryDelta | #MetricsSymlinkTargetDelta | #MetricsStripeCacheEntryDelta | #MetricsZeroRangeDelta | #MetricsCacheLockDelta | #MetricsDeletionQueueDelta | #MetricsCleanupCandidateDelta | #MetricsWritebackQueueDelta | #MetricsProtectedObjectDelta | #MetricsInitializationWarningDelta
 
 // Reducer eagerly updates the retained final aggregate on every accepted event.
 // GetMetrics only reads that aggregate; it never evaluates pending deltas.
@@ -169,11 +549,12 @@ import "list"
 		"stripeCacheLockEntries", "deletionQueueEntries", "cleanupCandidateCount",
 		"cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes",
 		"writebackQueueEntries", "protectedObjectEntries", "initializationWarnings",
-		"recoverableMissingFiles", "unrecoverableMissingFiles",
 	]
 	for _, event in events {
 		let mutation = mutations.mutations[event.mutationID]
-		_eventRevisionMatches: true & (event.revision == targetRevision)
+		_eventRevisionMatches:     true & (event.revision == targetRevision)
+		_eventAffectedFieldsMatch: true & (event.affectedFields == mutation.affectedFields)
+		_eventKindMatchesMutation: true & (event.event.eventKind == mutation.eventKind)
 		for field in fields {
 			if !list.Contains(mutation.affectedFields, field) {
 				_unaffectedFieldStable: true & (event.before["\(field)"] == event.after["\(field)"])
@@ -185,6 +566,8 @@ import "list"
 			"\(field)": beforeAggregate["\(field)"] +
 				list.Sum([for _, event in events {event.after["\(field)"] - event.before["\(field)"]}])
 		}
+		recoverableMissingFiles:   beforeAggregate.recoverableMissingFiles
+		unrecoverableMissingFiles: beforeAggregate.unrecoverableMissingFiles
 	}
 }
 
@@ -193,9 +576,9 @@ import "list"
 // file is recorded only after a normal read confirms absence; only sparse missing
 // FileKeys are retained, and Namespace reachability does not imply missing.
 #MetricsStripeFileInventory: close({
-	objectID:                    string & !=""
-	stripeID:                    string & !=""
-	registeredPhysicalFileCount: int & >=0
+	objectID:                    string & =~"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+	stripeID:                    int & >=0
+	registeredPhysicalFileCount: int & >0
 	registeredPhysicalFileKeys: [...(string & !="")]
 	confirmedMissingFileCount: int & >=0
 	confirmedMissingFileKeys: [...(string & !="")]
@@ -205,8 +588,8 @@ import "list"
 })
 
 #MetricsObjectFileInventory: close({
-	objectID:                        string & !=""
-	stripeCount:                     int & >=0
+	objectID:                        string & =~"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+	stripeCount:                     int & >0
 	registeredPhysicalFileCount:     int & >=0
 	confirmedMissingFileCount:       int & >=0
 	recoverableMissingStripeCount:   int & >=0
@@ -269,46 +652,90 @@ import "list"
 	}
 })
 
-#MetricsInventoryField:      "registeredPhysicalFileCount" | "registeredPhysicalFileKeys" | "confirmedMissingFileKeys" | "confirmedMissingFileCount" | "recoverability"
-#MetricsInventoryMutationID: "physical-file-created" | "physical-file-removed-present" | "physical-file-removed-missing" | "physical-file-read-failed" | "physical-file-restored" | "namespace-unlinked"
+#MetricsInventoryField:              "registeredPhysicalFileCount" | "registeredPhysicalFileKeys" | "confirmedMissingFileKeys" | "confirmedMissingFileCount" | "recoverability" | "recoverableMissingFiles" | "unrecoverableMissingFiles"
+#MetricsInventoryMutationID:         "physical-file-created" | "physical-file-removed-present" | "physical-file-removed-missing" | "physical-file-read-failed" | "physical-file-restored" | "namespace-unlinked"
+#MetricsPhysicalInventoryMutationID: "physical-file-created" | "physical-file-removed-present" | "physical-file-removed-missing" | "physical-file-read-failed" | "physical-file-restored"
+
 #MetricsInventoryMutation: close({
+	eventKind:      #MetricsInventoryMutationID
 	detectionPoint: string & !=""
+	eventSource:    string & !=""
+	payloadKind:    "PhysicalFileKey" | "NamespaceObjectID"
+	updateOwner:    "Metrics.EventReducer"
 	affectedFields: [...#MetricsInventoryField]
 	updatedFields: [...#MetricsInventoryField]
 	for _, field in affectedFields {_affectedIsUpdated: true & list.Contains(updatedFields, field)}
 	for _, field in updatedFields {_updatedIsAffected: true & list.Contains(affectedFields, field)}
 })
 
+#MetricsFileKey: close({
+	objectID:      string & =~"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+	stripeVersion: int & >=0
+	layoutID:      string & =~"^[A-Z][1-9][DP][1-9]$"
+	stripeID:      int & >=0
+})
+
+#MetricsInventoryEvent: close({
+	eventKind:            #MetricsPhysicalInventoryMutationID
+	mutationID:           #MetricsPhysicalInventoryMutationID
+	fileKey:              #MetricsFileKey
+	_kindMatchesMutation: true & (eventKind == mutationID)
+})
+
+#MetricsNamespaceUnlinkedEvent: close({
+	eventKind:  "namespace-unlinked"
+	mutationID: "namespace-unlinked"
+	objectID:   string & =~"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+})
+
 // [MetricsInventoryMutationCoverage]
 #MetricsInventoryMutationCoverage: close({
 	mutations: close({
 		"physical-file-created": #MetricsInventoryMutation & {
+			eventKind:      "physical-file-created"
 			detectionPoint: "Distribution commits a new physical file"
-			affectedFields: ["registeredPhysicalFileCount", "registeredPhysicalFileKeys"]
-			updatedFields: ["registeredPhysicalFileCount", "registeredPhysicalFileKeys"]
+			eventSource:    "Distribution.writeStripeLocked"
+			payloadKind:    "PhysicalFileKey"
+			affectedFields: ["recoverableMissingFiles", "unrecoverableMissingFiles", "registeredPhysicalFileCount", "registeredPhysicalFileKeys"]
+			updatedFields: ["recoverableMissingFiles", "unrecoverableMissingFiles", "registeredPhysicalFileCount", "registeredPhysicalFileKeys"]
 		}
 		"physical-file-removed-present": #MetricsInventoryMutation & {
+			eventKind:      "physical-file-removed-present"
 			detectionPoint: "Distribution commits deletion of a registered file not marked missing"
-			affectedFields: ["registeredPhysicalFileCount", "registeredPhysicalFileKeys"]
-			updatedFields: ["registeredPhysicalFileCount", "registeredPhysicalFileKeys"]
+			eventSource:    "Distribution.deletePhysicalLocation; Distribution.CleanupPhysicalVersion; Distribution.writeStripeLocked"
+			payloadKind:    "PhysicalFileKey"
+			affectedFields: ["recoverableMissingFiles", "unrecoverableMissingFiles", "registeredPhysicalFileCount", "registeredPhysicalFileKeys"]
+			updatedFields: ["recoverableMissingFiles", "unrecoverableMissingFiles", "registeredPhysicalFileCount", "registeredPhysicalFileKeys"]
 		}
 		"physical-file-removed-missing": #MetricsInventoryMutation & {
+			eventKind:      "physical-file-removed-missing"
 			detectionPoint: "Distribution commits deletion of a file already marked missing"
-			affectedFields: ["registeredPhysicalFileCount", "registeredPhysicalFileKeys", "confirmedMissingFileKeys", "confirmedMissingFileCount"]
-			updatedFields: ["registeredPhysicalFileCount", "registeredPhysicalFileKeys", "confirmedMissingFileKeys", "confirmedMissingFileCount"]
+			eventSource:    "Distribution.deletePhysicalLocation; Distribution.CleanupPhysicalVersion; Distribution.writeStripeLocked"
+			payloadKind:    "PhysicalFileKey"
+			affectedFields: ["recoverableMissingFiles", "unrecoverableMissingFiles", "registeredPhysicalFileCount", "registeredPhysicalFileKeys", "confirmedMissingFileKeys", "confirmedMissingFileCount"]
+			updatedFields: ["recoverableMissingFiles", "unrecoverableMissingFiles", "registeredPhysicalFileCount", "registeredPhysicalFileKeys", "confirmedMissingFileKeys", "confirmedMissingFileCount"]
 		}
 		"physical-file-read-failed": #MetricsInventoryMutation & {
+			eventKind:      "physical-file-read-failed"
 			detectionPoint: "Normal read path confirms a physical file is missing"
-			affectedFields: ["confirmedMissingFileKeys", "confirmedMissingFileCount", "recoverability"]
-			updatedFields: ["confirmedMissingFileKeys", "confirmedMissingFileCount", "recoverability"]
+			eventSource:    "Distribution.ReadStripe (os.ErrNotExist only)"
+			payloadKind:    "PhysicalFileKey"
+			affectedFields: ["recoverableMissingFiles", "unrecoverableMissingFiles", "confirmedMissingFileKeys", "confirmedMissingFileCount", "recoverability"]
+			updatedFields: ["recoverableMissingFiles", "unrecoverableMissingFiles", "confirmedMissingFileKeys", "confirmedMissingFileCount", "recoverability"]
 		}
 		"physical-file-restored": #MetricsInventoryMutation & {
+			eventKind:      "physical-file-restored"
 			detectionPoint: "Distribution commits repair or replacement of a previously missing physical file"
-			affectedFields: ["confirmedMissingFileKeys", "confirmedMissingFileCount", "recoverability"]
-			updatedFields: ["confirmedMissingFileKeys", "confirmedMissingFileCount", "recoverability"]
+			eventSource:    "Distribution.repairStripe"
+			payloadKind:    "PhysicalFileKey"
+			affectedFields: ["recoverableMissingFiles", "unrecoverableMissingFiles", "confirmedMissingFileKeys", "confirmedMissingFileCount", "recoverability"]
+			updatedFields: ["recoverableMissingFiles", "unrecoverableMissingFiles", "confirmedMissingFileKeys", "confirmedMissingFileCount", "recoverability"]
 		}
 		"namespace-unlinked": #MetricsInventoryMutation & {
+			eventKind:      "namespace-unlinked"
 			detectionPoint: "Namespace removes reachability; physical inventory is unchanged until physical deletion commits"
+			eventSource:    "Orchestration.Unlink"
+			payloadKind:    "NamespaceObjectID"
 			affectedFields: []
 			updatedFields: []
 		}
@@ -322,8 +749,8 @@ import "list"
 	eventID:                           string & !=""
 	baseRevision:                      int & >=0
 	targetRevision:                    int & >baseRevision
-	mutationID:                        #MetricsInventoryMutationID
-	fileKey:                           string & !=""
+	mutationID:                        #MetricsPhysicalInventoryMutationID
+	fileKey:                           #MetricsFileKey
 	versionUpdateScope:                "TargetVersionOnly"
 	stripeSummaryUpdate:               "CachedCounterDelta"
 	objectSummaryUpdate:               "CachedCounterDelta"
@@ -333,6 +760,7 @@ import "list"
 	after:                             #MetricsStripeFileInventory
 	effectiveApplicationCount:         1
 	_sameStripe:                       true & (before.objectID == after.objectID && before.stripeID == after.stripeID)
+	_fileKeyMatchesStripe:             true & (fileKey.objectID == before.objectID && fileKey.stripeID == before.stripeID)
 	_beforeRegisteredCountMatchesKeys: true & (before.registeredPhysicalFileCount == len(before.registeredPhysicalFileKeys))
 	_afterRegisteredCountMatchesKeys:  true & (after.registeredPhysicalFileCount == len(after.registeredPhysicalFileKeys))
 	_beforeCountMatchesKeys:           true & (before.confirmedMissingFileCount == len(before.confirmedMissingFileKeys))
@@ -341,4 +769,304 @@ import "list"
 	for _, key in after.confirmedMissingFileKeys {_afterMissingKeyRegistered: true & list.Contains(after.registeredPhysicalFileKeys, key)}
 	_beforeMissingWithinInventory: true & (before.confirmedMissingFileCount <= before.registeredPhysicalFileCount)
 	_afterMissingWithinInventory:  true & (after.confirmedMissingFileCount <= after.registeredPhysicalFileCount)
+})
+
+// Global inventory counters are part of the retained Metrics aggregate.
+// Missing-file classification counts Objects; confirmedMissingFileCount counts
+// physical files. They are deliberately different units.
+// stripeCount counts active Stripes; objectCount counts Objects with at least
+// one registered physical Stripe. Missing-file classification counts Objects,
+// while confirmedMissingFileCount counts physical files.
+#MetricsInventoryAggregate: close({
+	complete:                    bool & true
+	revision:                    int & >=0
+	stripeCount:                 int & >=0
+	objectCount:                 int & >=0
+	registeredPhysicalFileCount: int & >=0
+	confirmedMissingFileCount:   int & >=0
+	recoverableMissingFiles:     int & >=0
+	unrecoverableMissingFiles:   int & >=0
+})
+
+#MetricsUnifiedAggregate: close({
+	runtimeValues:                              #MetricsValues
+	inventory:                                  #MetricsInventoryAggregate
+	_missingClassificationMatchesRuntime:       true & (runtimeValues.recoverableMissingFiles == inventory.recoverableMissingFiles)
+	_unrecoverableClassificationMatchesRuntime: true & (runtimeValues.unrecoverableMissingFiles == inventory.unrecoverableMissingFiles)
+})
+
+// Operation and read-error telemetry are also part of Orchestration.GetMetrics.
+// They use increment/sample events rather than source-contribution replacement.
+#MetricsOperationName: "Create" | "Mkdir" | "Symlink" | "Link" | "Unlink" | "Rmdir" | "Rename" |
+	"Lookup" | "GetAttr" | "ReadDir" | "Open" | "Release" | "Read" | "Write" |
+	"Truncate" | "SetAttr" | "ReadLink" | "Flush" | "Fsync" | "StatFs" | "Cleanup" |
+	"InspectNamespace" | "GetMetrics" | "StartCleanupWorker" | "StopCleanupWorker" |
+	"SetCleanupPermissionStore" | "WritebackNext" | "EvictCleanStripeCache"
+
+#MetricsOperationEvent: close({
+	eventKind:     "operation-completed"
+	operationName: #MetricsOperationName
+	durationNanos: int & >=0
+	success:       bool
+	errorType:     string
+	if success {
+		errorType: ""
+	}
+	if !success {
+		errorType: string & !=""
+	}
+})
+
+#MetricsReadErrorEvent: close({
+	eventKind: "read-error-observed"
+	objectID:  string & =~"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+	errorType: string & !="" & !="context_canceled" & !="deadline_exceeded"
+})
+
+#MetricsRecentOperationState: close({
+	processedCount:     int & >=0
+	successCount:       int & >=0
+	failureCount:       int & >=0
+	totalDurationNanos: int & >=0
+	maxDurationNanos:   int & >=0
+	errorTypes: {[string]: int & >=0}
+	_windowBounded: true & (processedCount <= 1000)
+	_outcomesMatch: true & (processedCount == successCount+failureCount)
+	_errorTypesMatch: true & (list.Sum([for _, count in errorTypes {count}]) == failureCount)
+})
+
+#MetricsOperationState: close({
+	successCount:                  int & >=0
+	failureCount:                  int & >=0
+	totalDurationNanos:            int & >=0
+	recent:                        #MetricsRecentOperationState
+	_recentSuccessWithinLifetime:  true & (recent.successCount <= successCount)
+	_recentFailureWithinLifetime:  true & (recent.failureCount <= failureCount)
+	_recentDurationWithinLifetime: true & (recent.totalDurationNanos <= totalDurationNanos)
+})
+
+// One completed operation increments exactly one lifetime outcome and adds
+// its duration. The recent window grows until full, then remains bounded at
+// 1,000 samples while allowing the oldest sample to leave the window.
+#MetricsOperationTransition: {
+	event:  #MetricsOperationEvent
+	before: #MetricsOperationState
+	after:  #MetricsOperationState
+	if event.success {
+		_successCountIncrements: true & (after.successCount == before.successCount+1)
+		_failureCountStable:     true & (after.failureCount == before.failureCount)
+	}
+	if !event.success {
+		_successCountStable:     true & (after.successCount == before.successCount)
+		_failureCountIncrements: true & (after.failureCount == before.failureCount+1)
+	}
+	_totalDurationIncrements: true & (after.totalDurationNanos == before.totalDurationNanos+event.durationNanos)
+	if before.recent.processedCount < 1000 {
+		_recentWindowGrows: true & (after.recent.processedCount == before.recent.processedCount+1)
+		if event.success {
+			_recentSuccessIncrements: true & (after.recent.successCount == before.recent.successCount+1)
+			_recentFailureStable:     true & (after.recent.failureCount == before.recent.failureCount)
+		}
+		if !event.success {
+			_recentSuccessStable:     true & (after.recent.successCount == before.recent.successCount)
+			_recentFailureIncrements: true & (after.recent.failureCount == before.recent.failureCount+1)
+			let previousErrorCounts = [for errorType, count in before.recent.errorTypes if errorType == event.errorType {count}]
+			if len(previousErrorCounts) == 1 {
+				_recentErrorTypeIncrements: true & (after.recent.errorTypes[event.errorType] == previousErrorCounts[0]+1)
+			}
+			if len(previousErrorCounts) == 0 {
+				_recentErrorTypeStartsAtOne: true & (after.recent.errorTypes[event.errorType] == 1)
+			}
+		}
+		_recentDurationIncrements: true & (after.recent.totalDurationNanos == before.recent.totalDurationNanos+event.durationNanos)
+	}
+	if before.recent.processedCount == 1000 {
+		_recentWindowRemainsFull: true & (after.recent.processedCount == 1000)
+		_recentSuccessBounded:    true & (after.recent.successCount <= before.recent.successCount+1 && after.recent.successCount+1 >= before.recent.successCount)
+		_recentFailureBounded:    true & (after.recent.failureCount <= before.recent.failureCount+1 && after.recent.failureCount+1 >= before.recent.failureCount)
+		_recentDurationBounded:   true & (after.recent.totalDurationNanos <= before.recent.totalDurationNanos+event.durationNanos)
+	}
+}
+
+#MetricsObjectReadErrorState: close({
+	objectID:        string & =~"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+	occurrenceCount: int & >=0
+})
+
+#MetricsRecentReadErrorState: close({
+	occurrenceCount:   int & >=0
+	uniqueObjectCount: int & >=0
+	errorTypes: {[string]: int & >=0}
+	_windowBounded:      true & (occurrenceCount <= 1000)
+	_uniqueWithinWindow: true & (uniqueObjectCount <= occurrenceCount)
+	_errorTypesMatch: true & (list.Sum([for _, count in errorTypes {count}]) == occurrenceCount)
+})
+
+#MetricsReadErrorState: close({
+	occurrenceCount:   int & >=0
+	uniqueObjectCount: int & >=0
+	byObject: [...#MetricsObjectReadErrorState]
+	recent:                    #MetricsRecentReadErrorState
+	_uniqueObjectCountMatches: true & (uniqueObjectCount == len(byObject))
+	_objectIDsUnique: true & (len({for _, item in byObject {(item.objectID): true}}) == len(byObject))
+	_recentWithinLifetime:       true & (recent.occurrenceCount <= occurrenceCount)
+	_recentUniqueWithinLifetime: true & (recent.uniqueObjectCount <= uniqueObjectCount)
+	_byObjectCountsWithinLifetime: true & (list.Sum([for _, item in byObject {item.occurrenceCount}]) == occurrenceCount)
+})
+
+// A read-error event increments one Object's lifetime occurrence count. The
+// unique-object total changes only when this ObjectID has not been observed.
+#MetricsReadErrorTransition: {
+	event:                      #MetricsReadErrorEvent
+	before:                     #MetricsReadErrorState
+	after:                      #MetricsReadErrorState
+	_totalOccurrenceIncrements: true & (after.occurrenceCount == before.occurrenceCount+1)
+	if before.occurrenceCount >= 0 {
+		let beforeObjectIDs = [for _, item in before.byObject {item.objectID}]
+		let afterMatches = [for _, item in after.byObject if item.objectID == event.objectID {item}]
+		_afterObjectExistsOnce: true & (len(afterMatches) == 1)
+		if list.Contains(beforeObjectIDs, event.objectID) {
+			_uniqueObjectCountStable: true & (after.uniqueObjectCount == before.uniqueObjectCount)
+			let beforeMatches = [for _, item in before.byObject if item.objectID == event.objectID {item}]
+			_objectOccurrenceIncrements: true & (afterMatches[0].occurrenceCount == beforeMatches[0].occurrenceCount+1)
+		}
+		if !list.Contains(beforeObjectIDs, event.objectID) {
+			_uniqueObjectCountIncrements:    true & (after.uniqueObjectCount == before.uniqueObjectCount+1)
+			_newObjectOccurrenceStartsAtOne: true & (afterMatches[0].occurrenceCount == 1)
+		}
+		for _, item in before.byObject {
+			if item.objectID != event.objectID {
+				let unchangedMatches = [for _, candidate in after.byObject if candidate.objectID == item.objectID {candidate}]
+				_otherObjectOccurrencesStable: true & (len(unchangedMatches) == 1 && unchangedMatches[0].occurrenceCount == item.occurrenceCount)
+			}
+		}
+		if before.recent.occurrenceCount < 1000 {
+			_recentWindowGrows: true & (after.recent.occurrenceCount == before.recent.occurrenceCount+1)
+			let previousErrorCounts = [for errorType, count in before.recent.errorTypes if errorType == event.errorType {count}]
+			if len(previousErrorCounts) == 1 {
+				_recentErrorTypeIncrements: true & (after.recent.errorTypes[event.errorType] == previousErrorCounts[0]+1)
+			}
+			if len(previousErrorCounts) == 0 {
+				_recentErrorTypeStartsAtOne: true & (after.recent.errorTypes[event.errorType] == 1)
+			}
+		}
+		if before.recent.occurrenceCount == 1000 {
+			_recentWindowRemainsFull: true & (after.recent.occurrenceCount == 1000)
+		}
+	}
+}
+
+#MetricsQueuedEvent: #MetricsRuntimeContributionEvent | #MetricsInventoryEvent | #MetricsNamespaceUnlinkedEvent | #MetricsOperationEvent | #MetricsReadErrorEvent
+
+// This is the queue/reducer envelope in pkg/metrics/inventory.go.
+#MetricsQueuedEventEnvelope: close({
+	id:                    string & !=""
+	baseRevision:          int & >=0
+	targetRevision:        int & >baseRevision
+	event:                 #MetricsQueuedEvent
+	_revisionAdvancesOnce: true & (targetRevision == baseRevision+1)
+})
+
+// Public GetMetrics response shape. This deliberately mirrors every field in
+// orchestration.GetMetricsResponse, including the two compatibility counters.
+#MetricsGetMetricsResponse: close({
+	cleanupCandidates: [...#MetricsCleanupCandidate]
+	runtimeMemory: #MetricsValues
+	operations: {[#MetricsOperationName]: #MetricsOperationState}
+	readErrors:                          #MetricsReadErrorState
+	recoverableMissingFileCount:         int & >=0
+	unrecoverableMissingFileCount:       int & >=0
+	_missingClassificationMatches:       true & (recoverableMissingFileCount == runtimeMemory.recoverableMissingFiles)
+	_unrecoverableClassificationMatches: true & (unrecoverableMissingFileCount == runtimeMemory.unrecoverableMissingFiles)
+})
+
+// Complete Orchestration.GetMetrics state. Aggregate gauges are retained and
+// read directly; diagnostic maps/lists are copied proportional to returned size.
+#MetricsGetMetricsState: close({
+	runtimeValues: #MetricsValues
+	inventory:     #MetricsInventoryAggregate
+	cleanupCandidates: [...#MetricsCleanupCandidate]
+	operations: {[#MetricsOperationName]: #MetricsOperationState}
+	readErrors:                                 #MetricsReadErrorState
+	recoverableMissingFileCount:                int & >=0
+	unrecoverableMissingFileCount:              int & >=0
+	_missingFileCountMatchesRuntime:            true & (recoverableMissingFileCount == runtimeValues.recoverableMissingFiles && unrecoverableMissingFileCount == runtimeValues.unrecoverableMissingFiles)
+	_missingClassificationMatchesRuntime:       true & (runtimeValues.recoverableMissingFiles == inventory.recoverableMissingFiles)
+	_unrecoverableClassificationMatchesRuntime: true & (runtimeValues.unrecoverableMissingFiles == inventory.unrecoverableMissingFiles)
+})
+
+// Global physical inventory counters are derived from the complete Stripe
+// snapshot; Missing classification counts Objects, not physical files.
+#MetricsInventoryAggregateFromSnapshot: close({
+	snapshot: #MetricsFileInventorySnapshot
+	aggregate: #MetricsInventoryAggregate & {
+		complete:    snapshot.complete
+		revision:    snapshot.sourceRevision
+		stripeCount: len(snapshot.stripes)
+		objectCount: len(snapshot.objects)
+		registeredPhysicalFileCount: list.Sum([for _, stripe in snapshot.stripes {stripe.registeredPhysicalFileCount}])
+		confirmedMissingFileCount: list.Sum([for _, stripe in snapshot.stripes {stripe.confirmedMissingFileCount}])
+		recoverableMissingFiles: list.Sum([for _, object in snapshot.objects {object.recoverableMissingFiles}])
+		unrecoverableMissingFiles: list.Sum([for _, object in snapshot.objects {object.unrecoverableMissingFiles}])
+	}
+})
+
+// Runtime source contributions and physical inventory become visible from the
+// same complete source revision; neither half may be published independently.
+#MetricsUnifiedInitialState: close({
+	runtime:                                 #MetricsInitialState
+	inventory:                               #MetricsFileInventorySnapshot
+	inventoryAggregate:                      #MetricsInventoryAggregate
+	sourceRevision:                          int & >=0
+	appliedRevision:                         int & >=0
+	_complete:                               true & (runtime.sourceSnapshotComplete && inventory.complete && inventoryAggregate.complete)
+	_sameSourceRevision:                     true & (runtime.sourceRevision == sourceRevision && inventory.sourceRevision == sourceRevision && inventoryAggregate.revision == sourceRevision && runtime.inventoryAggregate.revision == sourceRevision)
+	_sameAppliedRevision:                    true & (runtime.appliedRevision == appliedRevision && appliedRevision == sourceRevision)
+	_runtimeInventoryCompleteMatches:        true & (runtime.inventoryAggregate.complete == inventoryAggregate.complete)
+	_runtimeInventoryRevisionMatches:        true & (runtime.inventoryAggregate.revision == inventoryAggregate.revision)
+	_runtimeInventoryStripeCountMatches:     true & (runtime.inventoryAggregate.stripeCount == inventoryAggregate.stripeCount)
+	_runtimeInventoryObjectCountMatches:     true & (runtime.inventoryAggregate.objectCount == inventoryAggregate.objectCount)
+	_runtimeInventoryRegisteredCountMatches: true & (runtime.inventoryAggregate.registeredPhysicalFileCount == inventoryAggregate.registeredPhysicalFileCount)
+	_runtimeInventoryMissingCountMatches:    true & (runtime.inventoryAggregate.confirmedMissingFileCount == inventoryAggregate.confirmedMissingFileCount)
+	_runtimeInventoryRecoverableMatches:     true & (runtime.inventoryAggregate.recoverableMissingFiles == inventoryAggregate.recoverableMissingFiles)
+	_runtimeInventoryUnrecoverableMatches:   true & (runtime.inventoryAggregate.unrecoverableMissingFiles == inventoryAggregate.unrecoverableMissingFiles)
+	_missingClassificationMatches:           true & (runtime.aggregate.recoverableMissingFiles == inventoryAggregate.recoverableMissingFiles && runtime.aggregate.unrecoverableMissingFiles == inventoryAggregate.unrecoverableMissingFiles)
+	_inventoryAggregateMatchesSnapshot: #MetricsInventoryAggregateFromSnapshot & {
+		snapshot:  inventory
+		aggregate: inventoryAggregate
+	}
+})
+
+#MetricsEventContract: close({
+	scope:                       "Orchestration.GetMetrics"
+	initialStateRevision:        "OneCompleteSourceRevisionAcrossRuntimeAndInventory"
+	missingClassificationOwner:  "PhysicalInventoryEvents"
+	missingContributionSourceID: "Metrics.InventoryAggregate"
+	runtimeMutationCount:        len(#MetricsMutationCoverage.mutations)
+	inventoryMutationCount:      len(#MetricsInventoryMutationCoverage.mutations)
+	queuedEventKinds: ["runtime-contribution-replaced", "physical-file-created", "physical-file-removed-present", "physical-file-removed-missing", "physical-file-read-failed", "physical-file-restored", "namespace-unlinked", "operation-completed", "read-error-observed"]
+	runtimeEventPayload:         "TypedAffectedFieldContribution"
+	cleanupCandidatePayload:     "SameEventAsCandidateAggregateReplacement"
+	inventoryEventPayload:       "PhysicalFileKey"
+	namespaceUnlinkedPayload:    "ObjectID"
+	operationEventPayload:       "OutcomeAndDuration"
+	operationEventSource:        "Orchestration.recordOperation and recordOperationWithMetadata"
+	operationNames:              "DefinedByMetricsOperationName"
+	readErrorEventPayload:       "ObjectIDAndErrorType"
+	readErrorEventSource:        "Orchestration.recordReadError"
+	eventEnvelope:               "ID+BaseRevision+TargetRevision+Event"
+	eventIDOwner:                "Metrics.EventQueue"
+	revisionOwner:               "Metrics.EventReducer"
+	queueOrder:                  "FIFO"
+	consumerCount:               1
+	operationWindowCapacity:     1000
+	readErrorWindowCapacity:     1000
+	readErrorCancellationPolicy: "IgnoreCanceledAndDeadlineExceeded"
+	operationCancellationPolicy: "CountCompletedOperation"
+	diagnosticOrdering:          "ReadErrors.ByObjectObjectIDAscending"
+	publishCompletion:           "AcceptedIntoQueue"
+	aggregateUpdate:             "EagerDelta"
+	aggregateReadComplexity:     "O(1)"
+	diagnosticCopyComplexity:    "O(ReturnedDiagnosticSize)"
+	getMetricsTriggersTraversal: bool & false
 })

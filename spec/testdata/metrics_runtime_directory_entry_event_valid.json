@@ -1,0 +1,10 @@
+{
+  "event": {
+    "eventKind": "runtime-contribution-replaced",
+    "mutationID": "directory-entry-added-removed",
+    "sourceID": "namespace",
+    "contribution": {
+      "directoryEntryCount": 1
+    }
+  }
+}

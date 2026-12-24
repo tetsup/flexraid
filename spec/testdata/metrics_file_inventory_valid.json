@@ -4,8 +4,8 @@
     "complete": true,
     "stripes": [
       {
-        "objectID": "object-a",
-        "stripeID": "stripe-0",
+        "objectID": "123e4567-e89b-42d3-a456-426614174000",
+        "stripeID": 0,
         "registeredPhysicalFileCount": 4,
         "confirmedMissingFileCount": 1,
         "confirmedMissingFileKeys": [
@@ -21,8 +21,8 @@
         ]
       },
       {
-        "objectID": "object-a",
-        "stripeID": "stripe-1",
+        "objectID": "123e4567-e89b-42d3-a456-426614174000",
+        "stripeID": 1,
         "registeredPhysicalFileCount": 2,
         "confirmedMissingFileCount": 0,
         "confirmedMissingFileKeys": [],
@@ -34,8 +34,8 @@
         ]
       },
       {
-        "objectID": "object-a",
-        "stripeID": "stripe-2",
+        "objectID": "123e4567-e89b-42d3-a456-426614174000",
+        "stripeID": 2,
         "registeredPhysicalFileCount": 1,
         "confirmedMissingFileCount": 1,
         "confirmedMissingFileKeys": [
@@ -48,8 +48,8 @@
         ]
       },
       {
-        "objectID": "object-b",
-        "stripeID": "stripe-0",
+        "objectID": "223e4567-e89b-42d3-a456-426614174001",
+        "stripeID": 0,
         "registeredPhysicalFileCount": 3,
         "confirmedMissingFileCount": 0,
         "confirmedMissingFileKeys": [],
@@ -62,8 +62,8 @@
         ]
       },
       {
-        "objectID": "object-c",
-        "stripeID": "stripe-0",
+        "objectID": "323e4567-e89b-42d3-a456-426614174002",
+        "stripeID": 0,
         "registeredPhysicalFileCount": 2,
         "confirmedMissingFileCount": 1,
         "confirmedMissingFileKeys": [

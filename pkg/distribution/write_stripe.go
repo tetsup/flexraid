@@ -2,10 +2,13 @@ package distribution
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"time"
 
 	physicalio "github.com/tetsup/flexraid/pkg/io"
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/shared"
 	"github.com/tetsup/flexraid/pkg/storage"
 )
@@ -137,9 +140,10 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 		}
 		d.mapMu.Unlock()
 		for _, location := range partial {
-			if _, deleteErr := d.ios[location.ioIndex].Delete(physicalio.DeleteRequest{Context: request.Context, Key: location.key}); deleteErr != nil {
+			if _, deleteErr := d.ios[location.ioIndex].Delete(physicalio.DeleteRequest{Context: request.Context, Key: location.key}); deleteErr != nil && !errors.Is(deleteErr, os.ErrNotExist) {
 				return response, fmt.Errorf("remove incomplete Version %d chunk: %w", version, deleteErr)
 			}
+			d.publishPhysicalFileRemoved(request.Context, location)
 		}
 		if len(partial) > 0 {
 			d.mapMu.Lock()
@@ -220,6 +224,7 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 			totalLength: uint64(len(request.Data)),
 			sizeBytes:   uint64(len(writeRequest.request.Data)),
 		}
+		d.publishMetricsEvent(request.Context, metrics.PhysicalFileCreated{FileKey: writeRequest.request.Key})
 		response.WrittenChunks++
 	}
 	if firstWriteErr != nil {

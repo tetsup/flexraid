@@ -1,0 +1,10 @@
+{
+  "event": {
+    "eventKind": "runtime-contribution-replaced",
+    "mutationID": "zero-range-changed",
+    "sourceID": "file-zero-ranges:123e4567-e89b-42d3-a456-426614174000",
+    "contribution": {
+      "zeroStripeRangeCount": 1
+    }
+  }
+}

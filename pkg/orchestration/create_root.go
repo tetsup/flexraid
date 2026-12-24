@@ -86,7 +86,7 @@ func CreateRoot(request CreateRootRequest) (response CreateRootResponse, err err
 	layer := &Orchestration{
 		distribution:           request.Distribution,
 		cleanupPhysicalVersion: request.Distribution.CleanupPhysicalVersion,
-		metrics:                newMetricsCollector(),
+		metrics:                newRuntimeMetricsSources(),
 		logger:                 logger,
 		objectLockDiagnostics:  objectLockDiagnostics{enabled: request.ObjectLockDiagnosticsEnabled},
 	}
@@ -100,7 +100,7 @@ func CreateRoot(request CreateRootRequest) (response CreateRootResponse, err err
 	layer.root = root
 	layer.deletionQueue = make(map[shared.ObjectID]struct{})
 	layer.protectedObjects = make(map[shared.ObjectID]struct{})
-	if err := layer.refreshMetricsSnapshot(ctx); err != nil {
+	if err := layer.initializeRuntimeMetricSources(ctx); err != nil {
 		return CreateRootResponse{}, fmt.Errorf("build initial Metrics snapshot: %w", err)
 	}
 	return CreateRootResponse{Layer: layer, RootID: objectID}, nil

@@ -1,0 +1,10 @@
+{
+  "event": {
+    "eventKind": "runtime-contribution-replaced",
+    "mutationID": "deletion-queue-changed",
+    "sourceID": "deletion-queue",
+    "contribution": {
+      "deletionQueueEntries": 1
+    }
+  }
+}

@@ -119,18 +119,6 @@
         "updatedFields": [
           "initializationWarnings"
         ]
-      },
-      "distribution-state-changed": {
-        "detectionPoint": "startup snapshot and confirmed Distribution read failures; clear only after committed repair or replacement",
-        "updateOwner": "metricsCollector",
-        "affectedFields": [
-          "recoverableMissingFiles",
-          "unrecoverableMissingFiles"
-        ],
-        "updatedFields": [
-          "recoverableMissingFiles",
-          "unrecoverableMissingFiles"
-        ]
       }
     }
   }

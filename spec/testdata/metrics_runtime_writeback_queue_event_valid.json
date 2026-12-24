@@ -1,0 +1,10 @@
+{
+  "event": {
+    "eventKind": "runtime-contribution-replaced",
+    "mutationID": "writeback-queue-changed",
+    "sourceID": "writeback-queue",
+    "contribution": {
+      "writebackQueueEntries": 1
+    }
+  }
+}

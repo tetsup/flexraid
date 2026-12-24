@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"context"
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"time"
 
 	"github.com/tetsup/flexraid/pkg/shared"
@@ -29,7 +30,7 @@ func (layer *Orchestration) enqueueDirtyWritebackLocked(file *runtimeFile) {
 	layer.writebackQueue = append(layer.writebackQueue, file.objectID)
 	layer.writebackQueueMu.Unlock()
 	if layer.metrics != nil {
-		layer.metrics.updateRuntimeSource("writeback-queue", "writeback-queue-changed", func(memory *RuntimeMemoryMetrics) { memory.WritebackQueueEntries++ })
+		layer.updateRuntimeSource("writeback-queue", metrics.MutationWritebackQueueChanged, func(memory *RuntimeMemoryMetrics) { memory.WritebackQueueEntries++ })
 	}
 }
 
@@ -45,7 +46,7 @@ func (layer *Orchestration) dequeueWriteback() (shared.ObjectID, bool) {
 	layer.writebackQueue[len(layer.writebackQueue)-1] = shared.ObjectID{}
 	layer.writebackQueue = layer.writebackQueue[:len(layer.writebackQueue)-1]
 	if layer.metrics != nil {
-		layer.metrics.updateRuntimeSource("writeback-queue", "writeback-queue-changed", func(memory *RuntimeMemoryMetrics) {
+		layer.updateRuntimeSource("writeback-queue", metrics.MutationWritebackQueueChanged, func(memory *RuntimeMemoryMetrics) {
 			if memory.WritebackQueueEntries > 0 {
 				memory.WritebackQueueEntries--
 			}
@@ -62,13 +63,10 @@ func (layer *Orchestration) dequeueWriteback() (shared.ObjectID, bool) {
 func (layer *Orchestration) WritebackNext(request WritebackNextRequest) (response WritebackNextResponse, err error) {
 	started := time.Now()
 	defer func() {
-		if response.PersistedStripes > 0 {
-			if refreshErr := layer.refreshMissingFileStates(context.Background()); refreshErr != nil && layer.logger != nil {
-				layer.logger.Error("refresh missing-file Metrics state failed", "operation", "WritebackNext", "error", refreshErr)
-			}
+		if response.ObjectID != (shared.ObjectID{}) {
+			layer.updateFileRuntimeMetrics(response.ObjectID)
 		}
 	}()
-	defer layer.updateFileRuntimeMetrics(response.ObjectID)
 	defer func() { layer.recordOperation("WritebackNext", started, err) }()
 	ctx := request.Context
 	if ctx == nil {
@@ -124,7 +122,7 @@ func (layer *Orchestration) requeueWriteback(objectID shared.ObjectID) {
 	layer.writebackQueue = append(layer.writebackQueue, objectID)
 	layer.writebackQueueMu.Unlock()
 	if layer.metrics != nil {
-		layer.metrics.updateRuntimeSource("writeback-queue", "writeback-queue-changed", func(memory *RuntimeMemoryMetrics) { memory.WritebackQueueEntries++ })
+		layer.updateRuntimeSource("writeback-queue", metrics.MutationWritebackQueueChanged, func(memory *RuntimeMemoryMetrics) { memory.WritebackQueueEntries++ })
 	}
 }
 

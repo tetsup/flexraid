@@ -30,7 +30,13 @@
       "getMetricsReadLock": "RLock",
       "reducerWriteLock": "Lock",
       "lockHoldWork": "BoundedDeltaOnly",
-      "initializationMayTraverse": true
+      "initializationMayTraverse": true,
+      "queueImplementation": "UnboundedFIFO",
+      "queueConsumerCount": 1,
+      "publishCompletion": "AcceptedIntoQueue",
+      "eventRevisionAssignedBy": "Reducer",
+      "acceptedEventsDrainedOnClose": true,
+      "reducerErrorsAreReported": true
     },
     "managementRead": {
       "consumer": "Management",

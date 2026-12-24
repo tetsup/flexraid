@@ -20,13 +20,6 @@ type TruncateResponse struct{}
 
 func (layer *Orchestration) Truncate(request TruncateRequest) (response TruncateResponse, err error) {
 	started := time.Now()
-	defer func() {
-		if err == nil {
-			if refreshErr := layer.refreshMissingFileStates(context.Background()); refreshErr != nil && layer.logger != nil {
-				layer.logger.Error("refresh missing-file Metrics state failed", "operation", "Truncate", "error", refreshErr)
-			}
-		}
-	}()
 	defer layer.updateFileRuntimeMetrics(request.ObjectID)
 	group, lockErr := layer.lockFileObjectsWithModes(request.ObjectID, objectLockShared, objectLockExclusive)
 	if lockErr != nil {

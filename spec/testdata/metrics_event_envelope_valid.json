@@ -1,0 +1,16 @@
+{
+  "envelope": {
+    "id": "metrics-event-1",
+    "baseRevision": 4,
+    "targetRevision": 5,
+    "event": {
+      "eventKind": "runtime-contribution-replaced",
+      "mutationID": "namespace-object-created-removed",
+      "sourceID": "namespace",
+      "contribution": {
+        "namespaceObjectCount": 1,
+        "headerIndexEntries": 1
+      }
+    }
+  }
+}
