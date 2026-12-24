@@ -1,6 +1,6 @@
 {
   "management": {
-    "operationMetricsOwner": "Management.metricsCollector",
+    "operationMetricsOwner": "Management.LegacyMetricsOwner",
     "backgroundWorkerControlStateOwner": "Metrics.EventReducer",
     "backgroundWorkerControlStateInDiagnosticAggregate": true
   }

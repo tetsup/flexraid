@@ -714,12 +714,12 @@ frcon
 
 ### Metrics Reducer とイベント契約
 
-- Management / Orchestration / Distribution / I/O の全レイヤーの診断メトリクスは、pkg/metrics の単一 Metrics Reducer が所有・集計する。各レイヤーは事象の発生元として型付きイベントを Publish し、レイヤー内に診断用 collector や集計済みカウンターを別途保持しない。イベント発行元は集計結果を直接変更せず、Reducer 以外が集計状態を更新しない。
+- Management / Orchestration / Distribution / I/O の全レイヤーの診断メトリクスは、pkg/metrics の単一 Metrics Reducer が所有・集計する。各レイヤーは事象の発生元として型付きイベントを Publish し、レイヤー内に診断用の集計状態や履歴を別途保持しない。イベント発行元は集計結果を直接変更せず、Reducer 以外が集計状態を更新しない。
 - Metrics はレイヤー横断の診断集計の唯一の所有者とする。内部では Runtime / Management / Orchestration / Distribution / I/O / Inventory など責務ごとの構造体・Map を保持してよいが、公開する集計状態・イベントキュー・Reducer は一元化する。Map は動的な識別子別集計に、構造体は固定項目の集計に使用する。制御状態・業務状態・永続データを Metrics に移管しない。
 - 各イベントは一意なイベント ID、イベント種別、発生元、安定した source identity、および変更対象の型付き payload を持つ。操作統計はレイヤーと操作名を識別し、I/O 統計は物理ドライブと操作名を識別する。異なるレイヤー・操作・ドライブの結果を同じ集計キーに混在させない。
 - 各レイヤーの操作完了、I/O 完了・失敗、読み取りエラー、Distribution の Chunk / Stripe / Version 変更、Integrity / Recovery の観測、Runtime gauge の変更、Cleanup candidate の変更は、事象の確定境界で対応するイベントを Publish する。上位操作と下位操作は別々の事象として記録し、それぞれの操作結果として集計する。
 - Management 自身の公開操作の診断統計もイベントとして Publish し、Metrics Reducer が集計する。Lifecycle、Admission、Scheduler、Background dispatcher、Worker の生存・実行・待機・優先順位など、制御に使用する状態は診断メトリクスと分離し、各制御責務を持つレイヤーが正本として保持する。Management の Status / Inspect API の情報契約は後続の Status / Inspect 節に従う。
-- 既存の個別統計取得 API は各レイヤーの GetMetrics に統合する。GetMetrics は Metrics Reducer が保持する該当領域の値を取得し、各レイヤーの collector や内部 map を走査して集計しない。Management は監視応答を構成するが、診断統計を再集計しない。物理 I/O 統計と設定上の drive_name の対応付けなど、表示用の関連付けは Management が行ってよい。
+- 既存の個別統計取得 API は各レイヤーの GetMetrics に統合する。GetMetrics は Metrics Reducer が保持する該当領域の値を取得し、各レイヤーの内部 map を走査して集計しない。Management は監視応答を構成するが、診断統計を再集計しない。物理 I/O 統計と設定上の drive_name の対応付けなど、表示用の関連付けは Management が行ってよい。
 - 各レイヤー・各操作について、累積の成功数・失敗数・エラー発生回数、累積所要時間、および直近 1,000 処理の成功数・失敗数・エラー発生回数・所要時間を Reducer が保持する。直近 1,000 処理はレイヤー・操作単位で独立した固定長履歴とし、I/O はさらに物理ドライブごとに分ける。処理が 1,000 件未満の場合は存在する全件を対象とし、分母となる実処理数も返す。
 - 読み取りエラーは発生回数とユニーク対象数を分離する。物理層では FileKey 単位で、ドライブ別・I/O 操作別にユニーク数と発生回数を記録する。同じ物理ファイルへの再試行はユニーク数を増やさず、発生回数だけを増やす。論理層では ObjectID 単位で同様に集計する。Context cancellation / deadline exceeded はデータ読み取りエラーに含めない。
 - 物理ファイルの欠損状態は FileKey を識別子とする Reducer 管理の Inventory として保持し、ドライブごとに復旧可能・復旧不可能な欠損ファイルのユニーク数を集計する。読み取りエラーだけで欠損と断定せず、確認された欠損状態・復旧判定を別のイベントとして扱う。

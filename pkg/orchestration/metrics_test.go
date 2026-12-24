@@ -66,7 +66,7 @@ func TestGetMetricsTracksLogicalOperationsAndReadErrors(t *testing.T) {
 		t.Fatalf("healthy logical file classified missing: %+v", got)
 	}
 
-	// Returned maps and slices must not alias collector state.
+	// Returned maps and slices must not alias reducer state.
 	delete(got.Operations, "Create")
 	got.ReadErrors.ByObject[0].OccurrenceCount = 999
 	waitForMetricsEvents(t, layer)

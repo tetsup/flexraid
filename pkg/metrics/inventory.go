@@ -90,39 +90,38 @@ type ApplyResult struct {
 }
 
 type Inventory struct {
-	mu                                      sync.RWMutex
-	ready                                   bool
-	runtimeInitialized                      bool
-	lastRevision                            uint64
-	lastEventID                             string
-	stripes                                 map[stripeIdentity]*stripeInventory
-	objects                                 map[shared.ObjectID]*objectInventory
-	metrics                                 InventoryMetrics
-	runtimeContributions                    map[string]RuntimeValues
-	runtimeAggregate                        RuntimeAggregate
-	cleanupCandidates                       []CleanupCandidate
-	operations                              map[OperationName]*operationState
-	readErrorOccurrences                    uint64
-	readErrorObjects                        map[shared.ObjectID]uint64
-	readErrorSamples                        [recentMetricsLimit]readErrorSample
-	readErrorNext                           int
-	readErrorCount                          int
-	recentReadErrorObjects                  map[shared.ObjectID]uint64
-	recentReadErrorTypes                    map[string]uint64
-	domainOperations                        map[DiagnosticDomain]map[string]*domainOperationState
-	ioReadErrorFiles                        map[ioReadErrorIdentity]struct{}
-	ioReadErrorOccurrences                  map[string]uint64
-	ioReadErrorUniqueByDriveOperation       map[string]uint64
-	ioReadErrorUniqueCount                  uint64
-	distributionChunks                      map[DistributionChunkOperation]*DistributionChunkMetrics
-	distributionIntegrityErrors             uint64
-	distributionRecoveries                  uint64
-	distributionRecoveryFailures            uint64
-	distributionRecoveryBaselineInitialized bool
-	distributionCacheContributions          map[string]DistributionCacheContribution
-	distributionCacheAggregate              DistributionCacheContribution
-	distributionStripeContributions         map[string]DistributionStripeContribution
-	distributionStripeAggregate             DistributionStripeContribution
+	mu                                sync.RWMutex
+	ready                             bool
+	runtimeInitialized                bool
+	lastRevision                      uint64
+	lastEventID                       string
+	stripes                           map[stripeIdentity]*stripeInventory
+	objects                           map[shared.ObjectID]*objectInventory
+	metrics                           InventoryMetrics
+	runtimeContributions              map[string]RuntimeValues
+	runtimeAggregate                  RuntimeAggregate
+	cleanupCandidates                 []CleanupCandidate
+	operations                        map[OperationName]*operationState
+	readErrorOccurrences              uint64
+	readErrorObjects                  map[shared.ObjectID]uint64
+	readErrorSamples                  [recentMetricsLimit]readErrorSample
+	readErrorNext                     int
+	readErrorCount                    int
+	recentReadErrorObjects            map[shared.ObjectID]uint64
+	recentReadErrorTypes              map[string]uint64
+	domainOperations                  map[DiagnosticDomain]map[string]*domainOperationState
+	ioReadErrorFiles                  map[ioReadErrorIdentity]struct{}
+	ioReadErrorOccurrences            map[string]uint64
+	ioReadErrorUniqueByDriveOperation map[string]uint64
+	ioReadErrorUniqueCount            uint64
+	distributionChunks                map[DistributionChunkOperation]*DistributionChunkMetrics
+	distributionIntegrityErrors       uint64
+	distributionRecoveries            uint64
+	distributionRecoveryFailures      uint64
+	distributionCacheContributions    map[string]DistributionCacheContribution
+	distributionCacheAggregate        DistributionCacheContribution
+	distributionStripeContributions   map[string]DistributionStripeContribution
+	distributionStripeAggregate       DistributionStripeContribution
 }
 
 func NewInventory() *Inventory {
@@ -408,12 +407,6 @@ func (i *Inventory) Apply(envelope EventEnvelope) (ApplyResult, error) {
 		}
 		i.commitRevision(envelope)
 		return ApplyResult{Applied: true, Changed: true}, nil
-	case DomainOperationBaseline:
-		if err := i.applyDomainOperationBaselineLocked(event); err != nil {
-			return ApplyResult{}, err
-		}
-		i.commitRevision(envelope)
-		return ApplyResult{Applied: true, Changed: true}, nil
 	case DomainOperationCompleted:
 		if err := i.applyDomainOperationLocked(event); err != nil {
 			return ApplyResult{}, err
@@ -442,24 +435,6 @@ func (i *Inventory) Apply(envelope EventEnvelope) (ApplyResult, error) {
 		if err := i.applyIOReadErrorFileLocked(*event); err != nil {
 			return ApplyResult{}, err
 		}
-		i.commitRevision(envelope)
-		return ApplyResult{Applied: true, Changed: true}, nil
-	case DistributionChunkBaselineInitialized:
-		if err := i.applyDistributionChunkBaselineLocked(event); err != nil {
-			return ApplyResult{}, err
-		}
-		i.commitRevision(envelope)
-		return ApplyResult{Applied: true, Changed: true}, nil
-	case DistributionRecoveryBaselineInitialized:
-		if err := event.Validate(); err != nil {
-			return ApplyResult{}, err
-		}
-		if i.distributionRecoveryBaselineInitialized || i.distributionRecoveries != 0 || i.distributionRecoveryFailures != 0 {
-			return ApplyResult{}, ErrInvalidInventoryEvent
-		}
-		i.distributionRecoveryBaselineInitialized = true
-		i.distributionRecoveries = event.SuccessCount
-		i.distributionRecoveryFailures = event.FailureCount
 		i.commitRevision(envelope)
 		return ApplyResult{Applied: true, Changed: true}, nil
 	case DistributionChunkOperationCompleted:
@@ -1240,76 +1215,6 @@ func (state *DistributionChunkMetrics) add(success bool) {
 	}
 }
 
-func (i *Inventory) applyDomainOperationBaselineLocked(event DomainOperationBaseline) error {
-	if err := event.Validate(); err != nil {
-		return err
-	}
-	operations := i.domainOperations[event.Domain]
-	if operations == nil {
-		operations = make(map[string]*domainOperationState)
-		i.domainOperations[event.Domain] = operations
-	}
-	key := domainOperationMapKey(event.DriveID, event.Name)
-	if _, exists := operations[key]; exists {
-		return fmt.Errorf("%w: domain operation baseline already initialized", ErrInvalidInventoryEvent)
-	}
-	state := &domainOperationState{}
-	state.metrics.SuccessCount = event.SuccessCount
-	state.metrics.FailureCount = event.FailureCount
-	state.metrics.ReadErrorCount = event.ReadErrorCount
-	state.metrics.TotalDuration = event.TotalDuration
-	state.metrics.MinDuration = event.MinDuration
-	state.metrics.MaxDuration = event.MaxDuration
-	for _, sample := range event.Recent {
-		if state.count == recentMetricsLimit {
-			return ErrInvalidInventoryEvent
-		}
-		state.samples[state.next] = domainOperationSample{success: sample.Success, duration: sample.Duration, readErrors: sample.ReadErrorCount}
-		state.next = (state.next + 1) % recentMetricsLimit
-		state.count++
-		state.metrics.Recent.ProcessedCount++
-		if sample.Success {
-			state.metrics.Recent.SuccessCount++
-		} else {
-			state.metrics.Recent.FailureCount++
-		}
-		state.metrics.Recent.ReadErrorCount += sample.ReadErrorCount
-		state.metrics.Recent.TotalDuration += sample.Duration
-		if state.metrics.Recent.ProcessedCount == 1 || sample.Duration < state.metrics.Recent.MinDuration {
-			state.metrics.Recent.MinDuration = sample.Duration
-		}
-		if sample.Duration > state.metrics.Recent.MaxDuration {
-			state.metrics.Recent.MaxDuration = sample.Duration
-		}
-	}
-	if len(event.Recent) > 0 && state.metrics.Recent.TotalDuration > event.TotalDuration {
-		return fmt.Errorf("%w: baseline recent duration %s exceeds total %s for %s/%s", ErrInvalidInventoryEvent, state.metrics.Recent.TotalDuration, event.TotalDuration, event.Domain, event.Name)
-	}
-	if state.metrics.Recent.SuccessCount+state.metrics.Recent.FailureCount != uint64(len(event.Recent)) || state.metrics.Recent.ReadErrorCount > event.ReadErrorCount {
-		return fmt.Errorf("%w: baseline recent counts mismatch for %s/%s", ErrInvalidInventoryEvent, event.Domain, event.Name)
-	}
-	if event.SuccessCount > ^uint64(0)-event.FailureCount || event.SuccessCount+event.FailureCount < uint64(len(event.Recent)) {
-		return fmt.Errorf("%w: baseline lifetime counts smaller than recent window for %s/%s", ErrInvalidInventoryEvent, event.Domain, event.Name)
-	}
-	if event.MinDuration > event.MaxDuration || (len(event.Recent) > 0 && (event.MinDuration > state.metrics.Recent.MinDuration && event.MinDuration != 0 || event.MaxDuration < state.metrics.Recent.MaxDuration)) {
-		return fmt.Errorf("%w: baseline duration extrema inconsistent for %s/%s: lifetime=%s..%s recent=%s..%s", ErrInvalidInventoryEvent, event.Domain, event.Name, event.MinDuration, event.MaxDuration, state.metrics.Recent.MinDuration, state.metrics.Recent.MaxDuration)
-	}
-	if len(event.Recent) > 0 && state.metrics.MinDuration == 0 && state.metrics.MaxDuration == 0 {
-		state.metrics.MinDuration = state.metrics.Recent.MinDuration
-		state.metrics.MaxDuration = state.metrics.Recent.MaxDuration
-	}
-	state.metrics.DriveID = event.DriveID
-	state.metrics.Name = event.Name
-	if event.Domain == DomainIO {
-		if ^uint64(0)-i.ioReadErrorOccurrences[event.Name] < event.ReadErrorCount {
-			return ErrInvalidInventoryEvent
-		}
-		i.ioReadErrorOccurrences[event.Name] += event.ReadErrorCount
-	}
-	operations[key] = state
-	return nil
-}
-
 func domainOperationMapKey(driveID, name string) string {
 	if driveID == "" {
 		return name
@@ -1336,29 +1241,6 @@ func (i *Inventory) applyDomainOperationLocked(event DomainOperationCompleted) e
 	}
 	return state.apply(event)
 }
-func (i *Inventory) applyDistributionChunkBaselineLocked(event DistributionChunkBaselineInitialized) error {
-	if err := event.Validate(); err != nil {
-		return err
-	}
-	if i.distributionChunks[event.Operation] != nil {
-		return fmt.Errorf("%w: Distribution chunk baseline already initialized", ErrInvalidInventoryEvent)
-	}
-	state := &DistributionChunkMetrics{SuccessCount: event.SuccessCount, FailureCount: event.FailureCount}
-	for _, success := range event.Recent {
-		state.samples[state.next] = success
-		state.next = (state.next + 1) % recentMetricsLimit
-		state.count++
-		state.RecentProcessedCount++
-		if success {
-			state.RecentSuccessCount++
-		} else {
-			state.RecentFailureCount++
-		}
-	}
-	i.distributionChunks[event.Operation] = state
-	return nil
-}
-
 func (i *Inventory) applyDistributionChunkLocked(event DistributionChunkOperationCompleted) error {
 	if err := event.Validate(); err != nil {
 		return err

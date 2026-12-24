@@ -3,7 +3,7 @@
     "mutations": {
       "namespace-object-created-removed": {
         "detectionPoint": "putObject/deleteObject and putHeader/deleteHeader",
-        "updateOwner": "metricsCollector",
+        "updateOwner": "LegacyMetricsOwner",
         "affectedFields": [
           "namespaceObjectCount",
           "headerIndexEntries"
@@ -15,7 +15,7 @@
       },
       "directory-entry-added-removed": {
         "detectionPoint": "Namespace children publication/removal",
-        "updateOwner": "metricsCollector",
+        "updateOwner": "LegacyMetricsOwner",
         "affectedFields": [
           "directoryEntryCount"
         ],
@@ -25,7 +25,7 @@
       },
       "symlink-target-changed": {
         "detectionPoint": "Symlink publish/removal",
-        "updateOwner": "metricsCollector",
+        "updateOwner": "LegacyMetricsOwner",
         "affectedFields": [
           "symlinkTargetBytes"
         ],
@@ -35,7 +35,7 @@
       },
       "stripe-cache-entry-changed": {
         "detectionPoint": "updateFileRuntimeMetrics after cache mutation",
-        "updateOwner": "metricsCollector",
+        "updateOwner": "LegacyMetricsOwner",
         "affectedFields": [
           "stripeCacheEntries",
           "stripeCacheDataBytes"
@@ -46,7 +46,7 @@
       },
       "zero-range-changed": {
         "detectionPoint": "updateFileRuntimeMetrics after zero-range mutation",
-        "updateOwner": "metricsCollector",
+        "updateOwner": "LegacyMetricsOwner",
         "affectedFields": [
           "zeroStripeRangeCount"
         ],
@@ -56,7 +56,7 @@
       },
       "cache-lock-changed": {
         "detectionPoint": "updateFileRuntimeMetrics after stripe-lock-set mutation",
-        "updateOwner": "metricsCollector",
+        "updateOwner": "LegacyMetricsOwner",
         "affectedFields": [
           "stripeCacheLockEntries"
         ],
@@ -66,7 +66,7 @@
       },
       "deletion-queue-changed": {
         "detectionPoint": "enqueueDeletion/removeDeletion",
-        "updateOwner": "metricsCollector",
+        "updateOwner": "LegacyMetricsOwner",
         "affectedFields": [
           "deletionQueueEntries"
         ],
@@ -76,7 +76,7 @@
       },
       "cleanup-candidate-changed": {
         "detectionPoint": "rebuildCleanupCandidateQueue/removeCleanupCandidates",
-        "updateOwner": "metricsCollector",
+        "updateOwner": "LegacyMetricsOwner",
         "affectedFields": [
           "cleanupCandidateCount",
           "cleanupCandidateFileCount",
@@ -92,7 +92,7 @@
       },
       "writeback-queue-changed": {
         "detectionPoint": "enqueueDirtyWritebackLocked/dequeueWriteback/requeueWriteback",
-        "updateOwner": "metricsCollector",
+        "updateOwner": "LegacyMetricsOwner",
         "affectedFields": [
           "writebackQueueEntries"
         ],
@@ -102,7 +102,7 @@
       },
       "protected-object-changed": {
         "detectionPoint": "addProtected",
-        "updateOwner": "metricsCollector",
+        "updateOwner": "LegacyMetricsOwner",
         "affectedFields": [
           "protectedObjectEntries"
         ],
@@ -112,7 +112,7 @@
       },
       "initialization-warning-changed": {
         "detectionPoint": "addInitializationWarning",
-        "updateOwner": "metricsCollector",
+        "updateOwner": "LegacyMetricsOwner",
         "affectedFields": [
           "initializationWarnings"
         ],

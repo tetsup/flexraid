@@ -5,8 +5,32 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/tetsup/flexraid/pkg/metrics"
 )
 
+func attachManagementMetricsReducer(t *testing.T, layer *Management) *metrics.EventQueue {
+	t.Helper()
+	inventory := metrics.NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	queue, err := metrics.NewEventQueue(inventory, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go queue.Run(context.Background())
+	layer.metricsQueue = queue
+	t.Cleanup(func() {
+		queue.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := queue.Wait(ctx); err != nil {
+			t.Errorf("wait Metrics reducer: %v", err)
+		}
+	})
+	return queue
+}
 func TestGetMetricsTracksPublicOperationResults(t *testing.T) {
 	layer, err := New(NewRequest{
 		Config:         Config{Disks: []DriveConfig{{Root: t.TempDir(), Mountpoint: t.TempDir(), WWN: "wwn-metrics"}}},
@@ -16,6 +40,7 @@ func TestGetMetricsTracksPublicOperationResults(t *testing.T) {
 		t.Fatal(err)
 	}
 	layer.scheduler = nil
+	queue := attachManagementMetricsReducer(t, layer)
 	if err := layer.RegisterBackgroundWorker("metrics-worker", 10, BackgroundWorkerFunc(func(context.Context) (bool, error) {
 		return true, nil
 	})); err != nil {
@@ -29,6 +54,11 @@ func TestGetMetricsTracksPublicOperationResults(t *testing.T) {
 	layer.recordOperation("Read", started, nil)
 	layer.recordOperation("Read", started, errors.New("read failed"))
 
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := queue.WaitIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
 	got, err := layer.GetMetrics(GetMetricsRequest{Context: context.Background()})
 	if err != nil {
 		t.Fatal(err)

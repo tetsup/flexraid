@@ -18,35 +18,35 @@ import (
 type foregroundContextKey struct{}
 
 type Management struct {
-	stateMu                       sync.RWMutex
-	workerLifecycleMu             sync.Mutex
-	placementReservationMu        sync.Mutex
-	driveControlStateMu           sync.RWMutex
-	cleanupPermissionUpdateMu     sync.Mutex
-	orchestration                 *orchestration.Orchestration
-	distribution                  *distribution.Distribution
-	ios                           []*physicalio.IO
-	driveOrder                    []string
-	drives                        map[string]DriveConfig
-	driveControlStates            map[string]DriveControlState
-	driveReservations             map[string]map[string]uint64
-	driveReservationBaseline      map[string]map[string]uint64
-	placementReservationCompleted map[string]time.Time
-	cleanupPermissionStore        *shared.CleanupPermissionStore
-	backgroundProcessesStarted    bool
-	scheduler                     *Scheduler
-	foregroundSequence            atomic.Uint64
-	metrics                       *metricsCollector
-	metricsInventory              *metrics.Inventory
-	metricsQueue                  *metrics.EventQueue
-	trace                         *traceRecorder
-	grpcMu                        sync.Mutex
-	grpcServer                    grpcServer
-	grpcSocketPath                string
-	disableCleanupWorker          bool
-	backgroundDispatcher          *BackgroundDispatcher
-	backgroundRunCancel           context.CancelFunc
-	backgroundRunDone             chan struct{}
+	stateMu                        sync.RWMutex
+	workerLifecycleMu              sync.Mutex
+	placementReservationMu         sync.Mutex
+	driveControlStateMu            sync.RWMutex
+	cleanupPermissionUpdateMu      sync.Mutex
+	orchestration                  *orchestration.Orchestration
+	distribution                   *distribution.Distribution
+	ios                            []*physicalio.IO
+	driveOrder                     []string
+	drives                         map[string]DriveConfig
+	driveControlStates             map[string]DriveControlState
+	driveReservations              map[string]map[string]uint64
+	driveReservationBaseline       map[string]map[string]uint64
+	placementReservationCompleted  map[string]time.Time
+	cleanupPermissionStore         *shared.CleanupPermissionStore
+	backgroundProcessesStarted     bool
+	scheduler                      *Scheduler
+	foregroundSequence             atomic.Uint64
+	metricsInventory               *metrics.Inventory
+	metricsQueue                   *metrics.EventQueue
+	metricsDistributionInitialized bool
+	trace                          *traceRecorder
+	grpcMu                         sync.Mutex
+	grpcServer                     grpcServer
+	grpcSocketPath                 string
+	disableCleanupWorker           bool
+	backgroundDispatcher           *BackgroundDispatcher
+	backgroundRunCancel            context.CancelFunc
+	backgroundRunDone              chan struct{}
 }
 
 func New(request NewRequest) (*Management, error) {
@@ -83,7 +83,6 @@ func New(request NewRequest) (*Management, error) {
 		driveReservationBaseline:      make(map[string]map[string]uint64, len(driveOrder)),
 		placementReservationCompleted: make(map[string]time.Time),
 		cleanupPermissionStore:        permissionStore,
-		metrics:                       newMetricsCollector(),
 		trace:                         newTraceRecorder(),
 		grpcSocketPath:                request.Config.GRPCSocketPath,
 		disableCleanupWorker:          request.Config.DisableCleanupWorker,
@@ -125,14 +124,18 @@ func New(request NewRequest) (*Management, error) {
 		)
 	}
 
-	if request.Distribution != nil {
-		if err := layer.initializeMetricsQueue(request.Distribution); err != nil {
-			return nil, err
+	if err := layer.initializeMetricsQueue(request.Distribution); err != nil {
+		if layer.metricsQueue != nil {
+			layer.metricsQueue.Close()
+			_ = layer.metricsQueue.Wait(context.Background())
 		}
-		if request.Orchestration != nil {
-			if err := request.Orchestration.SetMetricsPublisher(layer.metricsQueue); err != nil {
-				return nil, err
-			}
+		return nil, err
+	}
+	if request.Orchestration != nil {
+		if err := request.Orchestration.SetMetricsPublisher(layer.metricsQueue); err != nil {
+			layer.metricsQueue.Close()
+			_ = layer.metricsQueue.Wait(context.Background())
+			return nil, err
 		}
 	}
 	return layer, nil

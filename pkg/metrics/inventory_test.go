@@ -741,11 +741,8 @@ func TestInventoryInitializeRuntimeStateRejectsCleanupDetailsWithoutMatchingSour
 }
 
 // MetricsEventContractTest: domain-operation-completed
-// MetricsEventContractTest: domain-operation-baseline-initialized
 // MetricsEventContractTest: io-read-error-file-observed
 // MetricsEventContractTest: distribution-chunk-operation-completed
-// MetricsEventContractTest: distribution-chunk-baseline-initialized
-// MetricsEventContractTest: distribution-recovery-baseline-initialized
 // MetricsEventContractTest: distribution-integrity-error-observed
 // MetricsEventContractTest: distribution-recovery-completed
 // MetricsEventContractTest: distribution-cache-contribution-replaced
@@ -756,17 +753,15 @@ func TestInventoryReducesAllDiagnosticDomainEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	baseline := DomainOperationBaseline{Domain: DomainIO, Name: "Read", DriveID: "drive-a", SuccessCount: 2, FailureCount: 1, TotalDuration: 30 * time.Millisecond, MinDuration: 10 * time.Millisecond, MaxDuration: 20 * time.Millisecond, Recent: []DomainOperationSample{{Success: true, Duration: 10 * time.Millisecond}, {Success: false, Duration: 20 * time.Millisecond}}}
-	applyInventoryEventForTest(t, inventory, "domain-baseline", 1, baseline)
-	applyInventoryEventForTest(t, inventory, "domain-op-1", 2, DomainOperationCompleted{Domain: DomainIO, Name: "Read", DriveID: "drive-a", Duration: 5 * time.Millisecond, Success: true})
-	applyInventoryEventForTest(t, inventory, "domain-op-2", 3, DomainOperationCompleted{Domain: DomainIO, Name: "Read", DriveID: "drive-b", Duration: 7 * time.Millisecond, Success: false, ErrorType: "io_error"})
+	applyInventoryEventForTest(t, inventory, "domain-op-1", 1, DomainOperationCompleted{Domain: DomainIO, Name: "Read", DriveID: "drive-a", Duration: 5 * time.Millisecond, Success: true})
+	applyInventoryEventForTest(t, inventory, "domain-op-2", 2, DomainOperationCompleted{Domain: DomainIO, Name: "Read", DriveID: "drive-b", Duration: 7 * time.Millisecond, Success: false, ErrorType: "io_error"})
 
 	validObjectID, idErr := shared.NewObjectID()
 	if idErr != nil {
 		t.Fatal(idErr)
 	}
 	key := mirrorFile(validObjectID, 3, 1, 1)
-	for revision := uint64(4); revision <= 5; revision++ {
+	for revision := uint64(3); revision <= 4; revision++ {
 		applyInventoryEventForTest(t, inventory, fmt.Sprintf("io-read-error-%d", revision), revision, IOReadErrorFileObserved{Operation: "Read", DriveID: "drive-a", FileKey: key, OccurrenceCount: func() uint64 {
 			if revision == 4 {
 				return 2
@@ -774,21 +769,19 @@ func TestInventoryReducesAllDiagnosticDomainEvents(t *testing.T) {
 			return 1
 		}()})
 	}
-	applyInventoryEventForTest(t, inventory, "chunk-read", 6, DistributionChunkOperationCompleted{Operation: DistributionChunkRead, Success: true})
-	applyInventoryEventForTest(t, inventory, "chunk-read-fail", 7, DistributionChunkOperationCompleted{Operation: DistributionChunkRead, Success: false})
-	applyInventoryEventForTest(t, inventory, "chunk-baseline", 8, DistributionChunkBaselineInitialized{Operation: DistributionChunkWrite, SuccessCount: 3, FailureCount: 1, Recent: []bool{true, false, true}})
-	applyInventoryEventForTest(t, inventory, "chunk-after-baseline", 9, DistributionChunkOperationCompleted{Operation: DistributionChunkWrite, Success: true})
-	applyInventoryEventForTest(t, inventory, "integrity", 10, DistributionIntegrityErrorObserved{Count: 2})
-	applyInventoryEventForTest(t, inventory, "recovery-baseline", 11, DistributionRecoveryBaselineInitialized{SuccessCount: 2, FailureCount: 1})
-	applyInventoryEventForTest(t, inventory, "recovery-ok", 12, DistributionRecoveryCompleted{Success: true})
-	applyInventoryEventForTest(t, inventory, "recovery-fail", 13, DistributionRecoveryCompleted{Success: false})
+	applyInventoryEventForTest(t, inventory, "chunk-read", 5, DistributionChunkOperationCompleted{Operation: DistributionChunkRead, Success: true})
+	applyInventoryEventForTest(t, inventory, "chunk-read-fail", 6, DistributionChunkOperationCompleted{Operation: DistributionChunkRead, Success: false})
+	applyInventoryEventForTest(t, inventory, "chunk-write", 7, DistributionChunkOperationCompleted{Operation: DistributionChunkWrite, Success: true})
+	applyInventoryEventForTest(t, inventory, "integrity", 8, DistributionIntegrityErrorObserved{Count: 2})
+	applyInventoryEventForTest(t, inventory, "recovery-ok", 9, DistributionRecoveryCompleted{Success: true})
+	applyInventoryEventForTest(t, inventory, "recovery-fail", 10, DistributionRecoveryCompleted{Success: false})
 
 	snapshot, err := inventory.GetSnapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
 	ioRead := snapshot.DomainOperations[DomainIO][domainOperationMapKey("drive-a", "Read")]
-	if ioRead.SuccessCount != 3 || ioRead.FailureCount != 1 || ioRead.Recent.ProcessedCount != 3 || ioRead.DriveID != "drive-a" {
+	if ioRead.SuccessCount != 1 || ioRead.FailureCount != 0 || ioRead.Recent.ProcessedCount != 1 || ioRead.DriveID != "drive-a" {
 		t.Fatalf("drive-a IO metrics: %+v", ioRead)
 	}
 	ioReadB := snapshot.DomainOperations[DomainIO][domainOperationMapKey("drive-b", "Read")]
@@ -803,24 +796,15 @@ func TestInventoryReducesAllDiagnosticDomainEvents(t *testing.T) {
 		t.Fatalf("Distribution chunk metrics: %+v", chunk)
 	}
 	chunkWrite := snapshot.DistributionChunks[DistributionChunkWrite]
-	if chunkWrite.SuccessCount != 4 || chunkWrite.FailureCount != 1 || chunkWrite.RecentProcessedCount != 4 || chunkWrite.RecentSuccessCount != 3 || chunkWrite.RecentFailureCount != 1 {
-		t.Fatalf("Distribution chunk baseline: %+v", chunkWrite)
+	if chunkWrite.SuccessCount != 1 || chunkWrite.FailureCount != 0 || chunkWrite.RecentProcessedCount != 1 || chunkWrite.RecentSuccessCount != 1 || chunkWrite.RecentFailureCount != 0 {
+		t.Fatalf("Distribution chunk metrics: %+v", chunkWrite)
 	}
-	if snapshot.DistributionIntegrityErrors != 2 || snapshot.DistributionRecoveries != 3 || snapshot.DistributionRecoveryFailures != 2 {
+	if snapshot.DistributionIntegrityErrors != 2 || snapshot.DistributionRecoveries != 1 || snapshot.DistributionRecoveryFailures != 1 {
 		t.Fatalf("Distribution diagnostic totals: %+v", snapshot)
 	}
 }
 
-func TestDomainOperationBaselineRejectsDuplicateAndInvalidDriveIdentity(t *testing.T) {
-	inventory := NewInventory()
-	if err := inventory.Initialize(nil); err != nil {
-		t.Fatal(err)
-	}
-	baseline := DomainOperationBaseline{Domain: DomainIO, Name: "Read", DriveID: "drive-a"}
-	applyInventoryEventForTest(t, inventory, "baseline-1", 1, baseline)
-	if _, err := inventory.Apply(EventEnvelope{ID: "baseline-2", BaseRevision: 1, TargetRevision: 2, Event: baseline}); err == nil {
-		t.Fatal("duplicate baseline was accepted")
-	}
+func TestDomainOperationRejectsInvalidDriveIdentityAndOperation(t *testing.T) {
 	invalid := DomainOperationCompleted{Domain: DomainIO, Name: "Read", Success: true}
 	if err := invalid.Validate(); err == nil {
 		t.Fatal("IO operation without drive identity was accepted")

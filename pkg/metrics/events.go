@@ -3,7 +3,6 @@ package metrics
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/tetsup/flexraid/pkg/shared"
@@ -34,16 +33,10 @@ const (
 	EventReadErrorObserved EventKind = "read-error-observed"
 	// MetricsEventKind: domain-operation-completed
 	EventDomainOperationCompleted EventKind = "domain-operation-completed"
-	// MetricsEventKind: domain-operation-baseline-initialized
-	EventDomainOperationBaselineInitialized EventKind = "domain-operation-baseline-initialized"
 	// MetricsEventKind: io-read-error-file-observed
 	EventIOReadErrorFileObserved EventKind = "io-read-error-file-observed"
 	// MetricsEventKind: distribution-chunk-operation-completed
 	EventDistributionChunkCompleted EventKind = "distribution-chunk-operation-completed"
-	// MetricsEventKind: distribution-chunk-baseline-initialized
-	EventDistributionChunkBaselineInitialized EventKind = "distribution-chunk-baseline-initialized"
-	// MetricsEventKind: distribution-recovery-baseline-initialized
-	EventDistributionRecoveryBaselineInitialized EventKind = "distribution-recovery-baseline-initialized"
 	// MetricsEventKind: distribution-integrity-error-observed
 	EventDistributionIntegrityError EventKind = "distribution-integrity-error-observed"
 	// MetricsEventKind: distribution-recovery-completed
@@ -101,44 +94,6 @@ func (event DomainOperationCompleted) Validate() error {
 	}
 	if event.Domain != DomainIO && (event.ReadErrorCount != 0 || event.DriveID != "") {
 		return errors.New("drive identity and read error count are only valid for IO operations")
-	}
-	return nil
-}
-
-// DomainOperationBaseline seeds a reducer from a layer's pre-connection
-// in-memory counters. It is accepted only before the first event for that key.
-type DomainOperationBaseline struct {
-	Domain         DiagnosticDomain
-	Name           string
-	DriveID        string
-	SuccessCount   uint64
-	FailureCount   uint64
-	ReadErrorCount uint64
-	TotalDuration  time.Duration
-	MinDuration    time.Duration
-	MaxDuration    time.Duration
-	Recent         []DomainOperationSample
-}
-type DomainOperationSample struct {
-	Success        bool
-	Duration       time.Duration
-	ReadErrorCount uint64
-}
-
-// MetricsEventContract: domain-operation-baseline-initialized
-func (DomainOperationBaseline) Kind() EventKind { return EventDomainOperationBaselineInitialized }
-func (DomainOperationBaseline) metricsEvent()   {}
-func (event DomainOperationBaseline) Validate() error {
-	if (event.Domain != DomainIO && event.Domain != DomainManagement && event.Domain != DomainDistribution) || !validDomainOperationName(event.Domain, event.Name) || event.TotalDuration < 0 || event.MinDuration < 0 || event.MaxDuration < event.MinDuration || len(event.Recent) > 1000 {
-		return fmt.Errorf("invalid domain operation baseline %s/%s: total=%s min=%s max=%s recent=%d", event.Domain, event.Name, event.TotalDuration, event.MinDuration, event.MaxDuration, len(event.Recent))
-	}
-	if (event.Domain == DomainIO && event.DriveID == "") || (event.Domain != DomainIO && (event.DriveID != "" || event.ReadErrorCount != 0)) {
-		return fmt.Errorf("invalid domain operation baseline identity %s/%s drive=%q readErrors=%d", event.Domain, event.Name, event.DriveID, event.ReadErrorCount)
-	}
-	for _, sample := range event.Recent {
-		if sample.Duration < 0 {
-			return errors.New("invalid baseline sample duration")
-		}
 	}
 	return nil
 }
@@ -265,40 +220,6 @@ func (event DistributionChunkOperationCompleted) Validate() error {
 	return errors.New("invalid Distribution chunk operation")
 }
 
-type DistributionChunkBaselineInitialized struct {
-	Operation    DistributionChunkOperation
-	SuccessCount uint64
-	FailureCount uint64
-	Recent       []bool
-}
-
-func (DistributionChunkBaselineInitialized) Kind() EventKind {
-	return EventDistributionChunkBaselineInitialized
-}
-func (DistributionChunkBaselineInitialized) metricsEvent() {}
-func (event DistributionChunkBaselineInitialized) Validate() error {
-	if (event.Operation != DistributionChunkRead && event.Operation != DistributionChunkWrite && event.Operation != DistributionChunkDelete && event.Operation != DistributionChunkPreserve && event.Operation != DistributionChunkSync) || len(event.Recent) > 1000 || event.SuccessCount > ^uint64(0)-event.FailureCount || event.SuccessCount+event.FailureCount < uint64(len(event.Recent)) {
-		return errors.New("invalid Distribution chunk baseline")
-	}
-	return nil
-}
-
-type DistributionRecoveryBaselineInitialized struct {
-	SuccessCount uint64
-	FailureCount uint64
-}
-
-func (DistributionRecoveryBaselineInitialized) Kind() EventKind {
-	return EventDistributionRecoveryBaselineInitialized
-}
-func (DistributionRecoveryBaselineInitialized) metricsEvent() {}
-func (event DistributionRecoveryBaselineInitialized) Validate() error {
-	if event.SuccessCount > ^uint64(0)-event.FailureCount {
-		return errors.New("invalid Distribution recovery baseline")
-	}
-	return nil
-}
-
 type DistributionIntegrityErrorObserved struct{ Count uint64 }
 
 func (DistributionIntegrityErrorObserved) Kind() EventKind { return EventDistributionIntegrityError }
@@ -377,7 +298,7 @@ type Publisher interface {
 }
 
 // SnapshotProvider exposes a detached view of the same reducer that accepts
-// events. Layer GetMetrics methods use it instead of consulting local collectors.
+// events. Layer GetMetrics methods read this reducer instead of maintaining layer-local diagnostic state.
 type SnapshotProvider interface {
 	GetSnapshot() (MetricsSnapshot, error)
 }

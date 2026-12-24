@@ -16,7 +16,6 @@ type IO struct {
 	root             string
 	preservationRoot string
 	logger           *slog.Logger
-	metrics          *metricsCollector
 	metricsPublisher metrics.Publisher
 	metricsDriveID   string
 	metricsMu        sync.RWMutex
@@ -51,8 +50,5 @@ func (layer *IO) SetMetricsPublisher(publisher metrics.Publisher, driveID string
 		return
 	}
 	layer.metricsPublisher, layer.metricsDriveID = publisher, driveID
-	if publisher != nil {
-		layer.publishMetricsBaseline(publisher, driveID)
-	}
 	layer.metricsMu.Unlock()
 }

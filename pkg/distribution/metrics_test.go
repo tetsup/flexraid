@@ -11,12 +11,46 @@ import (
 	"github.com/tetsup/flexraid/pkg/storage"
 )
 
+const recentOperationLimit = 1000
+
+func attachDistributionMetricsReducer(t *testing.T, layer *Distribution) *metrics.EventQueue {
+	t.Helper()
+	inventory := metrics.NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	queue, err := metrics.NewEventQueue(inventory, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go queue.Run(context.Background())
+	layer.SetMetricsPublisher(queue)
+	t.Cleanup(func() {
+		queue.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := queue.Wait(ctx); err != nil {
+			t.Errorf("wait Metrics reducer: %v", err)
+		}
+	})
+	return queue
+}
+func waitDistributionMetricsReducer(t *testing.T, queue *metrics.EventQueue) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := queue.WaitIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestGetMetricsTracksOperationsAndState(t *testing.T) {
 	ctx := context.Background()
 	created, err := New(NewRequest{IOs: makeIOs(t, 2)})
 	if err != nil {
 		t.Fatal(err)
 	}
+	queue := attachDistributionMetricsReducer(t, created.Layer)
 	id := testObjectID()
 	data := []byte("metrics stripe")
 	if _, err := created.Layer.writeStripe(WriteStripeRequest{Context: ctx, ObjectID: id, StripeID: 3, ChunkSize: 16, Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: data}); err != nil {
@@ -29,6 +63,7 @@ func TestGetMetricsTracksOperationsAndState(t *testing.T) {
 	if err != nil || !bytes.Equal(read.Data, data) {
 		t.Fatalf("read = %q, %v", read.Data, err)
 	}
+	waitDistributionMetricsReducer(t, queue)
 	got, err := created.Layer.GetMetrics(GetMetricsRequest{Context: ctx})
 	if err != nil {
 		t.Fatal(err)
@@ -88,9 +123,11 @@ func TestGetMetricsCountsRecoverableMissingChunk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	queue := attachDistributionMetricsReducer(t, restarted.Layer)
 	if _, err := restarted.Layer.ReadStripe(ReadStripeRequest{Context: ctx, ObjectID: id, StripeID: 4, ChunkSize: 4}); err != nil {
 		t.Fatal(err)
 	}
+	waitDistributionMetricsReducer(t, queue)
 	got, err := restarted.Layer.GetMetrics(GetMetricsRequest{Context: ctx})
 	if err != nil {
 		t.Fatal(err)
@@ -106,9 +143,11 @@ func TestGetMetricsSnapshotIsIndependent(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
+	queue := attachDistributionMetricsReducer(t, created.Layer)
 	if _, err := created.Layer.writeStripe(WriteStripeRequest{Context: ctx, ObjectID: testObjectID(), StripeID: 1, ChunkSize: 8, Layout: Layout{Type: LayoutMirror, NumChunks: 1}, IOIndexes: []int{0}, Data: []byte("x")}); err != nil {
 		t.Fatal(err)
 	}
+	waitDistributionMetricsReducer(t, queue)
 	first, err := created.Layer.GetMetrics(GetMetricsRequest{Context: ctx})
 	if err != nil {
 		t.Fatal(err)
@@ -134,21 +173,40 @@ func TestGetMetricsRequiresContext(t *testing.T) {
 	}
 }
 
+func TestGetMetricsRequiresReducerConnection(t *testing.T) {
+	created, err := New(NewRequest{IOs: makeIOs(t, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := created.Layer.GetMetrics(GetMetricsRequest{Context: context.Background()}); err == nil {
+		t.Fatal("GetMetrics succeeded without the shared Metrics reducer")
+	}
+}
+
 func TestMetricsKeepOnlyLatestThousandSamples(t *testing.T) {
-	collector := newMetricsCollector()
+	created, err := New(NewRequest{IOs: makeIOs(t, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue := attachDistributionMetricsReducer(t, created.Layer)
 	for i := 0; i < recentOperationLimit+2; i++ {
-		collector.recordOperation("WriteStripe", time.Duration(i), nil)
+		event := metrics.DomainOperationCompleted{Domain: metrics.DomainDistribution, Name: "WriteStripe", Duration: time.Duration(i), Success: true}
+		if err := queue.Publish(context.Background(), event); err != nil {
+			t.Fatal(err)
+		}
+		created.Layer.recordChunkOperation("Write", nil)
 	}
-	d := &Distribution{metrics: collector}
-	for i := 0; i < recentOperationLimit+2; i++ {
-		d.recordChunkOperation("Write", nil)
+	waitDistributionMetricsReducer(t, queue)
+	got, err := created.Layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
 	}
-	operations, chunks, _, _, _ := collector.snapshot()
-	if operations["WriteStripe"].SuccessCount != recentOperationLimit+2 || operations["WriteStripe"].Recent.ProcessedCount != recentOperationLimit {
-		t.Fatalf("operation recent window: %+v", operations["WriteStripe"])
+	operation := got.Operations["WriteStripe"]
+	if operation.SuccessCount != recentOperationLimit+2 || operation.Recent.ProcessedCount != recentOperationLimit {
+		t.Fatalf("operation recent window: %+v", operation)
 	}
-	if chunks.Write.SuccessCount != recentOperationLimit+2 || chunks.Write.RecentProcessedCount != recentOperationLimit {
-		t.Fatalf("chunk recent window: %+v", chunks.Write)
+	if got.Chunks.Write.SuccessCount != recentOperationLimit+2 || got.Chunks.Write.RecentProcessedCount != recentOperationLimit {
+		t.Fatalf("chunk recent window: %+v", got.Chunks.Write)
 	}
 }
 
@@ -159,6 +217,7 @@ func TestGetMetricsRetainsRuntimeUnreadableChunk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	queue := attachDistributionMetricsReducer(t, created.Layer)
 	id := testObjectID()
 	data := []byte("runtime missing")
 	written, err := created.Layer.writeStripe(WriteStripeRequest{
@@ -187,6 +246,7 @@ func TestGetMetricsRetainsRuntimeUnreadableChunk(t *testing.T) {
 	if err != nil || !bytes.Equal(read.Data, data) {
 		t.Fatalf("read = %q, %v", read.Data, err)
 	}
+	waitDistributionMetricsReducer(t, queue)
 	got, err := created.Layer.GetMetrics(GetMetricsRequest{Context: ctx})
 	if err != nil {
 		t.Fatal(err)

@@ -95,20 +95,6 @@ import "list"
 
 // Distribution's chunk-level actions have independent success/failure windows.
 #MetricsDistributionChunkKind: "Read" | "Write" | "Delete" | "Preserve" | "Sync"
-#MetricsDistributionChunkBaselineEvent: close({
-	eventKind:    "distribution-chunk-baseline-initialized"
-	operation:    #MetricsDistributionChunkKind
-	successCount: int & >=0
-	failureCount: int & >=0
-	recent: [...bool]
-	_recentLimit:          true & (len(recent) <= 1000)
-	_baselineCoversRecent: true & (successCount+failureCount >= len(recent))
-})
-#MetricsDistributionRecoveryBaselineEvent: close({
-	eventKind:    "distribution-recovery-baseline-initialized"
-	successCount: int & >=0
-	failureCount: int & >=0
-})
 #MetricsDistributionChunkEvent: close({
 	eventKind: "distribution-chunk-operation-completed"
 	operation: #MetricsDistributionChunkKind
@@ -232,61 +218,7 @@ import "list"
 	backgroundWorkerControlStateInDiagnosticAggregate: bool & false
 })
 
-#MetricsIOOperationBaselineEvent: close({
-	eventKind:          "domain-operation-baseline-initialized"
-	domain:             "IO"
-	driveID:            string & !=""
-	operationName:      #MetricsIOOperationName
-	successCount:       int & >=0
-	failureCount:       int & >=0
-	readErrorCount:     int & >=0
-	totalDurationNanos: int & >=0
-	minDurationNanos:   int & >=0
-	maxDurationNanos:   int & >=minDurationNanos
-	recent: [...close({
-		success:        bool
-		durationNanos:  int & >=0
-		readErrorCount: int & >=0
-	})]
-	_recentLimit: true & (len(recent) <= 1000)
-})
-#MetricsManagementOperationBaselineEvent: close({
-	eventKind:          "domain-operation-baseline-initialized"
-	domain:             "Management"
-	operationName:      #MetricsManagementOperationName
-	successCount:       int & >=0
-	failureCount:       int & >=0
-	readErrorCount:     0
-	totalDurationNanos: int & >=0
-	minDurationNanos:   int & >=0
-	maxDurationNanos:   int & >=minDurationNanos
-	recent: [...close({
-		success:        bool
-		durationNanos:  int & >=0
-		readErrorCount: int & >=0
-	})]
-	_recentLimit: true & (len(recent) <= 1000)
-})
-#MetricsDistributionOperationBaselineEvent: close({
-	eventKind:          "domain-operation-baseline-initialized"
-	domain:             "Distribution"
-	operationName:      #MetricsDistributionOperationName
-	successCount:       int & >=0
-	failureCount:       int & >=0
-	readErrorCount:     0
-	totalDurationNanos: int & >=0
-	minDurationNanos:   int & >=0
-	maxDurationNanos:   int & >=minDurationNanos
-	recent: [...close({
-		success:        bool
-		durationNanos:  int & >=0
-		readErrorCount: 0
-	})]
-	_recentLimit: true & (len(recent) <= 1000)
-})
-#MetricsDomainOperationBaselineEvent: #MetricsIOOperationBaselineEvent | #MetricsManagementOperationBaselineEvent | #MetricsDistributionOperationBaselineEvent
-
-#MetricsDomainEvent: #MetricsDomainOperationBaselineEvent | #MetricsDomainOperationEvent | #MetricsDistributionChunkBaselineEvent | #MetricsDistributionRecoveryBaselineEvent | #MetricsDistributionChunkEvent | #MetricsDistributionCacheContributionEvent | #MetricsDistributionStripeContributionEvent | #MetricsDistributionIntegrityEvent | #MetricsDistributionRecoveryEvent | #MetricsIOReadErrorFileEvent
+#MetricsDomainEvent: #MetricsDomainOperationEvent | #MetricsDistributionChunkEvent | #MetricsDistributionCacheContributionEvent | #MetricsDistributionStripeContributionEvent | #MetricsDistributionIntegrityEvent | #MetricsDistributionRecoveryEvent | #MetricsIOReadErrorFileEvent
 
 #MetricsDomainReducerState: close({
 	operations: close({
@@ -305,7 +237,7 @@ import "list"
 
 #MetricsAllLayersContract: close({
 	domains: ["Orchestration", "Distribution", "IO", "Management"]
-	domainEventKinds: ["domain-operation-baseline-initialized", "domain-operation-completed", "distribution-chunk-baseline-initialized", "distribution-recovery-baseline-initialized", "distribution-chunk-operation-completed", "distribution-cache-contribution-replaced", "distribution-stripe-summary-contribution-replaced", "distribution-integrity-error-observed", "distribution-recovery-completed", "io-read-error-file-observed"]
+	domainEventKinds: ["domain-operation-completed", "distribution-chunk-operation-completed", "distribution-cache-contribution-replaced", "distribution-stripe-summary-contribution-replaced", "distribution-integrity-error-observed", "distribution-recovery-completed", "io-read-error-file-observed"]
 	queuedEventUnion:                              "ExistingRuntimeInventoryOperationEventsPlusAllDomainEvents"
 	singleQueueOwner:                              "Metrics.EventQueue"
 	singleReducerOwner:                            "Metrics.EventReducer"

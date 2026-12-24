@@ -2268,16 +2268,6 @@ run_case \
   "spec/metrics.cue"
 
 run_case \
-  "metrics-io-operation-baseline-valid" \
-  "spec/metrics_domains.cue" \
-  "spec/testdata/metrics_domains_operation_baseline_valid.json" \
-  $'event: #MetricsDomainOperationBaselineEvent' \
-  "pass" \
-  "spec/metrics.cue"
-
-
-
-run_case \
   "metrics-distribution-unknown-operation-invalid" \
   "spec/metrics_domains.cue" \
   "spec/testdata/metrics_domains_unknown_distribution_operation_invalid.json" \
@@ -2285,40 +2275,6 @@ run_case \
   "reject" \
   "spec/metrics.cue"
 
-
-run_case \
-  "metrics-management-operation-baseline-valid" \
-  "spec/metrics_domains.cue" \
-  "spec/testdata/metrics_domains_management_baseline_valid.json" \
-  $'event: #MetricsDomainOperationBaselineEvent' \
-  "pass" \
-  "spec/metrics.cue"
-
-
-run_case \
-  "metrics-distribution-chunk-baseline-valid" \
-  "spec/metrics_domains.cue" \
-  "spec/testdata/metrics_domains_distribution_chunk_baseline_valid.json" \
-  $'event: #MetricsDistributionChunkBaselineEvent' \
-  "pass" \
-  "spec/metrics.cue"
-
-run_case \
-  "metrics-distribution-recovery-baseline-valid" \
-  "spec/metrics_domains.cue" \
-  "spec/testdata/metrics_domains_distribution_recovery_baseline_valid.json" \
-  $'event: #MetricsDistributionRecoveryBaselineEvent' \
-  "pass" \
-  "spec/metrics.cue"
-
-
-run_case \
-  "metrics-distribution-operation-baseline-valid" \
-  "spec/metrics_domains.cue" \
-  "spec/testdata/metrics_domains_distribution_baseline_valid.json" \
-  $'event: #MetricsDomainOperationBaselineEvent' \
-  "pass" \
-  "spec/metrics.cue"
 
 echo "CUE validation: ${passed} passed, ${failed} failed"
 if (( failed > 0 )); then

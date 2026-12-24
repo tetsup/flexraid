@@ -33,9 +33,7 @@ type Distribution struct {
 	versions                map[stripeIDKey]map[storage.StripeVersion]*versionInfo
 	watermarks              map[shared.ObjectID]storage.StripeVersion
 	failedObjects           map[shared.ObjectID]struct{}
-	metrics                 *metricsCollector
 	trace                   shared.TraceRecorder
-	metricsOnce             sync.Once
 	metricsPublisher        metrics.Publisher
 	metricsPublisherMu      sync.RWMutex
 	versionKeysByObject     map[shared.ObjectID]map[stripeIDKey]struct{}
@@ -97,7 +95,7 @@ func New(request NewRequest) (NewResponse, error) {
 		objects:    make(map[shared.ObjectID]map[storage.StripeID]*stripeInfo),
 		versions:   make(map[stripeIDKey]map[storage.StripeVersion]*versionInfo),
 		watermarks: make(map[shared.ObjectID]storage.StripeVersion), failedObjects: make(map[shared.ObjectID]struct{}),
-		metrics: newMetricsCollector(), orphans: make(map[shared.ObjectID][]chunkLocation), versionKeysByObject: make(map[shared.ObjectID]map[stripeIDKey]struct{}), stripeLockCountByObject: make(map[shared.ObjectID]uint64)}
+		orphans: make(map[shared.ObjectID][]chunkLocation), versionKeysByObject: make(map[shared.ObjectID]map[stripeIDKey]struct{}), stripeLockCountByObject: make(map[shared.ObjectID]uint64)}
 	usable := 0
 	for index, layer := range d.ios {
 		scanResult, err := layer.ListChunks(physicalio.ListChunksRequest{Context: ctx, MetadataOnly: true, Callback: func(entry physicalio.ScanEntry) error {
@@ -465,7 +463,6 @@ func (d *Distribution) SetMetricsPublisher(publisher metrics.Publisher) {
 	}
 	d.metricsPublisher = publisher
 	if publisher != nil {
-		d.publishMetricsBaselineLocked(publisher)
 		objectIDs := make(map[shared.ObjectID]struct{})
 		for objectID := range d.objects {
 			objectIDs[objectID] = struct{}{}

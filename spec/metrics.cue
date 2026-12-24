@@ -742,7 +742,7 @@ import "list"
 	})
 })
 
-// One Stripe contribution is replaced atomically. The collector recomputes
+// One Stripe contribution is replaced atomically. The reducer recomputes
 // only the containing Object summary and the global logical-missing counters.
 // [MetricsStripeDelta]
 #MetricsStripeInventoryDelta: close({

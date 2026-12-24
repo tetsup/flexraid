@@ -1,1 +1,0 @@
-{"event":{"eventKind":"domain-operation-baseline-initialized","domain":"Management","operationName":"BackgroundDispatch","successCount":2,"failureCount":1,"readErrorCount":0,"totalDurationNanos":4000,"minDurationNanos":1000,"maxDurationNanos":3000,"recent":[{"success":true,"durationNanos":1000,"readErrorCount":0},{"success":false,"durationNanos":3000,"readErrorCount":0}]}}

@@ -22,8 +22,6 @@ func logOperation(layer *Distribution, name string, started time.Time, err error
 		if publishErr := publisher.Publish(context.Background(), event); publishErr != nil && !errors.Is(publishErr, metrics.ErrEventQueueClosed) {
 			layer.logger.Error("publish Distribution metrics event failed", "operation", name, "error", publishErr)
 		}
-	} else {
-		layer.metricsCollector().recordOperation(name, duration, err)
 	}
 	attributes = append(attributes, "duration", duration)
 	if err != nil {

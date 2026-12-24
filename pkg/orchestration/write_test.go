@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"sync"
 	"syscall"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/tetsup/flexraid/pkg/distribution"
 	physicalio "github.com/tetsup/flexraid/pkg/io"
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/shared"
 	cfg "github.com/tetsup/flexraid/pkg/shared/config"
 	"github.com/tetsup/flexraid/pkg/storage"
@@ -35,10 +37,23 @@ func newWriteFixture(t *testing.T) writeFixture {
 	for index, root := range roots {
 		ios[index] = physicalio.New(physicalio.NewRequest{Root: root}).Layer
 	}
+	inventory := metrics.NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	queue, err := metrics.NewEventQueue(inventory, func(reducerErr error) { t.Errorf("metrics reducer: %v", reducerErr) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	go queue.Run(context.Background())
+	for index, ioLayer := range ios {
+		ioLayer.SetMetricsPublisher(queue, fmt.Sprintf("drive-%d", index))
+	}
 	distributed, err := distribution.New(distribution.NewRequest{IOs: ios})
 	if err != nil {
 		t.Fatal(err)
 	}
+	distributed.Layer.SetMetricsPublisher(queue)
 	fileID := testID("32345678-9abc-4def-8abc-1234567890ab")
 	parentID := testID("12345678-9abc-4def-8abc-1234567890ab")
 	h := testHeader(objectKindFile, fileID, &parentID, nil, "data")
@@ -75,7 +90,18 @@ func newWriteFixture(t *testing.T) writeFixture {
 	if err := layer.initializeRuntimeMetricSources(ctx); err != nil {
 		t.Fatal(err)
 	}
-	attachMetricsEventReducerForTest(t, layer)
+	if err := layer.SetMetricsPublisher(queue); err != nil {
+		t.Fatal(err)
+	}
+	if err := queue.WaitIdle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		queue.Close()
+		if err := queue.Wait(context.Background()); err != nil {
+			t.Errorf("wait Metrics reducer: %v", err)
+		}
+	})
 	return writeFixture{ios: ios, roots: roots, layer: layer, fileID: fileID, linkID: linkID, payload: payload, headerData: append([]byte(nil), headerData...)}
 }
 
