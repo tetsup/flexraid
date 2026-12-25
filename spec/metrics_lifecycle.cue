@@ -1,13 +1,14 @@
 package spec
 
-// Control publishes diagnostic events while its own state transition is protected.
-// Event publication is the only synchronous Metrics interaction on this path;
-// aggregation is never part of the Control critical section.
+// Control captures the immutable diagnostic payload at its state transition,
+// releases its authoritative-state lock, then publishes to the independent queue.
+// Aggregation is never part of the Control critical section.
 // [MetricsControlBoundary]
 #MetricsControlBoundary: close({
 	controlOwnsAuthoritativeState:              bool & true
 	metricsOwnsEventsAndDiagnosticState:        bool & true
-	eventPublicationOccursBeforeControlUnlock:  bool & true
+	eventPayloadCapturedBeforeControlUnlock:    bool & true
+	eventPublicationOccursAfterControlUnlock:   bool & true
 	controlWaitsForAggregation:                 bool & false
 	controlWaitsForMetricsAggregationLock:      bool & false
 	eventPublicationIsNonBlocking:              bool & true
@@ -31,6 +32,10 @@ package spec
 	queueSynchronizationDomain:          "MetricsEventQueue"
 	aggregationSynchronizationDomain:    "MetricsAggregation"
 	queueAndAggregationLocksIndependent: bool & true
+	sourceStateLockHeldDuringPublish:    bool & false
+	eventPayloadCapturedBeforeUnlock:    bool & true
+	publisherCriticalSection:            "QueueAppendOnly"
+	sourceMutationOrderPreserved:        bool & true
 	aggregatorAcquiresControlLocks:      bool & false
 	aggregationMode:                     "Asynchronous"
 	eventIdentityIsIdempotent:           bool & true

@@ -101,7 +101,7 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 					return response, readErr
 				}
 				d.markChunkMissing(key, info.version, no)
-				d.publishMetricsEvent(request.Context, metrics.PhysicalFileMissingConfirmed{FileKey: location.key})
+				d.enqueueMetricsEvents(metrics.PhysicalFileMissingConfirmed{FileKey: location.key})
 				missing = append(missing, no)
 				continue
 			}
@@ -124,7 +124,7 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 			d.recordRecovery(false)
 			d.mapMu.Lock()
 			info.corrupted = true
-			d.publishObjectMetricsLocked(request.ObjectID)
+			d.captureObjectMetricsLocked(request.ObjectID)
 			d.mapMu.Unlock()
 			markUnrecoverableAfterUnlock = true
 			return response, ErrDataCorrupted
@@ -134,6 +134,7 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 			d.recordRecovery(false)
 			d.mapMu.Lock()
 			info.corrupted = true
+			d.captureObjectMetricsLocked(request.ObjectID)
 			d.mapMu.Unlock()
 			markUnrecoverableAfterUnlock = true
 			return response, ErrDataCorrupted
@@ -145,10 +146,10 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 	if restoreErr != nil {
 		d.mapMu.Lock()
 		info.corrupted = true
-		d.publishObjectMetricsLocked(request.ObjectID)
+		d.captureObjectMetricsLocked(request.ObjectID)
+		d.mapMu.Unlock()
 		d.recordIntegrityError()
 		d.recordRecovery(false)
-		d.mapMu.Unlock()
 		markUnrecoverableAfterUnlock = true
 		d.logger.Error("stripe data corrupted", "object_id", request.ObjectID.String(), "stripe_id", request.StripeID, "error", restoreErr)
 		return response, ErrDataCorrupted
@@ -159,7 +160,7 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 		d.recordRecovery(true)
 		d.mapMu.Lock()
 		info.corrupted = true
-		d.publishObjectMetricsLocked(request.ObjectID)
+		d.captureObjectMetricsLocked(request.ObjectID)
 		d.mapMu.Unlock()
 		d.logger.Warn("stripe recovered from missing chunks", "object_id", request.ObjectID.String(), "stripe_id", request.StripeID, "missing_chunks", len(missing))
 		d.repairStripe(request, info, missing, restored)
@@ -172,6 +173,7 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 				version.recoverable = true
 			}
 		}
+		d.captureObjectMetricsLocked(request.ObjectID)
 		d.mapMu.Unlock()
 	}
 	return response, nil
@@ -179,7 +181,6 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 
 func (d *Distribution) markChunkMissing(key stripeIDKey, version storage.StripeVersion, no chunkNo) {
 	d.mapMu.Lock()
-	defer d.mapMu.Unlock()
 	if versions := d.versions[key]; versions != nil {
 		if selected := versions[version]; selected != nil {
 			if selected.missing == nil {
@@ -188,18 +189,19 @@ func (d *Distribution) markChunkMissing(key stripeIDKey, version storage.StripeV
 			selected.missing[no] = struct{}{}
 		}
 	}
-	d.publishObjectMetricsLocked(key.objectID)
+	d.captureObjectMetricsLocked(key.objectID)
+	d.mapMu.Unlock()
 }
 
 func (d *Distribution) markChunkPresent(key stripeIDKey, version storage.StripeVersion, no chunkNo) {
 	d.mapMu.Lock()
-	defer d.mapMu.Unlock()
 	if versions := d.versions[key]; versions != nil {
 		if selected := versions[version]; selected != nil {
 			delete(selected.missing, no)
 		}
 	}
-	d.publishObjectMetricsLocked(key.objectID)
+	d.captureObjectMetricsLocked(key.objectID)
+	d.mapMu.Unlock()
 }
 
 // markStripeUnrecoverableLocked updates failure state while ReadStripe still
@@ -216,7 +218,7 @@ func (d *Distribution) markStripeUnrecoverableLocked(key stripeIDKey, versionNo 
 		// ordinary reads must not silently select an older watermark.
 		d.failedObjects[key.objectID] = struct{}{}
 	}
-	d.publishObjectMetricsLocked(key.objectID)
+	d.captureObjectMetricsLocked(key.objectID)
 	d.mapMu.Unlock()
 }
 
@@ -288,10 +290,10 @@ func (d *Distribution) repairStripe(request ReadStripeRequest, info *stripeInfo,
 						delete(version.missing, no)
 					}
 				}
-				d.publishObjectMetricsLocked(request.ObjectID)
+				d.captureObjectMetricsLocked(request.ObjectID)
 				d.mapMu.Unlock()
 				if wasMissing {
-					d.publishMetricsEvent(request.Context, metrics.PhysicalFileRestored{FileKey: fileKey})
+					d.enqueueMetricsEvents(metrics.PhysicalFileRestored{FileKey: fileKey})
 				}
 				written = true
 				break
@@ -303,7 +305,10 @@ func (d *Distribution) repairStripe(request ReadStripeRequest, info *stripeInfo,
 			return
 		}
 	}
+	d.mapMu.Lock()
 	info.corrupted = false
+	d.captureObjectMetricsLocked(request.ObjectID)
+	d.mapMu.Unlock()
 }
 func containsChunk(chunks []chunkNo, target chunkNo) bool {
 	for _, no := range chunks {

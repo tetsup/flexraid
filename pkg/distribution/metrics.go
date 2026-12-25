@@ -11,11 +11,11 @@ import (
 	"github.com/tetsup/flexraid/pkg/storage"
 )
 
-// publishObjectMetricsLocked replaces one Object's retained Distribution
-// cache and Stripe summary contributions. The caller holds mapMu.
-func (d *Distribution) publishObjectMetricsLocked(objectID shared.ObjectID) {
-	publisher := d.metricsPublisher
-	if publisher == nil {
+// [MetricsPublishOutsideSourceLock]
+// captureObjectMetricsLocked creates immutable replacement payloads for one Object.
+// The caller holds mapMu; publishing is deliberately left to the caller after unlock.
+func (d *Distribution) captureObjectMetricsLocked(objectID shared.ObjectID) {
+	if d.metricsPublisher == nil {
 		return
 	}
 	cache := metrics.DistributionCacheContribution{}
@@ -92,12 +92,47 @@ func (d *Distribution) publishObjectMetricsLocked(objectID shared.ObjectID) {
 			stripeSummary.CorruptedStripeCount++
 		}
 	}
-	ctx := context.Background()
-	if err := publisher.Publish(ctx, metrics.DistributionCacheContributionChanged{SourceID: objectID.String(), Contribution: cache}); err != nil && !errors.Is(err, metrics.ErrEventQueueClosed) {
-		d.logger.Error("publish Distribution cache contribution failed", "object_id", objectID.String(), "error", err)
+	events := []metrics.Event{
+		metrics.DistributionCacheContributionChanged{SourceID: objectID.String(), Contribution: cache},
+		metrics.DistributionStripeContributionChanged{SourceID: objectID.String(), Contribution: stripeSummary},
 	}
-	if err := publisher.Publish(ctx, metrics.DistributionStripeContributionChanged{SourceID: objectID.String(), Contribution: stripeSummary}); err != nil && !errors.Is(err, metrics.ErrEventQueueClosed) {
-		d.logger.Error("publish Distribution stripe contribution failed", "object_id", objectID.String(), "error", err)
+	d.metricsEventsMu.Lock()
+	d.metricsPendingEvents = append(d.metricsPendingEvents, events...)
+	d.metricsEventsMu.Unlock()
+}
+
+func (d *Distribution) enqueueMetricsEvents(events ...metrics.Event) {
+	if len(events) == 0 || d.getMetricsPublisher() == nil {
+		return
+	}
+	d.metricsEventsMu.Lock()
+	d.metricsPendingEvents = append(d.metricsPendingEvents, events...)
+	d.metricsEventsMu.Unlock()
+}
+
+// publishObjectMetrics drains payloads captured at mutation boundaries. The
+// FIFO append is the only Metrics-specific critical section during mutation;
+// Publisher.Publish always runs without Distribution state or queue locks.
+func (d *Distribution) publishObjectMetrics() {
+	d.metricsEventsMu.Lock()
+	if d.metricsDispatching || len(d.metricsPendingEvents) == 0 {
+		d.metricsEventsMu.Unlock()
+		return
+	}
+	d.metricsDispatching = true
+	d.metricsEventsMu.Unlock()
+	for {
+		d.metricsEventsMu.Lock()
+		if len(d.metricsPendingEvents) == 0 {
+			d.metricsDispatching = false
+			d.metricsEventsMu.Unlock()
+			return
+		}
+		event := d.metricsPendingEvents[0]
+		d.metricsPendingEvents[0] = nil
+		d.metricsPendingEvents = d.metricsPendingEvents[1:]
+		d.metricsEventsMu.Unlock()
+		d.publishMetricsEvent(context.Background(), event)
 	}
 }
 

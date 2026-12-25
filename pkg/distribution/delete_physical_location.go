@@ -30,7 +30,7 @@ func (d *Distribution) deletePhysicalLocation(ctx context.Context, objectID shar
 	d.publishPhysicalFileRemoved(ctx, location)
 	d.mapMu.Lock()
 	d.removeObjectFileLocked(objectID, location)
-	d.publishObjectMetricsLocked(objectID)
+	d.captureObjectMetricsLocked(objectID)
 	d.mapMu.Unlock()
 	return deleteErr == nil, nil
 }

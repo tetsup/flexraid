@@ -35,9 +35,9 @@ func (d *Distribution) lockStripe(key stripeIDKey, exclusive bool) (unlockStripe
 		d.stripeLocks[key] = entry
 	}
 	entry.refs++ // Include waiters before releasing mapMu.
-	if entry.refs == 1 {
+	firstReference := entry.refs == 1
+	if firstReference {
 		d.stripeLockCountByObject[key.objectID]++
-		d.publishObjectMetricsLocked(key.objectID)
 	}
 	for {
 		var acquired bool
@@ -52,6 +52,9 @@ func (d *Distribution) lockStripe(key stripeIDKey, exclusive bool) (unlockStripe
 		d.mapMu.Unlock()
 		runtime.Gosched()
 		d.mapMu.Lock()
+	}
+	if firstReference {
+		d.captureObjectMetricsLocked(key.objectID)
 	}
 	finishWait(nil)
 	finishHold := d.startTraceSpan("StripeLockHold")
@@ -71,9 +74,13 @@ func (d *Distribution) lockStripe(key stripeIDKey, exclusive bool) (unlockStripe
 			} else {
 				delete(d.stripeLockCountByObject, key.objectID)
 			}
-			d.publishObjectMetricsLocked(key.objectID)
+			d.captureObjectMetricsLocked(key.objectID)
 		}
+		shouldDrain := d.stripeLockCountByObject[key.objectID] == 0
 		d.mapMu.Unlock()
+		if shouldDrain {
+			d.publishObjectMetrics()
+		}
 	}, d.mapMu.Unlock
 }
 

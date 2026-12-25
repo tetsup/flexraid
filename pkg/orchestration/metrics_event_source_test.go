@@ -126,3 +126,32 @@ func TestConcurrentRuntimeMutationsRemainOrderedInReducer(t *testing.T) {
 		t.Fatalf("reduced DirectoryEntryCount = %d, want %d", aggregate.DirectoryEntryCount, updates)
 	}
 }
+
+type sourceLockCheckingPublisher struct {
+	layer  *Orchestration
+	failed bool
+}
+
+func (publisher *sourceLockCheckingPublisher) Publish(_ context.Context, event metrics.Event) error {
+	if !publisher.layer.metrics.mu.TryLock() {
+		publisher.failed = true
+		return nil
+	}
+	publisher.layer.metrics.mu.Unlock()
+	return nil
+}
+
+// [MetricsPublishOutsideSourceLock]
+func TestRuntimeContributionPublishesAfterSourceLockRelease(t *testing.T) {
+	layer := &Orchestration{metrics: newRuntimeMetricsSources()}
+	publisher := &sourceLockCheckingPublisher{layer: layer}
+	if err := layer.SetMetricsPublisher(publisher); err != nil {
+		t.Fatal(err)
+	}
+	layer.updateRuntimeSource("namespace", metrics.MutationDirectoryEntryAddedRemoved, func(value *RuntimeMemoryMetrics) {
+		value.DirectoryEntryCount++
+	})
+	if publisher.failed {
+		t.Fatal("Orchestration published a Metrics event while its source lock was held")
+	}
+}

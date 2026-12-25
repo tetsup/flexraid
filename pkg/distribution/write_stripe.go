@@ -148,7 +148,7 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 		if len(partial) > 0 {
 			d.mapMu.Lock()
 			delete(d.versions[key], version)
-			d.publishObjectMetricsLocked(request.ObjectID)
+			d.captureObjectMetricsLocked(request.ObjectID)
 			d.mapMu.Unlock()
 		}
 	}
@@ -171,7 +171,6 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 	savePartial := func() {
 		if len(written) > 0 {
 			d.mapMu.Lock()
-			defer d.mapMu.Unlock()
 			versions := d.versions[key]
 			if versions == nil {
 				versions = make(map[storage.StripeVersion]*versionInfo)
@@ -179,7 +178,8 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 				d.addVersionKeyLocked(key)
 			}
 			versions[version] = &versionInfo{method: method, chunkSize: request.ChunkSize, totalLength: uint64(len(request.Data)), hasTotalLength: true, chunks: cloneChunks(written), recoverable: false}
-			d.publishObjectMetricsLocked(request.ObjectID)
+			d.captureObjectMetricsLocked(request.ObjectID)
+			d.mapMu.Unlock()
 		}
 	}
 	chunkNos := orderedChunkNos(chunks)
@@ -227,7 +227,7 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 			totalLength: uint64(len(request.Data)),
 			sizeBytes:   uint64(len(writeRequest.request.Data)),
 		}
-		d.publishMetricsEvent(request.Context, metrics.PhysicalFileCreated{FileKey: writeRequest.request.Key})
+		d.enqueueMetricsEvents(metrics.PhysicalFileCreated{FileKey: writeRequest.request.Key})
 		response.WrittenChunks++
 	}
 	if firstWriteErr != nil {
@@ -239,7 +239,6 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 	finishPublish := d.startTraceSpan("StripeVersionPublish")
 	defer func() { finishPublish(err) }()
 	d.mapMu.Lock()
-	defer d.mapMu.Unlock()
 	versions := d.versions[key]
 	if versions == nil {
 		versions = make(map[storage.StripeVersion]*versionInfo)
@@ -249,10 +248,13 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 	versions[version] = &versionInfo{method: method, chunkSize: request.ChunkSize, totalLength: uint64(len(request.Data)), hasTotalLength: true, chunks: cloneChunks(written), recoverable: true}
 	if request.StripeID == 0 && len(commitStripeIDs) > 0 {
 		if err = d.commitStripeSetSelectionLocked(request.ObjectID, version, commitStripeIDs); err != nil {
+			d.captureObjectMetricsLocked(request.ObjectID)
+			d.mapMu.Unlock()
 			return response, err
 		}
 	}
-	d.publishObjectMetricsLocked(request.ObjectID)
+	d.captureObjectMetricsLocked(request.ObjectID)
+	d.mapMu.Unlock()
 	response.Version = version
 	return response, nil
 }

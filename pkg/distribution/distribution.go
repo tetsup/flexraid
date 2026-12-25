@@ -36,6 +36,9 @@ type Distribution struct {
 	trace                   shared.TraceRecorder
 	metricsPublisher        metrics.Publisher
 	metricsPublisherMu      sync.RWMutex
+	metricsEventsMu         sync.Mutex
+	metricsPendingEvents    []metrics.Event
+	metricsDispatching      bool
 	versionKeysByObject     map[shared.ObjectID]map[stripeIDKey]struct{}
 	stripeLockCountByObject map[shared.ObjectID]uint64
 	orphans                 map[shared.ObjectID][]chunkLocation
@@ -189,6 +192,7 @@ func New(request NewRequest) (NewResponse, error) {
 		d.mapMu.Lock()
 		d.selectObjectVersionsLocked(objectID)
 		d.mapMu.Unlock()
+		d.publishObjectMetrics()
 	}
 
 	logger.Debug("Distribution initialized", "ios", len(d.ios), "usable_ios", usable, "objects", len(d.objects))
@@ -280,7 +284,7 @@ func (d *Distribution) selectObjectVersionsLocked(objectID shared.ObjectID) {
 	for key := range d.versionKeysByObject[objectID] {
 		d.selectStripeVersionLocked(key, watermark, hasWatermark)
 	}
-	d.publishObjectMetricsLocked(objectID)
+	d.captureObjectMetricsLocked(objectID)
 }
 
 // selectStripeVersionLocked reconstructs one Stripe selection from its known
@@ -462,6 +466,7 @@ func (d *Distribution) SetMetricsPublisher(publisher metrics.Publisher) {
 		return
 	}
 	d.metricsPublisher = publisher
+	d.metricsPublisherMu.Unlock()
 	if publisher != nil {
 		objectIDs := make(map[shared.ObjectID]struct{})
 		for objectID := range d.objects {
@@ -473,12 +478,15 @@ func (d *Distribution) SetMetricsPublisher(publisher metrics.Publisher) {
 		for objectID := range d.orphans {
 			objectIDs[objectID] = struct{}{}
 		}
+		for objectID := range d.stripeLockCountByObject {
+			objectIDs[objectID] = struct{}{}
+		}
 		for objectID := range objectIDs {
-			d.publishObjectMetricsLocked(objectID)
+			d.captureObjectMetricsLocked(objectID)
 		}
 	}
-	d.metricsPublisherMu.Unlock()
 	d.mapMu.Unlock()
+	d.publishObjectMetrics()
 }
 func (d *Distribution) getMetricsPublisher() metrics.Publisher {
 	d.metricsPublisherMu.RLock()
@@ -512,8 +520,8 @@ func (d *Distribution) publishPhysicalFileRemoved(ctx context.Context, location 
 	}
 	d.mapMu.RUnlock()
 	if missing {
-		d.publishMetricsEvent(ctx, metrics.PhysicalFileRemovedMissing{FileKey: location.key})
+		d.enqueueMetricsEvents(metrics.PhysicalFileRemovedMissing{FileKey: location.key})
 	} else {
-		d.publishMetricsEvent(ctx, metrics.PhysicalFileRemoved{FileKey: location.key})
+		d.enqueueMetricsEvents(metrics.PhysicalFileRemoved{FileKey: location.key})
 	}
 }

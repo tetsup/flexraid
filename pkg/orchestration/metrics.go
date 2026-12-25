@@ -96,11 +96,13 @@ type GetMetricsResponse struct {
 }
 
 type runtimeMetricsSources struct {
-	publishMu                sync.Mutex
 	mu                       sync.RWMutex
 	initialSnapshotComplete  bool
 	contributions            map[string]RuntimeMemoryMetrics
 	cleanupCandidateSnapshot []CleanupCandidateMetrics
+	pendingEvents            []metrics.Event
+	dispatching              bool
+	bootstrapping            bool
 }
 
 func newRuntimeMetricsSources() *runtimeMetricsSources {
@@ -109,21 +111,65 @@ func newRuntimeMetricsSources() *runtimeMetricsSources {
 	}
 }
 
-// updateRuntimeSource records the next source-owned patch and publishes it.
-// This cache contains no aggregate counters or diagnostic history; the event
-// reducer is the sole owner of all externally readable Metrics state.
+// [MetricsPublishOutsideSourceLock]
+// updateRuntimeSource captures the source-owned contribution and immutable event
+// payload at the mutation boundary. Events are appended in the same critical
+// section as the source update, then published by a single FIFO drainer outside
+// the source lock.
 func (layer *Orchestration) updateRuntimeSource(sourceID string, mutationID metrics.MutationID, update func(*RuntimeMemoryMetrics)) {
 	if layer.metrics == nil {
 		return
 	}
-	layer.metrics.publishMu.Lock()
-	defer layer.metrics.publishMu.Unlock()
 	layer.metrics.mu.Lock()
 	next := layer.metrics.contributions[sourceID]
 	update(&next)
 	layer.metrics.contributions[sourceID] = next
+	if layer.metricsPublisher == nil && !layer.metrics.bootstrapping {
+		layer.metrics.mu.Unlock()
+		return
+	}
+	candidates := append([]CleanupCandidateMetrics(nil), layer.metrics.cleanupCandidateSnapshot...)
+	event, err := runtimeContributionEvent(sourceID, mutationID, next, candidates)
+	if err != nil {
+		layer.metrics.mu.Unlock()
+		if layer.logger != nil {
+			layer.logger.Error("build runtime Metrics event", "source_id", sourceID, "error", err)
+		}
+		return
+	}
+	if event != nil {
+		layer.metrics.pendingEvents = append(layer.metrics.pendingEvents, event)
+	}
+	startDispatch := layer.metricsPublisher != nil && len(layer.metrics.pendingEvents) > 0 && !layer.metrics.dispatching
+	if startDispatch {
+		layer.metrics.dispatching = true
+	}
 	layer.metrics.mu.Unlock()
-	layer.publishRuntimeContribution(sourceID, mutationID, next)
+	if startDispatch {
+		layer.drainRuntimeMetricsEvents()
+	}
+}
+
+func (layer *Orchestration) drainRuntimeMetricsEvents() {
+	for {
+		layer.metrics.mu.Lock()
+		if len(layer.metrics.pendingEvents) == 0 {
+			layer.metrics.dispatching = false
+			layer.metrics.mu.Unlock()
+			return
+		}
+		event := layer.metrics.pendingEvents[0]
+		layer.metrics.pendingEvents[0] = nil
+		layer.metrics.pendingEvents = layer.metrics.pendingEvents[1:]
+		publisher := layer.metricsPublisher
+		layer.metrics.mu.Unlock()
+		if publisher == nil {
+			continue
+		}
+		if err := publisher.Publish(context.Background(), event); err != nil && !errors.Is(err, metrics.ErrEventQueueClosed) && layer.logger != nil {
+			layer.logger.Error("publish Metrics event failed", "event", event.Kind(), "error", err)
+		}
+	}
 }
 
 func metricsCleanupMethod(method distribution.CleanupMethod) (metrics.CleanupMethod, error) {
@@ -137,59 +183,54 @@ func metricsCleanupMethod(method distribution.CleanupMethod) (metrics.CleanupMet
 	}
 }
 
-// publishRuntimeContribution converts a source-owned absolute patch into its
-// typed event. The source cache above only computes the next patch; aggregate
-// state is exclusively owned by the Metrics reducer.
-func (layer *Orchestration) publishRuntimeContribution(sourceID string, mutationID metrics.MutationID, value RuntimeMemoryMetrics) {
+// runtimeContributionEvent converts a captured source contribution into its
+// typed replacement patch. Candidate details are passed as a detached snapshot
+// so event construction never reacquires the source lock.
+func runtimeContributionEvent(sourceID string, mutationID metrics.MutationID, value RuntimeMemoryMetrics, candidates []CleanupCandidateMetrics) (metrics.Event, error) {
 	switch mutationID {
 	case metrics.MutationNamespaceObjectCreatedRemoved:
-		layer.publishMetricsEvent(context.Background(), metrics.NamespaceObjectContributionChanged{Contribution: metrics.NamespaceObjectContribution{NamespaceObjectCount: value.NamespaceObjectCount, HeaderIndexEntries: value.HeaderIndexEntries}})
+		return metrics.NamespaceObjectContributionChanged{Contribution: metrics.NamespaceObjectContribution{NamespaceObjectCount: value.NamespaceObjectCount, HeaderIndexEntries: value.HeaderIndexEntries}}, nil
 	case metrics.MutationDirectoryEntryAddedRemoved:
-		layer.publishMetricsEvent(context.Background(), metrics.DirectoryEntryContributionChanged{Contribution: metrics.DirectoryEntryContribution{DirectoryEntryCount: value.DirectoryEntryCount}})
+		return metrics.DirectoryEntryContributionChanged{Contribution: metrics.DirectoryEntryContribution{DirectoryEntryCount: value.DirectoryEntryCount}}, nil
 	case metrics.MutationSymlinkTargetChanged:
-		layer.publishMetricsEvent(context.Background(), metrics.SymlinkTargetContributionChanged{Contribution: metrics.SymlinkTargetContribution{SymlinkTargetBytes: value.SymlinkTargetBytes}})
+		return metrics.SymlinkTargetContributionChanged{Contribution: metrics.SymlinkTargetContribution{SymlinkTargetBytes: value.SymlinkTargetBytes}}, nil
 	case metrics.MutationStripeCacheEntryChanged, metrics.MutationZeroRangeChanged, metrics.MutationCacheLockChanged:
 		separator := strings.IndexByte(sourceID, ':')
 		if separator < 0 {
-			return
+			return nil, nil
 		}
-		parsed, err := shared.ParseObjectID(sourceID[separator+1:])
+		objectID, err := shared.ParseObjectID(sourceID[separator+1:])
 		if err != nil {
-			return
+			return nil, err
 		}
-		objectID := parsed
 		switch mutationID {
 		case metrics.MutationStripeCacheEntryChanged:
-			layer.publishMetricsEvent(context.Background(), metrics.StripeCacheContributionChanged{ObjectID: objectID, Contribution: metrics.StripeCacheContribution{StripeCacheEntries: value.StripeCacheEntries, StripeCacheDataBytes: value.StripeCacheDataBytes}})
+			return metrics.StripeCacheContributionChanged{ObjectID: objectID, Contribution: metrics.StripeCacheContribution{StripeCacheEntries: value.StripeCacheEntries, StripeCacheDataBytes: value.StripeCacheDataBytes}}, nil
 		case metrics.MutationZeroRangeChanged:
-			layer.publishMetricsEvent(context.Background(), metrics.ZeroRangeContributionChanged{ObjectID: objectID, Contribution: metrics.ZeroRangeContribution{ZeroStripeRangeCount: value.ZeroStripeRangeCount}})
-		case metrics.MutationCacheLockChanged:
-			layer.publishMetricsEvent(context.Background(), metrics.CacheLockContributionChanged{ObjectID: objectID, Contribution: metrics.CacheLockContribution{StripeCacheLockEntries: value.StripeCacheLockEntries}})
+			return metrics.ZeroRangeContributionChanged{ObjectID: objectID, Contribution: metrics.ZeroRangeContribution{ZeroStripeRangeCount: value.ZeroStripeRangeCount}}, nil
+		default:
+			return metrics.CacheLockContributionChanged{ObjectID: objectID, Contribution: metrics.CacheLockContribution{StripeCacheLockEntries: value.StripeCacheLockEntries}}, nil
 		}
 	case metrics.MutationDeletionQueueChanged:
-		layer.publishMetricsEvent(context.Background(), metrics.DeletionQueueContributionChanged{Contribution: metrics.DeletionQueueContribution{DeletionQueueEntries: value.DeletionQueueEntries}})
+		return metrics.DeletionQueueContributionChanged{Contribution: metrics.DeletionQueueContribution{DeletionQueueEntries: value.DeletionQueueEntries}}, nil
 	case metrics.MutationCleanupCandidateChanged:
-		layer.metrics.mu.RLock()
-		candidates := append([]CleanupCandidateMetrics(nil), layer.metrics.cleanupCandidateSnapshot...)
-		layer.metrics.mu.RUnlock()
 		details := make([]metrics.CleanupCandidate, 0, len(candidates))
 		for _, candidate := range candidates {
 			method, err := metricsCleanupMethod(candidate.Method)
 			if err != nil {
-				if layer.logger != nil {
-					layer.logger.Error("publish cleanup candidate Metrics event", "error", err)
-				}
-				return
+				return nil, fmt.Errorf("convert cleanup candidate method: %w", err)
 			}
 			details = append(details, metrics.CleanupCandidate{Method: method, DriveIndex: candidate.DriveIndex, FileCount: candidate.FileCount, FileBytes: candidate.FileBytes, ReclaimableBytes: candidate.ReclaimableBytes})
 		}
-		layer.publishMetricsEvent(context.Background(), metrics.CleanupCandidateContributionChanged{Contribution: metrics.CleanupCandidateContribution{CleanupCandidateCount: value.CleanupCandidateCount, CleanupCandidateFileCount: value.CleanupCandidateFileCount, CleanupCandidateFileBytes: value.CleanupCandidateFileBytes, CleanupCandidateReclaimableBytes: value.CleanupCandidateReclaimableBytes}, CleanupCandidates: details})
+		return metrics.CleanupCandidateContributionChanged{Contribution: metrics.CleanupCandidateContribution{CleanupCandidateCount: value.CleanupCandidateCount, CleanupCandidateFileCount: value.CleanupCandidateFileCount, CleanupCandidateFileBytes: value.CleanupCandidateFileBytes, CleanupCandidateReclaimableBytes: value.CleanupCandidateReclaimableBytes}, CleanupCandidates: details}, nil
 	case metrics.MutationWritebackQueueChanged:
-		layer.publishMetricsEvent(context.Background(), metrics.WritebackQueueContributionChanged{Contribution: metrics.WritebackQueueContribution{WritebackQueueEntries: value.WritebackQueueEntries}})
+		return metrics.WritebackQueueContributionChanged{Contribution: metrics.WritebackQueueContribution{WritebackQueueEntries: value.WritebackQueueEntries}}, nil
 	case metrics.MutationProtectedObjectChanged:
-		layer.publishMetricsEvent(context.Background(), metrics.ProtectedObjectContributionChanged{Contribution: metrics.ProtectedObjectContribution{ProtectedObjectEntries: value.ProtectedObjectEntries}})
+		return metrics.ProtectedObjectContributionChanged{Contribution: metrics.ProtectedObjectContribution{ProtectedObjectEntries: value.ProtectedObjectEntries}}, nil
 	case metrics.MutationInitializationWarningChanged:
-		layer.publishMetricsEvent(context.Background(), metrics.InitializationWarningContributionChanged{Contribution: metrics.InitializationWarningContribution{InitializationWarnings: value.InitializationWarnings}})
+		return metrics.InitializationWarningContributionChanged{Contribution: metrics.InitializationWarningContribution{InitializationWarnings: value.InitializationWarnings}}, nil
+	default:
+		return nil, nil
 	}
 }
 

@@ -59,7 +59,10 @@ func (d *Distribution) CleanupPhysicalVersion(request CleanupPhysicalVersionRequ
 	stripeKey := stripeIDKey{objectID: request.ObjectID, stripeID: request.StripeID}
 	versionKey := versionIDKey{stripeIDKey: stripeKey, version: request.Version}
 	unlockVersion := d.lockVersion(stripeKey, request.Version, true)
-	defer unlockVersion()
+	defer func() {
+		unlockVersion()
+		d.publishObjectMetrics()
+	}()
 
 	d.mapMu.RLock()
 	locations := d.cleanupLocationsLocked(versionKey, request.IOIndex)
@@ -90,7 +93,7 @@ func (d *Distribution) CleanupPhysicalVersion(request CleanupPhysicalVersionRequ
 		}
 		d.mapMu.Lock()
 		d.removePhysicalCleanupLocationLocked(versionKey, location)
-		d.publishObjectMetricsLocked(request.ObjectID)
+		d.captureObjectMetricsLocked(request.ObjectID)
 		d.mapMu.Unlock()
 	}
 	return response, nil

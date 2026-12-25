@@ -145,32 +145,31 @@ func runtimeValuesFromMemory(value RuntimeMemoryMetrics) metrics.RuntimeValues {
 
 // SetMetricsPublisher connects Orchestration runtime facts to the Metrics queue and bootstraps the unified initial state.
 func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) error {
-	if layer.metrics != nil {
-		layer.metrics.publishMu.Lock()
-		defer layer.metrics.publishMu.Unlock()
-	}
-	if publisher == nil {
-		layer.metricsPublisher = nil
-		return nil
-	}
 	if layer.metrics == nil {
 		layer.metricsPublisher = publisher
+		return nil
+	}
+	layer.metrics.mu.Lock()
+	if publisher == nil {
+		layer.metricsPublisher = nil
+		layer.metrics.mu.Unlock()
 		return nil
 	}
 	_, hasInitializer := publisher.(interface {
 		InitializeRuntimeState([]metrics.RuntimeContribution) error
 	})
-	layer.metrics.mu.RLock()
 	if hasInitializer && !layer.metrics.initialSnapshotComplete {
-		layer.metrics.mu.RUnlock()
+		layer.metrics.mu.Unlock()
 		return fmt.Errorf("Orchestration runtime Metrics source snapshot is incomplete")
 	}
+	layer.metrics.bootstrapping = true
 	contributions := make(map[string]RuntimeMemoryMetrics, len(layer.metrics.contributions))
 	cleanupCandidateSnapshot := append([]CleanupCandidateMetrics(nil), layer.metrics.cleanupCandidateSnapshot...)
 	for sourceID, contribution := range layer.metrics.contributions {
 		contributions[sourceID] = contribution
 	}
-	layer.metrics.mu.RUnlock()
+	layer.metrics.mu.Unlock()
+
 	if initializer, ok := publisher.(interface {
 		InitializeRuntimeState([]metrics.RuntimeContribution) error
 	}); ok {
@@ -187,6 +186,10 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 				for _, candidate := range cleanupCandidateSnapshot {
 					method, err := metricsCleanupMethod(candidate.Method)
 					if err != nil {
+						layer.metrics.mu.Lock()
+						layer.metrics.bootstrapping = false
+						layer.metrics.pendingEvents = nil
+						layer.metrics.mu.Unlock()
 						return fmt.Errorf("initialize cleanup candidate Metrics details: %w", err)
 					}
 					contribution.CleanupCandidates = append(contribution.CleanupCandidates, metrics.CleanupCandidate{Method: method, DriveIndex: candidate.DriveIndex, FileCount: candidate.FileCount, FileBytes: candidate.FileBytes, ReclaimableBytes: candidate.ReclaimableBytes})
@@ -195,55 +198,87 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 			initial = append(initial, contribution)
 		}
 		if err := initializer.InitializeRuntimeState(initial); err != nil {
+			layer.metrics.mu.Lock()
+			layer.metrics.bootstrapping = false
+			layer.metrics.pendingEvents = nil
+			layer.metrics.mu.Unlock()
 			return fmt.Errorf("initialize Orchestration runtime Metrics state: %w", err)
 		}
-		if waiter, ok := publisher.(interface{ WaitIdle(context.Context) error }); ok {
-			if err := waiter.WaitIdle(context.Background()); err != nil {
-				return fmt.Errorf("drain initial Metrics events: %w", err)
+	} else {
+		initialEvents := make([]metrics.Event, 0, len(contributions))
+		for sourceID, value := range contributions {
+			mutations := []metrics.MutationID{}
+			switch {
+			case sourceID == "namespace":
+				mutations = []metrics.MutationID{metrics.MutationNamespaceObjectCreatedRemoved, metrics.MutationDirectoryEntryAddedRemoved, metrics.MutationSymlinkTargetChanged}
+			case sourceID == "deletion-queue":
+				mutations = []metrics.MutationID{metrics.MutationDeletionQueueChanged}
+			case sourceID == "cleanup-candidates":
+				mutations = []metrics.MutationID{metrics.MutationCleanupCandidateChanged}
+			case sourceID == "writeback-queue":
+				mutations = []metrics.MutationID{metrics.MutationWritebackQueueChanged}
+			case sourceID == "protected-objects":
+				mutations = []metrics.MutationID{metrics.MutationProtectedObjectChanged}
+			case sourceID == "initialization-warnings":
+				mutations = []metrics.MutationID{metrics.MutationInitializationWarningChanged}
+			case strings.HasPrefix(sourceID, "file-cache:"):
+				mutations = []metrics.MutationID{metrics.MutationStripeCacheEntryChanged}
+			case strings.HasPrefix(sourceID, "file-zero-ranges:"):
+				mutations = []metrics.MutationID{metrics.MutationZeroRangeChanged}
+			case strings.HasPrefix(sourceID, "file-cache-locks:"):
+				mutations = []metrics.MutationID{metrics.MutationCacheLockChanged}
+			}
+			for _, mutation := range mutations {
+				event, err := runtimeContributionEvent(sourceID, mutation, value, cleanupCandidateSnapshot)
+				if err != nil {
+					layer.metrics.mu.Lock()
+					layer.metrics.bootstrapping = false
+					layer.metrics.pendingEvents = nil
+					layer.metrics.mu.Unlock()
+					return fmt.Errorf("build initial Orchestration Metrics event: %w", err)
+				}
+				if event != nil {
+					initialEvents = append(initialEvents, event)
+				}
 			}
 		}
-		layer.metricsPublisher = publisher
-		return nil
+		layer.metrics.mu.Lock()
+		layer.metrics.pendingEvents = append(initialEvents, layer.metrics.pendingEvents...)
+		layer.metrics.mu.Unlock()
 	}
+
+	layer.metrics.mu.Lock()
 	layer.metricsPublisher = publisher
-	for sourceID, contribution := range contributions {
-		values := contribution
-		switch {
-		case sourceID == "namespace":
-			layer.publishRuntimeContribution(sourceID, metrics.MutationNamespaceObjectCreatedRemoved, values)
-			layer.publishRuntimeContribution(sourceID, metrics.MutationDirectoryEntryAddedRemoved, values)
-			layer.publishRuntimeContribution(sourceID, metrics.MutationSymlinkTargetChanged, values)
-		case sourceID == "deletion-queue":
-			layer.publishRuntimeContribution(sourceID, metrics.MutationDeletionQueueChanged, values)
-		case sourceID == "cleanup-candidates":
-			layer.publishRuntimeContribution(sourceID, metrics.MutationCleanupCandidateChanged, values)
-		case sourceID == "writeback-queue":
-			layer.publishRuntimeContribution(sourceID, metrics.MutationWritebackQueueChanged, values)
-		case sourceID == "protected-objects":
-			layer.publishRuntimeContribution(sourceID, metrics.MutationProtectedObjectChanged, values)
-		case sourceID == "initialization-warnings":
-			layer.publishRuntimeContribution(sourceID, metrics.MutationInitializationWarningChanged, values)
-		case strings.HasPrefix(sourceID, "file-cache:"):
-			layer.publishRuntimeContribution(sourceID, metrics.MutationStripeCacheEntryChanged, values)
-		case strings.HasPrefix(sourceID, "file-zero-ranges:"):
-			layer.publishRuntimeContribution(sourceID, metrics.MutationZeroRangeChanged, values)
-		case strings.HasPrefix(sourceID, "file-cache-locks:"):
-			layer.publishRuntimeContribution(sourceID, metrics.MutationCacheLockChanged, values)
-		}
+	layer.metrics.bootstrapping = false
+	startDispatch := len(layer.metrics.pendingEvents) > 0 && !layer.metrics.dispatching
+	if startDispatch {
+		layer.metrics.dispatching = true
+	}
+	layer.metrics.mu.Unlock()
+	if startDispatch {
+		layer.drainRuntimeMetricsEvents()
 	}
 	if waiter, ok := publisher.(interface{ WaitIdle(context.Context) error }); ok {
 		if err := waiter.WaitIdle(context.Background()); err != nil {
-			return fmt.Errorf("apply initial Orchestration Metrics events: %w", err)
+			return fmt.Errorf("drain initial Orchestration Metrics events: %w", err)
 		}
 	}
 	return nil
 }
 
 func (layer *Orchestration) publishMetricsEvent(ctx context.Context, event metrics.Event) {
-	if layer.metricsPublisher == nil {
+	var publisher metrics.Publisher
+	if layer.metrics != nil {
+		layer.metrics.mu.RLock()
+		publisher = layer.metricsPublisher
+		layer.metrics.mu.RUnlock()
+	} else {
+		publisher = layer.metricsPublisher
+	}
+	if publisher == nil {
 		return
 	}
-	if err := layer.metricsPublisher.Publish(ctx, event); err != nil && !errors.Is(err, metrics.ErrEventQueueClosed) && layer.logger != nil {
+	if err := publisher.Publish(ctx, event); err != nil && !errors.Is(err, metrics.ErrEventQueueClosed) && layer.logger != nil {
 		layer.logger.Error("publish Metrics event failed", "event", event.Kind(), "error", err)
 	}
 }

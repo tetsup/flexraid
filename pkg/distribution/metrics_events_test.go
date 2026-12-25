@@ -90,6 +90,7 @@ func TestDeletePhysicalLocationPublishesRemoval(t *testing.T) {
 	if _, err := created.Layer.deletePhysicalLocation(context.Background(), testObjectID(), location); err != nil {
 		t.Fatal(err)
 	}
+	created.Layer.publishObjectMetrics()
 	removedCount := 0
 	for _, event := range publisher.events {
 		if removed, ok := event.(metrics.PhysicalFileRemoved); ok {
@@ -101,5 +102,49 @@ func TestDeletePhysicalLocationPublishesRemoval(t *testing.T) {
 	}
 	if removedCount != 1 {
 		t.Fatalf("PhysicalFileRemoved events = %d, want 1 (all events: %d)", removedCount, len(publisher.events))
+	}
+}
+
+type lockCheckingMetricsPublisher struct {
+	layer  *Distribution
+	failed bool
+}
+
+func (p *lockCheckingMetricsPublisher) Publish(_ context.Context, event metrics.Event) error {
+	if !p.layer.mapMu.TryLock() {
+		p.failed = true
+		return nil
+	}
+	p.layer.mapMu.Unlock()
+	if !p.layer.metricsPublisherMu.TryRLock() {
+		p.failed = true
+		return nil
+	}
+	p.layer.metricsPublisherMu.RUnlock()
+	if !p.layer.metricsEventsMu.TryLock() {
+		p.failed = true
+		return nil
+	}
+	p.layer.metricsEventsMu.Unlock()
+	return nil
+}
+
+// [MetricsPublishOutsideSourceLock]
+func TestDistributionMetricsEventsPublishAfterMapUnlock(t *testing.T) {
+	created, err := New(NewRequest{IOs: makeIOs(t, 2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	objectID := testObjectID()
+	if _, err := created.Layer.writeStripe(WriteStripeRequest{Context: context.Background(), ObjectID: objectID, StripeID: 12, ChunkSize: 8, Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte("initial")}); err != nil {
+		t.Fatal(err)
+	}
+	publisher := &lockCheckingMetricsPublisher{layer: created.Layer}
+	created.Layer.SetMetricsPublisher(publisher)
+	if _, err := created.Layer.writeStripe(WriteStripeRequest{Context: context.Background(), ObjectID: objectID, StripeID: 13, ChunkSize: 8, Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte("metrics")}); err != nil {
+		t.Fatal(err)
+	}
+	if publisher.failed {
+		t.Fatal("Distribution published a Metrics event while mapMu was held")
 	}
 }

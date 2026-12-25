@@ -27,6 +27,7 @@ func (d *Distribution) deleteObjectPhysicalData(ctx context.Context, objectID sh
 		for index := len(versionUnlocks) - 1; index >= 0; index-- {
 			versionUnlocks[index]()
 		}
+		d.publishObjectMetrics()
 	}()
 	for _, key := range versionKeys {
 		versionUnlocks = append(versionUnlocks, d.lockVersion(key.stripeIDKey, key.version, true))
@@ -55,7 +56,7 @@ func (d *Distribution) deleteObjectPhysicalData(ctx context.Context, objectID sh
 	}
 	delete(d.versionKeysByObject, objectID)
 	delete(d.orphans, objectID)
-	d.publishObjectMetricsLocked(objectID)
+	d.captureObjectMetricsLocked(objectID)
 	d.mapMu.Unlock()
 	return deletedFiles, nil
 }

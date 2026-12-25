@@ -85,6 +85,7 @@ func (d *Distribution) EvictChunkPayloadCache(request EvictChunkPayloadCacheRequ
 		for i := len(versionUnlocks) - 1; i >= 0; i-- {
 			versionUnlocks[i]()
 		}
+		d.publishObjectMetrics()
 	}()
 	for _, key := range versionKeys {
 		if err := request.Context.Err(); err != nil {
@@ -94,7 +95,6 @@ func (d *Distribution) EvictChunkPayloadCache(request EvictChunkPayloadCacheRequ
 	}
 
 	d.mapMu.Lock()
-	defer d.mapMu.Unlock()
 	for _, stripes := range d.objects {
 		for _, stripe := range stripes {
 			for no, location := range stripe.chunks {
@@ -129,7 +129,8 @@ func (d *Distribution) EvictChunkPayloadCache(request EvictChunkPayloadCacheRequ
 		objectIDs[objectID] = struct{}{}
 	}
 	for objectID := range objectIDs {
-		d.publishObjectMetricsLocked(objectID)
+		d.captureObjectMetricsLocked(objectID)
 	}
+	d.mapMu.Unlock()
 	return response, nil
 }

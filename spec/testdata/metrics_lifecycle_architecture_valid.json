@@ -3,13 +3,14 @@
     "controlToMetrics": {
       "controlOwnsAuthoritativeState": true,
       "metricsOwnsEventsAndDiagnosticState": true,
-      "eventPublicationOccursBeforeControlUnlock": true,
       "controlWaitsForAggregation": false,
       "controlWaitsForMetricsAggregationLock": false,
       "eventPublicationIsNonBlocking": true,
       "eventLossIsSilent": false,
       "eventHasStableIdentityAndRevision": true,
-      "controlReadsMetricsForCorrectnessDecisions": false
+      "controlReadsMetricsForCorrectnessDecisions": false,
+      "eventPayloadCapturedBeforeControlUnlock": true,
+      "eventPublicationOccursAfterControlUnlock": true
     },
     "metrics": {
       "queueOwner": "Metrics",
@@ -36,7 +37,11 @@
       "publishCompletion": "AcceptedIntoQueue",
       "eventRevisionAssignedBy": "Reducer",
       "acceptedEventsDrainedOnClose": true,
-      "reducerErrorsAreReported": true
+      "reducerErrorsAreReported": true,
+      "sourceStateLockHeldDuringPublish": false,
+      "eventPayloadCapturedBeforeUnlock": true,
+      "publisherCriticalSection": "QueueAppendOnly",
+      "sourceMutationOrderPreserved": true
     },
     "managementRead": {
       "consumer": "Management",
