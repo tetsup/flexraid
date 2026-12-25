@@ -120,6 +120,7 @@ type Inventory struct {
 	distributionRecoveryFailures      uint64
 	distributionCacheContributions    map[string]DistributionCacheContribution
 	distributionCacheAggregate        DistributionCacheContribution
+	distributionStripeLockCounts      map[shared.ObjectID]uint64
 	distributionStripeContributions   map[string]DistributionStripeContribution
 	distributionStripeAggregate       DistributionStripeContribution
 }
@@ -139,6 +140,7 @@ func NewInventory() *Inventory {
 		ioReadErrorUniqueByDriveOperation: make(map[string]uint64),
 		distributionChunks:                make(map[DistributionChunkOperation]*DistributionChunkMetrics),
 		distributionCacheContributions:    make(map[string]DistributionCacheContribution),
+		distributionStripeLockCounts:      make(map[shared.ObjectID]uint64),
 		distributionStripeContributions:   make(map[string]DistributionStripeContribution),
 	}
 	for _, name := range allOperationNames() {
@@ -506,6 +508,21 @@ func (i *Inventory) Apply(envelope EventEnvelope) (ApplyResult, error) {
 		}
 		i.commitRevision(envelope)
 		return ApplyResult{Applied: true, Changed: true}, nil
+	case DistributionStripeLockCountChanged:
+		if err := i.replaceDistributionStripeLockCountLocked(event); err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: true}, nil
+	case *DistributionStripeLockCountChanged:
+		if event == nil {
+			return ApplyResult{}, ErrInvalidInventoryEvent
+		}
+		if err := i.replaceDistributionStripeLockCountLocked(*event); err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: true}, nil
 	case DistributionCacheContributionChanged:
 		if err := i.replaceDistributionCacheContributionLocked(event); err != nil {
 			return ApplyResult{}, err
@@ -640,6 +657,50 @@ type operationSample struct {
 	errorType string
 }
 
+type durationEntry struct {
+	sequence uint64
+	duration time.Duration
+}
+
+// durationDeque is a fixed-capacity monotonic queue. Each sample enters and
+// leaves at most once, so rolling extrema update in amortized O(1) without
+// rescanning the retained 1,000-operation window.
+type durationDeque struct {
+	entries [recentMetricsLimit]durationEntry
+	head    int
+	tail    int
+	count   int
+}
+
+func (queue *durationDeque) expire(sequence uint64) {
+	for queue.count > 0 && queue.entries[queue.head].sequence <= sequence {
+		queue.head = (queue.head + 1) % recentMetricsLimit
+		queue.count--
+	}
+}
+
+func (queue *durationDeque) push(sequence uint64, duration time.Duration, minimum bool) {
+	for queue.count > 0 {
+		last := (queue.tail - 1 + recentMetricsLimit) % recentMetricsLimit
+		value := queue.entries[last].duration
+		if (minimum && value < duration) || (!minimum && value > duration) {
+			break
+		}
+		queue.tail = last
+		queue.count--
+	}
+	queue.entries[queue.tail] = durationEntry{sequence: sequence, duration: duration}
+	queue.tail = (queue.tail + 1) % recentMetricsLimit
+	queue.count++
+}
+
+func (queue *durationDeque) value() time.Duration {
+	if queue.count == 0 {
+		return 0
+	}
+	return queue.entries[queue.head].duration
+}
+
 type operationState struct {
 	successCount  uint64
 	failureCount  uint64
@@ -647,6 +708,8 @@ type operationState struct {
 	samples       [recentMetricsLimit]operationSample
 	next          int
 	count         int
+	sequence      uint64
+	maxDurations  durationDeque
 	recent        RecentOperationMetrics
 }
 
@@ -991,12 +1054,14 @@ func (i *Inventory) applyOperationEventLocked(event OperationCompleted) error {
 		evicted := state.samples[state.next]
 		state.samples[state.next] = operationSample{}
 		i.removeOperationSample(state, evicted)
+		state.maxDurations.expire(state.sequence - uint64(state.count))
 	} else {
 		state.count++
-		state.recent.ProcessedCount++
 	}
 	state.samples[state.next] = sample
 	state.next = (state.next + 1) % recentMetricsLimit
+	state.maxDurations.push(state.sequence, sample.duration, false)
+	state.sequence++
 	state.recent.ProcessedCount = uint64(state.count)
 	if sample.success {
 		state.recent.SuccessCount++
@@ -1005,9 +1070,7 @@ func (i *Inventory) applyOperationEventLocked(event OperationCompleted) error {
 		state.recent.ErrorTypes[sample.errorType]++
 	}
 	state.recent.TotalDuration += sample.duration
-	if sample.duration > state.recent.MaxDuration {
-		state.recent.MaxDuration = sample.duration
-	}
+	state.recent.MaxDuration = state.maxDurations.value()
 	return nil
 }
 
@@ -1023,14 +1086,6 @@ func (i *Inventory) removeOperationSample(state *operationState, sample operatio
 		}
 	}
 	state.recent.TotalDuration -= sample.duration
-	if sample.duration == state.recent.MaxDuration {
-		state.recent.MaxDuration = 0
-		for _, retained := range state.samples {
-			if retained.duration > state.recent.MaxDuration {
-				state.recent.MaxDuration = retained.duration
-			}
-		}
-	}
 }
 
 func (i *Inventory) applyReadErrorEventLocked(event ReadErrorObserved) error {
@@ -1092,10 +1147,13 @@ type DomainRecentOperationMetrics struct {
 	MaxDuration    time.Duration
 }
 type domainOperationState struct {
-	metrics DomainOperationMetrics
-	samples [recentMetricsLimit]domainOperationSample
-	next    int
-	count   int
+	metrics      DomainOperationMetrics
+	samples      [recentMetricsLimit]domainOperationSample
+	next         int
+	count        int
+	sequence     uint64
+	minDurations durationDeque
+	maxDurations durationDeque
 }
 
 func (state *domainOperationState) apply(event DomainOperationCompleted) error {
@@ -1135,30 +1193,26 @@ func (state *domainOperationState) apply(event DomainOperationCompleted) error {
 		state.metrics.Recent.FailureCount -= boolCount(!old.success)
 		state.metrics.Recent.ReadErrorCount -= old.readErrors
 		state.metrics.Recent.TotalDuration -= old.duration
+		evictedSequence := state.sequence - uint64(state.count)
+		state.minDurations.expire(evictedSequence)
+		state.maxDurations.expire(evictedSequence)
 	} else {
 		state.count++
 	}
 	sample := domainOperationSample{success: event.Success, duration: event.Duration, readErrors: event.ReadErrorCount}
 	state.samples[state.next] = sample
 	state.next = (state.next + 1) % recentMetricsLimit
+	state.minDurations.push(state.sequence, sample.duration, true)
+	state.maxDurations.push(state.sequence, sample.duration, false)
+	state.sequence++
 	recent := &state.metrics.Recent
 	recent.ProcessedCount = uint64(state.count)
 	recent.SuccessCount += boolCount(event.Success)
 	recent.FailureCount += boolCount(!event.Success)
 	recent.ReadErrorCount += event.ReadErrorCount
 	recent.TotalDuration += event.Duration
-	recent.MinDuration = 0
-	recent.MaxDuration = 0
-	for index := 0; index < state.count; index++ {
-		sampleIndex := (state.next - state.count + index + recentMetricsLimit) % recentMetricsLimit
-		sample := state.samples[sampleIndex]
-		if index == 0 || sample.duration < recent.MinDuration {
-			recent.MinDuration = sample.duration
-		}
-		if sample.duration > recent.MaxDuration {
-			recent.MaxDuration = sample.duration
-		}
-	}
+	recent.MinDuration = state.minDurations.value()
+	recent.MaxDuration = state.maxDurations.value()
 	return nil
 }
 func boolCount(value bool) uint64 {
@@ -1292,6 +1346,24 @@ func applyDistributionContributionDelta(total, before, after uint64) (uint64, er
 	}
 	return total - delta, nil
 }
+func (i *Inventory) replaceDistributionStripeLockCountLocked(event DistributionStripeLockCountChanged) error {
+	if err := event.Validate(); err != nil {
+		return err
+	}
+	before := i.distributionStripeLockCounts[event.ObjectID]
+	next, err := applyDistributionContributionDelta(i.distributionCacheAggregate.StripeLockEntries, before, event.Count)
+	if err != nil {
+		return err
+	}
+	if event.Count == 0 {
+		delete(i.distributionStripeLockCounts, event.ObjectID)
+	} else {
+		i.distributionStripeLockCounts[event.ObjectID] = event.Count
+	}
+	i.distributionCacheAggregate.StripeLockEntries = next
+	return nil
+}
+
 func (i *Inventory) replaceDistributionCacheContributionLocked(event DistributionCacheContributionChanged) error {
 	if err := event.Validate(); err != nil {
 		return err
@@ -1303,7 +1375,7 @@ func (i *Inventory) replaceDistributionCacheContributionLocked(event Distributio
 		total    *uint64
 		old, new uint64
 	}{
-		{&next.ObjectIndexEntries, before.ObjectIndexEntries, after.ObjectIndexEntries}, {&next.StripeIndexEntries, before.StripeIndexEntries, after.StripeIndexEntries}, {&next.VersionIndexEntries, before.VersionIndexEntries, after.VersionIndexEntries}, {&next.OrphanChunkEntries, before.OrphanChunkEntries, after.OrphanChunkEntries}, {&next.StripeLockEntries, before.StripeLockEntries, after.StripeLockEntries}, {&next.CachedChunkCount, before.CachedChunkCount, after.CachedChunkCount}, {&next.CachedChunkBytes, before.CachedChunkBytes, after.CachedChunkBytes},
+		{&next.ObjectIndexEntries, before.ObjectIndexEntries, after.ObjectIndexEntries}, {&next.StripeIndexEntries, before.StripeIndexEntries, after.StripeIndexEntries}, {&next.VersionIndexEntries, before.VersionIndexEntries, after.VersionIndexEntries}, {&next.OrphanChunkEntries, before.OrphanChunkEntries, after.OrphanChunkEntries}, {&next.CachedChunkCount, before.CachedChunkCount, after.CachedChunkCount}, {&next.CachedChunkBytes, before.CachedChunkBytes, after.CachedChunkBytes},
 	}
 	for _, field := range fields {
 		value, err := applyDistributionContributionDelta(*field.total, field.old, field.new)

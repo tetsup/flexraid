@@ -4,6 +4,7 @@ import (
 	"runtime"
 	"sync"
 
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/shared"
 	"github.com/tetsup/flexraid/pkg/storage"
 )
@@ -54,34 +55,34 @@ func (d *Distribution) lockStripe(key stripeIDKey, exclusive bool) (unlockStripe
 		d.mapMu.Lock()
 	}
 	if firstReference {
-		d.captureObjectMetricsLocked(key.objectID)
+		d.enqueueMetricsEvents(metrics.DistributionStripeLockCountChanged{ObjectID: key.objectID, Count: d.stripeLockCountByObject[key.objectID]})
 	}
 	finishWait(nil)
 	finishHold := d.startTraceSpan("StripeLockHold")
 	return func() {
-		if exclusive {
-			entry.mu.Unlock()
-		} else {
-			entry.mu.RUnlock()
-		}
-		finishHold(nil)
-		d.mapMu.Lock()
-		entry.refs--
-		if entry.refs == 0 && d.stripeLocks[key] == entry {
-			delete(d.stripeLocks, key)
-			if d.stripeLockCountByObject[key.objectID] > 1 {
-				d.stripeLockCountByObject[key.objectID]--
+			if exclusive {
+				entry.mu.Unlock()
 			} else {
-				delete(d.stripeLockCountByObject, key.objectID)
+				entry.mu.RUnlock()
 			}
-			d.captureObjectMetricsLocked(key.objectID)
-		}
-		shouldDrain := d.stripeLockCountByObject[key.objectID] == 0
-		d.mapMu.Unlock()
-		if shouldDrain {
+			finishHold(nil)
+			d.mapMu.Lock()
+			entry.refs--
+			if entry.refs == 0 && d.stripeLocks[key] == entry {
+				delete(d.stripeLocks, key)
+				if d.stripeLockCountByObject[key.objectID] > 1 {
+					d.stripeLockCountByObject[key.objectID]--
+				} else {
+					delete(d.stripeLockCountByObject, key.objectID)
+				}
+				d.enqueueMetricsEvents(metrics.DistributionStripeLockCountChanged{ObjectID: key.objectID, Count: d.stripeLockCountByObject[key.objectID]})
+			}
+			d.mapMu.Unlock()
+			d.publishObjectMetrics()
+		}, func() {
+			d.mapMu.Unlock()
 			d.publishObjectMetrics()
 		}
-	}, d.mapMu.Unlock
 }
 
 type versionIDKey struct {

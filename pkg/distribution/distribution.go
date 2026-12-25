@@ -483,6 +483,7 @@ func (d *Distribution) SetMetricsPublisher(publisher metrics.Publisher) {
 		}
 		for objectID := range objectIDs {
 			d.captureObjectMetricsLocked(objectID)
+			d.enqueueMetricsEvents(metrics.DistributionStripeLockCountChanged{ObjectID: objectID, Count: d.stripeLockCountByObject[objectID]})
 		}
 	}
 	d.mapMu.Unlock()

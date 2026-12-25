@@ -45,6 +45,8 @@ const (
 	EventDistributionCacheContributionReplaced EventKind = "distribution-cache-contribution-replaced"
 	// MetricsEventKind: distribution-stripe-summary-contribution-replaced
 	EventDistributionStripeContributionReplaced EventKind = "distribution-stripe-summary-contribution-replaced"
+	// MetricsEventKind: distribution-stripe-lock-count-changed
+	EventDistributionStripeLockCountChanged EventKind = "distribution-stripe-lock-count-changed"
 )
 
 type DiagnosticDomain string
@@ -193,6 +195,21 @@ func (event DistributionStripeContributionChanged) Validate() error {
 		return errors.New("Distribution stripe contribution source is required")
 	}
 	return nil
+}
+
+// DistributionStripeLockCountChanged replaces one Object's active Stripe lock count.
+// The source emits it on first acquisition / final release, without scanning Object state.
+type DistributionStripeLockCountChanged struct {
+	ObjectID shared.ObjectID
+	Count    uint64
+}
+
+func (DistributionStripeLockCountChanged) Kind() EventKind {
+	return EventDistributionStripeLockCountChanged
+}
+func (DistributionStripeLockCountChanged) metricsEvent() {}
+func (event DistributionStripeLockCountChanged) Validate() error {
+	return validateObjectID(event.ObjectID)
 }
 
 type DistributionChunkOperation string

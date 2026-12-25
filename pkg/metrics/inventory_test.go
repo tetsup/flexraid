@@ -845,3 +845,98 @@ func TestDistributionContributionEventsReplaceRetainedAggregates(t *testing.T) {
 		t.Fatalf("zero contribution did not remove source: %+v", aggregate)
 	}
 }
+
+func TestDomainOperationRecentExtremaUseRollingWindowWithoutRescan(t *testing.T) {
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	for index := uint64(1); index <= recentMetricsLimit+1; index++ {
+		event := DomainOperationCompleted{Domain: DomainManagement, Name: "GetStatus", Duration: time.Duration(index), Success: true}
+		applyInventoryEventForTest(t, inventory, fmt.Sprintf("rolling-%d", index), index, event)
+	}
+	operations, err := inventory.GetDomainOperations(DomainManagement, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := operations["GetStatus"]
+	if got.MinDuration != time.Nanosecond || got.MaxDuration != time.Duration(recentMetricsLimit+1) {
+		t.Fatalf("lifetime extrema = (%s, %s)", got.MinDuration, got.MaxDuration)
+	}
+	if got.Recent.MinDuration != 2*time.Nanosecond || got.Recent.MaxDuration != time.Duration(recentMetricsLimit+1) {
+		t.Fatalf("recent extrema after oldest sample eviction = (%s, %s)", got.Recent.MinDuration, got.Recent.MaxDuration)
+	}
+
+	for index := uint64(recentMetricsLimit + 2); index <= 2*recentMetricsLimit+1; index++ {
+		duration := time.Duration(2*recentMetricsLimit + 2 - index)
+		event := DomainOperationCompleted{Domain: DomainManagement, Name: "GetStatus", Duration: duration, Success: true}
+		applyInventoryEventForTest(t, inventory, fmt.Sprintf("rolling-%d", index), index, event)
+	}
+	operations, err = inventory.GetDomainOperations(DomainManagement, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = operations["GetStatus"]
+	if got.Recent.MinDuration != time.Nanosecond || got.Recent.MaxDuration != time.Duration(recentMetricsLimit) {
+		t.Fatalf("recent extrema after second ring wrap = (%s, %s)", got.Recent.MinDuration, got.Recent.MaxDuration)
+	}
+}
+
+func TestOperationRecentMaximumUsesRollingWindowWithoutRescan(t *testing.T) {
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	for index := uint64(1); index <= recentMetricsLimit+1; index++ {
+		event := OperationCompleted{Name: OperationCreate, Duration: time.Duration(index), Success: true}
+		applyInventoryEventForTest(t, inventory, fmt.Sprintf("operation-%d", index), index, event)
+	}
+	snapshot, err := inventory.GetSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := snapshot.Operations[OperationCreate]
+	if got.Recent.MaxDuration != time.Duration(recentMetricsLimit+1) {
+		t.Fatalf("recent max before max eviction = %s", got.Recent.MaxDuration)
+	}
+	for index := uint64(recentMetricsLimit + 2); index <= 2*recentMetricsLimit+1; index++ {
+		event := OperationCompleted{Name: OperationCreate, Duration: time.Nanosecond, Success: true}
+		applyInventoryEventForTest(t, inventory, fmt.Sprintf("operation-%d", index), index, event)
+	}
+	snapshot, err = inventory.GetSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = snapshot.Operations[OperationCreate]
+	if got.Recent.MaxDuration != time.Nanosecond {
+		t.Fatalf("recent max after max eviction = %s", got.Recent.MaxDuration)
+	}
+}
+
+func TestDistributionStripeLockCountDeltaReplacesOneObjectInConstantWork(t *testing.T) {
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	objectID, err := shared.ParseObjectID("12345678-9abc-4def-8abc-1234567890ab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	applyInventoryEventForTest(t, inventory, "stripe-lock-1", 1, DistributionStripeLockCountChanged{ObjectID: objectID, Count: 1})
+	applyInventoryEventForTest(t, inventory, "stripe-lock-2", 2, DistributionStripeLockCountChanged{ObjectID: objectID, Count: 3})
+	snapshot, err := inventory.GetDistributionMetrics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Cache.StripeLockEntries != 3 {
+		t.Fatalf("StripeLockEntries after replacement = %d, want 3", snapshot.Cache.StripeLockEntries)
+	}
+	applyInventoryEventForTest(t, inventory, "stripe-lock-3", 3, DistributionStripeLockCountChanged{ObjectID: objectID})
+	snapshot, err = inventory.GetDistributionMetrics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Cache.StripeLockEntries != 0 {
+		t.Fatalf("StripeLockEntries after release = %d, want 0", snapshot.Cache.StripeLockEntries)
+	}
+}

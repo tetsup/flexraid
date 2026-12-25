@@ -50,7 +50,6 @@ func (d *Distribution) captureObjectMetricsLocked(objectID shared.ObjectID) {
 	for _, location := range d.orphans[objectID] {
 		stripesByID[location.key.StripeID] = struct{}{}
 	}
-	cache.StripeLockEntries = d.stripeLockCountByObject[objectID]
 	stripeSummary := metrics.DistributionStripeContribution{ObjectCount: 0, StripeCount: uint64(len(stripesByID)), OrphanChunkCount: uint64(len(d.orphans[objectID]))}
 	if cache.ObjectIndexEntries > 0 || cache.VersionIndexEntries > 0 || cache.OrphanChunkEntries > 0 {
 		stripeSummary.ObjectCount = 1

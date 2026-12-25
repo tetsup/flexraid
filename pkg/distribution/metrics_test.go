@@ -334,3 +334,34 @@ func TestGetMetricsReadsReducerOwnedDistributionAggregates(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// MetricsEventContractTest: distribution-stripe-lock-count-changed
+func TestStripeLockMetricsUseBoundedLockCountEvents(t *testing.T) {
+	created, err := New(NewRequest{IOs: makeIOs(t, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue := attachDistributionMetricsReducer(t, created.Layer)
+	key := stripeIDKey{objectID: testObjectID(), stripeID: 11}
+	unlockStripe, unlockMap := created.Layer.lockStripe(key, true)
+	unlockMap()
+	waitDistributionMetricsReducer(t, queue)
+
+	locked, err := created.Layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if locked.CacheMemory.StripeLockEntries != 1 {
+		t.Fatalf("active Stripe lock count = %d, want 1", locked.CacheMemory.StripeLockEntries)
+	}
+
+	unlockStripe()
+	waitDistributionMetricsReducer(t, queue)
+	unlocked, err := created.Layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unlocked.CacheMemory.StripeLockEntries != 0 {
+		t.Fatalf("released Stripe lock count = %d, want 0", unlocked.CacheMemory.StripeLockEntries)
+	}
+}

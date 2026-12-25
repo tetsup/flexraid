@@ -2244,6 +2244,13 @@ run_case \
   "spec/metrics.cue"
 
 run_case \
+  "metrics-distribution-stripe-lock-count-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_stripe_lock_count_valid.json" \
+  "event: #MetricsDistributionStripeLockCountEvent" \
+  "pass"
+
+run_case \
   "metrics-distribution-cache-aggregate-valid" \
   "spec/metrics_domains.cue" \
   "spec/testdata/metrics_domains_distribution_cache_aggregate_valid.json" \

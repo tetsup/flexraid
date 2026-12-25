@@ -119,6 +119,11 @@ import "list"
 	sourceID:     string & !=""
 	contribution: #MetricsDistributionStripeState
 })
+#MetricsDistributionStripeLockCountEvent: close({
+	eventKind: "distribution-stripe-lock-count-changed"
+	objectID:  string & !=""
+	count:     int & >=0
+})
 
 #MetricsDistributionIntegrityEvent: close({
 	eventKind: "distribution-integrity-error-observed"
@@ -157,14 +162,18 @@ import "list"
 #MetricsDistributionCacheAggregate: close({
 	contributions: [...close({
 		sourceID: string & !=""
-		values:   #MetricsDistributionCacheState
+		values:   #MetricsDistributionCacheState & {stripeLockEntries: 0}
 	})]
 	aggregate: #MetricsDistributionCacheState
 	let sourceIDs = {for _, item in contributions {(item.sourceID): true}}
 	_uniqueSources: true & (len(sourceIDs) == len(contributions))
-	for field in ["objectIndexEntries", "stripeIndexEntries", "versionIndexEntries", "orphanChunkEntries", "stripeLockEntries", "cachedChunkCount", "cachedChunkBytes"] {
+	for field in ["objectIndexEntries", "stripeIndexEntries", "versionIndexEntries", "orphanChunkEntries", "cachedChunkCount", "cachedChunkBytes"] {
 		aggregate: "\(field)": list.Sum([for _, item in contributions {item.values["\(field)"]}])
 	}
+})
+#MetricsDistributionStripeLockCountState: close({
+	objectID: string & !=""
+	count:    int & >0
 })
 #MetricsDistributionStripeAggregate: close({
 	contributions: [...close({
@@ -218,7 +227,7 @@ import "list"
 	backgroundWorkerControlStateInDiagnosticAggregate: bool & false
 })
 
-#MetricsDomainEvent: #MetricsDomainOperationEvent | #MetricsDistributionChunkEvent | #MetricsDistributionCacheContributionEvent | #MetricsDistributionStripeContributionEvent | #MetricsDistributionIntegrityEvent | #MetricsDistributionRecoveryEvent | #MetricsIOReadErrorFileEvent
+#MetricsDomainEvent: #MetricsDomainOperationEvent | #MetricsDistributionChunkEvent | #MetricsDistributionCacheContributionEvent | #MetricsDistributionStripeContributionEvent | #MetricsDistributionStripeLockCountEvent | #MetricsDistributionIntegrityEvent | #MetricsDistributionRecoveryEvent | #MetricsIOReadErrorFileEvent
 
 #MetricsDomainReducerState: close({
 	operations: close({
@@ -233,11 +242,15 @@ import "list"
 	distributionRecoveryFailureCount: int & >=0
 	distributionCache:                #MetricsDistributionCacheAggregate
 	distributionStripes:              #MetricsDistributionStripeAggregate
+	distributionStripeLockCounts: [...#MetricsDistributionStripeLockCountState]
+	_distributionStripeLockIDs: {for _, item in distributionStripeLockCounts {(item.objectID): true}}
+	_uniqueDistributionStripeLockIDs: true & (len(_distributionStripeLockIDs) == len(distributionStripeLockCounts))
+	_distributionStripeLockTotal: true & (distributionCache.aggregate.stripeLockEntries == list.Sum([for _, item in distributionStripeLockCounts {item.count}]))
 })
 
 #MetricsAllLayersContract: close({
 	domains: ["Orchestration", "Distribution", "IO", "Management"]
-	domainEventKinds: ["domain-operation-completed", "distribution-chunk-operation-completed", "distribution-cache-contribution-replaced", "distribution-stripe-summary-contribution-replaced", "distribution-integrity-error-observed", "distribution-recovery-completed", "io-read-error-file-observed"]
+	domainEventKinds: ["domain-operation-completed", "distribution-chunk-operation-completed", "distribution-cache-contribution-replaced", "distribution-stripe-summary-contribution-replaced", "distribution-stripe-lock-count-changed", "distribution-integrity-error-observed", "distribution-recovery-completed", "io-read-error-file-observed"]
 	queuedEventUnion:                              "ExistingRuntimeInventoryOperationEventsPlusAllDomainEvents"
 	singleQueueOwner:                              "Metrics.EventQueue"
 	singleReducerOwner:                            "Metrics.EventReducer"

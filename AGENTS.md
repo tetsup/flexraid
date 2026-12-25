@@ -764,3 +764,127 @@ frcon
 - `inspect` は監査用の完全な snapshot とする。構成・デバイス識別情報・Namespace / Object / Stripe / Version / Chunk の監査情報、Cleanup 候補の詳細とサイズ、容量見積もり、統計および取得時刻を含める。全走査が必要な情報は走査結果であることと実施時刻を明示し、未実施の値をゼロとして扱わない。
 - Cleanup Schedule は `status --detail` の Cleanup 情報内に、Cleanup の状態・Policy などと同列の情報項目として含める。`inspect` にも監査情報として含める。独立した公開関数・RPC・CLI コマンドは設けず、Status / Inspect の各応答に含める。スケジュールの設定・変更・無効化機能は別途要件が確定するまで追加しない。
 - Controller API / Worker API の RPC 名や Response 型は、上記の用途を混同しないよう Status と Inspect を別操作として定義する。
+
+## Metrics Event Catalog (required design contract)
+
+この一覧は `GetMetrics` が公開する全診断メトリクスを、Reducer が保持・更新するために必要なイベントへ完全対応付けるための開発ゲートである。ここに列挙したイベント契約と発行境界が確定するまでは、イベント発行実装・Reducer実装・GetMetrics接続の次工程へ進まない。
+
+- メトリクスのために Object / Stripe / Version / Chunk / Orphan 等の現在状態を走査して集計済み置換値を作る関数を、イベント生成方式として設けてはならない。`captureObjectMetricsLocked` 型の全体再集計は通常経路から完全撤去する。
+- イベントは状態遷移の事実を表す。イベントのペイロードは、変更した識別対象と変更内容だけを含める。Reducer は対象の直前状態を保持し、イベントを適用して保持状態と集計値を更新する。
+- イベントの発行境界は、実際の状態を変更する所有レイヤーの mutation site とする。ペイロードに必要な値はその境界で取得し、所有レイヤーのロックを解放してから Publish する。
+- 以下のイベント名は要求する論理イベント名である。既存イベント型が全ての要件を満たすことを意味しない。既存の `distribution-cache-contribution-replaced` / `distribution-stripe-summary-contribution-replaced` のような Object 全体置換イベントは、以下の粒度のイベントへ置き換える。
+- 1イベントが複数メトリクスを更新してよい。ただし、一覧の各メトリクスが少なくとも一つのイベントに対応し、イベントから更新される全メトリクスが明示されていなければならない。
+
+### A. Orchestration.GetMetrics — 全 RuntimeMemory / missing-file / detail / operation metrics
+
+| GetMetrics field | Required event | Required payload | Emit when |
+|---|---|---|---|
+| `RuntimeMemory.NamespaceObjectCount` | `NamespaceObjectMembershipChanged` | `ObjectID`, `present` | Namespace Object が追加・除去されたとき |
+| `RuntimeMemory.HeaderIndexEntries` | `HeaderIndexEntryChanged` | `ObjectID`, `present` | Header index entry が追加・除去されたとき |
+| `RuntimeMemory.DirectoryEntryCount` | `DirectoryEntryChanged` | `ParentObjectID`, `EntryObjectID`, `present` | Directory entry が追加・除去されたとき。Rename は移動元削除と移動先追加を表す |
+| `RuntimeMemory.StripeCacheEntries` | `StripeCacheEntryChanged` | `ObjectID`, `StripeID`, `present` | Orchestration の Stripe cache entry が追加・除去されたとき |
+| `RuntimeMemory.StripeCacheDataBytes` | `StripeCachePayloadChanged` | `ObjectID`, `StripeID`, `oldBytes`, `newBytes` (または `ObjectID`, `StripeID`, `byteDelta`) | キャッシュデータの追加・置換・解放時 |
+| `RuntimeMemory.StripeCacheLockEntries` | `StripeCacheLockCountChanged` | `ObjectID`, absolute `count` | 対象 Object の Stripe cache lock count が変わったとき |
+| `RuntimeMemory.ZeroStripeRangeCount` | `ZeroStripeRangeChanged` | `ObjectID`, `StripeID`, range identity, `present` | zero range が追加・除去されたとき |
+| `RuntimeMemory.SymlinkTargetBytes` | `SymlinkTargetChanged` | `ObjectID`, `oldBytes`, `newBytes` (または `byteDelta`) | Symlink target の作成・変更・削除時 |
+| `RuntimeMemory.DeletionQueueEntries` | `DeletionQueueEntryChanged` | `ObjectID` または queue entry identity, `present` | deletion queue entry の追加・除去時 |
+| `RuntimeMemory.CleanupCandidateCount` | `CleanupCandidateGroupChanged` | `DriveIndex`, `Method`, `FileCount`, `FileBytes`, `ReclaimableBytes` | 一つの (DriveIndex, Method) group が変わったとき |
+| `RuntimeMemory.CleanupCandidateFileCount` | `CleanupCandidateGroupChanged` | 同上 | 同上 |
+| `RuntimeMemory.CleanupCandidateFileBytes` | `CleanupCandidateGroupChanged` | 同上 | 同上 |
+| `RuntimeMemory.CleanupCandidateReclaimableBytes` | `CleanupCandidateGroupChanged` | 同上 | 同上 |
+| `CleanupCandidates[].Method` | `CleanupCandidateGroupChanged` | `DriveIndex`, `Method`, group の現在値。group 削除はゼロ値または `present=false` | group 追加・変更・削除時 |
+| `CleanupCandidates[].DriveIndex` | `CleanupCandidateGroupChanged` | 同上 | 同上 |
+| `CleanupCandidates[].FileCount` | `CleanupCandidateGroupChanged` | 同上 | 同上 |
+| `CleanupCandidates[].FileBytes` | `CleanupCandidateGroupChanged` | 同上 | 同上 |
+| `CleanupCandidates[].ReclaimableBytes` | `CleanupCandidateGroupChanged` | 同上 | 同上 |
+| `RuntimeMemory.WritebackQueueEntries` | `WritebackQueueEntryChanged` | queue entry identity, `present` | writeback queue entry の追加・除去時 |
+| `RuntimeMemory.ProtectedObjectEntries` | `ProtectedObjectChanged` | `ObjectID`, `present` | Cleanup 保護 Object の追加・解除時 |
+| `RuntimeMemory.InitializationWarnings` | `InitializationWarningChanged` | warning identity (対象 Object / warning kind), `present` | warning の追加・解消時 |
+| `RuntimeMemory.RecoverableMissingFiles` | `PhysicalFileMissingClassificationChanged` | `FileKey`, `DriveID`/`DriveIndex`, old/new classification (`unknown`, `recoverable`, `unrecoverable`, `present`, `removed`) | 物理 FileKey の欠損・復旧・削除、または recoverability の変化時 |
+| `RuntimeMemory.UnrecoverableMissingFiles` | `PhysicalFileMissingClassificationChanged` | 同上 | 同上 |
+| `RecoverableMissingFileCount` | `PhysicalFileMissingClassificationChanged` | 同上 | 同上 |
+| `UnrecoverableMissingFileCount` | `PhysicalFileMissingClassificationChanged` | 同上 | 同上 |
+| `Operations[name].SuccessCount` / `FailureCount` / `TotalDuration` / `Recent.{ProcessedCount,SuccessCount,FailureCount,TotalDuration,MaxDuration,ErrorTypes}` | `OperationCompleted` | `OperationName`, `Duration`, `Success`, `ErrorType` | Orchestration operation 完了時。直近窓の extrema と ErrorTypes は Reducer が更新 |
+| `ReadErrors.OccurrenceCount` / `UniqueObjectCount` / `ByObject[].{ObjectID,OccurrenceCount}` / `Recent.{OccurrenceCount,UniqueObjectCount,ErrorTypes}` | `ReadErrorObserved` | `ObjectID`, `ErrorType`, `OccurrenceDelta` (通常 1) | 読み込み失敗をエラー種別まで分類した時。cancel/deadline は除外 |
+
+### B. Distribution.GetMetrics — 全 CacheMemory / Stripes / detail / chunk / operation metrics
+
+| GetMetrics field | Required event | Required payload | Emit when |
+|---|---|---|---|
+| `CacheMemory.ObjectIndexEntries` | `DistributionObjectIndexChanged` | `ObjectID`, `present` | `d.objects` の Object key が追加・除去されたとき |
+| `CacheMemory.StripeIndexEntries` | `DistributionStripeIndexChanged` | `ObjectID`, `StripeID`, `present` | `d.objects[ObjectID]` の current Stripe entry が追加・除去されたとき |
+| `CacheMemory.VersionIndexEntries` | `DistributionVersionMembershipChanged` | `ObjectID`, `StripeID`, `Version`, `present`, 作成時は固定 Version metadata | Version record が追加・除去されたとき |
+| `CacheMemory.OrphanChunkEntries` | `DistributionOrphanChunkChanged` | `FileKey`, `DriveIndex`, `present` | orphan map entry が追加・除去されたとき |
+| `CacheMemory.StripeLockEntries` | `DistributionStripeLockCountChanged` | `ObjectID`, absolute active lock `count` | Object の最初の Stripe lock acquire と最後の release 時 |
+| `CacheMemory.CachedChunkCount` | `DistributionChunkCacheResidencyChanged` | Chunk identity (`ObjectID`, `StripeID`, `Version`, `ChunkIndex`), `present`, `byteLength` | payload が cache に入る／置換される／cache から外れる時 |
+| `CacheMemory.CachedChunkBytes` | `DistributionChunkCacheResidencyChanged` | 同上 | 同上。Reducer は byteLength の差分を適用 |
+| `Stripes.ObjectCount` | `DistributionObjectDetailReferenceChanged` | `ObjectID`, `sourceKind` (`current`, `version`, `orphan`), `present` | ObjectID が `d.objects` / `d.versions` / `d.orphans` の各 source に初めて現れた／最後に消えたとき。Reducer は source 別参照有無を保持し union の 0↔1 のみ集計 |
+| `Stripes.StripeCount` | `DistributionStripeDetailReferenceChanged` | `ObjectID`, `StripeID`, `sourceKind` (`current`, `version`, `orphan`), `present` | (ObjectID, StripeID) が各 source に初めて現れた／最後に消えたとき。Reducer は source 別参照有無を保持し union の 0↔1 のみ集計 |
+| `Stripes.RecoverableStripeCount` | `DistributionStripeClassificationChanged` | `ObjectID`, `StripeID`, selected/current `Version`, `recoverable`, `corrupted`, `current` | current Stripe の選択・解除、recoverability/corruption の変化時 |
+| `Stripes.UnrecoverableStripeCount` | `DistributionStripeClassificationChanged` | 同上 | 同上 |
+| `Stripes.CorruptedStripeCount` | `DistributionStripeClassificationChanged` | 同上 | 同上 |
+| `Stripes.RecoverableVersionCount` | `DistributionVersionClassificationChanged` | `ObjectID`, `StripeID`, `Version`, `recoverable`, `invalid`, `incomplete`, `expectedChunkCount`, `presentChunkCount` | Version 作成・削除・状態変化時 |
+| `Stripes.UnrecoverableVersionCount` | `DistributionVersionClassificationChanged` | 同上 | 同上 |
+| `Stripes.IncompleteVersionCount` | `DistributionVersionClassificationChanged` | 同上 | 同上 |
+| `Stripes.MissingChunkCount` | `DistributionVersionChunkChanged` | `ObjectID`, `StripeID`, `Version`, `ChunkIndex`, `FileKey`, `state` (`registered`, `missing`, `restored`, `removed`) | Version の FileKey 登録・欠損確認・復旧・削除時 |
+| `Stripes.OrphanChunkCount` | `DistributionOrphanChunkChanged` | `FileKey`, `DriveIndex`, `present` | orphan entry 追加・除去時 |
+| `OrphanChunks[].DriveIndex` / `OrphanChunks[].Key` | `DistributionOrphanChunkChanged` | `FileKey`, `DriveIndex`, `present` | orphan entry 追加・除去時。Reducer は詳細 record を保持 |
+| `OrphanChunksByDrive[].DriveIndex` / `OrphanChunksByDrive[].OrphanChunkCount` | `DistributionOrphanChunkChanged` | 同上 | 同上。Reducer は DriveIndex ごとの集計を更新 |
+| `Objects[].ObjectID` | `DistributionObjectDetailReferenceChanged` | `ObjectID`, `sourceKind` (`current`, `version`, `orphan`), `present` | ObjectID の source 別参照が変わったとき。detail record は source union が空でなくなった時に生成 |
+| `Objects[].StripeCount` | `DistributionVersionStripeKeyChanged` | `ObjectID`, `StripeID`, `present` | `d.versions` に属する (ObjectID, StripeID) key が初めて作成／最後に削除されたとき |
+| `Objects[].OrphanChunkCount` | `DistributionOrphanChunkChanged` | `FileKey`, `DriveIndex`, `present` | 当該 Object の orphan location 追加・除去時 |
+| `Objects[].Stripes[].StripeID` / `Version` / `Layout` / `ChunkSize` / `ExpectedChunkCount` / `PresentChunkCount` / `Invalid` / `Recoverable` / `Current` / `Corrupted` | `DistributionVersionMembershipChanged`, `DistributionVersionClassificationChanged`, `DistributionStripeClassificationChanged` | ObjectID, StripeID, Version, Layout, ChunkSize, expected/present counts, status flags, `present` | Version create/remove、chunk membership、current selection、classification 変更時 |
+| `Objects[].Stripes[].RegisteredFileKeys` | `DistributionVersionChunkChanged` | `ObjectID`, `StripeID`, `Version`, `ChunkIndex`, `FileKey`, state | FileKey 登録・削除時 |
+| `Objects[].Stripes[].MissingChunkIndexes` | `DistributionVersionChunkChanged` | 同上 | FileKey の missing/restored 遷移時 |
+| `Operations[name].SuccessCount` / `FailureCount` / `TotalDuration` / `MinDuration` / `MaxDuration` / `Recent.{ProcessedCount,SuccessCount,FailureCount,TotalDuration,MinDuration,MaxDuration}` | `DomainOperationCompleted` (domain=`Distribution`) | `OperationName`, `Duration`, `Success`, `ErrorType` | Distribution public operation 完了時 |
+| `Chunks.{Read,Write,Delete,Preserve,Sync}.{SuccessCount,FailureCount,RecentProcessedCount,RecentSuccessCount,RecentFailureCount}` | `DistributionChunkOperationCompleted` | `Operation`, `Success` | 各 Chunk の read/write/delete/preserve/sync 完了時 |
+| `IntegrityErrorCount` | `DistributionIntegrityErrorObserved` | positive `Count` (通常 1), optional error classification | データ整合性・decode・復旧検証で integrity failure を確定した時 |
+| `RecoveryCount` / `RecoveryFailureCount` | `DistributionRecoveryCompleted` | `Success` | recovery attempt が成功／失敗で確定した時 |
+
+Distribution の detail fields は GetMetrics 時に source map から再構築してはならない。Reducer が Object / Stripe / Version / Orphan の detail record をイベントで保持し、IncludeDetails はその保持値を detached copy して返す。
+
+
+#### Distribution metric counting semantics (derived from the current public GetMetrics implementation)
+
+イベント設計で集計対象を曖昧にしないため、現行 API の意味を次のように固定して扱う。仕様変更を行う場合は別途明示的に変更する。
+
+- `CacheMemory.ObjectIndexEntries`: `d.objects` に存在する Object key の数 (値の Stripe map が空でも key があれば 1)。
+- `CacheMemory.StripeIndexEntries`: `d.objects[ObjectID]` に現在登録されている Stripe entry 数の総和。
+- `CacheMemory.VersionIndexEntries`: `d.versions` の全 Version record 数の総和。Stripe key 数ではない。
+- `CacheMemory.OrphanChunkEntries`: `d.orphans` の全 orphan location 数。
+- `CacheMemory.CachedChunkCount` / `CachedChunkBytes`: 現在 Stripe (`d.objects`) の各 chunk payload と、Version (`d.versions`) の各 chunk payload の両方を走査したときの合計。イベント設計では両方の所有領域を別々の residency transition として扱い、同一 payload を共有する実装変更がある場合は二重計上しない identity 規則を定義する。
+- `CacheMemory.StripeLockEntries`: Object ごとの active Stripe lock count の総和。
+- `Stripes.ObjectCount`: `d.objects`、`d.versions`、`d.orphans` のいずれかに Object が現れる ObjectID のユニーク数。
+- `Stripes.StripeCount`: current Stripe (`d.objects`)、Version key (`d.versions`)、Orphan の StripeID を union したユニークな (ObjectID, StripeID) 数。
+- `Stripes.RecoverableVersionCount` / `UnrecoverableVersionCount`: `d.versions` の各 Version record の `recoverable` による分類数。
+- `Stripes.IncompleteVersionCount` / `MissingChunkCount`: 各 Version について `missing = expectedChunkCount - len(version.chunks) + len(version.missing)` とし、missing が正なら Incomplete を 1 増やし MissingChunkCount に missing を加算する。
+- `Stripes.RecoverableStripeCount` / `UnrecoverableStripeCount` / `CorruptedStripeCount`: `d.objects` の current Stripe を基準に分類する。current Stripe がない場合は Unrecoverable とし、その Stripe のいずれかの Version が invalid または unrecoverable なら Corrupted を 1 増やす。current Stripe がある場合は current Version の存在・recoverability で Recoverable/Unrecoverable を決め、`current.corrupted` または current Version の欠落・invalid・unrecoverable で Corrupted を決める。
+- `Stripes.OrphanChunkCount`: orphan location の総数。
+- `Objects` detail の Object 集合: `d.objects` / `d.versions` / `d.orphans` に現れる ObjectID の union。`ObjectMetrics.StripeCount` はその ObjectID に属する `d.versions` の Stripe key 数 (Version 数ではなく key 数)。`ObjectMetrics.OrphanChunkCount` はその ObjectID の orphan location 数。
+- `Objects[].Stripes`: `d.versions` の各 (ObjectID, StripeID, Version) record。`ExpectedChunkCount` は distribution method が要求する chunk 数、`PresentChunkCount` は `len(version.chunks)`、`RegisteredFileKeys` は各 `version.chunks` location の FileKey、`MissingChunkIndexes` は `version.missing` の index。
+- `StripeVersionMetrics.Invalid` / `Recoverable` は Version record の各 flag。`Current` は `d.objects[ObjectID][StripeID].version == Version`。`Corrupted` は `version.invalid || !version.recoverable || (current Version && current.corrupted)`。
+- `OrphanChunks` は全 orphan location の `(DriveIndex, FileKey)`。`OrphanChunksByDrive` は DriveIndex ごとの orphan location 数を昇順 DriveIndex で返す。
+
+これらは旧 source map を GetMetrics 時に再走査することを許可するものではない。各定義をイベントで維持する Reducer の状態モデルとテストの期待値を明確にするための意味定義である。
+
+### C. IO.GetMetrics — 全 Operation metrics
+
+| GetMetrics field | Required event | Required payload | Emit when |
+|---|---|---|---|
+| `Operations[Operation].SuccessCount` / `FailureCount` / `ReadErrorCount` / `UniqueReadErrorFileCount` / `TotalDuration` / `Recent.{ProcessedCount,SuccessCount,FailureCount,ReadErrorCount,TotalDuration,MaxDuration}` | `DomainOperationCompleted` (domain=`IO`) | `DriveID`, `OperationName`, `Duration`, `Success`, `ErrorType`, `ReadErrorCount` | 各物理 IO operation 完了時 |
+| `Operations[Operation].ReadErrorCount` | `DomainOperationCompleted` (domain=`IO`) | 上記 payload の `ReadErrorCount` | 1 operation 内で分類した read error 数が確定した時 |
+| `Operations[Operation].UniqueReadErrorFileCount` | `IOReadErrorFileObserved` | `DriveID`, `OperationName`, `FileKey`, `OccurrenceCount` | 対象 Drive/Operation で FileKey の read failure を観測した時。Reducer は unique FileKey の初回だけ unique count を増やす |
+
+### D. Management.GetMetrics — Operation / worker metrics
+
+| GetMetrics field | Required event / source | Required payload | Emit/read boundary |
+|---|---|---|---|
+| `Operations[name].SuccessCount` / `FailureCount` / `TotalDuration` / `Recent.{ProcessedCount,SuccessCount,FailureCount,TotalDuration,MaxDuration}` | `DomainOperationCompleted` (domain=`Management`) | `OperationName`, `Duration`, `Success`, `ErrorType` | Management operation 完了時 |
+| `BackgroundWorkers[].ID` / `BasePriority` / `EffectivePriority` / `DeferredToTail` / `RunCount` / `CompletedUnits` / `NoWorkCount` / `FailureCount` / `ConsecutiveFailures` / `TotalDuration` / `LastDuration` / `LastRunAt` / `LastError` | Metrics event は発行しない。`BackgroundDispatcher` の authoritative runtime/control state | N/A | `BackgroundDispatcher.Metrics()` から取得。Reducer 診断集計へ混ぜない |
+
+### E. 共通イベントの適用範囲と初期状態
+
+- `DomainOperationCompleted` は Distribution / IO / Management の Operation metrics を更新する。Orchestration は別型 `OperationCompleted` を使用するが、同じ payload fact (name, duration, success, error type) を記録する。
+- `PhysicalFileMissingClassificationChanged` は Orchestration の recoverable/unrecoverable missing-file counts と Distribution の Version missing state を同じ FileKey transition から更新できる共通 inventory event とする。物理ファイル作成・削除・missing確認・復旧の既存イベントは、この状態遷移を表現できる場合に限り対応付け、必要情報が不足する場合は型を拡張する。
+- 起動時の初期状態は runtime event と区別した bootstrap snapshot として構築する。snapshot の対象、取得元、quiescence/consistent revision の条件を明示し、初期化完了後は通常経路で全体走査を行わない。
+- 上記イベントの CUE contract、Go event type、全 producer mutation site、Reducer handler、GetMetrics field projection、回帰テストの対応が揃うまで当該メトリクスを実装済みと扱わない。

@@ -128,7 +128,10 @@ func (layer *Orchestration) updateRuntimeSource(sourceID string, mutationID metr
 		layer.metrics.mu.Unlock()
 		return
 	}
-	candidates := append([]CleanupCandidateMetrics(nil), layer.metrics.cleanupCandidateSnapshot...)
+	var candidates []CleanupCandidateMetrics
+	if mutationID == metrics.MutationCleanupCandidateChanged {
+		candidates = append([]CleanupCandidateMetrics(nil), layer.metrics.cleanupCandidateSnapshot...)
+	}
 	event, err := runtimeContributionEvent(sourceID, mutationID, next, candidates)
 	if err != nil {
 		layer.metrics.mu.Unlock()
