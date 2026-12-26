@@ -148,7 +148,7 @@ Object map / Header map / Directory entry / Symlink target / ProtectedObject / I
 | 呼び出し元 | 関数 | 現行更新 | 判定 |
 |---|---|---|---|
 | `pkg/orchestration/cleanup.go` | `rebuildCleanupCandidateQueue` | Cleanup candidate 集合・集計 contribution の置換 | 未移行。FileKey ごとの add/remove facts と Reducer index が必要 |
-| `pkg/orchestration/metrics.go` | `replaceFileRuntimeMetrics` | Object 削除時の cache / zero-range contribution をゼロ化 | Stripe Cache 通常 mutation の更新経路としては廃止。Object 削除の最終ゼロ化だけ残存。zero-range は独立した更新経路 |
+| `pkg/orchestration/metrics.go` | `removeFileRuntimeMetrics` | Object 削除時の Stripe Cache contribution をゼロ化 | Stripe Cache 最終ゼロ化のみ残存。ZeroStripeRange は range identity facts へ移行し、Object membership removal で Reducer の所属 range identity も解放 |
 | `pkg/orchestration/object_lock_group.go` | `enqueueDeletion` / `removeDeletion` | Deletion queue count の加算・置換 | 未移行。queue identity の enqueue / dequeue fact が必要 |
 | `pkg/orchestration/writeback.go` | `enqueueDirtyWritebackLocked` / `dequeueWriteback` / `requeueWriteback` | Writeback queue count の加算・置換 | 未移行。queue identity と retry / duplicate semantics が必要 |
 
@@ -404,7 +404,7 @@ Sections 8–14 の呼び出し元一覧を、Metrics event の意味と payload
 |---|---|---|---|
 | Orchestration runtime contribution | Section 8: Namespace / Header / cache / queue / protection / warning / cleanup candidate の mutation owner | owner が変更した entity identity と、変更後の当該 entity の属性値。RuntimeMemory の集計値や delta は渡さない | entity identity map と各 runtimeAggregate。対象 entity の旧寄与を除き新寄与を加える |
 | Orchestration namespace entry | createLocked / linkLocked / mkdirLocked / rename / unlink / rmdir / symlink の成功した entry mutation branch | ParentID, ObjectID, Name, entry kind。rename は旧親・旧名と新親・新名の双方 | parent directory ごとの entry identity set。影響を受けた親だけ更新 |
-| Orchestration file runtime/cache | replaceFileRuntimeMetrics とその呼び出し元 | ObjectID と変更後の cache entry / payload size / lock identity / zero-range identity | Object ごとの cache entry map、payload byte sum、lock set、zero-range set |
+| Orchestration file runtime/cache | Stripe Cache common map mutation / Stripe lock-set membership / ZeroStripeRange range-set commit | ObjectID と変更対象 cache entry / payload size / lock identity / zero-range range identity | Object ごとの cache entry map、payload byte sum、lock set、zero-range identity set |
 | Orchestration cleanup candidate | rebuildCleanupCandidateQueue | candidate group identity と group 内 file identity / source metadata。group aggregate の算出値を producer が作らない | candidate group map と file identity map。group replace は旧 group を reducer が置換 |
 | Orchestration operation completion | Section 10–11: public operation wrapper / recordOperation[WithMetadata] | operation name, start/end または duration source, outcome, trace metadata | operation ごとの cumulative counter と bounded recent window |
 | Orchestration read error | validate/read error classification の確定境界、recordReadError | ObjectID と error category / operation context。UniqueObjectCount 等の集計値は渡さない | occurrence counter、ObjectID identity set、bounded recent window |
@@ -442,7 +442,7 @@ Sections 8–14 の呼び出し元一覧を、Metrics event の意味と payload
 ### 未完了
 
 - Orchestration runtime はまだ `updateRuntimeSource` / `RuntimeContributionEvent` を使い、producer が source contribution を計算している。source identity facts への移行が必要。
-- Orchestration file cache metrics は `updateFileRuntimeMetrics` が Stripe Cache / ZeroRange / CacheLock を再走査している。個々の mutation branch から identity event を出す必要がある。
+- Orchestration Stripe Cache / StripeCacheLock / ZeroStripeRange は source mutation 境界の fact event へ移行済み。ZeroStripeRange は Object ごとの range identity set を Reducer が保持し、通常更新時の全 range 再走査を行わない。
 - Cleanup candidate は source 側で候補集合・合計値を再構築し、置換 contribution を発行している。file identity / bytes facts へ分解する必要がある。
 - IO / Management の operation event と read-error event は個別発行だが、全 public wrapper の success / error / early-return exactly-once 監査が残る。
 - したがって全レイヤーの producer 網羅性は未完了。Distribution のみ移行済みと判定する。
@@ -463,7 +463,7 @@ Sections 8–14 の呼び出し元一覧を、Metrics event の意味と payload
 | SymlinkTargetBytes | `symlinkLocked`, `unlinkNamedObject` (`symlink.go`, `unlink.go`) | `OrchestrationSymlinkTargetChanged{ObjectID, TargetBytes, Present}` | 完了。Reducer `symlinkTargetBytesByObject` が prior target length を保持し、追加・置換・削除の合計差分を導出。Producer は削除時に旧 byte 数を渡さない |
 | StripeCacheEntries / StripeCacheDataBytes | `runtimeFile` の共通 map mutation 関数（Read-through / Write / Truncate / SetAttr / Evict） | `StripeCacheContributionChanged{ObjectID, Revision, Contribution}`。map 操作成立時に変更対象だけで running total と単調増加 Revision を更新し、absolute 合計値を operation-local event batch に記録。Object lock 解放後に Publish。bootstrap は `captureFileRuntimeMetrics` で初期値を seed | 実装済み。Read-through / Write の cache populate・replacement、resize・Truncate・SetAttr の map reconcile、Evict の delete を共通 mutation 境界へ集約。Reducer は Object ごとの最新 Revision より古い event を無視し、共有 Read lock の Publish 順逆転を防ぐ。単体・結合・race、CUE payload、全 producer traceability を検証 |
 | StripeCacheLockEntries | Stripe lock-set acquire / final release owner | `StripeCacheLockCountChanged{ObjectID, Count}` | lock acquire/release の identity transition で absolute count を発行。bootstrap のみ snapshot |
-| ZeroStripeRangeCount | `replaceFileRuntimeMetrics` と呼び出し元 | File ごとの zero range 数を再走査して置換 | 明確な違反。range identity add/remove event に変更 |
+| ZeroStripeRangeCount | `replaceZeroStripeRangesLocked` / `removeZeroStripeRangeLocked`; `applyOrchestrationZeroStripeRangeLocked` | `OrchestrationZeroStripeRangeChanged{ObjectID, Range{Start,End}, Present}` | 完了。Reducer は Object ごとの range identity set から件数を差分導出。Write stripe materialization split / resize / truncate / SetAttr / persistence clear を mutation commit に接続し、bootstrap は all-Object snapshot。通常更新の range 全走査は撤去 |
 | CleanupCandidate* / CleanupCandidates[] | `rebuildCleanupCandidateQueue` (`cleanup.go`) | 候補集合を再構築し、group 集計 contribution を置換 | 明確な違反。候補 FileKey ごとの追加・削除・source facts を出し、Reducer が group index / totals を更新 |
 
 ### 24.1 Object map / Header map / Directory entry の実装結果
@@ -526,8 +526,8 @@ Bootstrap は全 Object の shared lock を取得して snapshot cut を確定�
 
 ### 次回の実装順序
 
-1. Stripe cache / zero range / cache lock の mutation owner から fact event を発行し、再走査経路を撤去する。
-2. Cleanup candidate の FileKey identity reducer を作り、候補集合の全再構築・集計置換を撤去する。
+1. Cleanup candidate の FileKey identity reducer を作り、候補集合の全再構築・集計置換を撤去する。
+2. IO / Management / Orchestration の Operation / ReadError producer を全 public wrapper・全 return path で監査し、exactly-once と source identity を確認する。
 3. 各段階で bootstrap seed、Publish outside owner lock、no-op / retry / idempotency、GetMetrics projection、意味テストを同時に確認する。
 
 Directory entry は fact event 経路へ移行済み。残る Orchestration producer は下記チェックリストと依存グラフで未接続扱いとし、Distribution / Directory entry の完了をもって全レイヤー完了とはしない。

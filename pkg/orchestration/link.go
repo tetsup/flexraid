@@ -176,6 +176,6 @@ func (layer *Orchestration) persistHeaderUpdateLocked(ctx context.Context, file 
 	if err := layer.stageHeaderUpdateLocked(ctx, file, next); err != nil {
 		return err
 	}
-	_, err := layer.persistDirtyStripesLocked(ctx, file)
+	_, err := layer.persistDirtyStripesLocked(ctx, file, false, nil)
 	return err
 }

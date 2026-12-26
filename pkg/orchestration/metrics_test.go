@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"reflect"
 	"syscall"
 	"testing"
 	"time"
@@ -76,6 +77,53 @@ func TestGetMetricsTracksLogicalOperationsAndReadErrors(t *testing.T) {
 	}
 	if next.Operations["Create"].SuccessCount != 1 || next.ReadErrors.ByObject[0].OccurrenceCount == 999 {
 		t.Fatalf("GetMetrics returned aliased state: %+v", next)
+	}
+}
+
+func TestZeroStripeRangeFactsTrackRangeMutationAndBootstrap(t *testing.T) {
+	fixture, _ := newMultiStripeWriteFixture(t, 16*1024, 5, 777)
+	layer := fixture.layer
+	if err := layer.SetMetricsPublisher(nil); err != nil {
+		t.Fatal(err)
+	}
+	group, err := layer.lockFileObjects(fixture.fileID, objectLockExclusive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := layer.objects[fixture.fileID].file
+	file.mu.Lock()
+	layer.replaceZeroStripeRangesLocked(file, []stripeRange{{start: 1, end: 1}, {start: 3, end: 5}}, group)
+	file.mu.Unlock()
+	group.Unlock()
+	attachMetricsEventReducerForTest(t, layer)
+	waitForMetricsEvents(t, layer)
+	got, err := layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RuntimeMemory.ZeroStripeRangeCount != 2 {
+		t.Fatalf("bootstrapped ZeroStripeRangeCount = %d, want 2", got.RuntimeMemory.ZeroStripeRangeCount)
+	}
+
+	handle := openWriteHandle(t, layer, fixture.fileID, uint32(syscall.O_RDWR))
+	geometry, err := geometryFor(file.header, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offset := geometry.FileOffset + 10
+	if _, err := layer.Write(WriteRequest{Context: context.Background(), Handle: handle, ObjectID: fixture.fileID, Offset: offset, Data: []byte("x")}); err != nil {
+		t.Fatalf("Write into zero Stripe range: %v", err)
+	}
+	waitForMetricsEvents(t, layer)
+	got, err = layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RuntimeMemory.ZeroStripeRangeCount != 3 {
+		t.Fatalf("ZeroStripeRangeCount after Write split = %d, want 3; ranges=%+v syncMode=%d size=%d", got.RuntimeMemory.ZeroStripeRangeCount, file.zeroStripeRanges, handle.syncMode, file.header.Size)
+	}
+	if want := []stripeRange{{start: 1, end: 1}, {start: 3, end: 3}, {start: 5, end: 5}}; !reflect.DeepEqual(file.zeroStripeRanges, want) {
+		t.Fatalf("zero Stripe ranges after Write = %+v, want %+v", file.zeroStripeRanges, want)
 	}
 }
 
@@ -190,7 +238,6 @@ func TestOrchestrationMetricsRecentWindowIsBounded(t *testing.T) {
 }
 
 // MetricsContractTest: stripe-cache-entry-changed
-// MetricsContractTest: zero-range-changed
 // MetricsContractTest: cache-lock-changed
 func TestGetMetricsReturnsRetainedFileCacheSnapshot(t *testing.T) {
 	fixture := newWriteFixture(t)

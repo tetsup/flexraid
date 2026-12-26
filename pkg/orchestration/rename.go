@@ -43,7 +43,7 @@ func (layer *Orchestration) Rename(request RenameRequest) (response RenameRespon
 			}
 		}
 	}()
-	response, err = layer.renameLocked(request)
+	response, err = layer.renameLocked(request, group)
 	if err != nil || !response.Changed {
 		return response, err
 	}
@@ -62,7 +62,7 @@ func (layer *Orchestration) Rename(request RenameRequest) (response RenameRespon
 }
 
 // MetricsEventKind: orchestration-directory-entry-changed
-func (layer *Orchestration) renameLocked(request RenameRequest) (response RenameResponse, err error) {
+func (layer *Orchestration) renameLocked(request RenameRequest, group *objectLockGroup) (response RenameResponse, err error) {
 	ctx := request.Context
 	if ctx == nil {
 		ctx = context.Background()
@@ -130,7 +130,7 @@ func (layer *Orchestration) renameLocked(request RenameRequest) (response Rename
 	// unlink fails, both names remain available.
 	if source.header.Kind == objectKindFile || source.header.Kind == objectKindHardLink {
 		if destinationExists {
-			if err = layer.removeRenameDestination(ctx, destinationParent, destination); err != nil {
+			if err = layer.removeRenameDestination(ctx, destinationParent, destination, group); err != nil {
 				return response, fmt.Errorf("remove rename destination: %w", err)
 			}
 		}
@@ -142,7 +142,7 @@ func (layer *Orchestration) renameLocked(request RenameRequest) (response Rename
 		}
 		if _, err = layer.unlinkLocked(UnlinkRequest{
 			Context: ctx, ParentID: request.SourceParentID, Name: request.SourceName,
-		}); err != nil {
+		}, group); err != nil {
 			return response, fmt.Errorf("unlink rename source after destination link: %w", err)
 		}
 		response.Changed = true
@@ -152,7 +152,7 @@ func (layer *Orchestration) renameLocked(request RenameRequest) (response Rename
 	// Directly move namespace-only objects (directories and symlinks).
 	// Their metadata does not have a shareable file data object.
 	if destinationExists {
-		if err = layer.removeRenameDestination(ctx, destinationParent, destination); err != nil {
+		if err = layer.removeRenameDestination(ctx, destinationParent, destination, group); err != nil {
 			return response, fmt.Errorf("remove rename destination: %w", err)
 		}
 	}
@@ -169,7 +169,7 @@ func (layer *Orchestration) renameLocked(request RenameRequest) (response Rename
 	next.ParentID = &parentID
 	next.Name = request.DestinationName
 	next.Ctime = time.Now()
-	if err = layer.persistObjectHeader(ctx, next); err != nil {
+	if err = layer.persistObjectHeader(ctx, next, group); err != nil {
 		return response, fmt.Errorf("persist renamed object: %w", err)
 	}
 
@@ -234,7 +234,7 @@ func (layer *Orchestration) validateRenameReplacement(source, destination *runti
 
 // removeRenameDestination unpublishes and logically removes the destination
 // entry using the same kind-specific lifecycle rules as Unlink.
-func (layer *Orchestration) removeRenameDestination(ctx context.Context, parent, object *runtimeObject) error {
+func (layer *Orchestration) removeRenameDestination(ctx context.Context, parent, object *runtimeObject, group *objectLockGroup) error {
 	if object.file != nil {
 		object.file.mu.Lock()
 		defer object.file.mu.Unlock()
@@ -242,16 +242,16 @@ func (layer *Orchestration) removeRenameDestination(ctx context.Context, parent,
 
 	switch object.header.Kind {
 	case objectKindFile:
-		return layer.unlinkFile(ctx, parent, object)
+		return layer.unlinkFile(ctx, parent, object, group)
 	case objectKindSymlink:
-		return layer.unlinkSymlink(ctx, parent, object)
+		return layer.unlinkSymlink(ctx, parent, object, group)
 	case objectKindHardLink:
-		return layer.unlinkHardLink(ctx, parent, object)
+		return layer.unlinkHardLink(ctx, parent, object, group)
 	case objectKindDirectory:
 		next := object.header
 		next.Deleted = true
 		next.Ctime = time.Now()
-		if err := layer.persistObjectHeader(ctx, next); err != nil {
+		if err := layer.persistObjectHeader(ctx, next, group); err != nil {
 			return err
 		}
 		object.header = next

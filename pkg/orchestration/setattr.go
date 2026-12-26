@@ -36,7 +36,6 @@ type SetAttrResponse struct{}
 // setattr for path-based operations without an open file description.
 func (layer *Orchestration) SetAttr(request SetAttrRequest) (response SetAttrResponse, err error) {
 	started := time.Now()
-	defer layer.updateFileZeroRangeMetrics(request.ObjectID)
 	group, lockErr := layer.lockFileObjectsWithModes(request.ObjectID, objectLockShared, objectLockExclusive)
 	if lockErr != nil {
 		return response, lockErr
@@ -158,7 +157,7 @@ func (layer *Orchestration) setAttrLocked(request SetAttrRequest, group *objectL
 
 		staged.header = next
 		if handle == nil {
-			if _, err = layer.persistDirtyStripesLocked(ctx, staged); err != nil {
+			if _, err = layer.persistDirtyStripesLocked(ctx, staged, false, nil); err != nil {
 				return response, err
 			}
 		}
@@ -167,8 +166,11 @@ func (layer *Orchestration) setAttrLocked(request SetAttrRequest, group *objectL
 		} else {
 			replaceStripeCacheEntries(file, staged.stripeCache, changedStripeIDs, group)
 		}
+		sizeChanged := request.Size != nil && *request.Size != file.header.Size
+		if sizeChanged || (handle == nil && len(staged.zeroStripeRanges) == 0) {
+			layer.replaceZeroStripeRangesLocked(file, staged.zeroStripeRanges, group)
+		}
 		file.header = staged.header
-		file.zeroStripeRanges = staged.zeroStripeRanges
 		layer.enqueueDirtyWritebackLocked(file)
 		layer.putHeader(file.objectID, staged.header)
 		return response, nil
@@ -186,7 +188,7 @@ func (layer *Orchestration) setAttrLocked(request SetAttrRequest, group *objectL
 	if next == object.header {
 		return response, nil
 	}
-	if err = layer.persistObjectHeader(ctx, next); err != nil {
+	if err = layer.persistObjectHeader(ctx, next, group); err != nil {
 		return response, err
 	}
 	object.header = next
@@ -260,8 +262,7 @@ func (layer *Orchestration) updateHeaderStripeLocked(ctx context.Context, file *
 }
 
 // persistDirtyStripesLocked persists the dirty cache entries in StripeID order.
-func (layer *Orchestration) persistDirtyStripesLocked(ctx context.Context, file *runtimeFile, syncToDisk ...bool) (uint32, error) {
-	sync := len(syncToDisk) > 0 && syncToDisk[0]
+func (layer *Orchestration) persistDirtyStripesLocked(ctx context.Context, file *runtimeFile, sync bool, group *objectLockGroup) (uint32, error) {
 	if file.stripeCache == nil {
 		file.stripeCache = make(map[uint64]*stripeCacheEntry)
 	}
@@ -441,6 +442,12 @@ func (layer *Orchestration) persistDirtyStripesLocked(ctx context.Context, file 
 			entry.state = stripeCacheClean
 		}
 	}
-	file.zeroStripeRanges = nil
+	if group != nil {
+		layer.replaceZeroStripeRangesLocked(file, nil, group)
+	} else {
+		// Staged RuntimeFiles are not published sources. Their range state is
+		// committed by the caller after persistence succeeds.
+		file.zeroStripeRanges = nil
+	}
 	return writeResponse.WrittenStripes, nil
 }

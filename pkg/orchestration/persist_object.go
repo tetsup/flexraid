@@ -70,7 +70,7 @@ func (layer *Orchestration) persistNewObject(ctx context.Context, objectHeader h
 		return header{}, nil, fmt.Errorf("placement plan covers %d bytes, want %d", contentOffset, objectHeader.Size)
 	}
 	finishWrite := layer.startTraceSpan("PersistNewObjectWriteStripes")
-	_, err = layer.persistDirtyStripesLocked(ctx, file)
+	_, err = layer.persistDirtyStripesLocked(ctx, file, false, nil)
 	finishWrite(err)
 	if err != nil {
 		if layer.logger != nil {

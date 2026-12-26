@@ -17,18 +17,6 @@ type FlushResponse struct{ PersistedStripes uint32 }
 
 func (o *Orchestration) Flush(r FlushRequest) (response FlushResponse, err error) {
 	started := time.Now()
-	defer func() {
-		if r.Handle == nil {
-			return
-		}
-		r.Handle.mu.RLock()
-		var objectID shared.ObjectID
-		if r.Handle.runtimeFile != nil {
-			objectID = r.Handle.runtimeFile.objectID
-		}
-		r.Handle.mu.RUnlock()
-		o.updateFileZeroRangeMetrics(objectID)
-	}()
 	defer func() { o.recordOperation("Flush", started, err) }()
 
 	if r.Sync {
@@ -37,16 +25,16 @@ func (o *Orchestration) Flush(r FlushRequest) (response FlushResponse, err error
 			return response, lockErr
 		}
 		defer group.Unlock()
-		return o.flushLocked(r)
+		return o.flushLocked(r, group)
 	}
 
 	if r.Handle == nil {
-		return o.flushLocked(r)
+		return o.flushLocked(r, nil)
 	}
 	r.Handle.mu.RLock()
 	if r.Handle.closed || r.Handle.runtimeFile == nil {
 		r.Handle.mu.RUnlock()
-		return o.flushLocked(r)
+		return o.flushLocked(r, nil)
 	}
 	file := r.Handle.runtimeFile
 	r.Handle.mu.RUnlock()
@@ -65,7 +53,7 @@ func (o *Orchestration) Flush(r FlushRequest) (response FlushResponse, err error
 		return response, lockErr
 	}
 	defer group.Unlock()
-	return o.flushLocked(r)
+	return o.flushLocked(r, group)
 }
 
 func hasDirtyStripeCacheLocked(file *runtimeFile) bool {
@@ -82,7 +70,7 @@ func hasDirtyStripeCacheLocked(file *runtimeFile) bool {
 	return false
 }
 
-func (o *Orchestration) flushLocked(r FlushRequest) (FlushResponse, error) {
+func (o *Orchestration) flushLocked(r FlushRequest, group *objectLockGroup) (FlushResponse, error) {
 	var out FlushResponse
 	ctx := r.Context
 	if ctx == nil {
@@ -138,7 +126,7 @@ func (o *Orchestration) flushLocked(r FlushRequest) (FlushResponse, error) {
 	finishStripeLockHold := o.startTraceSpan("FlushStripeCacheLockHold")
 	defer finishStripeLockHold(nil)
 	finishPersist := o.startTraceSpan("FlushPersistDirtyStripes")
-	persisted, err := o.persistDirtyStripesLocked(ctx, f, true)
+	persisted, err := o.persistDirtyStripesLocked(ctx, f, true, group)
 	finishPersist(err)
 	out.PersistedStripes = persisted
 	if err != nil {
@@ -170,10 +158,10 @@ func (o *Orchestration) Fsync(r FsyncRequest) (response FsyncResponse, err error
 		}
 	}()
 	defer group.Unlock()
-	return o.fsyncLocked(r)
+	return o.fsyncLocked(r, group)
 }
 
-func (o *Orchestration) fsyncLocked(r FsyncRequest) (FsyncResponse, error) {
-	result, err := o.flushLocked(FlushRequest{Context: r.Context, Handle: r.Handle, Sync: true})
+func (o *Orchestration) fsyncLocked(r FsyncRequest, group *objectLockGroup) (FsyncResponse, error) {
+	result, err := o.flushLocked(FlushRequest{Context: r.Context, Handle: r.Handle, Sync: true}, group)
 	return FsyncResponse{PersistedStripes: result.PersistedStripes}, err
 }

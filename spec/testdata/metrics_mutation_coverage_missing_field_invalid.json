@@ -34,16 +34,6 @@
           "stripeCacheEntries"
         ]
       },
-      "zero-range-changed": {
-        "detectionPoint": "updateFileRuntimeMetrics after zero-range mutation",
-        "updateOwner": "LegacyMetricsOwner",
-        "affectedFields": [
-          "zeroStripeRangeCount"
-        ],
-        "updatedFields": [
-          "zeroStripeRangeCount"
-        ]
-      },
       "cache-lock-changed": {
         "detectionPoint": "updateFileRuntimeMetrics after stripe-lock-set mutation",
         "updateOwner": "LegacyMetricsOwner",

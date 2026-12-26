@@ -27,7 +27,6 @@ type WriteResponse struct {
 // Write updates logical file content in the shared stripe cache.
 func (layer *Orchestration) Write(request WriteRequest) (response WriteResponse, err error) {
 	started := time.Now()
-	defer layer.updateFileZeroRangeMetrics(request.ObjectID)
 	defer func() {
 		layer.recordOperationWithMetadata("Write", started, err, shared.TraceMetadata{ObjectID: request.ObjectID.String()})
 	}()
@@ -240,7 +239,7 @@ func (layer *Orchestration) writeLocked(request WriteRequest, group *objectLockG
 	if handle.syncMode != SyncModeNone {
 		finishCommit := layer.startTraceSpan("WriteCommit")
 		var persisted uint32
-		persisted, err = layer.persistDirtyStripesLocked(ctx, staged, true)
+		persisted, err = layer.persistDirtyStripesLocked(ctx, staged, true, nil)
 		if persisted > 0 {
 		}
 		finishCommit(err)
@@ -255,7 +254,16 @@ func (layer *Orchestration) writeLocked(request WriteRequest, group *objectLockG
 		replaceStripeCacheEntries(file, staged.stripeCache, targetStripeIDs, group)
 	}
 	file.header = staged.header
-	file.zeroStripeRanges = staged.zeroStripeRanges
+	if newSize != oldHeader.Size || handle.syncMode != SyncModeNone {
+		layer.replaceZeroStripeRangesLocked(file, staged.zeroStripeRanges, group)
+	} else {
+		// A same-size Write materializes only the stripes it touched. Remove
+		// those identities after the cache mutation commits, not while loading
+		// staged data, so a failed Write cannot lose its zero-range source.
+		for _, stripeID := range targetStripeIDs {
+			layer.removeZeroStripeRangeLocked(file, stripeID, group)
+		}
+	}
 	layer.enqueueDirtyWritebackLocked(file)
 	response.Written = uint32(len(request.Data))
 	finishPublish(nil)
@@ -321,7 +329,7 @@ func mustGeometry(h header, id storage.StripeID) stripeGeometry {
 }
 
 func (layer *Orchestration) loadStripeForWriteLocked(ctx context.Context, file *runtimeFile, g stripeGeometry, groups ...*objectLockGroup) (*stripeCacheEntry, error) {
-	return layer.readStripeCacheEntryLocked(ctx, file, g, file.header, true, true, groups...)
+	return layer.readStripeCacheEntryLocked(ctx, file, g, file.header, true, groups...)
 }
 
 // [PlacementResizeTransition]
@@ -463,7 +471,7 @@ func (layer *Orchestration) readLogicalRangeLocked(
 		if err != nil {
 			return nil, err
 		}
-		entry, readErr := layer.readStripeCacheEntryLocked(ctx, file, geometry, h, true, false, groups...)
+		entry, readErr := layer.readStripeCacheEntryLocked(ctx, file, geometry, h, true, groups...)
 		if readErr != nil {
 			return nil, readErr
 		}

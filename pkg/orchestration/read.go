@@ -27,7 +27,6 @@ type ReadResponse struct {
 // A valid handle from Open is mandatory.
 func (layer *Orchestration) Read(request ReadRequest) (response ReadResponse, err error) {
 	started := time.Now()
-	defer layer.updateFileZeroRangeMetrics(request.ObjectID)
 	group, lockErr := layer.lockFileObjects(request.ObjectID, objectLockShared)
 	if lockErr != nil {
 		return response, lockErr
@@ -134,7 +133,7 @@ func (layer *Orchestration) getStripeData(ctx context.Context, file *runtimeFile
 	}
 	lock := stripeCacheLock(file, key)
 	lock.RLock()
-	entry, err := layer.readStripeCacheEntryLocked(ctx, file, geometry, file.header, false, false)
+	entry, err := layer.readStripeCacheEntryLocked(ctx, file, geometry, file.header, false)
 	lock.RUnlock()
 	if err != nil {
 		return nil, err
@@ -145,7 +144,7 @@ func (layer *Orchestration) getStripeData(ctx context.Context, file *runtimeFile
 
 	lock.Lock()
 	defer lock.Unlock()
-	entry, err = layer.readStripeCacheEntryLocked(ctx, file, geometry, file.header, true, false, group)
+	entry, err = layer.readStripeCacheEntryLocked(ctx, file, geometry, file.header, true, group)
 	if err != nil {
 		return nil, err
 	}

@@ -179,6 +179,7 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 	}
 	layer.metrics.bootstrapping = true
 	contributions := make(map[string]RuntimeMemoryMetrics, len(layer.metrics.contributions))
+	var zeroStripeRanges map[string][]metrics.ZeroStripeRangeIdentity
 	cleanupCandidateSnapshot := append([]CleanupCandidateMetrics(nil), layer.metrics.cleanupCandidateSnapshot...)
 	for sourceID, contribution := range layer.metrics.contributions {
 		contributions[sourceID] = contribution
@@ -186,6 +187,27 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 	layer.metrics.mu.Unlock()
 
 	objects := layer.snapshotObjects()
+	// Zero Stripe ranges are a per-File identity snapshot, not a numeric source
+	// contribution. Refresh it on every publisher attachment so reconnecting
+	// after offline mutations cannot seed stale range membership.
+	zeroStripeRanges = make(map[string][]metrics.ZeroStripeRangeIdentity)
+	for _, object := range objects {
+		if object == nil || object.file == nil {
+			continue
+		}
+		file := object.file
+		file.mu.RLock()
+		identities := make([]metrics.ZeroStripeRangeIdentity, len(file.zeroStripeRanges))
+		for index, item := range file.zeroStripeRanges {
+			identities[index] = metrics.ZeroStripeRangeIdentity{Start: item.start, End: item.end}
+		}
+		file.mu.RUnlock()
+		sourceID := "file-zero-ranges:" + file.objectID.String()
+		zeroStripeRanges[sourceID] = identities
+		if _, exists := contributions[sourceID]; !exists {
+			contributions[sourceID] = RuntimeMemoryMetrics{}
+		}
+	}
 	protectedSnapshot := layer.snapshotProtected()
 	protectedObjectIDs := make([]shared.ObjectID, 0, len(protectedSnapshot))
 	for objectID := range protectedSnapshot {
@@ -253,6 +275,10 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 				values.SymlinkTargetBytes = 0
 			}
 			contribution := metrics.RuntimeContribution{SourceID: sourceID, Values: values}
+			if strings.HasPrefix(sourceID, "file-zero-ranges:") {
+				contribution.Values.ZeroStripeRangeCount = 0
+				contribution.ZeroStripeRanges = append([]metrics.ZeroStripeRangeIdentity(nil), zeroStripeRanges[sourceID]...)
+			}
 			if sourceID == "namespace" {
 				contribution.NamespaceIdentitySnapshotComplete = true
 				contribution.NamespaceObjectIDs = append([]shared.ObjectID(nil), namespaceObjectIDs...)
@@ -332,7 +358,13 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 			case strings.HasPrefix(sourceID, "file-cache:"):
 				mutations = []metrics.MutationID{metrics.MutationStripeCacheEntryChanged}
 			case strings.HasPrefix(sourceID, "file-zero-ranges:"):
-				mutations = []metrics.MutationID{metrics.MutationZeroRangeChanged}
+				objectID, parseErr := shared.ParseObjectID(strings.TrimPrefix(sourceID, "file-zero-ranges:"))
+				if parseErr != nil {
+					return fmt.Errorf("parse zero Stripe range bootstrap source: %w", parseErr)
+				}
+				for _, identity := range zeroStripeRanges[sourceID] {
+					initialEvents = append(initialEvents, metrics.OrchestrationZeroStripeRangeChanged{ObjectID: objectID, Range: identity, Present: true})
+				}
 			case strings.HasPrefix(sourceID, "file-cache-locks:"):
 				mutations = []metrics.MutationID{metrics.MutationCacheLockChanged}
 			}

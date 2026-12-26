@@ -266,16 +266,6 @@ func runtimeContributionEvent(sourceID string, mutationID metrics.MutationID, va
 			return nil, err
 		}
 		return metrics.StripeCacheContributionChanged{ObjectID: objectID, Revision: 1, Contribution: metrics.StripeCacheContribution{StripeCacheEntries: value.StripeCacheEntries, StripeCacheDataBytes: value.StripeCacheDataBytes}}, nil
-	case metrics.MutationZeroRangeChanged:
-		separator := strings.IndexByte(sourceID, ':')
-		if separator < 0 {
-			return nil, nil
-		}
-		objectID, err := shared.ParseObjectID(sourceID[separator+1:])
-		if err != nil {
-			return nil, err
-		}
-		return metrics.ZeroRangeContributionChanged{ObjectID: objectID, Contribution: metrics.ZeroRangeContribution{ZeroStripeRangeCount: value.ZeroStripeRangeCount}}, nil
 	case metrics.MutationCleanupCandidateChanged:
 		details := make([]metrics.CleanupCandidate, 0, len(candidates))
 		for _, candidate := range candidates {
@@ -300,9 +290,6 @@ func (layer *Orchestration) removeFileRuntimeMetrics(file *runtimeFile) {
 	event := metrics.StripeCacheContributionChanged{ObjectID: file.objectID, Revision: file.stripeCacheRevision}
 	file.stripeCacheMu.Unlock()
 	layer.enqueueRuntimeFactEventLocked(event)
-	layer.updateRuntimeSource("file-zero-ranges:"+file.objectID.String(), metrics.MutationZeroRangeChanged, func(value *RuntimeMemoryMetrics) {
-		value.ZeroStripeRangeCount = 0
-	})
 	layer.dispatchPendingRuntimeMetricsEvents()
 }
 
@@ -523,7 +510,7 @@ func (layer *Orchestration) initializeRuntimeMetricSources(ctx context.Context) 
 	for objectID, values := range fileMetrics {
 		key := objectID.String()
 		seed("file-cache:"+key, RuntimeMemoryMetrics{StripeCacheEntries: values.StripeCacheEntries, StripeCacheDataBytes: values.StripeCacheDataBytes})
-		seed("file-zero-ranges:"+key, RuntimeMemoryMetrics{ZeroStripeRangeCount: values.ZeroStripeRangeCount})
+		seed("file-zero-ranges:"+key, RuntimeMemoryMetrics{})
 		seed("file-cache-locks:"+key, RuntimeMemoryMetrics{StripeCacheLockEntries: values.StripeCacheLockEntries})
 	}
 	layer.metrics.cleanupCandidateSnapshot = append([]CleanupCandidateMetrics(nil), candidates...)
@@ -552,9 +539,7 @@ func (layer *Orchestration) captureFileRuntimeMetrics() map[shared.ObjectID]Runt
 		}
 		file.mu.RLock()
 		file.stripeCacheMu.Lock()
-		value := RuntimeMemoryMetrics{
-			StripeCacheEntries: uint64(len(file.stripeCache)), ZeroStripeRangeCount: uint64(len(file.zeroStripeRanges)),
-		}
+		value := RuntimeMemoryMetrics{StripeCacheEntries: uint64(len(file.stripeCache))}
 		for _, entry := range file.stripeCache {
 			if entry != nil {
 				value.StripeCacheDataBytes += uint64(len(entry.data))
@@ -571,25 +556,6 @@ func (layer *Orchestration) captureFileRuntimeMetrics() map[shared.ObjectID]Runt
 		result[file.objectID] = value
 	}
 	return result
-}
-
-// updateFileZeroRangeMetrics refreshes only the independent zero-range metric.
-// Stripe Cache totals are maintained at their map mutation sites.
-func (layer *Orchestration) updateFileZeroRangeMetrics(objectID shared.ObjectID) {
-	if layer.metrics == nil {
-		return
-	}
-	object := layer.getObject(objectID)
-	if object == nil || object.file == nil {
-		return
-	}
-	file := object.file
-	file.mu.RLock()
-	count := uint64(len(file.zeroStripeRanges))
-	file.mu.RUnlock()
-	layer.updateRuntimeSource("file-zero-ranges:"+file.objectID.String(), metrics.MutationZeroRangeChanged, func(value *RuntimeMemoryMetrics) {
-		value.ZeroStripeRangeCount = count
-	})
 }
 
 func stripeCacheLockEntryCount(file *runtimeFile) uint64 {
@@ -687,4 +653,110 @@ func (layer *Orchestration) cleanupCandidateMetrics(ctx context.Context) ([]Clea
 		return result[i].Method < result[j].Method
 	})
 	return result, nil
+}
+
+// removeZeroStripeRangeLocked changes only the containing range and captures its
+// identity transition. It does not rebuild or recount the complete range set.
+func (layer *Orchestration) removeZeroStripeRangeLocked(file *runtimeFile, stripeID uint64, group *objectLockGroup) {
+	if file == nil {
+		return
+	}
+	for index, item := range file.zeroStripeRanges {
+		if stripeID < item.start || stripeID > item.end {
+			continue
+		}
+		updated := make([]stripeRange, 0, len(file.zeroStripeRanges)+1)
+		updated = append(updated, file.zeroStripeRanges[:index]...)
+		if item.start < stripeID {
+			updated = append(updated, stripeRange{start: item.start, end: stripeID - 1})
+		}
+		if stripeID < item.end {
+			updated = append(updated, stripeRange{start: stripeID + 1, end: item.end})
+		}
+		updated = append(updated, file.zeroStripeRanges[index+1:]...)
+		file.zeroStripeRanges = updated
+		event := metrics.OrchestrationZeroStripeRangeChanged{ObjectID: file.objectID, Range: metrics.ZeroStripeRangeIdentity{Start: item.start, End: item.end}, Present: false}
+		if group != nil {
+			group.addMetricsEvent(event)
+		} else {
+			layer.enqueueRuntimeFactEventLocked(event)
+		}
+		if item.start < stripeID {
+			left := metrics.ZeroStripeRangeIdentity{Start: item.start, End: stripeID - 1}
+			added := metrics.OrchestrationZeroStripeRangeChanged{ObjectID: file.objectID, Range: left, Present: true}
+			if group != nil {
+				group.addMetricsEvent(added)
+			} else {
+				layer.enqueueRuntimeFactEventLocked(added)
+			}
+		}
+		if stripeID < item.end {
+			right := metrics.ZeroStripeRangeIdentity{Start: stripeID + 1, End: item.end}
+			added := metrics.OrchestrationZeroStripeRangeChanged{ObjectID: file.objectID, Range: right, Present: true}
+			if group != nil {
+				group.addMetricsEvent(added)
+			} else {
+				layer.enqueueRuntimeFactEventLocked(added)
+			}
+		}
+		return
+	}
+}
+
+// replaceZeroStripeRangesLocked captures only the range identities changed by a
+// committed range-set mutation. The caller holds file.mu; the Object lock group
+// publishes the immutable facts after all owner locks have been released.
+func (layer *Orchestration) replaceZeroStripeRangesLocked(file *runtimeFile, next []stripeRange, group *objectLockGroup) {
+	if file == nil {
+		return
+	}
+	previous := make(map[metrics.ZeroStripeRangeIdentity]struct{}, len(file.zeroStripeRanges))
+	for _, item := range file.zeroStripeRanges {
+		previous[metrics.ZeroStripeRangeIdentity{Start: item.start, End: item.end}] = struct{}{}
+	}
+	updated := make(map[metrics.ZeroStripeRangeIdentity]struct{}, len(next))
+	for _, item := range next {
+		updated[metrics.ZeroStripeRangeIdentity{Start: item.start, End: item.end}] = struct{}{}
+	}
+	removed := make([]metrics.ZeroStripeRangeIdentity, 0)
+	added := make([]metrics.ZeroStripeRangeIdentity, 0)
+	for identity := range previous {
+		if _, exists := updated[identity]; !exists {
+			removed = append(removed, identity)
+		}
+	}
+	for identity := range updated {
+		if _, exists := previous[identity]; !exists {
+			added = append(added, identity)
+		}
+	}
+	sort.Slice(removed, func(i, j int) bool {
+		if removed[i].Start != removed[j].Start {
+			return removed[i].Start < removed[j].Start
+		}
+		return removed[i].End < removed[j].End
+	})
+	sort.Slice(added, func(i, j int) bool {
+		if added[i].Start != added[j].Start {
+			return added[i].Start < added[j].Start
+		}
+		return added[i].End < added[j].End
+	})
+	file.zeroStripeRanges = next
+	for _, identity := range removed {
+		event := metrics.OrchestrationZeroStripeRangeChanged{ObjectID: file.objectID, Range: identity, Present: false}
+		if group != nil {
+			group.addMetricsEvent(event)
+		} else {
+			layer.enqueueRuntimeFactEventLocked(event)
+		}
+	}
+	for _, identity := range added {
+		event := metrics.OrchestrationZeroStripeRangeChanged{ObjectID: file.objectID, Range: identity, Present: true}
+		if group != nil {
+			group.addMetricsEvent(event)
+		} else {
+			layer.enqueueRuntimeFactEventLocked(event)
+		}
+	}
 }

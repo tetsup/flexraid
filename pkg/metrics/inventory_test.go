@@ -541,18 +541,84 @@ func TestInitializeRuntimeStateSeedsDirectoryEntryIdentityIndex(t *testing.T) {
 	}
 }
 
+func TestZeroStripeRangeBootstrapRequiresNamespaceObject(t *testing.T) {
+	objectID := mustMetricsUUID(t, "123e4567-e89b-42d3-a456-426614174001")
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	err := inventory.InitializeRuntimeState([]RuntimeContribution{{
+		SourceID: "namespace", NamespaceIdentitySnapshotComplete: true,
+	}, {
+		SourceID:         "file-zero-ranges:" + objectID.String(),
+		ZeroStripeRanges: []ZeroStripeRangeIdentity{{Start: 1, End: 1}},
+	}})
+	if !errors.Is(err, ErrRuntimeInitialStateInvalid) {
+		t.Fatalf("unknown Object zero range bootstrap error = %v, want %v", err, ErrRuntimeInitialStateInvalid)
+	}
+}
+
+func TestZeroStripeRangeIdentityBootstrapAndReducerTransitions(t *testing.T) {
+	objectID := mustMetricsUUID(t, "123e4567-e89b-42d3-a456-426614174000")
+	first := ZeroStripeRangeIdentity{Start: 2, End: 5}
+	second := ZeroStripeRangeIdentity{Start: 9, End: 9}
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := inventory.InitializeRuntimeState([]RuntimeContribution{
+		{SourceID: "namespace", NamespaceObjectIDs: []shared.ObjectID{objectID}, NamespaceIdentitySnapshotComplete: true},
+		{SourceID: "file-zero-ranges:" + objectID.String(), ZeroStripeRanges: []ZeroStripeRangeIdentity{first, second}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := inventory.GetSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Runtime.ZeroStripeRangeCount != 2 {
+		t.Fatalf("bootstrap ZeroStripeRangeCount = %d, want 2", snapshot.Runtime.ZeroStripeRangeCount)
+	}
+	if result := applyInventoryEventForTest(t, inventory, "zero-remove", 1, OrchestrationZeroStripeRangeChanged{ObjectID: objectID, Range: first, Present: false}); !result.Changed {
+		t.Fatal("range removal was not applied")
+	}
+	if result := applyInventoryEventForTest(t, inventory, "zero-remove-duplicate", 2, OrchestrationZeroStripeRangeChanged{ObjectID: objectID, Range: first, Present: false}); result.Changed {
+		t.Fatal("absent range removal changed state")
+	}
+	if result := applyInventoryEventForTest(t, inventory, "zero-add-duplicate", 3, OrchestrationZeroStripeRangeChanged{ObjectID: objectID, Range: second, Present: true}); result.Changed {
+		t.Fatal("duplicate range add changed state")
+	}
+	if result := applyInventoryEventForTest(t, inventory, "zero-add", 4, OrchestrationZeroStripeRangeChanged{ObjectID: objectID, Range: first, Present: true}); !result.Changed {
+		t.Fatal("range addition was not applied")
+	}
+	if result := applyInventoryEventForTest(t, inventory, "object-remove", 5, OrchestrationObjectMembershipChanged{ObjectID: objectID, Present: false}); !result.Changed {
+		t.Fatal("Object removal was not applied")
+	}
+	snapshot, err = inventory.GetSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Runtime.ZeroStripeRangeCount != 0 {
+		t.Fatalf("ZeroStripeRangeCount after Object removal = %d, want 0", snapshot.Runtime.ZeroStripeRangeCount)
+	}
+}
+
 func TestRuntimeContributionEventsReduceEveryOwnedMetric(t *testing.T) {
 	objectID := mustMetricsUUID(t, "123e4567-e89b-42d3-a456-426614174000")
 	inventory := NewInventory()
 	if err := inventory.Initialize(nil); err != nil {
 		t.Fatal(err)
 	}
-	initializeRuntimeStateForTest(t, inventory)
+	if err := inventory.InitializeRuntimeState([]RuntimeContribution{{SourceID: "namespace", NamespaceObjectIDs: []shared.ObjectID{objectID}, NamespaceIdentitySnapshotComplete: true}}); err != nil {
+		t.Fatal(err)
+	}
 
 	events := []Event{
-		NamespaceObjectContributionChanged{Contribution: NamespaceObjectContribution{NamespaceObjectCount: 2, HeaderIndexEntries: 3}},
+		NamespaceObjectContributionChanged{Contribution: NamespaceObjectContribution{NamespaceObjectCount: 1, HeaderIndexEntries: 3}},
 		StripeCacheContributionChanged{ObjectID: objectID, Revision: 1, Contribution: StripeCacheContribution{StripeCacheEntries: 2, StripeCacheDataBytes: 8192}},
-		ZeroRangeContributionChanged{ObjectID: objectID, Contribution: ZeroRangeContribution{ZeroStripeRangeCount: 3}},
+		OrchestrationZeroStripeRangeChanged{ObjectID: objectID, Range: ZeroStripeRangeIdentity{Start: 1, End: 3}, Present: true},
+		OrchestrationZeroStripeRangeChanged{ObjectID: objectID, Range: ZeroStripeRangeIdentity{Start: 5, End: 5}, Present: true},
+		OrchestrationZeroStripeRangeChanged{ObjectID: objectID, Range: ZeroStripeRangeIdentity{Start: 7, End: 9}, Present: true},
 		StripeCacheLockCountChanged{ObjectID: objectID, Count: 1},
 		CleanupCandidateContributionChanged{
 			Contribution: CleanupCandidateContribution{

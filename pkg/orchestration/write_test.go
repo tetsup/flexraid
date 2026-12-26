@@ -169,7 +169,6 @@ func TestReadThroughPublishesStripeCacheAbsoluteContribution(t *testing.T) {
 
 // [ObjectWriteStripeCache]
 // MetricsContractTest: stripe-cache-entry-changed
-// MetricsContractTest: zero-range-changed
 // MetricsContractTest: cache-lock-changed
 // MetricsContractTest: writeback-queue-entry-changed
 func TestRepeatedWriteReadsDirtyStripeCacheWithoutDistributionReload(t *testing.T) {

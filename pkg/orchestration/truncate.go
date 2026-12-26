@@ -20,7 +20,6 @@ type TruncateResponse struct{}
 
 func (layer *Orchestration) Truncate(request TruncateRequest) (response TruncateResponse, err error) {
 	started := time.Now()
-	defer layer.updateFileZeroRangeMetrics(request.ObjectID)
 	group, lockErr := layer.lockFileObjectsWithModes(request.ObjectID, objectLockShared, objectLockExclusive)
 	if lockErr != nil {
 		return response, lockErr
@@ -95,7 +94,7 @@ func (layer *Orchestration) truncateLocked(request TruncateRequest, group *objec
 	}
 	replaceStripeCacheEntries(file, staged.stripeCache, nil, group)
 	file.header = next
-	file.zeroStripeRanges = staged.zeroStripeRanges
+	layer.replaceZeroStripeRangesLocked(file, staged.zeroStripeRanges, group)
 	layer.enqueueDirtyWritebackLocked(file)
 	return TruncateResponse{}, nil
 }

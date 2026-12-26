@@ -1,9 +1,10 @@
 {
   "contract": {
-    "runtimeMutationCount": 10,
+    "runtimeMutationCount": 9,
     "inventoryMutationCount": 6,
     "queuedEventKinds": [
       "runtime-contribution-replaced",
+      "orchestration-zero-stripe-range-changed",
       "orchestration-deletion-queue-entry-changed",
       "orchestration-writeback-queue-entry-changed",
       "orchestration-protected-object-changed",

@@ -60,6 +60,8 @@ const (
 	EventOrchestrationDirectoryEntryChanged EventKind = "orchestration-directory-entry-changed"
 	// MetricsEventKind: orchestration-symlink-target-changed
 	EventOrchestrationSymlinkTargetChanged EventKind = "orchestration-symlink-target-changed"
+	// MetricsEventKind: orchestration-zero-stripe-range-changed
+	EventOrchestrationZeroStripeRangeChanged EventKind = "orchestration-zero-stripe-range-changed"
 	// MetricsEventKind: orchestration-protected-object-changed
 	EventOrchestrationProtectedObjectChanged EventKind = "orchestration-protected-object-changed"
 	// MetricsEventKind: orchestration-initialization-warning-changed
@@ -586,7 +588,6 @@ const (
 	MutationNamespaceObjectCreatedRemoved MutationID = "namespace-object-created-removed"
 	MutationSymlinkTargetChanged          MutationID = "symlink-target-changed"
 	MutationStripeCacheEntryChanged       MutationID = "stripe-cache-entry-changed"
-	MutationZeroRangeChanged              MutationID = "zero-range-changed"
 	MutationCacheLockChanged              MutationID = "cache-lock-changed"
 	MutationDeletionQueueEntryChanged     MutationID = "deletion-queue-entry-changed"
 	MutationCleanupCandidateChanged       MutationID = "cleanup-candidate-changed"
@@ -707,23 +708,32 @@ func (event StripeCacheContributionChanged) Validate() error {
 	return nil
 }
 
-type ZeroRangeContribution struct {
-	ZeroStripeRangeCount uint64
+// ZeroStripeRangeIdentity identifies one contiguous range of zero-filled data stripes.
+type ZeroStripeRangeIdentity struct {
+	Start uint64
+	End   uint64
 }
 
-// MetricsMutation: zero-range-changed
-type ZeroRangeContributionChanged struct {
-	ObjectID     shared.ObjectID
-	Contribution ZeroRangeContribution
+// OrchestrationZeroStripeRangeChanged records one range membership transition.
+type OrchestrationZeroStripeRangeChanged struct {
+	ObjectID shared.ObjectID
+	Range    ZeroStripeRangeIdentity
+	Present  bool
 }
 
-func (ZeroRangeContributionChanged) Kind() EventKind        { return EventRuntimeContributionChanged }
-func (ZeroRangeContributionChanged) MutationID() MutationID { return MutationZeroRangeChanged }
-func (event ZeroRangeContributionChanged) SourceID() string {
-	return "file-zero-ranges:" + event.ObjectID.String()
+func (OrchestrationZeroStripeRangeChanged) Kind() EventKind {
+	return EventOrchestrationZeroStripeRangeChanged
 }
-func (ZeroRangeContributionChanged) metricsEvent()         {}
-func (event ZeroRangeContributionChanged) Validate() error { return validateObjectID(event.ObjectID) }
+func (OrchestrationZeroStripeRangeChanged) metricsEvent() {}
+func (event OrchestrationZeroStripeRangeChanged) Validate() error {
+	if err := validateObjectID(event.ObjectID); err != nil {
+		return err
+	}
+	if event.Range.Start == 0 || event.Range.End < event.Range.Start {
+		return fmt.Errorf("%w: invalid zero Stripe range [%d,%d]", ErrInvalidInventoryEvent, event.Range.Start, event.Range.End)
+	}
+	return nil
+}
 
 // StripeCacheLockCountChanged reports the owner-maintained number of live
 // Stripe Cache lock identities for one File. The Producer captures this count

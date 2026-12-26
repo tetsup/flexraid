@@ -87,11 +87,6 @@ func (layer *Orchestration) dequeueWriteback() (shared.ObjectID, bool) {
 // Dirty state and move the candidate to the queue tail.
 func (layer *Orchestration) WritebackNext(request WritebackNextRequest) (response WritebackNextResponse, err error) {
 	started := time.Now()
-	defer func() {
-		if response.ObjectID != (shared.ObjectID{}) {
-			layer.updateFileZeroRangeMetrics(response.ObjectID)
-		}
-	}()
 	defer func() { layer.recordOperation("WritebackNext", started, err) }()
 	ctx := request.Context
 	if ctx == nil {
@@ -132,7 +127,7 @@ func (layer *Orchestration) WritebackNext(request WritebackNextRequest) (respons
 	}
 	stripeUnlocks := lockStripeCacheIDs(file, dirtyStripeCacheIDs(file), true)
 	defer unlockStripeCacheIDs(stripeUnlocks)
-	persisted, persistErr := layer.persistDirtyStripesLocked(ctx, file, true)
+	persisted, persistErr := layer.persistDirtyStripesLocked(ctx, file, true, group)
 	if persistErr != nil {
 		layer.requeueWriteback(objectID)
 		return response, persistErr

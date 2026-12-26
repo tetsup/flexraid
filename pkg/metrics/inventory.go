@@ -157,6 +157,7 @@ type Inventory struct {
 	orchestrationHeaderIDs              map[shared.ObjectID]struct{}
 	directoryEntriesByParent            map[shared.ObjectID]map[string]directoryEntryIdentity
 	symlinkTargetBytesByObject          map[shared.ObjectID]uint64
+	zeroStripeRangesByObject            map[shared.ObjectID]map[ZeroStripeRangeIdentity]struct{}
 	orchestrationProtectedObjectIDs     map[shared.ObjectID]struct{}
 	orchestrationInitializationWarnings map[initializationWarningIdentity]struct{}
 	orchestrationDeletionQueueIDs       map[shared.ObjectID]struct{}
@@ -211,6 +212,7 @@ func NewInventory() *Inventory {
 		orchestrationHeaderIDs:              make(map[shared.ObjectID]struct{}),
 		directoryEntriesByParent:            make(map[shared.ObjectID]map[string]directoryEntryIdentity),
 		symlinkTargetBytesByObject:          make(map[shared.ObjectID]uint64),
+		zeroStripeRangesByObject:            make(map[shared.ObjectID]map[ZeroStripeRangeIdentity]struct{}),
 		orchestrationProtectedObjectIDs:     make(map[shared.ObjectID]struct{}),
 		orchestrationInitializationWarnings: make(map[initializationWarningIdentity]struct{}),
 		orchestrationDeletionQueueIDs:       make(map[shared.ObjectID]struct{}),
@@ -345,6 +347,8 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 	headerIDs := make(map[shared.ObjectID]struct{})
 	directoryEntries := make(map[shared.ObjectID]map[string]directoryEntryIdentity)
 	symlinkTargets := make(map[shared.ObjectID]uint64)
+	zeroStripeRanges := make(map[shared.ObjectID]map[ZeroStripeRangeIdentity]struct{})
+	var zeroStripeRangeCount uint64
 	protectedObjectIDs := make(map[shared.ObjectID]struct{})
 	initializationWarnings := make(map[initializationWarningIdentity]struct{})
 	deletionQueueIDs := make(map[shared.ObjectID]struct{})
@@ -366,6 +370,38 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 		}
 		if contribution.SourceID != "namespace" && (len(contribution.NamespaceObjectIDs) != 0 || len(contribution.HeaderIndexObjectIDs) != 0 || len(contribution.DirectoryEntries) != 0 || len(contribution.SymlinkTargets) != 0 || len(contribution.ProtectedObjectIDs) != 0 || len(contribution.InitializationWarnings) != 0) {
 			return fmt.Errorf("%w: namespace identities on non-namespace source %q", ErrRuntimeInitialStateInvalid, contribution.SourceID)
+		}
+		if len(contribution.ZeroStripeRanges) != 0 && !strings.HasPrefix(contribution.SourceID, "file-zero-ranges:") {
+			return fmt.Errorf("%w: zero Stripe ranges belong to a file-zero-ranges source", ErrRuntimeInitialStateInvalid)
+		}
+		if strings.HasPrefix(contribution.SourceID, "file-zero-ranges:") && contribution.Values.ZeroStripeRangeCount != 0 {
+			return fmt.Errorf("%w: zero Stripe range count must be derived from identities", ErrRuntimeInitialStateInvalid)
+		}
+		if strings.HasPrefix(contribution.SourceID, "file-zero-ranges:") {
+			objectID, err := shared.ParseObjectID(strings.TrimPrefix(contribution.SourceID, "file-zero-ranges:"))
+			if err != nil {
+				return fmt.Errorf("%w: invalid zero Stripe range source", ErrRuntimeInitialStateInvalid)
+			}
+			for _, identity := range contribution.ZeroStripeRanges {
+				event := OrchestrationZeroStripeRangeChanged{ObjectID: objectID, Range: identity, Present: true}
+				if err := event.Validate(); err != nil {
+					return fmt.Errorf("%w: invalid initial zero Stripe range: %v", ErrRuntimeInitialStateInvalid, err)
+				}
+				if zeroStripeRanges[objectID] == nil {
+					zeroStripeRanges[objectID] = make(map[ZeroStripeRangeIdentity]struct{})
+				}
+				if _, exists := zeroStripeRanges[objectID][identity]; exists {
+					return fmt.Errorf("%w: duplicate initial zero Stripe range", ErrRuntimeInitialStateInvalid)
+				}
+				zeroStripeRanges[objectID][identity] = struct{}{}
+				var ok bool
+				zeroStripeRangeCount, ok = addMetricCount(zeroStripeRangeCount, 1)
+				if !ok {
+					return fmt.Errorf("%w: zero Stripe range count overflow", ErrRuntimeInitialStateInvalid)
+				}
+			}
+		} else if contribution.Values.ZeroStripeRangeCount != 0 {
+			return fmt.Errorf("%w: zero Stripe range counts must belong to identity sources", ErrRuntimeInitialStateInvalid)
 		}
 		for _, entry := range contribution.DirectoryEntries {
 			event := OrchestrationDirectoryEntryChanged{DirectoryEntryIdentity: entry, Present: true}
@@ -489,6 +525,11 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 			return fmt.Errorf("%w: InitializationWarning Object has no Header index entry", ErrRuntimeInitialStateInvalid)
 		}
 	}
+	for objectID := range zeroStripeRanges {
+		if _, exists := objectIDs[objectID]; !exists {
+			return fmt.Errorf("%w: initial zero Stripe range is not owned by a Namespace Object", ErrRuntimeInitialStateInvalid)
+		}
+	}
 	for objectID := range symlinkTargets {
 		if _, exists := objectIDs[objectID]; !exists {
 			return fmt.Errorf("%w: initial Symlink target is not a Namespace Object", ErrRuntimeInitialStateInvalid)
@@ -503,6 +544,7 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 	i.orchestrationHeaderIDs = headerIDs
 	i.directoryEntriesByParent = directoryEntries
 	i.symlinkTargetBytesByObject = symlinkTargets
+	i.zeroStripeRangesByObject = zeroStripeRanges
 	i.orchestrationProtectedObjectIDs = protectedObjectIDs
 	i.orchestrationInitializationWarnings = initializationWarnings
 	i.orchestrationDeletionQueueIDs = deletionQueueIDs
@@ -510,6 +552,7 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 	initial.Aggregate.WritebackQueueEntries = uint64(len(writebackQueueEntries))
 	initial.Aggregate.DeletionQueueEntries = uint64(len(deletionQueueIDs))
 	initial.Aggregate.SymlinkTargetBytes = symlinkTargetBytes
+	initial.Aggregate.ZeroStripeRangeCount = zeroStripeRangeCount
 	initial.Aggregate.ProtectedObjectEntries = uint64(len(protectedObjectIDs))
 	initial.Aggregate.InitializationWarnings = uint64(len(initializationWarnings))
 	for _, contribution := range initial.Contributions {
@@ -745,6 +788,23 @@ func (i *Inventory) Apply(envelope EventEnvelope) (ApplyResult, error) {
 		return ApplyResult{Applied: true, Changed: changed}, nil
 	case OrchestrationSymlinkTargetChanged:
 		changed, err := i.applyOrchestrationSymlinkTargetLocked(event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case OrchestrationZeroStripeRangeChanged:
+		changed, err := i.applyOrchestrationZeroStripeRangeLocked(event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case *OrchestrationZeroStripeRangeChanged:
+		if event == nil {
+			return ApplyResult{}, ErrInvalidInventoryEvent
+		}
+		changed, err := i.applyOrchestrationZeroStripeRangeLocked(*event)
 		if err != nil {
 			return ApplyResult{}, err
 		}
@@ -1633,8 +1693,16 @@ func (i *Inventory) applyOrchestrationObjectMembershipLocked(event Orchestration
 	if i.runtimeAggregate.NamespaceObjectCount == 0 {
 		return false, ErrInvalidInventoryEvent
 	}
+	ranges := i.zeroStripeRangesByObject[event.ObjectID]
+	if i.runtimeAggregate.ZeroStripeRangeCount < uint64(len(ranges)) {
+		return false, ErrInvalidInventoryEvent
+	}
 	delete(i.orchestrationObjectIDs, event.ObjectID)
 	i.runtimeAggregate.NamespaceObjectCount--
+	if len(ranges) > 0 {
+		i.runtimeAggregate.ZeroStripeRangeCount -= uint64(len(ranges))
+		delete(i.zeroStripeRangesByObject, event.ObjectID)
+	}
 	return true, nil
 }
 
@@ -1663,6 +1731,45 @@ func (i *Inventory) applyOrchestrationHeaderMembershipLocked(event Orchestration
 	return true, nil
 }
 
+func (i *Inventory) applyOrchestrationZeroStripeRangeLocked(event OrchestrationZeroStripeRangeChanged) (bool, error) {
+	if !i.runtimeInitialized {
+		return false, ErrRuntimeInitialStateInvalid
+	}
+	if err := event.Validate(); err != nil {
+		return false, err
+	}
+	if _, exists := i.orchestrationObjectIDs[event.ObjectID]; !exists {
+		return false, fmt.Errorf("%w: zero Stripe range Object is not registered", ErrInventoryEventConflict)
+	}
+	ranges := i.zeroStripeRangesByObject[event.ObjectID]
+	_, exists := ranges[event.Range]
+	if exists == event.Present {
+		return false, nil
+	}
+	if event.Present {
+		next, ok := addMetricCount(i.runtimeAggregate.ZeroStripeRangeCount, 1)
+		if !ok {
+			return false, ErrInvalidInventoryEvent
+		}
+		if ranges == nil {
+			ranges = make(map[ZeroStripeRangeIdentity]struct{})
+			i.zeroStripeRangesByObject[event.ObjectID] = ranges
+		}
+		ranges[event.Range] = struct{}{}
+		i.runtimeAggregate.ZeroStripeRangeCount = next
+		return true, nil
+	}
+	if i.runtimeAggregate.ZeroStripeRangeCount == 0 {
+		return false, ErrInvalidInventoryEvent
+	}
+	delete(ranges, event.Range)
+	if len(ranges) == 0 {
+		delete(i.zeroStripeRangesByObject, event.ObjectID)
+	}
+	i.runtimeAggregate.ZeroStripeRangeCount--
+	return true, nil
+}
+
 func (i *Inventory) applyRuntimeContributionLocked(event RuntimeContributionEvent) (bool, error) {
 	if !i.runtimeInitialized {
 		return false, ErrRuntimeInitialStateInvalid
@@ -1673,10 +1780,6 @@ func (i *Inventory) applyRuntimeContributionLocked(event RuntimeContributionEven
 			return false, ErrInvalidInventoryEvent
 		}
 	case *StripeCacheContributionChanged:
-		if value == nil {
-			return false, ErrInvalidInventoryEvent
-		}
-	case *ZeroRangeContributionChanged:
 		if value == nil {
 			return false, ErrInvalidInventoryEvent
 		}
@@ -1728,19 +1831,6 @@ func (i *Inventory) applyRuntimeContributionLocked(event RuntimeContributionEven
 		}
 		after.StripeCacheEntries = value.Contribution.StripeCacheEntries
 		after.StripeCacheDataBytes = value.Contribution.StripeCacheDataBytes
-	case ZeroRangeContributionChanged:
-		if err := validateObjectID(value.ObjectID); err != nil {
-			return false, err
-		}
-		after.ZeroStripeRangeCount = value.Contribution.ZeroStripeRangeCount
-	case *ZeroRangeContributionChanged:
-		if value == nil {
-			return false, ErrInvalidInventoryEvent
-		}
-		if err := validateObjectID(value.ObjectID); err != nil {
-			return false, err
-		}
-		after.ZeroStripeRangeCount = value.Contribution.ZeroStripeRangeCount
 	case StripeCacheLockCountChanged:
 		if err := value.Validate(); err != nil {
 			return false, err

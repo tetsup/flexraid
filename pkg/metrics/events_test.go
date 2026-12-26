@@ -42,12 +42,6 @@ func TestRuntimeContributionEventContract(t *testing.T) {
 			sourceID:   "file-cache:" + objectID.String(),
 		},
 		{
-			name:       "zero range",
-			event:      ZeroRangeContributionChanged{ObjectID: objectID, Contribution: ZeroRangeContribution{ZeroStripeRangeCount: 1}},
-			mutationID: MutationZeroRangeChanged,
-			sourceID:   "file-zero-ranges:" + objectID.String(),
-		},
-		{
 			name:       "cache lock",
 			event:      StripeCacheLockCountChanged{ObjectID: objectID, Count: 1},
 			mutationID: MutationCacheLockChanged,
@@ -293,6 +287,27 @@ func TestOrchestrationProtectionAndWarningEventsValidateIdentityFacts(t *testing
 	}
 }
 
+// MetricsEventContractTest: orchestration-zero-stripe-range-changed
+func TestZeroStripeRangeEventValidation(t *testing.T) {
+	objectID := mustMetricsObjectID(t)
+	valid := OrchestrationZeroStripeRangeChanged{ObjectID: objectID, Range: ZeroStripeRangeIdentity{Start: 1, End: 4}, Present: true}
+	if valid.Kind() != EventOrchestrationZeroStripeRangeChanged {
+		t.Fatalf("range event kind = %q", valid.Kind())
+	}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("valid range event rejected: %v", err)
+	}
+	for _, event := range []OrchestrationZeroStripeRangeChanged{
+		{ObjectID: objectID, Range: ZeroStripeRangeIdentity{Start: 0, End: 1}, Present: true},
+		{ObjectID: objectID, Range: ZeroStripeRangeIdentity{Start: 4, End: 3}, Present: false},
+		{Range: ZeroStripeRangeIdentity{Start: 1, End: 1}, Present: true},
+	} {
+		if err := event.Validate(); err == nil {
+			t.Fatalf("invalid range event accepted: %+v", event)
+		}
+	}
+}
+
 func TestTypedEventPayloadFieldCoverage(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -303,7 +318,7 @@ func TestTypedEventPayloadFieldCoverage(t *testing.T) {
 		{"DirectoryEntryEvent", reflect.TypeOf(OrchestrationDirectoryEntryChanged{}), []string{"directoryEntryIdentity", "present"}},
 		{"SymlinkTargetEvent", reflect.TypeOf(OrchestrationSymlinkTargetChanged{}), []string{"objectID", "targetBytes", "present"}},
 		{"StripeCacheEntryEvent", reflect.TypeOf(StripeCacheContributionChanged{}), []string{"objectID", "revision", "contribution"}},
-		{"ZeroRangeEvent", reflect.TypeOf(ZeroRangeContributionChanged{}), []string{"objectID", "contribution"}},
+		{"ZeroStripeRangeEvent", reflect.TypeOf(OrchestrationZeroStripeRangeChanged{}), []string{"objectID", "range", "present"}},
 		{"CacheLockCountEvent", reflect.TypeOf(StripeCacheLockCountChanged{}), []string{"objectID", "count"}},
 		{"DeletionQueueEntryEvent", reflect.TypeOf(OrchestrationDeletionQueueEntryChanged{}), []string{"objectID", "present"}},
 		{"CleanupCandidateEvent", reflect.TypeOf(CleanupCandidateContributionChanged{}), []string{"contribution", "cleanupCandidates"}},
@@ -363,7 +378,7 @@ func TestRuntimeValueAndReducerRecordFieldCoverage(t *testing.T) {
 		{
 			name:   "RuntimeContribution",
 			typeOf: reflect.TypeOf(RuntimeContribution{}),
-			want:   []string{"sourceID", "values", "cleanupCandidates", "namespaceObjectIDs", "headerIndexObjectIDs", "directoryEntries", "symlinkTargets", "protectedObjectIDs", "initializationWarnings", "deletionQueueObjectIDs", "writebackQueueEntries", "namespaceIdentitySnapshotComplete"},
+			want:   []string{"sourceID", "values", "cleanupCandidates", "namespaceObjectIDs", "headerIndexObjectIDs", "directoryEntries", "symlinkTargets", "protectedObjectIDs", "initializationWarnings", "deletionQueueObjectIDs", "writebackQueueEntries", "zeroStripeRanges", "namespaceIdentitySnapshotComplete"},
 		},
 		{
 			name:   "NamespaceObjectContribution",
@@ -382,9 +397,9 @@ func TestRuntimeValueAndReducerRecordFieldCoverage(t *testing.T) {
 			want:   []string{"stripeCacheEntries", "stripeCacheDataBytes"},
 		},
 		{
-			name:   "ZeroRangeContribution",
-			typeOf: reflect.TypeOf(ZeroRangeContribution{}),
-			want:   []string{"zeroStripeRangeCount"},
+			name:   "ZeroStripeRangeIdentity",
+			typeOf: reflect.TypeOf(ZeroStripeRangeIdentity{}),
+			want:   []string{"start", "end"},
 		},
 		{
 			name:   "CleanupCandidateContribution",

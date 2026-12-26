@@ -67,6 +67,7 @@ type RuntimeContribution struct {
 	InitializationWarnings            []InitializationWarningIdentity
 	DeletionQueueObjectIDs            []shared.ObjectID
 	WritebackQueueEntries             []WritebackQueueEntryIdentity
+	ZeroStripeRanges                  []ZeroStripeRangeIdentity
 	NamespaceIdentitySnapshotComplete bool
 }
 

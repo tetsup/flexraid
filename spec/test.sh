@@ -1795,9 +1795,9 @@ run_case \
   "reject"
 
 run_case \
-  "metrics-runtime-zero-range-event-valid" \
+  "metrics-runtime-zero-stripe-range-event-valid" \
   "spec/metrics.cue" \
-  "spec/testdata/metrics_runtime_zero_range_event_valid.json" \
+  "spec/testdata/metrics_runtime_zero_stripe_range_event_valid.json" \
   "event: #MetricsRuntimeContributionEvent" \
   "pass"
 
@@ -2449,6 +2449,21 @@ run_case \
   $'event: #MetricsOrchestrationDirectoryEntryEvent' \
   "pass" \
   "spec/metrics.cue"
+
+
+run_case \
+  "metrics-runtime-zero-stripe-range-start-zero-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_runtime_zero_stripe_range_start_zero_invalid.json" \
+  "event: #MetricsRuntimeContributionEvent" \
+  "reject"
+
+run_case \
+  "metrics-runtime-zero-stripe-range-end-before-start-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_runtime_zero_stripe_range_end_before_start_invalid.json" \
+  "event: #MetricsRuntimeContributionEvent" \
+  "reject"
 
 echo "CUE validation: ${passed} passed, ${failed} failed"
 if (( failed > 0 )); then

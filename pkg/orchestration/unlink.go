@@ -43,7 +43,7 @@ func (layer *Orchestration) Unlink(request UnlinkRequest) (response UnlinkRespon
 			unlinkedObjectID = object.header.ObjectID
 		}
 	}
-	response, err = layer.unlinkLocked(request)
+	response, err = layer.unlinkLocked(request, group)
 	if err != nil {
 		return response, err
 	}
@@ -60,7 +60,7 @@ func (layer *Orchestration) Unlink(request UnlinkRequest) (response UnlinkRespon
 // MetricsMutation: symlink-target-changed
 // MetricsEventKind: orchestration-symlink-target-changed
 // MetricsEventKind: orchestration-directory-entry-changed
-func (layer *Orchestration) unlinkLocked(request UnlinkRequest) (response UnlinkResponse, err error) {
+func (layer *Orchestration) unlinkLocked(request UnlinkRequest, group *objectLockGroup) (response UnlinkResponse, err error) {
 	ctx := request.Context
 	if ctx == nil {
 		ctx = context.Background()
@@ -93,11 +93,11 @@ func (layer *Orchestration) unlinkLocked(request UnlinkRequest) (response Unlink
 
 	switch object.header.Kind {
 	case objectKindFile:
-		err = layer.unlinkFile(ctx, parent, object)
+		err = layer.unlinkFile(ctx, parent, object, group)
 	case objectKindSymlink:
-		err = layer.unlinkSymlink(ctx, parent, object)
+		err = layer.unlinkSymlink(ctx, parent, object, group)
 	case objectKindHardLink:
-		err = layer.unlinkHardLink(ctx, parent, object)
+		err = layer.unlinkHardLink(ctx, parent, object, group)
 	case objectKindDirectory:
 		err = syscall.EISDIR
 	default:
@@ -106,9 +106,9 @@ func (layer *Orchestration) unlinkLocked(request UnlinkRequest) (response Unlink
 	return response, err
 }
 
-func (layer *Orchestration) unlinkFile(ctx context.Context, parent, object *runtimeObject) error {
+func (layer *Orchestration) unlinkFile(ctx context.Context, parent, object *runtimeObject, group *objectLockGroup) error {
 	if layer.deriveHardLinkCount(object.header.ObjectID) <= 1 {
-		return layer.unlinkNamedObject(ctx, parent, object)
+		return layer.unlinkNamedObject(ctx, parent, object, group)
 	}
 	next := object.header
 	// Mutable file attributes are authoritative in runtimeFile.header. A prior
@@ -118,7 +118,7 @@ func (layer *Orchestration) unlinkFile(ctx context.Context, parent, object *runt
 	}
 	next.ParentID = nil
 	next.Ctime = time.Now()
-	if err := layer.persistObjectHeader(ctx, next); err != nil {
+	if err := layer.persistObjectHeader(ctx, next, group); err != nil {
 		return err
 	}
 	object.header = next
@@ -134,13 +134,13 @@ func (layer *Orchestration) unlinkFile(ctx context.Context, parent, object *runt
 	return nil
 }
 
-func (layer *Orchestration) unlinkSymlink(ctx context.Context, parent, object *runtimeObject) error {
-	return layer.unlinkNamedObject(ctx, parent, object)
+func (layer *Orchestration) unlinkSymlink(ctx context.Context, parent, object *runtimeObject, group *objectLockGroup) error {
+	return layer.unlinkNamedObject(ctx, parent, object, group)
 }
 
 // unlinkNamedObject logically deletes an ordinary single-name object. Physical
 // deletion is deferred to Cleanup.
-func (layer *Orchestration) unlinkNamedObject(ctx context.Context, parent, object *runtimeObject) error {
+func (layer *Orchestration) unlinkNamedObject(ctx context.Context, parent, object *runtimeObject, group *objectLockGroup) error {
 	next := object.header
 	if object.file != nil {
 		// The runtime file Header is authoritative for mutable data attributes.
@@ -149,7 +149,7 @@ func (layer *Orchestration) unlinkNamedObject(ctx context.Context, parent, objec
 	}
 	next.Deleted = true
 	next.Ctime = time.Now()
-	if err := layer.persistObjectHeader(ctx, next); err != nil {
+	if err := layer.persistObjectHeader(ctx, next, group); err != nil {
 		return err
 	}
 	object.header = next
@@ -170,7 +170,7 @@ func (layer *Orchestration) unlinkNamedObject(ctx context.Context, parent, objec
 
 // unlinkHardLink removes the named alias, then serially updates its backing
 // object. The two Header writes are intentionally not crash-atomic.
-func (layer *Orchestration) unlinkHardLink(ctx context.Context, parent, object *runtimeObject) error {
+func (layer *Orchestration) unlinkHardLink(ctx context.Context, parent, object *runtimeObject, group *objectLockGroup) error {
 	if object.header.TargetID == nil {
 		return fmt.Errorf("HardLink %s has no target: %w", object.header.ObjectID.String(), errInvalidHeader)
 	}
@@ -183,7 +183,7 @@ func (layer *Orchestration) unlinkHardLink(ctx context.Context, parent, object *
 	nextLink := object.header
 	nextLink.Deleted = true
 	nextLink.Ctime = time.Now()
-	if err := layer.persistObjectHeader(ctx, nextLink); err != nil {
+	if err := layer.persistObjectHeader(ctx, nextLink, group); err != nil {
 		return err
 	}
 	object.header = nextLink
@@ -208,7 +208,7 @@ func (layer *Orchestration) unlinkHardLink(ctx context.Context, parent, object *
 	if nextTarget.ParentID == nil {
 		nextTarget.Deleted = true
 	}
-	if err := layer.persistObjectHeader(ctx, nextTarget); err != nil {
+	if err := layer.persistObjectHeader(ctx, nextTarget, group); err != nil {
 		return err
 	}
 	target.header = nextTarget
@@ -224,7 +224,7 @@ func (layer *Orchestration) unlinkHardLink(ctx context.Context, parent, object *
 
 // persistObjectHeader persists a Header for its own ObjectID, not necessarily
 // the shared data-bearing runtimeFile used by HardLink names.
-func (layer *Orchestration) persistObjectHeader(ctx context.Context, next header) error {
+func (layer *Orchestration) persistObjectHeader(ctx context.Context, next header, groups ...*objectLockGroup) error {
 	object := layer.getObject(next.ObjectID)
 	if next.Kind == objectKindFile && object != nil && object.file != nil {
 		current := object.file
@@ -238,7 +238,7 @@ func (layer *Orchestration) persistObjectHeader(ctx context.Context, next header
 		}
 		current.header = staged.header
 		current.stripeCache = staged.stripeCache
-		current.zeroStripeRanges = staged.zeroStripeRanges
+		layer.replaceZeroStripeRangesLocked(current, staged.zeroStripeRanges, firstObjectLockGroup(groups))
 		object.header = next
 		layer.putHeader(next.ObjectID, next)
 		return nil

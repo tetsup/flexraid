@@ -19,7 +19,6 @@ func (layer *Orchestration) readStripeCacheEntryLocked(
 	geometry stripeGeometry,
 	header header,
 	loadOnMiss bool,
-	consumeZeroRange bool,
 	groups ...*objectLockGroup,
 ) (result *stripeCacheEntry, err error) {
 	finishLookup := layer.startTraceSpan("StripeCacheLookup")
@@ -43,9 +42,6 @@ func (layer *Orchestration) readStripeCacheEntryLocked(
 	}
 	if containsStripeRange(file.zeroStripeRanges, key) {
 		finishZero := layer.startTraceSpan("StripeCacheZeroRange")
-		if consumeZeroRange {
-			file.zeroStripeRanges = removeStripeFromRanges(file.zeroStripeRanges, key)
-		}
 		file.stripeCacheMu.Unlock()
 		finishZero(nil)
 		return &stripeCacheEntry{data: make([]byte, int(geometry.Capacity)), state: stripeCacheClean}, nil

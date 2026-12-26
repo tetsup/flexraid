@@ -29,7 +29,7 @@ func (layer *Orchestration) Rmdir(request RmdirRequest) (response RmdirResponse,
 	}
 	defer group.Unlock()
 	defer func() { layer.recordOperation("Rmdir", started, err) }()
-	response, err = layer.rmdirLocked(request)
+	response, err = layer.rmdirLocked(request, group)
 	if err != nil {
 		return response, err
 	}
@@ -41,7 +41,7 @@ func (layer *Orchestration) Rmdir(request RmdirRequest) (response RmdirResponse,
 }
 
 // MetricsEventKind: orchestration-directory-entry-changed
-func (layer *Orchestration) rmdirLocked(request RmdirRequest) (response RmdirResponse, err error) {
+func (layer *Orchestration) rmdirLocked(request RmdirRequest, group *objectLockGroup) (response RmdirResponse, err error) {
 	ctx := request.Context
 	if ctx == nil {
 		ctx = context.Background()
@@ -85,7 +85,7 @@ func (layer *Orchestration) rmdirLocked(request RmdirRequest) (response RmdirRes
 	next := object.header
 	next.Deleted = true
 	next.Ctime = time.Now()
-	if err = layer.persistObjectHeader(ctx, next); err != nil {
+	if err = layer.persistObjectHeader(ctx, next, group); err != nil {
 		return response, fmt.Errorf("persist removed directory %q: %w", request.Name, err)
 	}
 

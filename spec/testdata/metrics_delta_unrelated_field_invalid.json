@@ -50,20 +50,6 @@
           "sourceIdentity": "file-cache:<ObjectID>",
           "payloadKind": "AffectedFieldContribution"
         },
-        "zero-range-changed": {
-          "detectionPoint": "Zero Stripe Range set changed",
-          "updateOwner": "Metrics.EventReducer",
-          "affectedFields": [
-            "zeroStripeRangeCount"
-          ],
-          "updatedFields": [
-            "zeroStripeRangeCount"
-          ],
-          "eventKind": "runtime-contribution-replaced",
-          "eventSource": "Orchestration file zero-range mutation commit boundaries",
-          "sourceIdentity": "file-zero-ranges:<ObjectID>",
-          "payloadKind": "AffectedFieldContribution"
-        },
         "cache-lock-changed": {
           "detectionPoint": "Stripe Cache lock set changed",
           "updateOwner": "Metrics.EventReducer",
