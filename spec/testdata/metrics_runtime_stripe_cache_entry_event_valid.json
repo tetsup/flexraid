@@ -1,0 +1,12 @@
+{
+  "event": {
+    "eventKind": "runtime-contribution-replaced",
+    "mutationID": "stripe-cache-entry-changed",
+    "sourceID": "file-cache:123e4567-e89b-42d3-a456-426614174000",
+    "contribution": {
+      "stripeCacheEntries": 1,
+      "stripeCacheDataBytes": 0
+    },
+    "revision": 1
+  }
+}

@@ -26,15 +26,18 @@ type CreateResponse struct {
 // directory only after its initial data and Header have been persisted.
 func (layer *Orchestration) Create(request CreateRequest) (response CreateResponse, err error) {
 	started := time.Now()
+	defer func() { layer.recordOperation("Create", started, err) }()
+	finishLockWait := layer.startTraceSpan("CreateParentLockWait")
 	group, lockErr := layer.lockObjects(objectLockMemberRequest{id: request.ParentID, mode: objectLockExclusive})
+	finishLockWait(lockErr)
 	if lockErr != nil {
 		return response, lockErr
 	}
 	defer group.Unlock()
-	defer func() { layer.recordOperation("Create", started, err) }()
 	return layer.createLocked(request)
 }
 
+// MetricsEventKind: orchestration-directory-entry-changed
 func (layer *Orchestration) createLocked(request CreateRequest) (response CreateResponse, err error) {
 	started := time.Now()
 	ctx := request.Context
@@ -56,12 +59,16 @@ func (layer *Orchestration) createLocked(request CreateRequest) (response Create
 			"object_id", response.ObjectID.String(), "duration", time.Since(started))
 	}()
 
+	finishValidation := layer.startTraceSpan("CreateValidateRequest")
 	if err = ctx.Err(); err != nil {
+		finishValidation(err)
 		return response, err
 	}
 	if err = validateName(request.Name, false); err != nil {
+		finishValidation(err)
 		return response, err
 	}
+	finishValidation(nil)
 	parent := layer.getObject(request.ParentID)
 	exists := parent != nil
 	if !exists || parent.header.Deleted {
@@ -97,7 +104,9 @@ func (layer *Orchestration) createLocked(request CreateRequest) (response Create
 		Ctime:         now,
 	}
 	var stripe0Cache *stripeCacheEntry
+	finishPersist := layer.startTraceSpan("CreatePersistInitialObject")
 	objectHeader, stripe0Cache, err = layer.persistNewObject(ctx, objectHeader, nil)
+	finishPersist(err)
 	if err != nil {
 		return response, fmt.Errorf("persist file %q: %w", request.Name, err)
 	}
@@ -109,10 +118,14 @@ func (layer *Orchestration) createLocked(request CreateRequest) (response Create
 		stripeCache: map[uint64]*stripeCacheEntry{0: stripe0Cache},
 	}
 	object := &runtimeObject{header: objectHeader, file: file}
-	if err = layer.touchDirectoryLocked(ctx, parent, now); err != nil {
+	finishParentUpdate := layer.startTraceSpan("CreatePersistParentDirectoryHeader")
+	err = layer.touchDirectoryLocked(ctx, parent, now)
+	finishParentUpdate(err)
+	if err != nil {
 		return response, fmt.Errorf("update parent directory timestamps: %w", err)
 	}
 	parent.children[request.Name] = object
+	layer.enqueueDirectoryEntryFact(parent, request.Name, object, true)
 	layer.putObject(objectID, object)
 	layer.putHeader(objectID, objectHeader)
 	return CreateResponse{ObjectID: objectID}, nil

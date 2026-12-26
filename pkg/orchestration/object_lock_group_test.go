@@ -1,8 +1,11 @@
 package orchestration
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -758,14 +761,18 @@ func TestCleanupCandidateSnapshotSynchronizesWithReadThroughCacheInsertion(t *te
 			file.stripeCacheMu.Unlock()
 		}
 	}()
+	object := fixture.layer.getObject(fixture.fileID)
+	object.mu.RLock()
 	for index := 0; index < 20; index++ {
 		_ = hasDirtyStripeCacheLocked(file)
-		if _, err := fixture.layer.cleanupCandidatesForObjectLocked(context.Background(), fixture.fileID, file); err != nil {
+		if _, err := fixture.layer.cleanupCandidatesForObjectLocked(context.Background(), fixture.fileID, object); err != nil {
+			object.mu.RUnlock()
 			file.mu.RUnlock()
 			wait.Wait()
 			t.Fatal(err)
 		}
 	}
+	object.mu.RUnlock()
 	file.mu.RUnlock()
 	wait.Wait()
 }
@@ -830,5 +837,135 @@ func TestFsyncTakesObjectLockEvenWhenCacheIsClean(t *testing.T) {
 	group.Unlock()
 	if err := <-completed; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestObjectLockDiagnosticsIdentifyHolderAndWaiter(t *testing.T) {
+	objectID := testObjectID(91)
+	var logOutput bytes.Buffer
+	layer := &Orchestration{
+		objects:               map[shared.ObjectID]*runtimeObject{objectID: {}},
+		logger:                slog.New(slog.NewTextHandler(&logOutput, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		objectLockDiagnostics: objectLockDiagnostics{enabled: true},
+	}
+
+	owner, err := layer.lockObjects(objectLockMemberRequest{id: objectID, mode: objectLockExclusive})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waiterDone := make(chan struct{})
+	go func() {
+		defer close(waiterDone)
+		waiter, lockErr := layer.lockObjects(objectLockMemberRequest{id: objectID, mode: objectLockShared})
+		if lockErr == nil {
+			waiter.Unlock()
+		}
+	}()
+
+	deadline := time.Now().Add(time.Second)
+	for {
+		layer.objectLockDiagnostics.mu.Lock()
+		waiting := false
+		for _, group := range layer.objectLockDiagnostics.groups {
+			if group.WaitObjectID == objectID.String() {
+				waiting = true
+				break
+			}
+		}
+		layer.objectLockDiagnostics.mu.Unlock()
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			owner.Unlock()
+			t.Fatal("shared waiter did not register its pending Object lock")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	holders := layer.objectLockDiagnostics.holders(objectID)
+	if len(holders) != 1 {
+		owner.Unlock()
+		t.Fatalf("active holders = %d, want 1: %+v", len(holders), holders)
+	}
+	if holders[0].GoroutineID == 0 || !strings.Contains(holders[0].Operation, "TestObjectLockDiagnosticsIdentifyHolderAndWaiter") {
+		owner.Unlock()
+		t.Fatalf("holder identity is incomplete: %+v", holders[0])
+	}
+	if len(holders[0].Members) != 1 || holders[0].Members[0].Mode != "exclusive" || holders[0].Members[0].ObjectID != objectID.String() {
+		owner.Unlock()
+		t.Fatalf("holder lock details are incorrect: %+v", holders[0])
+	}
+	if !strings.Contains(holders[0].AcquisitionSite, "TestObjectLockDiagnosticsIdentifyHolderAndWaiter") {
+		owner.Unlock()
+		t.Fatalf("holder acquisition site does not identify the call site: %s", holders[0].AcquisitionSite)
+	}
+
+	layer.reportObjectLockWait("test waiter", objectID, objectLockShared, time.Now().Add(-6*time.Second), currentGoroutineID())
+	layer.reportObjectLockWait("second test waiter", objectID, objectLockShared, time.Now().Add(-6*time.Second), currentGoroutineID())
+	if strings.Count(logOutput.String(), "Object lock wait exceeded diagnostic threshold") != 1 {
+		owner.Unlock()
+		t.Fatalf("lock wait reports were not throttled: %s", logOutput.String())
+	}
+	if !strings.Contains(logOutput.String(), "active_lock_holders") || !strings.Contains(logOutput.String(), holders[0].Operation) {
+		owner.Unlock()
+		t.Fatalf("lock wait diagnostic omitted holder details: %s", logOutput.String())
+	}
+
+	owner.Unlock()
+	select {
+	case <-waiterDone:
+	case <-time.After(time.Second):
+		t.Fatal("shared waiter did not proceed after exclusive owner released")
+	}
+	layer.objectLockDiagnostics.mu.Lock()
+	defer layer.objectLockDiagnostics.mu.Unlock()
+	if len(layer.objectLockDiagnostics.groups) != 0 {
+		t.Fatalf("diagnostic groups leaked after Unlock: %+v", layer.objectLockDiagnostics.groups)
+	}
+}
+
+type objectLockTraceEvent struct {
+	operation string
+	metadata  shared.TraceMetadata
+}
+
+type objectLockTraceRecorder struct {
+	events []objectLockTraceEvent
+}
+
+func (*objectLockTraceRecorder) IsEnabled() bool { return true }
+func (recorder *objectLockTraceRecorder) Record(operation string, _ time.Time, _ error) {
+	recorder.events = append(recorder.events, objectLockTraceEvent{operation: operation})
+}
+func (recorder *objectLockTraceRecorder) RecordWithMetadata(operation string, _ time.Time, _ error, metadata shared.TraceMetadata) {
+	recorder.events = append(recorder.events, objectLockTraceEvent{operation: operation, metadata: metadata})
+}
+
+func TestObjectLockGroupRecordsWaitAndHoldTrace(t *testing.T) {
+	objectID := testObjectID(92)
+	recorder := &objectLockTraceRecorder{}
+	layer := &Orchestration{
+		objects: map[shared.ObjectID]*runtimeObject{objectID: {}},
+		trace:   recorder,
+	}
+
+	group, err := layer.lockObjects(objectLockMemberRequest{id: objectID, mode: objectLockExclusive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	group.Unlock()
+
+	if len(recorder.events) != 2 {
+		t.Fatalf("trace events = %d, want Object lock wait and hold: %+v", len(recorder.events), recorder.events)
+	}
+	if recorder.events[0].operation != "Orchestration.ObjectLockWait" || recorder.events[1].operation != "Orchestration.ObjectLockHold" {
+		t.Fatalf("trace operation order = %q, %q", recorder.events[0].operation, recorder.events[1].operation)
+	}
+	for _, event := range recorder.events {
+		if event.metadata.ObjectID != objectID.String() {
+			t.Errorf("%s ObjectID = %q, want %q", event.operation, event.metadata.ObjectID, objectID.String())
+		}
 	}
 }

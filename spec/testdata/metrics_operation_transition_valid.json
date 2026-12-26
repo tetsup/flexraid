@@ -1,0 +1,41 @@
+{
+  "transition": {
+    "event": {
+      "eventKind": "operation-completed",
+      "operationName": "Read",
+      "durationNanos": 10,
+      "success": true,
+      "errorType": ""
+    },
+    "before": {
+      "successCount": 2,
+      "failureCount": 1,
+      "totalDurationNanos": 50,
+      "recent": {
+        "processedCount": 3,
+        "successCount": 2,
+        "failureCount": 1,
+        "totalDurationNanos": 50,
+        "maxDurationNanos": 30,
+        "errorTypes": {
+          "io": 1
+        }
+      }
+    },
+    "after": {
+      "successCount": 3,
+      "failureCount": 1,
+      "totalDurationNanos": 60,
+      "recent": {
+        "processedCount": 4,
+        "successCount": 3,
+        "failureCount": 1,
+        "totalDurationNanos": 60,
+        "maxDurationNanos": 30,
+        "errorTypes": {
+          "io": 1
+        }
+      }
+    }
+  }
+}

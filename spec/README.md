@@ -20,6 +20,8 @@ produce, recover, and maintain those states.
 - `concurrency.cue`: lock-dependency forests, Object lock groups, Orchestration map synchronization, acquisition / release order, mutation overlap, concurrent mutation safety, and the complete lock scope for a multi-Stripe commit.
 - `api_lock_contracts.cue` / `api_lock_contracts.json`: the lock scope of every exported API in the mechanically checked inventory, including explicit empty lock sets and Management-to-Orchestration delegation.
 - `cleanup_recovery.cue`: Stripe recovery states, Version cleanup classification (including retained physical Stripes outside the latest logical Stripe count), and runtime cleanup eligibility decisions.
+- `metrics.cue`: complete startup snapshots, per-source metric contributions, the required mutation-to-metric coverage catalog, idempotent delta delivery, contribution replacement, and aggregate consistency.
+- `metrics_lifecycle.cue`: Control-to-Metrics event publication boundary, independently synchronized asynchronous aggregation, immutable read-only Health Snapshot consumption by Management, and synchronous Metrics diagnosis while Lifecycle is in Maintenance.
 - `logical_object.cue`: composition of selected Distribution Versions with the recovered logical-file layout.
 - `lifecycle.cue`: Lifecycle phases and transitions; OperationNature catalog (including lifecycle-only Status); parallel execution condition / Background-or-Foreground mode / Foreground response profile; Management-owned Foreground-priority admission between Background processing units; callback-scoped Foreground registration; Exclusive / Stop admission closure and drain; Bookkeeping execution between Exclusive units; AdmissionMatrix derived from the same execution conditions; phase-specific Snapshot integrity; per-Map-entry consecutive integrity-anomaly counters; and system-wide Failed conditions.
 - `drive_state.cue`: per-drive physical observations, observation certainty, and derived I/O / Cleanup control permissions.
@@ -819,6 +821,71 @@ The Map counter identities cover the authoritative runtime maps used for
 cross-reference and lookup in Orchestration and Distribution. Temporary
 algorithm maps and metrics aggregation maps are excluded. The counter state is
 runtime observation, not persistent filesystem data.
+
+## Metrics state model
+
+`metrics.cue` defines the state-derived Orchestration metrics contract in three
+stages. `#MetricsInitialState` requires one complete source snapshot and an
+applied revision equal to the source revision; its aggregate is the sum of all
+unique source contributions. `#MetricsMutationCoverage` fixes the mutation
+catalog and, for each mutation kind, the detection point, update owner, and
+exact metric fields that may change. `#MetricsDeltaApplication` requires a
+complete batch for an advancing revision, unique event and source identities,
+one effective application per event, and replacement arithmetic from each
+source's old contribution to its new contribution. Fields outside the declared
+mutation impact must remain unchanged.
+
+The mutation catalog covers Object/header-index lifecycle, Directory entries,
+Symlink target bytes, Stripe Cache entries and bytes, zero ranges, cache locks,
+Deletion and Writeback queues, Cleanup candidate counts / file bytes / reclaimable bytes, protected Objects,
+initialization warnings, and logical missing-file classification derived from
+Distribution state. The fixtures include valid initial/delta states and
+rejections for incomplete snapshots, aggregate mismatches, missing mutation
+coverage, unrelated-field changes, duplicate events, and repeated application.
+
+This contract covers state-derived inventory and memory metrics, including logical missing-file counts; operation counters and bounded recent-event histories remain event counters rather than reconstructed inventory. CUE validates the declared state model and arithmetic; it cannot discover an
+unlisted Go mutation path or prove that runtime updates are synchronized and
+atomic. Go tests must exercise each mutation path and verify that the runtime
+snapshot matches the same contribution model. The fixtures are contract
+examples, not runtime measurements.
+
+The Go runtime builds the retained snapshot during Orchestration startup.
+`GetMetrics` only copies the retained snapshot; it does not query Distribution,
+walk Namespace objects, inspect file caches, rebuild Cleanup candidates, or
+acquire the global Object lock group. Namespace and queue counters are updated
+at their mutation owners, while per-File cache contributions are replaced from
+the current cache state after relevant Read / Write / Flush / Writeback / cache
+eviction paths. Distribution missing-file classifications are refreshed after synchronous
+Write/Fsync/Flush/Writeback/Truncate/SetAttr commits, Cleanup mutations, and
+Unlink reachability changes; detailed Cleanup candidate metrics are refreshed
+when the candidate queue is rebuilt.
+
+`metrics_lifecycle.cue` separates the authoritative Control state from diagnostic
+Metrics state. Control publishes an identified, revisioned event before releasing
+its state lock, but does not wait for Metrics aggregation or its aggregation lock.
+Metrics owns the event queue, aggregation state, and immutable published snapshot;
+the aggregator never acquires Control locks. Management reads only the terminal
+Health Snapshot, read-only and without waiting for Metrics locks or aggregation.
+Health states (Healthy / Degraded / Critical / Unknown) are observations, not
+Lifecycle phases and cannot directly mutate Lifecycle.
+
+During normal operation, Metrics aggregation is asynchronous. Once Management
+has drained ordinary work and entered Maintenance, it may request synchronous
+diagnosis against authoritative Control state and rebuild the Metrics snapshot.
+Diagnosis does not itself define or grant permission to recover; recovery
+conditions remain a separate contract. The existing Lifecycle transition into
+Maintenance remains Draining → Maintenance after active work has drained.
+
+These are CUE architecture contracts; they do not claim that the Go runtime has
+already been migrated to the independent Metrics layer or that event publication
+is currently non-blocking. The implementation and runtime tests must establish
+those properties separately.
+
+`spec/check-metrics-links.sh` checks that every CUE mutation ID has both a Go
+implementation annotation and a Go test annotation, and rejects unknown IDs.
+This is a comment-based traceability check: it does not yet use Go AST analysis
+to detect unannotated state writes, and the linked Go tests remain responsible
+for proving runtime behavior.
 
 `#OrchestrationAuxiliaryStateLockCatalog` defines synchronization for mutable
 non-map state. Initialization warnings use a dedicated RWMutex and are exposed

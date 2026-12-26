@@ -27,16 +27,17 @@ type ReadResponse struct {
 // A valid handle from Open is mandatory.
 func (layer *Orchestration) Read(request ReadRequest) (response ReadResponse, err error) {
 	started := time.Now()
+	defer layer.updateFileZeroRangeMetrics(request.ObjectID)
 	group, lockErr := layer.lockFileObjects(request.ObjectID, objectLockShared)
 	if lockErr != nil {
 		return response, lockErr
 	}
 	defer group.Unlock()
 	defer func() { layer.recordOperation("Read", started, err) }()
-	return layer.readLocked(request)
+	return layer.readLocked(request, group)
 }
 
-func (layer *Orchestration) readLocked(request ReadRequest) (response ReadResponse, err error) {
+func (layer *Orchestration) readLocked(request ReadRequest, group *objectLockGroup) (response ReadResponse, err error) {
 	started := time.Now()
 	ctx := request.Context
 	if ctx == nil {
@@ -104,7 +105,7 @@ func (layer *Orchestration) readLocked(request ReadRequest) (response ReadRespon
 		if locateErr != nil {
 			return ReadResponse{}, locateErr
 		}
-		stripeData, readErr := layer.getStripeData(ctx, file, geometry)
+		stripeData, readErr := layer.getStripeData(ctx, file, geometry, group)
 		if readErr != nil {
 			return ReadResponse{}, fmt.Errorf("read object %s stripe %d: %w", file.objectID.String(), geometry.StripeID, readErr)
 		}
@@ -125,8 +126,12 @@ func (layer *Orchestration) readLocked(request ReadRequest) (response ReadRespon
 	return response, nil
 }
 
-func (layer *Orchestration) getStripeData(ctx context.Context, file *runtimeFile, geometry stripeGeometry) ([]byte, error) {
+func (layer *Orchestration) getStripeData(ctx context.Context, file *runtimeFile, geometry stripeGeometry, groups ...*objectLockGroup) ([]byte, error) {
 	key := uint64(geometry.StripeID)
+	var group *objectLockGroup
+	if len(groups) > 0 {
+		group = groups[0]
+	}
 	lock := stripeCacheLock(file, key)
 	lock.RLock()
 	entry, err := layer.readStripeCacheEntryLocked(ctx, file, geometry, file.header, false, false)
@@ -140,7 +145,7 @@ func (layer *Orchestration) getStripeData(ctx context.Context, file *runtimeFile
 
 	lock.Lock()
 	defer lock.Unlock()
-	entry, err = layer.readStripeCacheEntryLocked(ctx, file, geometry, file.header, true, false)
+	entry, err = layer.readStripeCacheEntryLocked(ctx, file, geometry, file.header, true, false, group)
 	if err != nil {
 		return nil, err
 	}

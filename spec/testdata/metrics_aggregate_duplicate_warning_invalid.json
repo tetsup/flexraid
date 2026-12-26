@@ -1,0 +1,136 @@
+{
+  "aggregate": {
+    "aggregate": {
+      "namespaceObjectCount": 2,
+      "directoryEntryCount": 3,
+      "symlinkTargetBytes": 4,
+      "stripeCacheEntries": 0,
+      "stripeCacheDataBytes": 0,
+      "zeroStripeRangeCount": 0,
+      "stripeCacheLockEntries": 0,
+      "deletionQueueEntries": 0,
+      "cleanupCandidateCount": 0,
+      "writebackQueueEntries": 0,
+      "protectedObjectEntries": 1,
+      "initializationWarnings": 1,
+      "recoverableMissingFiles": 0,
+      "unrecoverableMissingFiles": 0,
+      "headerIndexEntries": 2,
+      "cleanupCandidateFileCount": 0,
+      "cleanupCandidateFileBytes": 0,
+      "cleanupCandidateReclaimableBytes": 0
+    },
+    "contributions": [
+      {
+        "sourceID": "namespace",
+        "values": {
+          "namespaceObjectCount": 0,
+          "directoryEntryCount": 0,
+          "symlinkTargetBytes": 0,
+          "stripeCacheEntries": 0,
+          "stripeCacheDataBytes": 0,
+          "zeroStripeRangeCount": 0,
+          "stripeCacheLockEntries": 0,
+          "deletionQueueEntries": 0,
+          "cleanupCandidateCount": 0,
+          "writebackQueueEntries": 0,
+          "protectedObjectEntries": 0,
+          "initializationWarnings": 0,
+          "headerIndexEntries": 0,
+          "cleanupCandidateFileCount": 0,
+          "cleanupCandidateFileBytes": 0,
+          "cleanupCandidateReclaimableBytes": 0
+        },
+        "namespaceObjectIDs": [
+          "123e4567-e89b-42d3-a456-426614174010",
+          "123e4567-e89b-42d3-a456-426614174011"
+        ],
+        "headerIndexObjectIDs": [
+          "123e4567-e89b-42d3-a456-426614174010",
+          "123e4567-e89b-42d3-a456-426614174011"
+        ],
+        "directoryEntries": [
+          {
+            "parentID": "123e4567-e89b-42d3-a456-426614174010",
+            "name": "one",
+            "objectID": "123e4567-e89b-42d3-a456-426614174012",
+            "objectKind": 1
+          },
+          {
+            "parentID": "123e4567-e89b-42d3-a456-426614174010",
+            "name": "two",
+            "objectID": "123e4567-e89b-42d3-a456-426614174013",
+            "objectKind": 2
+          },
+          {
+            "parentID": "123e4567-e89b-42d3-a456-426614174011",
+            "name": "three",
+            "objectID": "123e4567-e89b-42d3-a456-426614174014",
+            "objectKind": 3
+          }
+        ],
+        "namespaceIdentitySnapshotComplete": true,
+        "symlinkTargets": [
+          {
+            "objectID": "123e4567-e89b-42d3-a456-426614174010",
+            "targetBytes": 4
+          }
+        ],
+        "protectedObjectIDs": [
+          "123e4567-e89b-42d3-a456-426614174011"
+        ],
+        "initializationWarnings": [
+          {
+            "objectID": "123e4567-e89b-42d3-a456-426614174011",
+            "reason": "invalid namespace entry"
+          },
+          {
+            "objectID": "123e4567-e89b-42d3-a456-426614174011",
+            "reason": "invalid namespace entry"
+          }
+        ],
+        "deletionQueueObjectIDs": [],
+        "writebackQueueEntries": []
+      },
+      {
+        "sourceID": "file-a",
+        "values": {
+          "namespaceObjectCount": 0,
+          "directoryEntryCount": 0,
+          "symlinkTargetBytes": 0,
+          "stripeCacheEntries": 0,
+          "stripeCacheDataBytes": 0,
+          "zeroStripeRangeCount": 0,
+          "stripeCacheLockEntries": 0,
+          "deletionQueueEntries": 0,
+          "cleanupCandidateCount": 0,
+          "writebackQueueEntries": 0,
+          "protectedObjectEntries": 0,
+          "initializationWarnings": 0,
+          "headerIndexEntries": 0,
+          "cleanupCandidateFileCount": 0,
+          "cleanupCandidateFileBytes": 0,
+          "cleanupCandidateReclaimableBytes": 0
+        },
+        "directoryEntries": [],
+        "symlinkTargets": [],
+        "namespaceObjectIDs": [],
+        "headerIndexObjectIDs": [],
+        "protectedObjectIDs": [],
+        "initializationWarnings": [],
+        "deletionQueueObjectIDs": [],
+        "writebackQueueEntries": []
+      }
+    ],
+    "inventory": {
+      "complete": true,
+      "revision": 12,
+      "stripeCount": 0,
+      "objectCount": 0,
+      "registeredPhysicalFileCount": 0,
+      "confirmedMissingFileCount": 0,
+      "recoverableMissingFiles": 0,
+      "unrecoverableMissingFiles": 0
+    }
+  }
+}

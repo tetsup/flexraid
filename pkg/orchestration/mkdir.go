@@ -34,6 +34,7 @@ func (layer *Orchestration) Mkdir(request MkdirRequest) (response MkdirResponse,
 	return layer.mkdirLocked(request)
 }
 
+// MetricsEventKind: orchestration-directory-entry-changed
 func (layer *Orchestration) mkdirLocked(request MkdirRequest) (response MkdirResponse, err error) {
 	started := time.Now()
 	ctx := request.Context
@@ -101,6 +102,7 @@ func (layer *Orchestration) mkdirLocked(request MkdirRequest) (response MkdirRes
 		return response, fmt.Errorf("update parent directory timestamps: %w", err)
 	}
 	parent.children[request.Name] = object
+	layer.enqueueDirectoryEntryFact(parent, request.Name, object, true)
 	layer.putObject(objectID, object)
 	layer.putHeader(objectID, objectHeader)
 	return MkdirResponse{ObjectID: objectID}, nil

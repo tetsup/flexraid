@@ -1,0 +1,11 @@
+{
+  "event": {
+    "eventKind": "distribution-stripe-classification-changed",
+    "objectID": "00000000-0000-4000-8000-000000000001",
+    "stripeID": 2,
+    "present": true,
+    "version": 3,
+    "recoverable": true,
+    "corrupted": false
+  }
+}

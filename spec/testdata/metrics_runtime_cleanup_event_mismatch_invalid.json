@@ -1,0 +1,22 @@
+{
+  "event": {
+    "eventKind": "runtime-contribution-replaced",
+    "mutationID": "cleanup-candidate-changed",
+    "sourceID": "cleanup-candidates",
+    "contribution": {
+      "cleanupCandidateCount": 1,
+      "cleanupCandidateFileCount": 3,
+      "cleanupCandidateFileBytes": 4096,
+      "cleanupCandidateReclaimableBytes": 4096
+    },
+    "cleanupCandidates": [
+      {
+        "method": 1,
+        "driveIndex": 0,
+        "fileCount": 2,
+        "fileBytes": 4096,
+        "reclaimableBytes": 4096
+      }
+    ]
+  }
+}

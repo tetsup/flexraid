@@ -3,15 +3,114 @@ package distribution
 import (
 	"context"
 	"errors"
-	"sort"
-	"sync"
 	"time"
 
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/shared"
 	"github.com/tetsup/flexraid/pkg/storage"
 )
 
-const recentOperationLimit = 1000
+func (d *Distribution) enqueueVersionState(objectID shared.ObjectID, stripeID storage.StripeID, version storage.StripeVersion, info *versionInfo, present bool) {
+	if info == nil {
+		return
+	}
+	layoutType := string(byte(LayoutMirror))
+	if info.method.distributionType == distributionParity {
+		layoutType = string(byte(LayoutParity))
+	}
+	expected := info.method.numChunks
+	if info.method.distributionType == distributionParity {
+		expected += info.method.numParities
+	}
+	d.enqueueMetricsEvents(metrics.DistributionVersionStateChanged{
+		ObjectID: objectID, StripeID: stripeID, Version: version, LayoutType: layoutType,
+		NumChunks: info.method.numChunks, ChunkSize: info.chunkSize, TotalLength: info.totalLength,
+		ExpectedChunkCount: expected, Invalid: info.invalid, Recoverable: info.recoverable, Present: present,
+	})
+}
+
+func (d *Distribution) enqueueVersionChunk(objectID shared.ObjectID, stripeID storage.StripeID, version storage.StripeVersion, chunk chunkNo, location chunkLocation, present bool) {
+	d.enqueueMetricsEvents(metrics.DistributionVersionChunkChanged{
+		ObjectID: objectID, StripeID: stripeID, Version: version, ChunkIndex: uint8(chunk),
+		FileKey: location.key, Present: present, SizeBytes: location.sizeBytes,
+	})
+}
+
+func (d *Distribution) enqueueVersionMissing(objectID shared.ObjectID, stripeID storage.StripeID, version storage.StripeVersion, chunk chunkNo, missing bool) {
+	d.enqueueMetricsEvents(metrics.DistributionVersionMissingChanged{
+		ObjectID: objectID, StripeID: stripeID, Version: version, ChunkIndex: uint8(chunk), Missing: missing,
+	})
+}
+
+func (d *Distribution) enqueueVersionClassification(objectID shared.ObjectID, stripeID storage.StripeID, version storage.StripeVersion, info *versionInfo) {
+	if info == nil {
+		return
+	}
+	d.enqueueMetricsEvents(metrics.DistributionVersionClassificationChanged{
+		ObjectID: objectID, StripeID: stripeID, Version: version, Invalid: info.invalid, Recoverable: info.recoverable,
+	})
+}
+
+func (d *Distribution) enqueueStripeClassification(objectID shared.ObjectID, stripeID storage.StripeID, stripe *stripeInfo, present bool) {
+	if stripe == nil {
+		return
+	}
+	recoverable, corrupted := false, true
+	if present {
+		if versions := d.versions[stripeIDKey{objectID: objectID, stripeID: stripeID}]; versions != nil {
+			if selected := versions[stripe.version]; selected != nil {
+				recoverable = selected.recoverable && !selected.invalid
+				corrupted = stripe.corrupted || selected.invalid || !selected.recoverable
+			}
+		}
+	}
+	d.enqueueMetricsEvents(metrics.DistributionStripeClassificationChanged{
+		ObjectID: objectID, StripeID: stripeID, Version: stripe.version, Present: present,
+		Recoverable: recoverable, Corrupted: corrupted,
+	})
+}
+
+func (d *Distribution) enqueueChunkCacheResidency(objectID shared.ObjectID, stripeID storage.StripeID, version storage.StripeVersion, chunk chunkNo, source metrics.DistributionChunkCacheSource, location chunkLocation, present bool) {
+	if present && location.data == nil {
+		return
+	}
+	d.enqueueMetricsEvents(metrics.DistributionChunkCacheResidencyChanged{ObjectID: objectID, StripeID: stripeID, Version: version, ChunkIndex: uint8(chunk), Source: source, ByteLength: uint64(len(location.data)), Present: present})
+}
+
+func (d *Distribution) enqueueMetricsEvents(events ...metrics.Event) {
+	if len(events) == 0 || d.getMetricsPublisher() == nil {
+		return
+	}
+	d.metricsEventsMu.Lock()
+	d.metricsPendingEvents = append(d.metricsPendingEvents, events...)
+	d.metricsEventsMu.Unlock()
+}
+
+// publishObjectMetrics drains payloads captured at mutation boundaries. The
+// FIFO append is the only Metrics-specific critical section during mutation;
+// Publisher.Publish always runs without Distribution state or queue locks.
+func (d *Distribution) publishObjectMetrics() {
+	d.metricsEventsMu.Lock()
+	if d.metricsDispatching || len(d.metricsPendingEvents) == 0 {
+		d.metricsEventsMu.Unlock()
+		return
+	}
+	d.metricsDispatching = true
+	d.metricsEventsMu.Unlock()
+	for {
+		d.metricsEventsMu.Lock()
+		if len(d.metricsPendingEvents) == 0 {
+			d.metricsDispatching = false
+			d.metricsEventsMu.Unlock()
+			return
+		}
+		event := d.metricsPendingEvents[0]
+		d.metricsPendingEvents[0] = nil
+		d.metricsPendingEvents = d.metricsPendingEvents[1:]
+		d.metricsEventsMu.Unlock()
+		d.publishMetricsEvent(context.Background(), event)
+	}
+}
 
 type OperationMetrics struct {
 	SuccessCount  uint64
@@ -67,12 +166,14 @@ type ObjectMetrics struct {
 	Stripes          []StripeVersionMetrics
 }
 type StripeVersionMetrics struct {
-	StripeID            storage.StripeID
-	Version             storage.StripeVersion
-	Layout              Layout
-	ChunkSize           uint32
-	ExpectedChunkCount  uint64
-	PresentChunkCount   uint64
+	StripeID           storage.StripeID
+	Version            storage.StripeVersion
+	Layout             Layout
+	ChunkSize          uint32
+	ExpectedChunkCount uint64
+	PresentChunkCount  uint64
+	// RegisteredFileKeys is populated only when IncludeDetails is requested.
+	RegisteredFileKeys  []storage.FileKey
 	MissingChunkIndexes []uint8
 	Invalid             bool
 	Recoverable         bool
@@ -109,168 +210,70 @@ type GetMetricsResponse struct {
 	RecoveryCount        uint64
 	RecoveryFailureCount uint64
 }
-type operationSample struct {
-	success  bool
-	duration time.Duration
-}
-type operationMetricState struct {
-	successCount  uint64
-	failureCount  uint64
-	totalDuration time.Duration
-	minDuration   time.Duration
-	maxDuration   time.Duration
-	samples       [recentOperationLimit]operationSample
-	nextSample    int
-	sampleCount   int
-}
-type metricsCollector struct {
-	mu                   sync.RWMutex
-	operations           map[string]*operationMetricState
-	integrityErrorCount  uint64
-	recoveryCount        uint64
-	recoveryFailureCount uint64
-	chunks               map[string]*chunkMetricState
-}
 
-type chunkMetricState struct {
-	metrics ChunkOperationMetrics
-	samples [recentOperationLimit]bool
-	next    int
-	count   int
-}
-
-func (d *Distribution) metricsCollector() *metricsCollector {
-	d.metricsOnce.Do(func() {
-		if d.metrics == nil {
-			d.metrics = newMetricsCollector()
-		}
-	})
-	return d.metrics
-}
-
-func newMetricsCollector() *metricsCollector {
-	collector := &metricsCollector{operations: make(map[string]*operationMetricState), chunks: make(map[string]*chunkMetricState)}
-	for _, name := range []string{"ReadStripe", "WriteStripe", "DeleteObject", "ListObjects", "GetStripeInfo", "ListStripeInfos", "SyncObject", "GetCapacity", "ListObjectPhysicalVersions", "CleanupPhysicalVersion", "ObjectDriveIndexes"} {
-		collector.operations[name] = &operationMetricState{}
-	}
-	return collector
-}
-func (c *metricsCollector) recordOperation(name string, duration time.Duration, err error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	state := c.operations[name]
-	if state == nil {
-		state = &operationMetricState{}
-		c.operations[name] = state
-	}
-	if state.successCount+state.failureCount == 0 || duration < state.minDuration {
-		state.minDuration = duration
-	}
-	if duration > state.maxDuration {
-		state.maxDuration = duration
-	}
-	if err != nil {
-		state.failureCount++
-	} else {
-		state.successCount++
-	}
-	state.totalDuration += duration
-	state.samples[state.nextSample] = operationSample{success: err == nil, duration: duration}
-	state.nextSample = (state.nextSample + 1) % recentOperationLimit
-	if state.sampleCount < recentOperationLimit {
-		state.sampleCount++
-	}
-}
 func (d *Distribution) recordChunkOperation(kind string, err error) {
-	collector := d.metricsCollector()
-	collector.mu.Lock()
-	defer collector.mu.Unlock()
-	value := collector.chunks[kind]
-	if value == nil {
-		value = &chunkMetricState{}
-		collector.chunks[kind] = value
+	publisher := d.getMetricsPublisher()
+	if publisher == nil {
+		return
 	}
-	if err != nil {
-		value.metrics.FailureCount++
-	} else {
-		value.metrics.SuccessCount++
-	}
-	value.samples[value.next] = err == nil
-	value.next = (value.next + 1) % recentOperationLimit
-	if value.count < recentOperationLimit {
-		value.count++
+	operation := metrics.DistributionChunkOperation(kind)
+	if publishErr := publisher.Publish(context.Background(), metrics.DistributionChunkOperationCompleted{Operation: operation, Success: err == nil}); publishErr != nil && !errors.Is(publishErr, metrics.ErrEventQueueClosed) {
+		d.logger.Error("publish Distribution chunk metrics event failed", "operation", kind, "error", publishErr)
 	}
 }
 
 func (d *Distribution) recordIntegrityError() {
-	collector := d.metricsCollector()
-	collector.mu.Lock()
-	collector.integrityErrorCount++
-	collector.mu.Unlock()
+	d.metricsPublisherMu.Lock()
+	publisher := d.metricsPublisher
+	if publisher == nil {
+		if d.metricsPendingIntegrityErrors < ^uint64(0) {
+			d.metricsPendingIntegrityErrors++
+		}
+		d.metricsPublisherMu.Unlock()
+		return
+	}
+	d.metricsPublisherMu.Unlock()
+	if err := publisher.Publish(context.Background(), metrics.DistributionIntegrityErrorObserved{Count: 1}); err != nil && !errors.Is(err, metrics.ErrEventQueueClosed) {
+		d.logger.Error("publish Distribution integrity metrics event failed", "error", err)
+	}
 }
 
 func (d *Distribution) recordRecovery(success bool) {
-	collector := d.metricsCollector()
-	collector.mu.Lock()
-	if success {
-		collector.recoveryCount++
-	} else {
-		collector.recoveryFailureCount++
+	publisher := d.getMetricsPublisher()
+	if publisher == nil {
+		return
 	}
-	collector.mu.Unlock()
+	if err := publisher.Publish(context.Background(), metrics.DistributionRecoveryCompleted{Success: success}); err != nil && !errors.Is(err, metrics.ErrEventQueueClosed) {
+		d.logger.Error("publish Distribution recovery metrics event failed", "error", err)
+	}
 }
 
-func (c *metricsCollector) snapshot() (map[string]OperationMetrics, ChunkMetrics, uint64, uint64, uint64) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	operations := make(map[string]OperationMetrics, len(c.operations))
-	for name, state := range c.operations {
-		value := OperationMetrics{SuccessCount: state.successCount, FailureCount: state.failureCount, TotalDuration: state.totalDuration, MinDuration: state.minDuration, MaxDuration: state.maxDuration}
-		for i := 0; i < state.sampleCount; i++ {
-			index := (state.nextSample - state.sampleCount + i + recentOperationLimit) % recentOperationLimit
-			sample := state.samples[index]
-			value.Recent.ProcessedCount++
-			if sample.success {
-				value.Recent.SuccessCount++
-			} else {
-				value.Recent.FailureCount++
-			}
-			value.Recent.TotalDuration += sample.duration
-			if value.Recent.ProcessedCount == 1 || sample.duration < value.Recent.MinDuration {
-				value.Recent.MinDuration = sample.duration
-			}
-			if sample.duration > value.Recent.MaxDuration {
-				value.Recent.MaxDuration = sample.duration
-			}
-		}
-		operations[name] = value
+var distributionMetricOperations = [...]string{"ReadStripe", "WriteStripe", "WriteStripeSet", "DeleteObject", "ListObjects", "GetStripeInfo", "ListStripeInfos", "SyncObject", "GetCapacity", "ListObjectPhysicalVersions", "CleanupPhysicalVersion", "ObjectDriveIndexes", "EvictChunkPayloadCache"}
+
+// GetMetricsBootstrapFileKeys returns the registered physical FileKeys needed to
+// initialize the shared inventory before the Metrics reducer is connected. This
+// startup-only scan is deliberately separate from GetMetrics.
+func (d *Distribution) GetMetricsBootstrapFileKeys(ctx context.Context) ([]storage.FileKey, error) {
+	if ctx == nil {
+		return nil, errors.New("metrics bootstrap context is required")
 	}
-	chunks := ChunkMetrics{}
-	for kind, value := range c.chunks {
-		metrics := value.metrics
-		for i := 0; i < value.count; i++ {
-			index := (value.next - value.count + i + recentOperationLimit) % recentOperationLimit
-			metrics.RecentProcessedCount++
-			if value.samples[index] {
-				metrics.RecentSuccessCount++
-			} else {
-				metrics.RecentFailureCount++
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	d.mapMu.RLock()
+	defer d.mapMu.RUnlock()
+	var fileKeys []storage.FileKey
+	for _, versions := range d.versions {
+		for _, version := range versions {
+			for _, location := range version.chunks {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				fileKeys = append(fileKeys, location.key)
 			}
-		}
-		switch kind {
-		case "Read":
-			chunks.Read = metrics
-		case "Write":
-			chunks.Write = metrics
-		case "Delete":
-			chunks.Delete = metrics
-		case "Preserve":
-			chunks.Preserve = metrics
-		case "Sync":
-			chunks.Sync = metrics
 		}
 	}
-	return operations, chunks, c.integrityErrorCount, c.recoveryCount, c.recoveryFailureCount
+	return fileKeys, nil
 }
 
 // GetMetrics returns Distribution-owned statistics only; physical I/O metrics remain owned by I/O.
@@ -285,161 +288,74 @@ func (d *Distribution) GetMetrics(request GetMetricsRequest) (response GetMetric
 	if err = request.Context.Err(); err != nil {
 		return response, err
 	}
-	response.Operations, response.Chunks, response.IntegrityErrorCount, response.RecoveryCount, response.RecoveryFailureCount = d.metricsCollector().snapshot()
-	d.mapMu.RLock()
-	for _, stripes := range d.objects {
-		response.CacheMemory.ObjectIndexEntries++
-		response.CacheMemory.StripeIndexEntries += uint64(len(stripes))
-		for _, stripe := range stripes {
-			for _, location := range stripe.chunks {
-				if location.data != nil {
-					response.CacheMemory.CachedChunkCount++
-					response.CacheMemory.CachedChunkBytes += uint64(len(location.data))
-				}
-			}
+	publisher := d.getMetricsPublisher()
+	snapshotProvider, hasDistributionAggregate := publisher.(metrics.DistributionMetricsProvider)
+	if !hasDistributionAggregate {
+		return response, errors.New("Distribution Metrics reducer is not connected")
+	}
+	snapshot, snapshotErr := snapshotProvider.GetDistributionMetrics()
+	if snapshotErr != nil {
+		return response, snapshotErr
+	}
+	response.OrphanChunksByDrive = make([]DriveOrphanMetrics, len(snapshot.OrphanChunksByDrive))
+	for index, orphan := range snapshot.OrphanChunksByDrive {
+		response.OrphanChunksByDrive[index] = DriveOrphanMetrics{DriveIndex: orphan.DriveIndex, OrphanChunkCount: orphan.OrphanChunkCount}
+	}
+	response.CacheMemory = CacheMemoryMetrics{ObjectIndexEntries: snapshot.Cache.ObjectIndexEntries, StripeIndexEntries: snapshot.Cache.StripeIndexEntries, VersionIndexEntries: snapshot.Cache.VersionIndexEntries, OrphanChunkEntries: snapshot.Cache.OrphanChunkEntries, StripeLockEntries: snapshot.Cache.StripeLockEntries, CachedChunkCount: snapshot.Cache.CachedChunkCount, CachedChunkBytes: snapshot.Cache.CachedChunkBytes}
+	response.Stripes = StripeMetrics{ObjectCount: snapshot.Stripes.ObjectCount, StripeCount: snapshot.Stripes.StripeCount, RecoverableStripeCount: snapshot.Stripes.RecoverableStripeCount, UnrecoverableStripeCount: snapshot.Stripes.UnrecoverableStripeCount, CorruptedStripeCount: snapshot.Stripes.CorruptedStripeCount, RecoverableVersionCount: snapshot.Stripes.RecoverableVersionCount, UnrecoverableVersionCount: snapshot.Stripes.UnrecoverableVersionCount, IncompleteVersionCount: snapshot.Stripes.IncompleteVersionCount, MissingChunkCount: snapshot.Stripes.MissingChunkCount, OrphanChunkCount: snapshot.Stripes.OrphanChunkCount}
+	response.Operations = make(map[string]OperationMetrics, len(distributionMetricOperations))
+	for _, name := range distributionMetricOperations {
+		response.Operations[name] = OperationMetrics{}
+	}
+	for name, value := range snapshot.Operations {
+		response.Operations[name] = OperationMetrics{SuccessCount: value.SuccessCount, FailureCount: value.FailureCount, TotalDuration: value.TotalDuration, MinDuration: value.MinDuration, MaxDuration: value.MaxDuration, Recent: RecentOperationMetrics{ProcessedCount: value.Recent.ProcessedCount, SuccessCount: value.Recent.SuccessCount, FailureCount: value.Recent.FailureCount, TotalDuration: value.Recent.TotalDuration, MinDuration: value.Recent.MinDuration, MaxDuration: value.Recent.MaxDuration}}
+	}
+	for operation, value := range snapshot.Chunks {
+		chunk := ChunkOperationMetrics{SuccessCount: value.SuccessCount, FailureCount: value.FailureCount, RecentProcessedCount: value.RecentProcessedCount, RecentSuccessCount: value.RecentSuccessCount, RecentFailureCount: value.RecentFailureCount}
+		switch operation {
+		case metrics.DistributionChunkRead:
+			response.Chunks.Read = chunk
+		case metrics.DistributionChunkWrite:
+			response.Chunks.Write = chunk
+		case metrics.DistributionChunkDelete:
+			response.Chunks.Delete = chunk
+		case metrics.DistributionChunkPreserve:
+			response.Chunks.Preserve = chunk
+		case metrics.DistributionChunkSync:
+			response.Chunks.Sync = chunk
 		}
 	}
-	for _, versions := range d.versions {
-		response.CacheMemory.VersionIndexEntries += uint64(len(versions))
-		for _, version := range versions {
-			for _, location := range version.chunks {
-				if location.data != nil {
-					response.CacheMemory.CachedChunkCount++
-					response.CacheMemory.CachedChunkBytes += uint64(len(location.data))
-				}
-			}
-		}
-	}
-	for _, locations := range d.orphans {
-		response.CacheMemory.OrphanChunkEntries += uint64(len(locations))
-	}
-	response.CacheMemory.StripeLockEntries = uint64(len(d.stripeLocks))
-	if request.SummaryOnly {
-		d.mapMu.RUnlock()
+	response.IntegrityErrorCount = snapshot.IntegrityErrors
+	response.RecoveryCount = snapshot.Recoveries
+	response.RecoveryFailureCount = snapshot.RecoveryFailures
+	if request.SummaryOnly || !request.IncludeDetails {
 		return response, nil
 	}
-	objects := make(map[shared.ObjectID]struct{})
-	stripes := make(map[stripeIDKey]struct{})
-	for objectID, entries := range d.objects {
-		objects[objectID] = struct{}{}
-		for stripeID := range entries {
-			stripes[stripeIDKey{objectID: objectID, stripeID: stripeID}] = struct{}{}
-		}
+	detailsProvider, ok := publisher.(metrics.DistributionDetailsProvider)
+	if !ok {
+		return response, errors.New("Distribution Metrics reducer does not expose retained details")
 	}
-	for key := range d.versions {
-		objects[key.objectID] = struct{}{}
-		stripes[key] = struct{}{}
+	details, detailsErr := detailsProvider.GetDistributionDetails()
+	if detailsErr != nil {
+		return response, detailsErr
 	}
-	driveOrphans := make(map[int]uint64)
-	for objectID, locations := range d.orphans {
-		objects[objectID] = struct{}{}
-		response.Stripes.OrphanChunkCount += uint64(len(locations))
-		for _, location := range locations {
-			driveOrphans[location.ioIndex]++
-		}
-		for _, location := range locations {
-			stripes[stripeIDKey{objectID: objectID, stripeID: location.key.StripeID}] = struct{}{}
-		}
+	for _, orphan := range details.Orphans {
+		response.OrphanChunks = append(response.OrphanChunks, OrphanChunkMetrics{DriveIndex: orphan.DriveIndex, Key: orphan.Key})
 	}
-	for driveIndex, count := range driveOrphans {
-		response.OrphanChunksByDrive = append(response.OrphanChunksByDrive, DriveOrphanMetrics{DriveIndex: driveIndex, OrphanChunkCount: count})
+	for _, sourceObject := range details.Objects {
+		object := ObjectMetrics{ObjectID: sourceObject.ObjectID, StripeCount: sourceObject.StripeCount, OrphanChunkCount: sourceObject.OrphanChunkCount}
+		for _, sourceStripe := range sourceObject.Stripes {
+			entry := StripeVersionMetrics{
+				StripeID: sourceStripe.StripeID, Version: sourceStripe.Version,
+				Layout:    Layout{Type: LayoutType(sourceStripe.LayoutType[0]), NumChunks: sourceStripe.NumChunks},
+				ChunkSize: sourceStripe.ChunkSize, ExpectedChunkCount: sourceStripe.ExpectedChunkCount,
+				PresentChunkCount: sourceStripe.PresentChunkCount, RegisteredFileKeys: sourceStripe.RegisteredFileKeys,
+				MissingChunkIndexes: sourceStripe.MissingChunkIndexes, Invalid: sourceStripe.Invalid,
+				Recoverable: sourceStripe.Recoverable, Current: sourceStripe.Current, Corrupted: sourceStripe.Corrupted,
+			}
+			object.Stripes = append(object.Stripes, entry)
+		}
+		response.Objects = append(response.Objects, object)
 	}
-	sort.Slice(response.OrphanChunksByDrive, func(i, j int) bool {
-		return response.OrphanChunksByDrive[i].DriveIndex < response.OrphanChunksByDrive[j].DriveIndex
-	})
-	if request.IncludeDetails {
-		objectIDs := make([]shared.ObjectID, 0, len(objects))
-		for id := range objects {
-			objectIDs = append(objectIDs, id)
-		}
-		sort.Slice(objectIDs, func(i, j int) bool { return objectIDs[i].String() < objectIDs[j].String() })
-		for _, objectID := range objectIDs {
-			object := ObjectMetrics{ObjectID: objectID}
-			for _, orphan := range d.orphans[objectID] {
-				object.OrphanChunkCount++
-				response.OrphanChunks = append(response.OrphanChunks, OrphanChunkMetrics{DriveIndex: orphan.ioIndex, Key: orphan.key})
-			}
-			for key, versions := range d.versions {
-				if key.objectID != objectID {
-					continue
-				}
-				object.StripeCount++
-				current := d.objects[objectID][key.stripeID]
-				versionIDs := make([]storage.StripeVersion, 0, len(versions))
-				for versionID := range versions {
-					versionIDs = append(versionIDs, versionID)
-				}
-				sort.Slice(versionIDs, func(i, j int) bool { return versionIDs[i] < versionIDs[j] })
-				for _, versionID := range versionIDs {
-					version := versions[versionID]
-					entry := StripeVersionMetrics{StripeID: key.stripeID, Version: versionID, Layout: version.method.layout(), ChunkSize: version.chunkSize, ExpectedChunkCount: uint64(len(expectedChunkNos(version.method))), PresentChunkCount: uint64(len(version.chunks)), Invalid: version.invalid, Recoverable: version.recoverable, Current: current != nil && current.version == versionID, Corrupted: version.invalid || !version.recoverable || (current != nil && current.version == versionID && current.corrupted)}
-					for missing := range version.missing {
-						entry.MissingChunkIndexes = append(entry.MissingChunkIndexes, uint8(missing))
-					}
-					sort.Slice(entry.MissingChunkIndexes, func(i, j int) bool { return entry.MissingChunkIndexes[i] < entry.MissingChunkIndexes[j] })
-					object.Stripes = append(object.Stripes, entry)
-				}
-			}
-			sort.Slice(object.Stripes, func(i, j int) bool {
-				if object.Stripes[i].StripeID != object.Stripes[j].StripeID {
-					return object.Stripes[i].StripeID < object.Stripes[j].StripeID
-				}
-				return object.Stripes[i].Version < object.Stripes[j].Version
-			})
-			response.Objects = append(response.Objects, object)
-		}
-		sort.Slice(response.OrphanChunks, func(i, j int) bool {
-			if response.OrphanChunks[i].DriveIndex != response.OrphanChunks[j].DriveIndex {
-				return response.OrphanChunks[i].DriveIndex < response.OrphanChunks[j].DriveIndex
-			}
-			if response.OrphanChunks[i].Key.ObjectID != response.OrphanChunks[j].Key.ObjectID {
-				return response.OrphanChunks[i].Key.ObjectID.String() < response.OrphanChunks[j].Key.ObjectID.String()
-			}
-			if response.OrphanChunks[i].Key.StripeID != response.OrphanChunks[j].Key.StripeID {
-				return response.OrphanChunks[i].Key.StripeID < response.OrphanChunks[j].Key.StripeID
-			}
-			return response.OrphanChunks[i].Key.StripeVersion < response.OrphanChunks[j].Key.StripeVersion
-		})
-	}
-	response.Stripes.ObjectCount = uint64(len(objects))
-	response.Stripes.StripeCount = uint64(len(stripes))
-	for key := range stripes {
-		versions := d.versions[key]
-		for _, version := range versions {
-			expectedChunks := len(expectedChunkNos(version.method))
-			missingCount := expectedChunks - len(version.chunks) + len(version.missing)
-			if missingCount > 0 {
-				response.Stripes.IncompleteVersionCount++
-				response.Stripes.MissingChunkCount += uint64(missingCount)
-			}
-			if version.recoverable {
-				response.Stripes.RecoverableVersionCount++
-			} else {
-				response.Stripes.UnrecoverableVersionCount++
-			}
-		}
-		current := d.objects[key.objectID][key.stripeID]
-		if current == nil {
-			response.Stripes.UnrecoverableStripeCount++
-			for _, version := range versions {
-				if version.invalid || !version.recoverable {
-					response.Stripes.CorruptedStripeCount++
-					break
-				}
-			}
-			continue
-		}
-		selected := versions[current.version]
-		if selected != nil && selected.recoverable {
-			response.Stripes.RecoverableStripeCount++
-		} else {
-			response.Stripes.UnrecoverableStripeCount++
-		}
-		if current.corrupted || selected == nil || selected.invalid || !selected.recoverable {
-			response.Stripes.CorruptedStripeCount++
-		}
-	}
-	d.mapMu.RUnlock()
-
 	return response, nil
 }

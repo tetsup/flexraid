@@ -110,7 +110,7 @@ func (layer *Orchestration) EvictCleanStripeCache(request EvictCleanStripeCacheR
 			if entry != nil {
 				response.EvictedBytes += uint64(len(entry.data))
 			}
-			delete(file.stripeCache, stripeID)
+			recordStripeCacheMapMutationLocked(file, stripeID, nil, group)
 		}
 		file.stripeCacheMu.Unlock()
 	}

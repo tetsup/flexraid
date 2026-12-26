@@ -1668,6 +1668,537 @@ run_case \
   "pass"
 
 
+run_case \
+  "metrics-aggregate-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_aggregate_valid.json" \
+  "aggregate: #MetricsAggregate" \
+  "pass"
+
+run_case \
+  "metrics-aggregate-mismatch-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_aggregate_mismatch_invalid.json" \
+  "aggregate: #MetricsAggregate" \
+  "reject"
+
+run_case \
+  "metrics-aggregate-duplicate-protected-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_aggregate_duplicate_protected_invalid.json" \
+  "aggregate: #MetricsAggregate" \
+  "reject"
+
+run_case \
+  "metrics-aggregate-duplicate-writeback-entry-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_aggregate_duplicate_writeback_entry_invalid.json" \
+  "aggregate: #MetricsAggregate" \
+  "reject"
+
+run_case \
+  "metrics-aggregate-duplicate-warning-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_aggregate_duplicate_warning_invalid.json" \
+  "aggregate: #MetricsAggregate" \
+  "reject"
+
+run_case \
+  "metrics-aggregate-warning-without-header-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_aggregate_warning_without_header_invalid.json" \
+  "aggregate: #MetricsAggregate" \
+  "reject"
+
+run_case \
+  "metrics-aggregate-protected-numeric-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_aggregate_protected_numeric_invalid.json" \
+  "aggregate: #MetricsAggregate" \
+  "reject"
+
+run_case \
+  "metrics-initial-state-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_initial_valid.json" \
+  "state: #MetricsInitialState" \
+  "pass"
+
+run_case \
+  "metrics-initial-state-incomplete-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_initial_incomplete_invalid.json" \
+  "state: #MetricsInitialState" \
+  "reject"
+
+run_case \
+  "metrics-mutation-coverage-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_mutation_coverage_valid.json" \
+  "coverage: #MetricsMutationCoverage" \
+  "pass"
+
+run_case \
+  "metrics-mutation-coverage-missing-field-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_mutation_coverage_missing_field_invalid.json" \
+  "coverage: #MetricsMutationCoverage" \
+  "reject"
+
+run_case \
+  "metrics-runtime-event-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_runtime_event_valid.json" \
+  "event: #MetricsRuntimeContributionEvent" \
+  "pass"
+
+run_case \
+  "metrics-symlink-target-created-event-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_symlink_target_created_event_valid.json" \
+  "event: #MetricsSymlinkTargetEvent" \
+  "pass"
+
+run_case \
+  "metrics-symlink-target-removed-event-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_symlink_target_removed_event_valid.json" \
+  "event: #MetricsSymlinkTargetEvent" \
+  "pass"
+
+run_case \
+  "metrics-symlink-target-add-missing-length-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_symlink_target_add_missing_length_invalid.json" \
+  "event: #MetricsSymlinkTargetEvent" \
+  "reject"
+
+run_case \
+  "metrics-symlink-target-remove-with-length-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_symlink_target_remove_with_length_invalid.json" \
+  "event: #MetricsSymlinkTargetEvent" \
+  "reject"
+
+run_case \
+  "metrics-runtime-stripe-cache-entry-event-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_runtime_stripe_cache_entry_event_valid.json" \
+  "event: #MetricsRuntimeContributionEvent" \
+  "pass"
+
+run_case \
+  "metrics-runtime-stripe-cache-entry-revision-zero-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_runtime_stripe_cache_entry_revision_zero_invalid.json" \
+  "event: #MetricsRuntimeContributionEvent" \
+  "reject"
+
+run_case \
+  "metrics-runtime-zero-range-event-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_runtime_zero_range_event_valid.json" \
+  "event: #MetricsRuntimeContributionEvent" \
+  "pass"
+
+run_case \
+  "metrics-runtime-cache-lock-event-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_runtime_cache_lock_event_valid.json" \
+  "event: #MetricsRuntimeContributionEvent" \
+  "pass"
+
+run_case \
+  "metrics-runtime-deletion-queue-event-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_runtime_deletion_queue_event_valid.json" \
+  "event: #MetricsDeletionQueueEntryEvent" \
+  "pass"
+
+run_case \
+  "metrics-runtime-deletion-queue-entry-empty-id-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_runtime_deletion_queue_entry_empty_id_invalid.json" \
+  "event: #MetricsDeletionQueueEntryEvent" \
+  "reject"
+
+run_case \
+  "metrics-runtime-writeback-queue-entry-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_runtime_writeback_queue_entry_valid.json" \
+  "event: #MetricsWritebackQueueEntryEvent" \
+  "pass"
+
+run_case \
+  "metrics-runtime-writeback-queue-entry-zero-id-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_runtime_writeback_queue_entry_zero_id_invalid.json" \
+  "event: #MetricsWritebackQueueEntryEvent" \
+  "reject"
+
+run_case \
+  "metrics-runtime-protected-object-event-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_runtime_protected_object_event_valid.json" \
+  "event: #MetricsProtectedObjectEvent" \
+  "pass"
+
+run_case \
+  "metrics-runtime-initialization-warning-event-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_runtime_initialization_warning_event_valid.json" \
+  "event: #MetricsInitializationWarningEvent" \
+  "pass"
+
+run_case \
+  "metrics-runtime-initialization-warning-event-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_runtime_initialization_warning_event_invalid.json" \
+  "event: #MetricsInitializationWarningEvent" \
+  "reject"
+
+run_case \
+  "metrics-runtime-event-unrelated-field-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_runtime_event_unrelated_field_invalid.json" \
+  "event: #MetricsRuntimeContributionEvent" \
+  "reject"
+
+run_case \
+  "metrics-runtime-cleanup-event-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_runtime_cleanup_event_valid.json" \
+  "event: #MetricsRuntimeContributionEvent" \
+  "pass"
+
+run_case \
+  "metrics-runtime-cleanup-event-mismatch-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_runtime_cleanup_event_mismatch_invalid.json" \
+  "event: #MetricsRuntimeContributionEvent" \
+  "reject"
+
+run_case \
+  "metrics-unified-aggregate-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_unified_aggregate_valid.json" \
+  "aggregate: #MetricsUnifiedAggregate" \
+  "pass"
+
+run_case \
+  "metrics-unified-aggregate-mismatch-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_unified_aggregate_mismatch_invalid.json" \
+  "aggregate: #MetricsUnifiedAggregate" \
+  "reject"
+
+run_case \
+  "metrics-inventory-event-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_inventory_event_valid.json" \
+  "event: #MetricsInventoryEvent" \
+  "pass"
+
+run_case \
+  "metrics-inventory-physical-file-removed-present-event-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_inventory_physical_file_removed_present_event_valid.json" \
+  "event: #MetricsInventoryEvent" \
+  "pass"
+
+run_case \
+  "metrics-inventory-physical-file-removed-missing-event-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_inventory_physical_file_removed_missing_event_valid.json" \
+  "event: #MetricsInventoryEvent" \
+  "pass"
+
+run_case \
+  "metrics-inventory-physical-file-read-failed-event-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_inventory_physical_file_read_failed_event_valid.json" \
+  "event: #MetricsInventoryEvent" \
+  "pass"
+
+run_case \
+  "metrics-inventory-physical-file-restored-event-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_inventory_physical_file_restored_event_valid.json" \
+  "event: #MetricsInventoryEvent" \
+  "pass"
+
+run_case \
+  "metrics-namespace-unlinked-event-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_namespace_unlinked_event_valid.json" \
+  "event: #MetricsNamespaceUnlinkedEvent" \
+  "pass"
+
+run_case \
+  "metrics-operation-event-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_operation_event_valid.json" \
+  "event: #MetricsOperationEvent" \
+  "pass"
+
+run_case \
+  "metrics-operation-event-unknown-name-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_operation_event_unknown_name_invalid.json" \
+  "event: #MetricsOperationEvent" \
+  "reject"
+
+run_case \
+  "metrics-operation-transition-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_operation_transition_valid.json" \
+  "transition: #MetricsOperationTransition" \
+  "pass"
+
+run_case \
+  "metrics-operation-transition-count-mismatch-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_operation_transition_count_mismatch_invalid.json" \
+  "transition: #MetricsOperationTransition" \
+  "reject"
+
+run_case \
+  "metrics-operation-transition-failure-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_operation_transition_failure_valid.json" \
+  "transition: #MetricsOperationTransition" \
+  "pass"
+
+run_case \
+  "metrics-read-error-event-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_read_error_event_valid.json" \
+  "event: #MetricsReadErrorEvent" \
+  "pass"
+
+run_case \
+  "metrics-read-error-event-canceled-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_read_error_event_canceled_invalid.json" \
+  "event: #MetricsReadErrorEvent" \
+  "reject"
+
+run_case \
+  "metrics-read-error-transition-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_read_error_transition_valid.json" \
+  "transition: #MetricsReadErrorTransition" \
+  "pass"
+
+run_case \
+  "metrics-read-error-transition-count-mismatch-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_read_error_transition_count_mismatch_invalid.json" \
+  "transition: #MetricsReadErrorTransition" \
+  "reject"
+
+run_case \
+  "metrics-read-error-transition-new-object-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_read_error_transition_new_object_valid.json" \
+  "transition: #MetricsReadErrorTransition" \
+  "pass"
+
+run_case \
+  "metrics-event-contract-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_event_contract_valid.json" \
+  "contract: #MetricsEventContract" \
+  "pass"
+
+run_case \
+  "metrics-event-envelope-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_event_envelope_valid.json" \
+  "envelope: #MetricsQueuedEventEnvelope" \
+  "pass"
+
+run_case \
+  "metrics-get-metrics-state-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_get_metrics_state_valid.json" \
+  "state: #MetricsGetMetricsState" \
+  "pass"
+
+run_case \
+  "metrics-get-metrics-response-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_get_metrics_response_valid.json" \
+  "response: #MetricsGetMetricsResponse" \
+  "pass"
+
+run_case \
+  "metrics-unified-initial-state-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_unified_initial_state_valid.json" \
+  "state: #MetricsUnifiedInitialState" \
+  "pass"
+
+run_case \
+  "metrics-inventory-aggregate-from-snapshot-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_inventory_aggregate_from_snapshot_valid.json" \
+  "value: #MetricsInventoryAggregateFromSnapshot" \
+  "pass"
+
+run_case \
+  "metrics-inventory-aggregate-from-snapshot-mismatch-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_inventory_aggregate_from_snapshot_mismatch_invalid.json" \
+  "value: #MetricsInventoryAggregateFromSnapshot" \
+  "reject"
+
+run_case \
+  "metrics-delta-replacement-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_delta_valid.json" \
+  "application: #MetricsDeltaApplication" \
+  "pass"
+
+run_case \
+  "metrics-delta-aggregate-mismatch-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_delta_aggregate_mismatch_invalid.json" \
+  "application: #MetricsDeltaApplication" \
+  "reject"
+
+run_case \
+  "metrics-initial-state-aggregate-mismatch-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_initial_aggregate_mismatch_invalid.json" \
+  "state: #MetricsInitialState" \
+  "reject"
+
+run_case \
+  "metrics-delta-unrelated-field-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_delta_unrelated_field_invalid.json" \
+  "application: #MetricsDeltaApplication" \
+  "reject"
+
+run_case \
+  "metrics-delta-duplicate-event-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_delta_duplicate_event_invalid.json" \
+  "application: #MetricsDeltaApplication" \
+  "reject"
+
+run_case \
+  "metrics-delta-double-apply-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_delta_double_apply_invalid.json" \
+  "application: #MetricsDeltaApplication" \
+  "reject"
+
+run_case \
+  "metrics-delta-event-payload-mismatch-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_delta_event_payload_mismatch_invalid.json" \
+  "application: #MetricsDeltaApplication" \
+  "reject"
+
+run_case \
+  "metrics-delta-event-source-mismatch-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_delta_event_source_mismatch_invalid.json" \
+  "application: #MetricsDeltaApplication" \
+  "reject"
+
+run_case \
+  "metrics-delta-event-mutation-mismatch-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_delta_event_mutation_mismatch_invalid.json" \
+  "application: #MetricsDeltaApplication" \
+  "reject"
+
+run_case \
+  "metrics-file-inventory-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_file_inventory_valid.json" \
+  $'snapshot: #MetricsFileInventorySnapshot\ncheck: snapshot.objects["123e4567-e89b-42d3-a456-426614174000"].stripeCount == 3 && snapshot.objects["123e4567-e89b-42d3-a456-426614174000"].registeredPhysicalFileCount == 7 && snapshot.objects["123e4567-e89b-42d3-a456-426614174000"].confirmedMissingFileCount == 2 && snapshot.objects["123e4567-e89b-42d3-a456-426614174000"].recoverableMissingFiles == 0 && snapshot.objects["123e4567-e89b-42d3-a456-426614174000"].unrecoverableMissingFiles == 1 && snapshot.objects["323e4567-e89b-42d3-a456-426614174002"].recoverableMissingFiles == 1 && snapshot.objects["223e4567-e89b-42d3-a456-426614174001"].registeredPhysicalFileCount == 3 && snapshot.objects["223e4567-e89b-42d3-a456-426614174001"].recoverableMissingFiles == 0' \
+  "pass"
+
+run_case \
+  "metrics-file-inventory-mutation-coverage-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_file_inventory_mutation_coverage_valid.json" \
+  "coverage: #MetricsInventoryMutationCoverage" \
+  "pass"
+
+run_case \
+  "metrics-file-inventory-unlink-does-not-mark-missing-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_file_inventory_unlink_invalid.json" \
+  "coverage: #MetricsInventoryMutationCoverage" \
+  "reject"
+
+run_case \
+  "metrics-file-inventory-duplicate-missing-key-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_file_inventory_duplicate_missing_key_invalid.json" \
+  "snapshot: #MetricsFileInventorySnapshot" \
+  "reject"
+
+run_case \
+  "metrics-file-inventory-missing-unclassified-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_file_inventory_missing_unclassified_invalid.json" \
+  "snapshot: #MetricsFileInventorySnapshot" \
+  "reject"
+
+run_case \
+  "metrics-file-inventory-registered-count-mismatch-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_file_inventory_registered_count_mismatch_invalid.json" \
+  "snapshot: #MetricsFileInventorySnapshot" \
+  "reject"
+
+run_case \
+  "metrics-file-inventory-missing-key-unregistered-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_file_inventory_missing_key_unregistered_invalid.json" \
+  "snapshot: #MetricsFileInventorySnapshot" \
+  "reject"
+
+run_case \
+  "metrics-file-inventory-read-failure-delta-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_file_inventory_read_failure_delta_valid.json" \
+  $'delta: #MetricsStripeInventoryDelta\ncheck: delta.mutationID == "physical-file-read-failed" && delta.fileKey.objectID == "123e4567-e89b-42d3-a456-426614174000" && delta.fileKey.stripeVersion == 7 && delta.before.registeredPhysicalFileCount == delta.after.registeredPhysicalFileCount && delta.after.confirmedMissingFileCount == delta.before.confirmedMissingFileCount + 1 && len(delta.after.confirmedMissingFileKeys) == len(delta.before.confirmedMissingFileKeys) + 1 && delta.effectiveApplicationCount == 1' \
+  "pass"
+
+run_case \
+  "metrics-lifecycle-architecture-valid" \
+  "spec/metrics_lifecycle.cue" \
+  "spec/testdata/metrics_lifecycle_architecture_valid.json" \
+  "architecture: #MetricsLifecycleArchitecture" \
+  "pass" \
+  "spec/metrics.cue" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "metrics-lifecycle-control-blocked-invalid" \
+  "spec/metrics_lifecycle.cue" \
+  "spec/testdata/metrics_lifecycle_control_blocked_invalid.json" \
+  "architecture: #MetricsLifecycleArchitecture" \
+  "reject" \
+  "spec/metrics.cue" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "metrics-lifecycle-management-mutable-invalid" \
+  "spec/metrics_lifecycle.cue" \
+  "spec/testdata/metrics_lifecycle_management_mutable_invalid.json" \
+  "architecture: #MetricsLifecycleArchitecture" \
+  "reject" \
+  "spec/metrics.cue" \
+  "spec/lifecycle.cue"
+
 # Validate the exported API lock catalog against the public API inventory.
 python3 - "$repo_root/spec/public_api_inventory.json" "$repo_root/spec/api_lock_contracts.json" "$tmp_dir/api_lock_catalog.json" <<'PY'
 import json
@@ -1691,6 +2222,233 @@ else
   echo "FAIL: api-lock-catalog" >&2
   ((failed += 1))
 fi
+
+
+run_case \
+  "metrics-all-layers-domains-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_valid.json" \
+  $'contract: #MetricsAllLayersContract\nmanagement: #MetricsManagementContract\nevent: #MetricsDomainOperationEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-all-layers-control-state-invalid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_control_state_invalid.json" \
+  "management: #MetricsManagementContract" \
+  "reject" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-chunk-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_chunk_valid.json" \
+  $'event: #MetricsDistributionChunkEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-io-read-error-file-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_io_read_error_valid.json" \
+  $'event: #MetricsIOReadErrorFileEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-io-read-error-file-event-invalid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_io_read_error_invalid.json" \
+  $'event: #MetricsIOReadErrorFileEvent' \
+  "reject" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-management-domain-operation-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_management_operation_valid.json" \
+  $'event: #MetricsDomainOperationEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-management-unknown-operation-invalid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_unknown_management_operation_invalid.json" \
+  $'event: #MetricsDomainOperationEvent' \
+  "reject" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-integrity-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_integrity_valid.json" \
+  $'event: #MetricsDistributionIntegrityEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-recovery-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_recovery_valid.json" \
+  $'event: #MetricsDistributionRecoveryEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-unified-queue-envelope-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_unified_envelope_valid.json" \
+  $'envelope: #MetricsUnifiedQueuedEventEnvelope' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-stripe-lock-count-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_stripe_lock_count_valid.json" \
+  "event: #MetricsDistributionStripeLockCountEvent" \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-orphan-event-invalid-drive" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_orphan_invalid.json" \
+  $'event: #MetricsDistributionOrphanEvent' \
+  "reject" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-reducer-state-union-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_reducer_state_valid.json" \
+  $'state: #MetricsDomainReducerState' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-current-stripe-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_current_stripe_valid.json" \
+  $'event: #MetricsDistributionCurrentStripeEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-chunk-cache-residency-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_chunk_cache_residency_valid.json" \
+  $'event: #MetricsDistributionChunkCacheResidencyEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-version-membership-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_version_membership_valid.json" \
+  $'event: #MetricsDistributionVersionMembershipEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-object-index-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_object_index_valid.json" \
+  $'event: #MetricsDistributionObjectIndexEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-orphan-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_orphan_valid.json" \
+  $'event: #MetricsDistributionOrphanEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-version-state-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_version_state_valid.json" \
+  $'event: #MetricsDistributionVersionStateEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-version-chunk-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_version_chunk_valid.json" \
+  $'event: #MetricsDistributionVersionChunkEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-version-missing-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_version_missing_valid.json" \
+  $'event: #MetricsDistributionVersionMissingEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-version-classification-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_version_classification_valid.json" \
+  $'event: #MetricsDistributionVersionClassificationEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-stripe-classification-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_stripe_classification_valid.json" \
+  $'event: #MetricsDistributionStripeClassificationEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-stripe-aggregate-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_stripe_aggregate_valid.json" \
+  $'aggregate: #MetricsDistributionStripeAggregate' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-unknown-operation-invalid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_unknown_distribution_operation_invalid.json" \
+  $'event: #MetricsDomainOperationEvent' \
+  "reject" \
+  "spec/metrics.cue"
+
+
+
+run_case \
+  "metrics-orchestration-object-membership-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_orchestration_object_membership_valid.json" \
+  $'event: #MetricsOrchestrationObjectMembershipEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-orchestration-header-membership-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_orchestration_header_membership_valid.json" \
+  $'event: #MetricsOrchestrationHeaderMembershipEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-orchestration-directory-entry-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_orchestration_directory_entry_valid.json" \
+  $'event: #MetricsOrchestrationDirectoryEntryEvent' \
+  "pass" \
+  "spec/metrics.cue"
 
 echo "CUE validation: ${passed} passed, ${failed} failed"
 if (( failed > 0 )); then

@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -57,7 +59,7 @@ func TestWriteReadMirrorAndRestart(t *testing.T) {
 	}
 }
 
-func TestWriteReadParityAndRecoverMissingChunk(t *testing.T) {
+func TestWriteReadParityAndRepairCorruptChunk(t *testing.T) {
 	ctx := context.Background()
 	ios := makeIOs(t, 5)
 	created, err := New(NewRequest{IOs: ios})
@@ -73,11 +75,16 @@ func TestWriteReadParityAndRecoverMissingChunk(t *testing.T) {
 		t.Fatalf("written chunks = %d, want 4", written.WrittenChunks)
 	}
 	missingKey := storage.FileKey{ObjectID: testObjectID(), StripeVersion: written.Version, LayoutID: storage.LayoutID{Type: storage.LayoutType(LayoutParity), DriveCount: 4, Role: storage.ChunkRoleData, Index: 2}, StripeID: 4}
-	if _, err := ios[1].Delete(physicalio.DeleteRequest{Context: ctx, Key: missingKey}); err != nil {
-		t.Fatal(err)
-	}
 	restarted, err := New(NewRequest{IOs: ios})
 	if err != nil {
+		t.Fatal(err)
+	}
+	missingRelative, err := missingKey.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	corruptPath := filepath.Join(ios[1].RootPath(), filepath.FromSlash(missingRelative))
+	if err := os.WriteFile(corruptPath, []byte("bad"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	read, err := restarted.Layer.ReadStripe(ReadStripeRequest{Context: ctx, ObjectID: testObjectID(), StripeID: 4, ChunkSize: 4, RepairIOIndexes: []int{4, 0, 1}})
@@ -86,6 +93,9 @@ func TestWriteReadParityAndRecoverMissingChunk(t *testing.T) {
 	}
 	if !bytes.Equal(read.Data, data) {
 		t.Fatalf("got %q", read.Data)
+	}
+	if _, err := os.Stat(corruptPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("corrupted physical chunk remains after repair: %v", err)
 	}
 	repaired, err := ios[4].Read(physicalio.ReadRequest{Context: ctx, Key: missingKey})
 	if err != nil {
@@ -161,6 +171,63 @@ func TestInitializeAndMetadataQueriesDoNotLoadDataStripes(t *testing.T) {
 	}
 }
 
+func TestRetryingPartialStripeWritePhysicallyRemovesPreviousChunks(t *testing.T) {
+	ctx := context.Background()
+	ios := makeIOs(t, 2)
+	created, err := New(NewRequest{IOs: ios})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := testObjectID()
+	request := WriteStripeRequest{
+		Context: ctx, ObjectID: id, StripeID: 1, Version: 1, ChunkSize: 32,
+		Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte("partial-write-retry"),
+	}
+	blockedKey := storage.FileKey{
+		ObjectID: id, StripeVersion: request.Version, StripeID: request.StripeID,
+		LayoutID: storage.LayoutID{Type: storage.LayoutType(LayoutMirror), DriveCount: 2, Role: storage.ChunkRoleData, Index: 2},
+	}
+	relative, err := blockedKey.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	blockedPath := filepath.Join(ios[1].RootPath(), filepath.FromSlash(relative))
+	if err := os.MkdirAll(filepath.Dir(blockedPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(blockedPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := created.Layer.writeStripe(request); err == nil {
+		t.Fatal("initial write succeeded despite the blocked physical destination")
+	}
+	partialKey := blockedKey
+	partialKey.LayoutID.Index = 1
+	if _, err := ios[0].Read(physicalio.ReadRequest{Context: ctx, Key: partialKey}); err != nil {
+		t.Fatalf("first partial chunk was not persisted: %v", err)
+	}
+	if err := os.Remove(blockedPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := created.Layer.writeStripe(request); err != nil {
+		t.Fatalf("retry did not remove the previous partial chunk before rewriting: %v", err)
+	}
+	for drive, layer := range ios {
+		listed, scanErr := layer.ListChunks(physicalio.ListChunksRequest{Context: ctx, Callback: func(entry physicalio.ScanEntry) error {
+			if entry.Key.ObjectID == id && (entry.Key.StripeID != request.StripeID || entry.Key.StripeVersion != request.Version) {
+				t.Errorf("unexpected physical chunk after partial retry on drive %d: %+v", drive, entry.Key)
+			}
+			return nil
+		}})
+		if scanErr != nil {
+			t.Fatalf("scan drive %d after partial retry: %v", drive, scanErr)
+		}
+		if listed.Entries != 1 {
+			t.Errorf("physical chunks on drive %d = %d, want one rewritten chunk", drive, listed.Entries)
+		}
+	}
+}
+
 func TestStripeZeroWatermarkControlsDataStripeSelection(t *testing.T) {
 	ctx := context.Background()
 	ios := makeIOs(t, 4)
@@ -192,6 +259,17 @@ func TestStripeZeroWatermarkControlsDataStripeSelection(t *testing.T) {
 	writeData("new-data")
 	if err := created.Layer.PrepareWriteStart(PrepareWriteStartRequest{Context: ctx, ObjectID: id}); err != nil {
 		t.Fatalf("PrepareWriteStart = %v", err)
+	}
+	for drive, layer := range ios {
+		_, scanErr := layer.ListChunks(physicalio.ListChunksRequest{Context: ctx, Callback: func(entry physicalio.ScanEntry) error {
+			if entry.Key.ObjectID == id && entry.Key.StripeID == 1 && entry.Key.StripeVersion > 1 {
+				t.Errorf("uncommitted physical file remains on drive %d after PrepareWriteStart: %+v", drive, entry.Key)
+			}
+			return nil
+		}})
+		if scanErr != nil {
+			t.Fatalf("scan drive %d after PrepareWriteStart: %v", drive, scanErr)
+		}
 	}
 	writeData("new-data")
 	selected, err := created.Layer.GetStripeInfo(GetStripeInfoRequest{Context: ctx, ObjectID: id, StripeID: 1})
@@ -324,19 +402,42 @@ func TestDeleteObjectRemovesHeaderLastAndAllVersions(t *testing.T) {
 			}
 		}
 	}
-	result, err := created.Layer.DeleteObject(DeleteObjectRequest{Context: ctx, ObjectID: id})
+	orphanKey := storage.FileKey{
+		ObjectID: id, StripeVersion: 9, StripeID: 9,
+		LayoutID: storage.LayoutID{Type: storage.LayoutType(LayoutMirror), DriveCount: 2, Role: storage.ChunkRoleData, Index: 1},
+	}
+	if _, err := ios[0].Write(physicalio.WriteRequest{Context: ctx, Key: orphanKey, Data: []byte("orphan")}); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := New(NewRequest{IOs: ios})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.DeletedFiles != 8 {
-		t.Fatalf("deleted %d files", result.DeletedFiles)
+	result, err := restarted.Layer.DeleteObject(DeleteObjectRequest{Context: ctx, ObjectID: id})
+	if err != nil {
+		t.Fatal(err)
 	}
-	objects, err := created.Layer.ListObjects(ListObjectsRequest{Context: ctx})
+	if result.DeletedFiles != 9 {
+		t.Fatalf("deleted %d files, want 8 committed chunks plus one orphan", result.DeletedFiles)
+	}
+	objects, err := restarted.Layer.ListObjects(ListObjectsRequest{Context: ctx})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(objects.ObjectIDs) != 0 {
 		t.Fatalf("objects remain: %v", objects.ObjectIDs)
+	}
+	for drive, layer := range ios {
+		listed, scanErr := layer.ListChunks(physicalio.ListChunksRequest{Context: ctx, Callback: func(entry physicalio.ScanEntry) error {
+			t.Errorf("physical file remains on drive %d after DeleteObject: %+v", drive, entry.Key)
+			return nil
+		}})
+		if scanErr != nil {
+			t.Fatalf("scan drive %d after DeleteObject: %v", drive, scanErr)
+		}
+		if listed.Entries != 0 {
+			t.Errorf("physical files on drive %d = %d, want 0", drive, listed.Entries)
+		}
 	}
 }
 

@@ -33,17 +33,22 @@ func (object *runtimeObject) stripe0Entry() *stripeCacheEntry {
 type runtimeFile struct {
 	// mu is the Object-scoped lock. Data reads use RLock; mutations and Sync use Lock.
 	// stripeCacheMu protects read-through cache insertion while concurrent readers hold RLock.
-	mu               sync.RWMutex
-	stripeCacheMu    sync.Mutex
-	stripeLockSetMu  sync.Mutex
-	stripeLockSet    *stripeCacheLockSet
-	objectID         shared.ObjectID
-	header           header
-	openCount        uint64
-	lastDirtyAt      time.Time
-	linkCount        uint32 // protected by runtimeFile.mu; counts reachable direct File and HardLink names
-	stripeCache      map[uint64]*stripeCacheEntry
-	zeroStripeRanges []stripeRange
+	mu                      sync.RWMutex
+	stripeCacheMu           sync.Mutex
+	stripeCacheEntries      uint64
+	stripeCacheDataBytes    uint64
+	stripeCacheRevision     uint64
+	stripeLockSetMu         sync.Mutex
+	stripeLockSet           *stripeCacheLockSet
+	metricsLockCountChanged func(uint64)
+	metricsDispatch         func()
+	objectID                shared.ObjectID
+	header                  header
+	openCount               uint64
+	lastDirtyAt             time.Time
+	linkCount               uint32 // protected by runtimeFile.mu; counts reachable direct File and HardLink names
+	stripeCache             map[uint64]*stripeCacheEntry
+	zeroStripeRanges        []stripeRange
 }
 
 type stripeRange struct {
@@ -67,4 +72,13 @@ const (
 type initializationWarning struct {
 	objectID shared.ObjectID
 	reason   string
+}
+
+// dispatchMetricsEvents drains captured lock-set facts only after the lock-set
+// mutex has been released. An active Object lock group further defers Publish.
+func (file *runtimeFile) dispatchMetricsEvents() {
+	if file == nil || file.metricsDispatch == nil {
+		return
+	}
+	file.metricsDispatch()
 }

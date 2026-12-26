@@ -8,6 +8,7 @@ import (
 	"time"
 
 	physicalio "github.com/tetsup/flexraid/pkg/io"
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/shared"
 	"github.com/tetsup/flexraid/pkg/storage"
 )
@@ -59,7 +60,10 @@ func (d *Distribution) CleanupPhysicalVersion(request CleanupPhysicalVersionRequ
 	stripeKey := stripeIDKey{objectID: request.ObjectID, stripeID: request.StripeID}
 	versionKey := versionIDKey{stripeIDKey: stripeKey, version: request.Version}
 	unlockVersion := d.lockVersion(stripeKey, request.Version, true)
-	defer unlockVersion()
+	defer func() {
+		unlockVersion()
+		d.publishObjectMetrics()
+	}()
 
 	d.mapMu.RLock()
 	locations := d.cleanupLocationsLocked(versionKey, request.IOIndex)
@@ -85,8 +89,14 @@ func (d *Distribution) CleanupPhysicalVersion(request CleanupPhysicalVersionRequ
 			return response, err
 		}
 		response.FilesProcessed++
+		if request.Method == CleanupMethodDeleteOldVersion {
+			d.publishPhysicalFileRemoved(location)
+		}
 		d.mapMu.Lock()
-		d.removePhysicalCleanupLocationLocked(versionKey, location)
+		removedOrphan := d.removePhysicalCleanupLocationLocked(versionKey, location)
+		if removedOrphan {
+			d.enqueueMetricsEvents(metrics.DistributionOrphanChanged{FileKey: location.key, DriveIndex: location.ioIndex, Present: false})
+		}
 		d.mapMu.Unlock()
 	}
 	return response, nil
@@ -98,8 +108,9 @@ func (d *Distribution) cleanupLocationsLocked(versionKey versionIDKey, ioIndex i
 	var result []chunkLocation
 	if versions := d.versions[versionKey.stripeIDKey]; versions != nil {
 		if version := versions[versionKey.version]; version != nil {
-			for _, location := range version.chunks {
+			for number, location := range version.chunks {
 				if location.ioIndex == ioIndex {
+					_, location.missing = version.missing[number]
 					result = append(result, location)
 				}
 			}
@@ -113,26 +124,39 @@ func (d *Distribution) cleanupLocationsLocked(versionKey versionIDKey, ioIndex i
 	return result
 }
 
-func (d *Distribution) removePhysicalCleanupLocationLocked(versionKey versionIDKey, location chunkLocation) {
+func (d *Distribution) removePhysicalCleanupLocationLocked(versionKey versionIDKey, location chunkLocation) bool {
 	if versions := d.versions[versionKey.stripeIDKey]; versions != nil {
 		if version := versions[versionKey.version]; version != nil {
 			for number, existing := range version.chunks {
 				if existing.ioIndex == location.ioIndex && existing.key == location.key {
+					d.enqueueChunkCacheResidency(versionKey.objectID, versionKey.stripeID, versionKey.version, number, metrics.DistributionChunkCacheVersion, existing, false)
+					d.enqueueVersionChunk(versionKey.objectID, versionKey.stripeID, versionKey.version, number, existing, false)
 					delete(version.chunks, number)
-					delete(version.missing, number)
+					if _, missing := version.missing[number]; missing {
+						delete(version.missing, number)
+						d.enqueueVersionMissing(versionKey.objectID, versionKey.stripeID, versionKey.version, number, false)
+					}
 				}
 			}
 			if len(version.chunks) == 0 {
+				if current := d.objects[versionKey.objectID][versionKey.stripeID]; current != nil && current.version == versionKey.version {
+					d.enqueueMetricsEvents(metrics.DistributionStripeClassificationChanged{ObjectID: versionKey.objectID, StripeID: versionKey.stripeID, Version: versionKey.version, Present: true, Recoverable: false, Corrupted: true})
+				}
+				d.enqueueVersionState(versionKey.objectID, versionKey.stripeID, versionKey.version, version, false)
+				d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: versionKey.objectID, StripeID: versionKey.stripeID, Version: versionKey.version, Present: false})
 				delete(versions, versionKey.version)
 			}
 		}
 		if len(versions) == 0 {
 			delete(d.versions, versionKey.stripeIDKey)
+			d.removeVersionKeyLocked(versionKey.stripeIDKey)
 		}
 	}
 	remaining := d.orphans[versionKey.objectID][:0]
+	removedOrphan := false
 	for _, existing := range d.orphans[versionKey.objectID] {
 		if existing.ioIndex == location.ioIndex && existing.key == location.key {
+			removedOrphan = true
 			continue
 		}
 		remaining = append(remaining, existing)
@@ -142,4 +166,5 @@ func (d *Distribution) removePhysicalCleanupLocationLocked(versionKey versionIDK
 	} else {
 		d.orphans[versionKey.objectID] = remaining
 	}
+	return removedOrphan
 }

@@ -55,10 +55,8 @@ func (d *Distribution) DeleteObject(request DeleteObjectRequest) (response Delet
 			currentKeys[objectDeleteFileKey{ioIndex: location.ioIndex, key: location.key}] = struct{}{}
 		}
 	}
-	for key, versions := range d.versions {
-		if key.objectID != request.ObjectID {
-			continue
-		}
+	for key := range d.versionKeysByObject[request.ObjectID] {
+		versions := d.versions[key]
 		for _, version := range versions {
 			for _, location := range version.chunks {
 				identity := objectDeleteFileKey{ioIndex: location.ioIndex, key: location.key}

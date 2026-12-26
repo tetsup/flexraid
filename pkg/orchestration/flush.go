@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"time"
+
+	"github.com/tetsup/flexraid/pkg/shared"
 )
 
 type FlushRequest struct {
@@ -15,6 +17,18 @@ type FlushResponse struct{ PersistedStripes uint32 }
 
 func (o *Orchestration) Flush(r FlushRequest) (response FlushResponse, err error) {
 	started := time.Now()
+	defer func() {
+		if r.Handle == nil {
+			return
+		}
+		r.Handle.mu.RLock()
+		var objectID shared.ObjectID
+		if r.Handle.runtimeFile != nil {
+			objectID = r.Handle.runtimeFile.objectID
+		}
+		r.Handle.mu.RUnlock()
+		o.updateFileZeroRangeMetrics(objectID)
+	}()
 	defer func() { o.recordOperation("Flush", started, err) }()
 
 	if r.Sync {
@@ -84,8 +98,12 @@ func (o *Orchestration) flushLocked(r FlushRequest) (FlushResponse, error) {
 		return out, os.ErrInvalid
 	}
 	f := h.runtimeFile
+	finishFileLockWait := o.startTraceSpan("FlushFileLockWait")
 	f.mu.Lock()
+	finishFileLockWait(nil)
 	defer f.mu.Unlock()
+	finishFileLockHold := o.startTraceSpan("FlushFileLockHold")
+	defer finishFileLockHold(nil)
 
 	// FUSE may interrupt a redundant Flush after a preceding Fsync has
 	// already persisted every dirty stripe. A clean, non-syncing Flush has
@@ -105,18 +123,27 @@ func (o *Orchestration) flushLocked(r FlushRequest) (FlushResponse, error) {
 		}
 	}
 	if hasPendingWrites {
-		if err := o.prepareFileWriteLocked(ctx, f); err != nil {
+		finishPrepare := o.startTraceSpan("FlushPrepareFileWrite")
+		err := o.prepareFileWriteLocked(ctx, f)
+		finishPrepare(err)
+		if err != nil {
 			return out, err
 		}
 	}
 	dirtyStripeIDs := dirtyStripeCacheIDs(f)
+	finishStripeLockWait := o.startTraceSpan("FlushStripeCacheLockWait")
 	stripeUnlocks := lockStripeCacheIDs(f, dirtyStripeIDs, true)
+	finishStripeLockWait(nil)
 	defer unlockStripeCacheIDs(stripeUnlocks)
+	finishStripeLockHold := o.startTraceSpan("FlushStripeCacheLockHold")
+	defer finishStripeLockHold(nil)
+	finishPersist := o.startTraceSpan("FlushPersistDirtyStripes")
 	persisted, err := o.persistDirtyStripesLocked(ctx, f, true)
+	finishPersist(err)
+	out.PersistedStripes = persisted
 	if err != nil {
 		return out, err
 	}
-	out.PersistedStripes = persisted
 	return out, nil
 }
 
@@ -132,19 +159,17 @@ func (o *Orchestration) Fsync(r FsyncRequest) (response FsyncResponse, err error
 	if lockErr != nil {
 		return response, lockErr
 	}
-	defer group.Unlock()
+	objectID := ""
+	if r.Handle != nil && r.Handle.runtimeFile != nil {
+		objectID = r.Handle.runtimeFile.objectID.String()
+	}
 	defer func() {
-		o.recordOperation("Fsync", started, err)
-		if err != nil {
-			objectID := ""
-			if r.Handle != nil && r.Handle.runtimeFile != nil {
-				objectID = r.Handle.runtimeFile.objectID.String()
-			}
-			if o.logger != nil {
-				o.logger.Error("file fsync failed", "object_id", objectID, "error", err)
-			}
+		o.recordOperationWithMetadata("Fsync", started, err, shared.TraceMetadata{ObjectID: objectID})
+		if err != nil && o.logger != nil {
+			o.logger.Error("file fsync failed", "object_id", objectID, "error", err)
 		}
 	}()
+	defer group.Unlock()
 	return o.fsyncLocked(r)
 }
 

@@ -6,10 +6,47 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"github.com/tetsup/flexraid/pkg/metrics"
 )
+
+const recentOperationLimit = 1000
+
+func attachIOMetricsReducer(t *testing.T, layer *IO) *metrics.EventQueue {
+	t.Helper()
+	inventory := metrics.NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	queue, err := metrics.NewEventQueue(inventory, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go queue.Run(context.Background())
+	layer.SetMetricsPublisher(queue, "drive-test")
+	t.Cleanup(func() {
+		queue.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := queue.Wait(ctx); err != nil {
+			t.Errorf("wait Metrics reducer: %v", err)
+		}
+	})
+	return queue
+}
+func waitIOMetricsReducer(t *testing.T, queue *metrics.EventQueue) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := queue.WaitIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestGetMetricsTracksOperationResultsAndUniqueReadErrors(t *testing.T) {
 	layer := newTestLayer(t, t.TempDir())
+	queue := attachIOMetricsReducer(t, layer)
 	ctx := context.Background()
 	key := testFileKey(0)
 
@@ -26,6 +63,8 @@ func TestGetMetricsTracksOperationResultsAndUniqueReadErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	waitIOMetricsReducer(t, queue)
+	waitIOMetricsReducer(t, queue)
 	metrics, err := layer.GetMetrics(GetMetricsRequest{Context: ctx})
 	if err != nil {
 		t.Fatal(err)
@@ -49,6 +88,7 @@ func TestGetMetricsTracksOperationResultsAndUniqueReadErrors(t *testing.T) {
 
 func TestGetMetricsKeepsOnlyLatestThousandOperations(t *testing.T) {
 	layer := newTestLayer(t, t.TempDir())
+	queue := attachIOMetricsReducer(t, layer)
 	ctx := context.Background()
 	key := testFileKey(0)
 
@@ -64,6 +104,7 @@ func TestGetMetricsKeepsOnlyLatestThousandOperations(t *testing.T) {
 		}
 	}
 
+	waitIOMetricsReducer(t, queue)
 	metrics, err := layer.GetMetrics(GetMetricsRequest{Context: ctx})
 	if err != nil {
 		t.Fatal(err)
@@ -85,6 +126,7 @@ func TestGetMetricsKeepsOnlyLatestThousandOperations(t *testing.T) {
 func TestListChunksMetricsCountReadErrorsByFile(t *testing.T) {
 	root := t.TempDir()
 	layer := newTestLayer(t, root)
+	queue := attachIOMetricsReducer(t, layer)
 	key := testFileKey(1)
 	relative, err := key.Path()
 	if err != nil {
@@ -115,6 +157,7 @@ func TestListChunksMetricsCountReadErrorsByFile(t *testing.T) {
 		t.Fatalf("response=%+v callbackErrors=%d", response, callbackErrors)
 	}
 
+	waitIOMetricsReducer(t, queue)
 	metrics, err := layer.GetMetrics(GetMetricsRequest{Context: context.Background()})
 	if err != nil {
 		t.Fatal(err)
@@ -128,12 +171,14 @@ func TestListChunksMetricsCountReadErrorsByFile(t *testing.T) {
 
 func TestGetMetricsReturnsIndependentSnapshots(t *testing.T) {
 	layer := newTestLayer(t, t.TempDir())
+	queue := attachIOMetricsReducer(t, layer)
 	ctx := context.Background()
 	key := testFileKey(0)
 	if _, err := layer.Write(WriteRequest{Context: ctx, Key: key, Data: []byte("data")}); err != nil {
 		t.Fatal(err)
 	}
 
+	waitIOMetricsReducer(t, queue)
 	first, err := layer.GetMetrics(GetMetricsRequest{Context: ctx})
 	if err != nil {
 		t.Fatal(err)
@@ -150,9 +195,54 @@ func TestGetMetricsReturnsIndependentSnapshots(t *testing.T) {
 	}
 }
 
+func TestGetMetricsRequiresReducerConnection(t *testing.T) {
+	layer := newTestLayer(t, t.TempDir())
+	if _, err := layer.GetMetrics(GetMetricsRequest{Context: context.Background()}); err == nil {
+		t.Fatal("GetMetrics succeeded without the shared Metrics reducer")
+	}
+}
+
 func TestGetMetricsRejectsNilContext(t *testing.T) {
 	layer := newTestLayer(t, t.TempDir())
 	if _, err := layer.GetMetrics(GetMetricsRequest{}); err == nil {
 		t.Fatal("expected nil context error")
+	}
+}
+
+func TestGetMetricsReadsSharedReducerPerDriveAndDeduplicatesFileKeys(t *testing.T) {
+	layer := newTestLayer(t, t.TempDir())
+	inventory := metrics.NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	queue, err := metrics.NewEventQueue(inventory, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go queue.Run(context.Background())
+	key := testFileKey(0)
+	layer.SetMetricsPublisher(queue, "drive-a")
+	ctx := context.Background()
+	for i := 0; i < 2; i++ {
+		if _, readErr := layer.Read(ReadRequest{Context: ctx, Key: key}); !errors.Is(readErr, os.ErrNotExist) {
+			t.Fatalf("Read %d error = %v", i, readErr)
+		}
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if err := queue.WaitIdle(waitCtx); err != nil {
+		t.Fatal(err)
+	}
+	got, err := layer.GetMetrics(GetMetricsRequest{Context: ctx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := got.Operations[OperationRead]
+	if read.FailureCount != 2 || read.ReadErrorCount != 2 || read.UniqueReadErrorFileCount != 1 {
+		t.Fatalf("reducer IO Read metrics: %+v", read)
+	}
+	queue.Close()
+	if err := queue.Wait(waitCtx); err != nil {
+		t.Fatal(err)
 	}
 }

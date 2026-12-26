@@ -3,6 +3,7 @@ package management
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"syscall"
 	"testing"
@@ -11,6 +12,8 @@ import (
 	"github.com/tetsup/flexraid/pkg/distribution"
 	physicalio "github.com/tetsup/flexraid/pkg/io"
 	"github.com/tetsup/flexraid/pkg/orchestration"
+	"github.com/tetsup/flexraid/pkg/shared"
+	"github.com/tetsup/flexraid/pkg/storage"
 )
 
 func TestManagementStartupLifecycleReachesReady(t *testing.T) {
@@ -438,5 +441,135 @@ func TestInspectIncludesLogicalNamespaceSnapshot(t *testing.T) {
 	}
 	if audit.Namespace.Objects[0].ObjectID != root.RootID || !audit.Namespace.Objects[0].Reachable {
 		t.Fatalf("root object audit: %+v", audit.Namespace.Objects[0])
+	}
+}
+
+func TestSetDistributionStartsMetricsEventQueueBeforeOperations(t *testing.T) {
+	ioLayers := make([]*physicalio.IO, 2)
+	for index := range ioLayers {
+		ioLayers[index] = physicalio.New(physicalio.NewRequest{Root: t.TempDir()}).Layer
+	}
+	distributed, err := distribution.New(distribution.NewRequest{IOs: ioLayers})
+	if err != nil {
+		t.Fatal(err)
+	}
+	layer, err := New(NewRequest{
+		IOs:            ioLayers,
+		Config:         Config{Disks: []DriveConfig{{Root: t.TempDir(), Mountpoint: t.TempDir(), WWN: "queue-1"}, {Root: t.TempDir(), Mountpoint: t.TempDir(), WWN: "queue-2"}}},
+		Initialization: InitializationTaskFunc(func(context.Context) (bool, error) { return false, nil }),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := layer.SetDistribution(distributed.Layer); err != nil {
+		t.Fatal(err)
+	}
+	if layer.metricsQueue == nil || layer.metricsInventory == nil {
+		t.Fatal("SetDistribution did not initialize Metrics queue and inventory")
+	}
+	objectID, err := shared.NewObjectID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := distributed.Layer.WriteStripeSet(distribution.WriteStripeSetRequest{
+		Context: context.Background(), ObjectID: objectID, Version: 1, StripeIDs: []storage.StripeID{0},
+		LoadStripe: func(context.Context, storage.StripeID) (distribution.WriteStripeRequest, error) {
+			return distribution.WriteStripeRequest{Context: context.Background(), ObjectID: objectID, StripeID: 0, ChunkSize: 8, Layout: distribution.Layout{Type: distribution.LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte("queued")}, nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := layer.metricsQueue.WaitIdle(ctx); err != nil {
+		t.Fatalf("wait for Metrics reducer: %v", err)
+	}
+	got, err := layer.metricsInventory.GetMetrics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RegisteredPhysicalFileCount != 2 || got.Revision < 2 {
+		t.Fatalf("Metrics inventory after source event: %+v", got)
+	}
+	layer.metricsQueue.Close()
+	if err := layer.metricsQueue.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSetDistributionConnectsExistingOrchestrationGetMetricsToReducer(t *testing.T) {
+	ctx := context.Background()
+	ioLayers := make([]*physicalio.IO, 2)
+	disks := make([]DriveConfig, len(ioLayers))
+	for index := range ioLayers {
+		root := t.TempDir()
+		ioLayers[index] = physicalio.New(physicalio.NewRequest{Root: root}).Layer
+		disks[index] = DriveConfig{Root: root, Mountpoint: t.TempDir(), WWN: fmt.Sprintf("wwn-metrics-connect-%d", index)}
+	}
+	distributed, err := distribution.New(distribution.NewRequest{Context: ctx, IOs: ioLayers})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := orchestration.CreateRoot(orchestration.CreateRootRequest{Context: ctx, Distribution: distributed.Layer, Mode: 0755})
+	if err != nil {
+		t.Fatal(err)
+	}
+	layer, err := New(NewRequest{
+		Orchestration:  root.Layer,
+		IOs:            ioLayers,
+		Config:         Config{Disks: disks},
+		Initialization: InitializationTaskFunc(func(context.Context) (bool, error) { return false, nil }),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := layer.SetDistribution(distributed.Layer); err != nil {
+		t.Fatal(err)
+	}
+	if layer.metricsQueue == nil {
+		t.Fatal("Metrics reducer queue was not initialized")
+	}
+	t.Cleanup(func() {
+		layer.metricsQueue.Close()
+		if err := layer.metricsQueue.Wait(context.Background()); err != nil {
+			t.Errorf("wait for Metrics reducer: %v", err)
+		}
+	})
+	if err := layer.metricsQueue.WaitIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	initial, err := root.Layer.GetMetrics(orchestration.GetMetricsRequest{Context: ctx, SummaryOnly: true})
+	if err != nil {
+		t.Fatalf("GetMetrics after late Distribution wiring: %v", err)
+	}
+	if initial.RuntimeMemory.NamespaceObjectCount != 1 {
+		t.Fatalf("initial reducer Namespace count = %d, want root only", initial.RuntimeMemory.NamespaceObjectCount)
+	}
+	if _, err := root.Layer.Create(orchestration.CreateRequest{Context: ctx, ParentID: root.RootID, Name: "reducer-connected"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := layer.metricsQueue.WaitIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := root.Layer.GetMetrics(orchestration.GetMetricsRequest{Context: ctx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.RuntimeMemory.NamespaceObjectCount != 2 || updated.RuntimeMemory.HeaderIndexEntries != 2 || updated.RuntimeMemory.DirectoryEntryCount != 1 {
+		t.Fatalf("GetMetrics did not return post-event reducer aggregate: %+v", updated.RuntimeMemory)
+	}
+	if updated.Operations["Create"].SuccessCount != 1 {
+		t.Fatalf("GetMetrics did not return reducer-owned Operation counters: %+v", updated.Operations)
+	}
+	if err := layer.metricsQueue.WaitIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The next read must retain the first GetMetrics operation as a reducer event.
+	retained, err := root.Layer.GetMetrics(orchestration.GetMetricsRequest{Context: ctx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retained.Operations["GetMetrics"].SuccessCount == 0 {
+		t.Fatalf("GetMetrics operation was not reduced: %+v", retained.Operations)
 	}
 }

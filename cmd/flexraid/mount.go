@@ -22,15 +22,16 @@ type mountedFilesystem struct {
 }
 
 type filesystemInitialization struct {
-	config                 mountConfig
-	managed                *management.Management
-	rootID                 *shared.ObjectID
-	ioLayers               []*physicalio.IO
-	distributed            *distribution.Distribution
-	cleanupPermissionStore *shared.CleanupPermissionStore
-	pendingLayer           *orchestration.Orchestration
-	stage                  int
-	disk                   int
+	config                       mountConfig
+	managed                      *management.Management
+	rootID                       *shared.ObjectID
+	ioLayers                     []*physicalio.IO
+	distributed                  *distribution.Distribution
+	cleanupPermissionStore       *shared.CleanupPermissionStore
+	pendingLayer                 *orchestration.Orchestration
+	stage                        int
+	disk                         int
+	objectLockDiagnosticsEnabled bool
 }
 
 func (task *filesystemInitialization) SetCleanupPermissionStore(store *shared.CleanupPermissionStore) {
@@ -105,11 +106,12 @@ func (task *filesystemInitialization) Next(ctx context.Context) (bool, error) {
 
 	case 4:
 		created, err := orchestration.CreateRoot(orchestration.CreateRootRequest{
-			Context:      ctx,
-			Distribution: task.distributed,
-			Mode:         0755,
-			UID:          uint32(os.Getuid()),
-			GID:          uint32(os.Getgid()),
+			Context:                      ctx,
+			Distribution:                 task.distributed,
+			Mode:                         0755,
+			UID:                          uint32(os.Getuid()),
+			GID:                          uint32(os.Getgid()),
+			ObjectLockDiagnosticsEnabled: task.objectLockDiagnosticsEnabled,
 		})
 		if err != nil {
 			return false, fmt.Errorf("initialize filesystem root: %w", err)
@@ -126,9 +128,10 @@ func (task *filesystemInitialization) Next(ctx context.Context) (bool, error) {
 
 	case 5:
 		initialized, err := orchestration.New(orchestration.NewRequest{
-			Context:            ctx,
-			Distribution:       task.distributed,
-			CleanupPermissions: task.cleanupPermissionStore,
+			Context:                      ctx,
+			Distribution:                 task.distributed,
+			CleanupPermissions:           task.cleanupPermissionStore,
+			ObjectLockDiagnosticsEnabled: task.objectLockDiagnosticsEnabled,
 		})
 		if err != nil {
 			return false, fmt.Errorf("restore filesystem namespace: %w", err)
@@ -152,7 +155,8 @@ func (task *filesystemInitialization) Next(ctx context.Context) (bool, error) {
 
 func mountFilesystem(config mountConfig) (*mountedFilesystem, error) {
 	rootID := shared.ObjectID{}
-	initialization := &filesystemInitialization{config: config, rootID: &rootID}
+	objectLockDiagnosticsEnabled := os.Getenv("FLEXRAID_OBJECT_LOCK_DIAGNOSTICS") == "1"
+	initialization := &filesystemInitialization{config: config, rootID: &rootID, objectLockDiagnosticsEnabled: objectLockDiagnosticsEnabled}
 	managed, err := management.New(management.NewRequest{Config: config, Initialization: initialization})
 	if err != nil {
 		return nil, fmt.Errorf("create Management: %w", err)

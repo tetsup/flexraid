@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/shared"
 	"github.com/tetsup/flexraid/pkg/storage"
 )
@@ -15,7 +16,9 @@ type IO struct {
 	root             string
 	preservationRoot string
 	logger           *slog.Logger
-	metrics          *metricsCollector
+	metricsPublisher metrics.Publisher
+	metricsDriveID   string
+	metricsMu        sync.RWMutex
 	trace            shared.TraceRecorder
 	lastAccess       atomic.Int64
 	device           *deviceState
@@ -37,6 +40,15 @@ func newLogger(level slog.Level) *slog.Logger {
 	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 }
 
-func (layer *IO) SetTraceRecorder(recorder shared.TraceRecorder) {
-	layer.trace = recorder
+func (layer *IO) SetTraceRecorder(recorder shared.TraceRecorder) { layer.trace = recorder }
+
+// SetMetricsPublisher connects this physical drive's diagnostics to the shared reducer.
+func (layer *IO) SetMetricsPublisher(publisher metrics.Publisher, driveID string) {
+	layer.metricsMu.Lock()
+	if layer.metricsPublisher == publisher && layer.metricsDriveID == driveID {
+		layer.metricsMu.Unlock()
+		return
+	}
+	layer.metricsPublisher, layer.metricsDriveID = publisher, driveID
+	layer.metricsMu.Unlock()
 }

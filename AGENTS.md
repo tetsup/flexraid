@@ -213,9 +213,9 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - Cleanup、Recovery、Scrub 等のレイヤー横断の管理ワークフローでは、必要な論理判断を Orchestration に依頼し、物理ストライプ処理を Distribution に依頼する。意味上 Orchestration を通すべき通常データ操作を、Management から Distribution へ迂回させない。
 - Orchestration / Distribution の内部状態を直接変更しない。各レイヤーが公開する API を通じて操作し、状態の所有者と排他制御の所有者を分離する。
 - Management は Lifecycle / Scheduler による受付可否・優先順位・drain を調停する。独立した Background queue は `Management.RegisterBackgroundWorker` で登録し、低い priority 値を先に選択する。Worker の `RunUnit` は一つの安全単位だけを実行し、Worker 自身は実行ループを持たない。通常のファイルシステム操作を一つのグローバル実行ロックで直列化しない。Management の `stateMu` は初期化済みレイヤー参照・状態フラグの公開と短時間の Snapshot に限り、下位レイヤー API の実行中は保持しない。論理状態の競合は Orchestration が所有する Object ロックグループで保護し、FUSE callback 自身は排他ロックを取得しない。Exclusive / Stop 等は新規操作の受付を止め、実行中の操作が Object ロックグループを解放して完了するのを待つ。
-- Management 自身の操作メトリクスは Management が所有・集計する。監視 API の応答を構成するときは、Orchestration・Distribution・I/O がそれぞれ所有するメトリクス snapshot を各層の公開取得 API から直接取得する。下位層のメトリクスを別の下位層へ渡して再集計させない。Management は表示・集約の窓口であり、各層の統計の所有者にはならない。
+- Management を含む全レイヤーの診断メトリクスは pkg/metrics の単一 Reducer が一元的に所有・集計する。各レイヤーは事象の発生元として型付きイベントを Publish し、他レイヤーの診断集計値を所有・再集計しない。Management は監視応答の構成を担うが、診断集計値を独自に保持しない。Lifecycle、Admission、Scheduler、Worker の実行可否・優先順位など制御に使う状態は診断メトリクスに置き換えず、各制御責務を持つレイヤーが所有する。
 - Cleanup の候補・分類・実行状態は Orchestration が所有し、Management の Background dispatcher が Cleanup の安全単位を実行する。Distribution に独立した Cleanup worker を設けず、Distribution は Orchestration から指定された物理 Version の処理 API を提供する。Management は Cleanup worker の実行単位を選択・Admission し、Orchestration の Object ロックグループ規則を迂回しない。Cleanup の進捗は永続化せず、起動時・再開時に Orchestration が現在状態から候補を再構築する。
-- Management は Background dispatcher を所有し、Writeback / Cleanup 等の独立した Queue / Worker の次の安全単位を選択する。各 Worker は自レイヤーの Queue と候補状態を所有し、Management は候補一覧を複製しない。Management は各単位の実行前に Worker メトリクスを使って優先順位を再評価する。初期優先順位は Writeback を Cleanup より高くする。Worker 失敗時は選択順の最後尾へ移し、他 Worker を先に試す。各 Background 安全単位の開始前に Foreground の実行・待機を確認し、存在する場合は1秒待って再確認する。存在しない場合は待機せず優先順位を調停して一つの安全単位を実行する。安全単位の完了後は直ちに Foreground の確認へ戻り、Foreground が到着しない限り連続実行する。Queue が空の場合の再確認間隔は1秒とする。通常のファイルシステム操作をグローバルロックで直列化せず、論理 Object の競合は Orchestration の Object ロックグループで保護する。
+- Management は Background dispatcher を所有し、Writeback / Cleanup 等の独立した Queue / Worker の次の安全単位を選択する。各 Worker は自レイヤーの Queue と候補状態を所有し、Management は候補一覧を複製しない。Management は各単位の実行前に Worker が公開する制御用の候補・実行状態を使って優先順位を再評価する。診断メトリクスを制御状態の正本として使用しない。初期優先順位は Writeback を Cleanup より高くする。Worker 失敗時は選択順の最後尾へ移し、他 Worker を先に試す。各 Background 安全単位の開始前に Foreground の実行・待機を確認し、存在する場合は1秒待って再確認する。存在しない場合は待機せず優先順位を調停して一つの安全単位を実行する。安全単位の完了後は直ちに Foreground の確認へ戻り、Foreground が到着しない限り連続実行する。Queue が空の場合の再確認間隔は1秒とする。通常のファイルシステム操作をグローバルロックで直列化せず、論理 Object の競合は Orchestration の Object ロックグループで保護する。
 - [ExecutionSchedulerState] Scheduler の共有状態は active / waiting Foreground 数、active Background safe unit 数、Exclusive admission closure、queued / active Exclusive、Stop 要求を保持する。Background safe unit は全 worker を通じて最大一つとする。Background と Foreground は同時実行でき、競合する論理データは Orchestration のロックで調停する。Exclusive 実行中に Bookkeeping が待機する状態は許容する。
 - [ExecutionAdmission] 新規通常 Foreground は Exclusive / Stop による admission closure 後は拒否する。Bookkeeping は closure 後も受け付ける。closure 前に admission 登録済みの Foreground は、キュー投入が Exclusive 要求より後になっても Draining / Maintenance 中は `AcceptedBeforeClosure` として受理し、Exclusive safe unit の開始前または safe unit 間で完了させる。Failed への遷移後にこの例外で通常操作を再開しない。Background は各 safe unit の開始時に active / waiting Foreground がなく、Exclusive admission が開いている場合に限り待機なしで開始できる。Foreground が active / waiting の場合は1秒後に再確認する。実行中 Background safe unit は Foreground の開始を妨げず、Foreground は実際に競合する下位レイヤーのロックだけを待つ。
 - [ExclusiveAdmission] Exclusive / Stop は新規 admission を閉じた後、受付済み Foreground と active Background safe unit がすべて drain され、Exclusive が実行中でない場合に限り次の Exclusive safe unit を開始する。Bookkeeping は Exclusive safe unit の間に処理し、完了後の次の Exclusive unit は Bookkeeping の完了を待つ。
@@ -226,8 +226,8 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 #### Maintenance Policy / Executor
 
 - Management が Background として実行する最適化処理は、実行判断を行う `MaintenancePolicy` と、判断された作業を実行する `MaintenanceExecutor` に分離する。Maintenance は Background 全般の別名ではなく、Management が実行主体となる保守作業を対象とする。Orchestration が実行主体となる Cleanup はこの Policy / Executor の対象外とする。
-- `MaintenancePolicy` は、各 `MaintenanceWorkProvider` が提示する作業候補、Management が候補情報から集計したメトリクス、I/O から取得したドライブ状態、Foreground の受付・実行状況などの Snapshot を入力とし、`MaintenancePlan` を決定する。候補一覧は作業の出所であり、メトリクスは候補の量・物理的な負荷・実行可能性などを集計した判断材料である。Policy は作業の具体的な実行方法を持たず、Executor は省電力・優先度などの判断ロジックを持たない。Cleanup の候補選定・実行判断は Management の Policy に持ち込まない。
-- `MaintenanceWorkProvider` は自レイヤーが所有する状態から、作業候補と計画・実行に必要な情報を読み取り専用 Snapshot として提供する。Management は候補の所有者にならず、候補一覧やレイヤー内部状態を独立した正として複製しない。候補情報と下位レイヤーの物理情報からメトリクスを集計するのは Management の責務とし、実行時には所有レイヤーの公開 API を使用する。
+- `MaintenancePolicy` は、各 `MaintenanceWorkProvider` が提示する作業候補、I/O から取得したドライブ状態、Foreground の受付・実行状況などの制御 Snapshot を入力とし、`MaintenancePlan` を決定する。診断メトリクスは pkg/metrics の Reducer が集計し、Policy の制御状態の正本にはしない。候補一覧は作業の出所であり、Policy は作業の具体的な実行方法を持たず、Executor は省電力・優先度などの判断ロジックを持たない。Cleanup の候補選定・実行判断は Management の Policy に持ち込まない。
+- `MaintenanceWorkProvider` は自レイヤーが所有する状態から、作業候補と計画・実行に必要な情報を読み取り専用 Snapshot として提供する。Management は候補の所有者にならず、候補一覧やレイヤー内部状態を独立した正として複製しない。診断用の候補数・物理サイズ・解放見込み等は、変更イベントを受けた Metrics Reducer が保持・差分更新する。実行時には所有レイヤーの公開 API を使用する。
 - `MaintenancePlan` は順序付きの `MaintenanceBatch` と `MaintenanceWorkItem` で構成する。Batch は Policy が決めた作業のグルーピングであり、ロック範囲ではない。WorkItem は Provider ID、Provider が識別する Work ID、および Policy が判断に使った Disk ID 情報を保持する。
 - `MaintenanceExecutor` は Plan の Batch / WorkItem の順序を変更せず、各 WorkItem について Provider の最小安全単位を一度ずつ実行する。Provider はその WorkItem が完了したかを返し、未完了なら次回も同じ WorkItem を続ける。Executor は計画外の作業を追加せず、Disk ID に対応するドライブ状態を再取得・再判定せず、SpinUp / SpinDown もしない。
 - MaintenanceExecutor は Plan の Batch / WorkItem の順序を維持し、Provider の最小安全単位を実行する。各単位の前後で Scheduler の Background admission permit を取得・解放する。Scheduler は Foreground / Exclusive / Stop との受付・優先順位を調停するが、通常ファイル操作の Object ロックを代替するグローバル排他ロックを設けない。Provider が Object の論理状態を参照・変更する場合は Orchestration の Object ロックグループ規則に従う。
@@ -259,7 +259,7 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - [ReleaseObjectLockCondition] Release は通常の openCount 更新に Object ロックを取得しない。論理削除済み File の最後の open handle を閉じ、削除キューへ登録する場合だけ backing File Object の排他ロックを取得し、取得後に openCount と Deleted 状態を再確認する。
 - [WriteObjectLockCondition] 空データの Write は Object / Stripe のロックを取得しない。非空 Write は backing File Object の排他ロックと必要な Stripe Cache ロックを取得する。
 - [RenameAncestorLockCondition] Rename は source が Directory の場合に限り、Directory descendant 検証で実際にたどる destination ParentID の祖先を共有ロックする。File / HardLink / Symlink の Rename では strict ancestor をロックしない。
-- [CleanupCandidateSnapshotLockScope] Cleanup 候補の再構築・Metrics 用候補評価は読み取り処理として Object と runtimeFile の共有ロックを使い、Stripe Cache Map の参照は stripeCacheMu で保護する。実際の物理 Cleanup は別途排他ロックを取得する。候補キュー Mutex を保持したまま Object ロックを待たない。
+- [CleanupCandidateSnapshotLockScope] Cleanup 候補の初期構築・再構築は読み取り処理として Object と runtimeFile の共有ロックを使い、Stripe Cache Map の参照は stripeCacheMu で保護する。通常の Metrics 更新・取得のために候補全体を再評価・走査しない。候補の変更成立時にイベントを Publish し、Metrics Reducer が診断用候補集計を差分更新する。実際の物理 Cleanup は別途排他ロックを取得する。候補キュー Mutex を保持したまま Object ロックを待たない。
 - [HardLinkCount] 各 backing File の reachable な直接名と HardLink 名の合計は runtimeFile に保持し、backing File の排他 Object ロックおよび runtimeFile.mu の下で Link / Unlink / Rename の遷移時に増減させる。初期化時に Namespace から再構築し、GetAttr はこの値を参照する。通常 API で Namespace 全体を走査して HardLink 数を再計算しない。
 - [OrchestrationMapSynchronization] ObjectMap / HeaderMap / DeletionQueueMap / ProtectedObjectsMap / CleanupCandidateQueue は、それぞれ独立した Map 専用 Mutex で保護する。DirectoryChildrenMap は親 runtimeObject の Object ロック、StripeCacheMap は backing runtimeFile と Stripe Cache の同期で保護する。Map Mutex は Map の Snapshot / Get / Put / Delete の短時間だけ保持し、Object ロック取得待ち・物理 I/O・下位レイヤー呼び出し中に保持しない。Object ロック取得前の Map Snapshot は Map 構造のコピーとして取得し、Object ロック取得後に参照・更新する対象の同一性を再検証する。
 - [OrchestrationAuxiliaryStateSynchronization] InitializationWarnings は専用 RWMutex で保護し、読み取りはロック下での件数取得または detached copy の取得、更新はロック下で行う。内部 slice をロック外で直接走査・変更しない。
@@ -329,7 +329,7 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - 復旧はチャンクの欠落または物理読み取りエラーにより取得できない場合を対象とする。読み取れたデータ同士の内容比較や、全データチャンクが読めた場合のパリティ不一致だけを理由にデータを訂正しない。チェックサム等によるサイレント破損・改ざん検出は保証しない。
 - Distribution は ObjectID + StripeID ごとの最新有効 Version、Version ごとの Chunk / FileKey、配置・復旧状態を所有する。Foreground の Read / Write / Recovery は同一 ObjectID + StripeID の Distribution Stripe ロックで保護する。Read 同士は並行可能とし、Write / Recovery など状態を変更する操作は排他的に実行する。
 - Distribution の共有 map（objects / versions / stripe lock registry）へのアクセスは map RWMutex で保護する。map の参照だけなら RLock、追加・更新・削除なら Lock を使う。map ロックは map の参照・更新中だけ保持し、物理 I/O、Stripe ロックの取得待ち、Chunk の復元・分割などの処理中は保持しない。Stripe ロックの参照を map から取得したら map ロックを解放してから Stripe ロックを待つ。Stripe lock registry の entry は、参照中のロックが別インスタンスへ置き換わらない寿命管理を行う。
-- [DistributionReadOnlyMapSnapshot] `ListObjects` / `ListStripeInfos` / `ObjectDriveIndexes` / `GetMetrics` は Distribution map の読み取り専用 Snapshot を返す。map の参照中は共有ロックを使い、他の Snapshot 読み取りを排他しない。
+- [DistributionReadOnlyMapSnapshot] `ListObjects` / `ListStripeInfos` / `ObjectDriveIndexes` は Distribution map の読み取り専用 Snapshot を返す。map の参照中は共有ロックを使い、他の Snapshot 読み取りを排他しない。メトリクス取得は Distribution map を走査せず、Metrics Reducer が保持する集計 Snapshot を読む。
 - Distribution の map は物理状態の索引であり、論理ファイルの Stripe payload cache ではない。通常の索引には FileKey / Version / Chunk / 配置 / 長さ等のメタデータを保持し、全 Chunk payload を常時保持しない。物理読み込み時の payload は Stripe 単位のローカルバッファで復元し、呼び出し元へ返した後に Distribution が不要な payload を保持し続けない。
 - Distribution の Stripe ロックは、選択中 Version の確定、Stripe の状態変更・commit、および複数 Version にまたがる判断など、同一 Stripe の状態整合性を保護する。個別 Version の物理 Chunk へのアクセスは Version ロックでも保護する。異なる ObjectID + StripeID の処理は、共有 map ロックやデバイス側の制約がない限り並行可能とする。
 - [ConcurrentMutationSafety] 同時実行可能な処理ペアが同じ物理状態範囲を変更する場合、両処理が取得するロックは同時保持できない関係でなければならない。変更対象の重複は Object → Stripe → Version の包含関係で判定し、異なるロック識別子は同じデータを保護しているとはみなさない。
@@ -347,8 +347,8 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - 候補キュー Mutex は Object ロック取得前に解放し、Object / Stripe / Version ロックの取得待ちや物理 I/O と同時に保持しない。処理結果の再登録も物理処理とロック解放の後に行い、候補キューとデータロックの入れ子を作らない。
 - Orchestration の Cleanup は旧 Version、異常・復元不能 Version、論理範囲外の物理 Stripe、および論理削除 Object の物理データを対象とする。最新の復元可能 Version は削除対象にしない。最新 Version の欠損がある Stripe は保全・削除の分類規則に従って扱い、Watermark と Header による判断を省略しない。Stripe 0 を最後にする制約は、Header を含む論理削除 Object 全体の物理削除にのみ適用する。
 - 配置ポリシーは決定せず、Orchestration から渡された配置方針を実際のチャンク配置に反映する。
-- Distribution は Stripe / Chunk の読み書き、Version 選択、復旧、欠損・破損判定、Cleanup など、Distribution 自身の公開操作と内部処理で発生した事象を Distribution の統計として保持・集計する。物理ファイル単位の I/O 成否・エラー回数・物理ドライブ別 I/O 統計は I/O の所有物であり、Distribution に渡して再集計させない。Distribution の統計取得 API は Distribution 自身の統計だけを snapshot として返す。
-- Cleanup 候補件数・物理ファイル長・処理方法別の見込みは Orchestration が保持する分類結果と Distribution の物理配置 Snapshot から集計する。Distribution の `GetMetrics` は Cleanup の論理候補や削除可否を独自に算出しない。削除による物理解放見込みは DeleteOldVersion の物理ファイル長だけを加算し、PreserveAbnormal は解放見込みに含めない。ファイル長はファイルシステムの実割当ブロック数を保証しない。
+- Distribution は Stripe / Chunk の読み書き、Version 選択、復旧、欠損・破損判定、Cleanup など、自身の公開操作と内部処理で発生した事象を型付きイベントとして Metrics Reducer に Publish する。物理ファイル単位の I/O 成否・エラー回数・物理ドライブ別 I/O 統計は I/O がイベントを Publish し、Distribution 側で重複集計しない。Distribution の GetMetrics は Reducer が保持する Distribution 領域の値を返し、Distribution 内部 map を走査して集計しない。
+- Cleanup 候補件数・物理ファイル長・処理方法別の見込みは、Orchestration が候補変更の成立境界で Publish するイベントを Metrics Reducer が保持・差分更新する。Distribution の `GetMetrics` は Cleanup の論理候補や削除可否を独自に算出しない。削除による物理解放見込みは DeleteOldVersion の物理ファイル長だけを加算し、PreserveAbnormal は解放見込みに含めない。ファイル長はファイルシステムの実割当ブロック数を保証しない。
 
 ### I/O
 
@@ -359,7 +359,7 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - デバイス能力・監視項目の対応可否は Initialization 時に一度プローブして確定する。SSD / 回転媒体の種別、スピンドルの有無、SMART 対応、SMART 全体ヘルス判定、温度取得可否、スピン状態・電源状態など、実際に判別できる情報だけを保持する。取得できない情報を推測で補完しない。SMART はデバイス自身の全体ヘルス判定と温度だけを対象とし、SMART 属性一覧・閾値・エラーログは収集しない。
 - 監視値は取得特性に応じて扱う。要求時に低コストかつ非侵襲的に取得できる値はその都度取得する。ドライブが稼働中でなければ取得できない値は、通常の物理 I/O によりドライブが稼働した機会に取得する。I/O は物理 I/O 活動を把握し、前回取得から 1 分以上経過した対象値を稼働中に更新する監視ループを管理する。監視のために電源状態を先に問い合わせて稼働可否を判定したり、監視だけを目的にスリープ中のドライブへアクセスして起動させたりしない。
 - 監視値には取得元・最終取得時刻・取得状態を付け、未対応・取得不能・未取得を区別する。スピン状態や電源状態を取得できない場合も推測しない。
-- 物理ファイル操作の成功・失敗・所要時間、読み取りエラー発生回数、FileKey のエラーユニーク数、直近 1,000 処理はドライブ別・操作別に I/O が集計する。I/O の監視統計を取得する公開 API は `GetMetrics` 一つとし、独立した snapshot を返す。GetMetrics 自身は物理操作カウンターに含めない。
+- 物理ファイル操作の成功・失敗・所要時間、読み取りエラー発生回数、FileKey のエラーユニーク数、直近 1,000 処理は、I/O がドライブ別・操作別の型付きイベントとして Publish し、Metrics Reducer が集計する。I/O の GetMetrics は Reducer が保持する I/O 領域の値を返す。GetMetrics 自身は物理操作カウンターに含めない。
 - I/O は物理操作・デバイス状態取得・デバイス制御の機構を提供する。Cleanup の候補選定・分類・許可判断は Orchestration の責務とし、I/O はそれらのポリシーを持たない。SpinDown など Cleanup 以外の電源運用ポリシーは Management が担当する。
 
 ### FUSE
@@ -399,7 +399,7 @@ I/O -> Platform
 - Distribution と Management は Platform から OS 固有のファイルシステム容量・デバイス情報を取得できる。Management は Platform を通じてドライブ状態の観測・制御を行う。Platform はそれらの判断ポリシーを持たない。
 - OS 固有のデバイス・容量処理は Platform に集約し、物理ファイル操作は I/O の公開 API に統一する。各実装は `pkg/platform/` と `pkg/io/` にそれぞれ隔離する。
 - Management から Distribution への直接呼び出しは、管理タスク・監視など、論理ファイル操作を必要としない責務に限る。通常のファイルデータ操作を Orchestration 経由から迂回させない。
-- 下位層は上位層の型・状態・実装を参照しない。下位層から上位層への callback で依存グラフに逆向きの辺を作らない。結果・統計は下位層の公開 API を通じて上位層が取得する。
+- 下位層は上位層の型・状態・実装を参照しない。下位層から上位層への callback で依存グラフに逆向きの辺を作らない。操作結果は下位層の公開 API を通じて上位層が取得する。診断メトリクスは各レイヤーが Metrics Publisher にイベントを Publish し、上位層を経由せず Metrics Reducer が一元集計する。
 - 依存関係は DAG とし、循環依存を作らない。
 
 ### 現行実装からの移行
@@ -459,7 +459,7 @@ I/O -> Platform
 - [BackgroundWritebackFailure] Writeback の Commit が失敗した場合は Watermark を進めず、対象 Object の Dirty State を解除しない。Management は失敗した Worker を次の選択順の最後尾へ移し、他の実行可能 Worker を先に選択する。異常時のフォールバック動作は別途定義し、この再試行順序に含めない。
 - [BackgroundWritebackFsync] Fsync は Writeback Queue を参照・変更せず、Dirty State と既存の Object / Stripe Lock によって永続化する。Fsync が Dirty State を解除した後に Worker が古い Queue item を取得した場合、Worker はロック取得後の Dirty State 再確認で Clean を検出して何もせず終了する。
 - [BackgroundWorkIndependence] Writeback と Cleanup はそれぞれ独立した Queue / Worker とし、互いの処理を呼び出さず、同一の処理単位として連結しない。一方の Worker が保持する Object / Stripe Lock を他方の処理まで保持しない。Management が共通 Scheduler を通じて実行機会を調停する。
-- [BackgroundWorkArbitration] Writeback と Cleanup の実行優先順位は Management Background dispatcher が各安全単位の実行前に最新メトリクスを用いて決定する。初期方針は Writeback を Cleanup より優先する。メトリクスに基づく優先順位変更の判断ロジックおよび閾値は別途定義し、この仕様では固定しない。
+- [BackgroundWorkArbitration] Writeback と Cleanup の実行優先順位は Management Background dispatcher が各安全単位の実行前に Worker が公開する最新の制御用候補・実行状態を用いて決定する。診断メトリクスは制御判断の正本にしない。初期方針は Writeback を Cleanup より優先する。制御用の候補・実行状態に基づく優先順位変更の判断ロジックおよび閾値は別途定義し、この仕様では固定しない。
 - [CacheEvictionEligibility] キャッシュは dirty ではなく、かつ対象 Object がロックされていない場合に限り、解放可能とする。解放可否の判定と解放は、Object の利用・ロック取得との競合で使用中のキャッシュを解放しないよう同期する。
 - [CacheMemoryBound] Runtime Object Cache のメモリ使用量は実装で定める上限を超えてはならず、上限を超えないよう解放可能なキャッシュを適宜解放する。解放方式・順序・タイミングの具体的なアルゴリズムは規定しない。
 - Cache の Get / Put / Delete を含む各操作は、対象 ObjectID の Object ロックグループを先に取得してから Map ロックを取得する。ロック順序は常に Object ロックグループ → Map RWMutex とし、Map ロックを保持したまま Object ロックグループの取得を待たない。
@@ -712,26 +712,41 @@ frcon
 - `frcon` と `flexraid` はそれぞれ正式な実行ファイル名とし、長い別名やシンボリックリンクによるエイリアスを前提にしない。
 - Go のコマンド配置は `cmd/frcon` と `cmd/flexraid` を基本とし、生成される実行ファイル名も各ディレクトリ名に合わせる。
 
-### レイヤー別メトリクス API と所有権
+### Metrics Reducer とイベント契約
 
-- Management / Orchestration / Distribution / I/O の各レイヤーは、監視統計を取得する公開関数を一つだけ提供し、関数名は `GetMetrics` とする。Request / Response 型は各レイヤー固有とし、取得結果は内部状態を共有しない整合した snapshot とする。個別統計ごとの公開 getter を増やさず、追加項目は同じ `GetMetrics` Response に含める。
-- 各レイヤーの統計は、その事象が発生したレイヤー自身が保持・集計する。下位レイヤーの物理ファイル統計やエラー履歴を上位レイヤーへ渡して再集計させない。上位レイヤーの操作結果と下位レイヤーの操作結果は、それぞれ独立した操作結果として記録する。
-- Management は各レイヤーの `GetMetrics` を直接呼び出して snapshot を取得し、監視応答としてまとめる。Management は統計の所有者ではなく、他レイヤーの内部 map / slice を直接参照しない。物理 I/O 統計は I/O の GetMetrics から取得し、Management が設定上の drive_name と対応付ける。Distribution を経由して物理 I/O 統計を取得したり、Distribution に物理 I/O 統計を転送したりしない。
-- I/O は物理ドライブ上で実行した物理ファイル操作の統計を所有する。Distribution は Stripe / Chunk の操作・復旧・欠損判定等、Distribution 内で発生した事象の統計を所有する。Orchestration は Object / 論理ファイル単位の操作・欠損判定等の統計を所有する。Management は Management 自身の公開操作の統計を所有する。
-- 既存の個別統計取得 API は `GetMetrics` に統合する。特定レイヤーの統計を別のレイヤーの統計として再公開しない。
+イベント発行元の網羅性は API 単位ではなく、各イベント追加関数の呼び出し元（Go の関数＋呼び出し箇所）単位で管理する。全レイヤーの呼び出し箇所、旧集計経路、初期 seed、未対応の状態遷移イベントは spec/metrics-event-producer-inventory.md を正本として追跡する。同ファイルで「発行あり」となっていても、状態変更との対応・payload の正確性・Publish 時のロック状態・reducer の反映テストが確認されるまでは PASS としない。状態変更箇所に必要なイベントがない場合は、イベント契約と発行元を同ファイルへ追加してから実装する。
 
-### 実行統計・欠損状態・エラー観測
-
-- 各レイヤーは、自身が公開する各操作（コマンド/API）について成功数・失敗数を個別に集計する。操作名とレイヤーを集計キーに含め、異なる操作やレイヤーの結果を一つの総数へ潰さない。Management は自身の操作統計を所有し、下位レイヤーの統計は各所有レイヤーから snapshot として取得・集約する。
-- I/O の物理操作統計・エラー統計は物理ドライブごと、かつ操作ごとに集計する。Distribution / Orchestration / Management はそれぞれ自身の操作ごとに成功数・失敗数を持つ。上位操作の失敗と下位操作の失敗は別々の事象として記録し、単純加算して同じ失敗として扱わない。
-- 読み取りエラーは発生回数とユニーク対象数を分離する。物理層では物理ファイル（FileKey）単位で、ドライブごと・I/O 操作ごとにエラー対象のユニーク数と発生回数を記録する。同じ物理ファイルへの再試行はユニーク数を増やさず、発生回数だけを増やす。
-- 物理ファイルの欠損状態は FileKey を識別子とするメモリ上の状態リストで保持し、ドライブごとに復旧可能な欠損ファイルと復旧不可能な欠損ファイルのユニーク数を分けて集計する。読み取りエラーが発生したことだけで欠損と断定せず、確認された欠損状態・復旧判定を別に保持する。
-- 論理層では ObjectID 単位で、読み取りエラーのユニーク数・発生回数、復旧可能な欠損を持つ論理ファイル数、復旧不可能な欠損を持つ論理ファイル数を分けて集計する。論理ファイルの復旧可能性は Stripe / Chunk の物理状態から論理ファイルとして判定し、物理ファイルの件数を単純合算しない。 `Orchestration.GetMetrics` は論理操作別の成功・失敗数、累積所要時間、直近 1,000 件の成功・失敗・所要時間・エラー種別を返す。ObjectID ごとの読み取りエラー発生数・ユニーク数と直近 1,000 件の発生数・ユニーク数・エラー種別も返す。論理欠損対象は ObjectID のメモリ上の集合として保持し、起動時および `GetMetrics` 時に Distribution の詳細 Stripe / Version snapshot から再構築する。読み取りエラー履歴・累積カウンターは再起動後に復元しない。Context のキャンセル・期限切れはデータ読み取りエラー対象に含めない。
-- 各レイヤー・各操作について、累積の成功数・失敗数・エラー発生回数に加え、直近 1,000 処理の成功数・失敗数・エラー発生回数を保持する。直近 1,000 処理は操作単位で独立した固定長履歴とし、I/O はさらに物理ドライブごとに分ける。処理が 1,000 件未満の場合は存在する全件を対象とし、分母となる実処理数も返す。
-- 欠損対象リスト、ユニークエラー対象リスト、累積カウンター、直近 1,000 処理の履歴はメモリ上だけに保持する。再起動後の復元・永続化は行わず、起動時にストレージ状態から再構築できる欠損状態のみ再構築する。読み取りエラーの過去履歴やカウンターをストレージ走査から推測・復元しない。
-- 必要な監視カウンターは外部の監視側が Status / Inspect 等の取得 API を定期的に呼び出して保存する。FlexRAID 自身は監視カウンターを永続化しない。詳細な個別事象の履歴が必要な場合はログを使用し、集計カウンターの代わりに無制限のイベント履歴をメモリ保持しない。
-- ログには調査に必要な操作名、レイヤー、対象識別子（物理ファイル・ドライブ・Object 等、該当する範囲）、結果、エラー、および所要時間を記録する。ログは詳細履歴の参照手段であり、監視用カウンターはログを再解析して生成する設計にしない。
-- カウンター・状態リスト・リングバッファは同時 I/O / 操作から安全に更新・snapshot 取得できるよう同期する。公開 API は内部 map / slice を共有せず、整合したコピーを返す。
+- Management / Orchestration / Distribution / I/O の全レイヤーの診断メトリクスは、pkg/metrics の単一 Metrics Reducer が所有・集計する。各レイヤーは事象の発生元として型付きイベントを Publish し、レイヤー内に診断用の集計状態や履歴を別途保持しない。イベント発行元は集計結果を直接変更せず、Reducer 以外が集計状態を更新しない。
+- Metrics はレイヤー横断の診断集計の唯一の所有者とする。内部では Runtime / Management / Orchestration / Distribution / I/O / Inventory など責務ごとの構造体・Map を保持してよいが、公開する集計状態・イベントキュー・Reducer は一元化する。Map は動的な識別子別集計に、構造体は固定項目の集計に使用する。制御状態・業務状態・永続データを Metrics に移管しない。
+- 各イベントは一意なイベント ID、イベント種別、発生元、安定した source identity、および変更対象の型付き payload を持つ。操作統計はレイヤーと操作名を識別し、I/O 統計は物理ドライブと操作名を識別する。異なるレイヤー・操作・ドライブの結果を同じ集計キーに混在させない。
+- 各レイヤーの操作完了、I/O 完了・失敗、読み取りエラー、Distribution の Chunk / Stripe / Version 変更、Integrity / Recovery の観測、Runtime gauge の変更、Cleanup candidate の変更は、事象の確定境界で対応するイベントを Publish する。上位操作と下位操作は別々の事象として記録し、それぞれの操作結果として集計する。
+- Management 自身の公開操作の診断統計もイベントとして Publish し、Metrics Reducer が集計する。Lifecycle、Admission、Scheduler、Background dispatcher、Worker の生存・実行・待機・優先順位など、制御に使用する状態は診断メトリクスと分離し、各制御責務を持つレイヤーが正本として保持する。Management の Status / Inspect API の情報契約は後続の Status / Inspect 節に従う。
+- 既存の個別統計取得 API は各レイヤーの GetMetrics に統合する。GetMetrics は Metrics Reducer が保持する該当領域の値を取得し、各レイヤーの内部 map を走査して集計しない。Management は監視応答を構成するが、診断統計を再集計しない。物理 I/O 統計と設定上の drive_name の対応付けなど、表示用の関連付けは Management が行ってよい。
+- 各レイヤー・各操作について、累積の成功数・失敗数・エラー発生回数、累積所要時間、および直近 1,000 処理の成功数・失敗数・エラー発生回数・所要時間を Reducer が保持する。直近 1,000 処理はレイヤー・操作単位で独立した固定長履歴とし、I/O はさらに物理ドライブごとに分ける。処理が 1,000 件未満の場合は存在する全件を対象とし、分母となる実処理数も返す。
+- 読み取りエラーは発生回数とユニーク対象数を分離する。物理層では FileKey 単位で、ドライブ別・I/O 操作別にユニーク数と発生回数を記録する。同じ物理ファイルへの再試行はユニーク数を増やさず、発生回数だけを増やす。論理層では ObjectID 単位で同様に集計する。Context cancellation / deadline exceeded はデータ読み取りエラーに含めない。
+- 物理ファイルの欠損状態は FileKey を識別子とする Reducer 管理の Inventory として保持し、ドライブごとに復旧可能・復旧不可能な欠損ファイルのユニーク数を集計する。読み取りエラーだけで欠損と断定せず、確認された欠損状態・復旧判定を別のイベントとして扱う。
+- 論理層の Recoverable / Unrecoverable Missing は Stripe / Chunk の物理状態から論理ファイル単位で判定し、物理ファイル件数を単純合算しない。登録物理ファイル件数は Stripe 単位で保持し、Object 単位の件数と論理 Missing 分類は所属 Stripe の寄与から Reducer が差分更新する。Object の論理 Missing 分類は一つでも Unrecoverable な Stripe があれば Unrecoverable、そうでなく Recoverable な Stripe があれば Recoverable とする。
+- 欠損対象リスト、ユニークエラー対象リスト、累積カウンター、直近 1,000 処理の履歴はメモリ上だけに保持する。再起動後の復元・永続化は行わず、確認済み Missing 状態は起動時のストレージ走査から推測・復元しない。起動後の通常 Read 経路で欠損が確認された時点から追跡する。
+- 監視カウンターは外部の監視側が Status / Inspect 等の取得 API を定期的に呼び出して保存する。FlexRAID 自身は診断カウンターを永続化しない。詳細な個別事象の履歴が必要な場合はログを使用し、集計カウンターの代わりに無制限のイベント履歴をメモリ保持しない。
+- ログには調査に必要な操作名、レイヤー、対象識別子（物理ファイル・ドライブ・Object 等、該当する範囲）、結果、エラー、および所要時間を記録する。ログは詳細履歴の参照手段であり、監視用カウンターはログを再解析して生成しない。
+- Reducer の状態は同時 Publish / Apply / GetMetrics から安全にアクセスできるよう同期する。公開 API は内部 Map / slice を共有せず、整合した detached copy を返す。Reducer の排他区間はイベント適用と保持値の取得に限定し、物理 I/O・レイヤー間 API 呼び出し・ログ出力などを含めない。
+- [MetricsInitialState] 起動時の各レイヤーの初期集計寄与は、一貫した初期 Snapshot から構築し、イベント適用と競合しない単一の初期化境界で Reducer に bootstrap する。初期構築完了前に GetMetrics を公開しない。Inventory の初期状態は Distribution の詳細 Stripe / Version メタデータから構築するが、実ファイルの欠損確認は行わない。Cleanup candidate の初期詳細も初期寄与に含める。
+- [MetricsMutationCoverage] Metrics 対象状態の各変更は、変更種別・イベント種別・発生元・安定した source identity・payload 型・Reducer の更新責務・影響項目を定義し、変更確定境界から差分適用までを追跡可能にする。正本は spec/metrics.cue の #MetricsMutationCoverage とする。
+- [MetricsIdempotency] 同一の状態変更イベントが再配送・再試行されても、そのイベントの Metrics 寄与は一度だけ反映する。イベント識別子と適用済み状態を用い、重複適用による二重計上を防ぐ。
+- [MetricsAggregateIntegrity] 公開する集計値は各レイヤーから Publish された寄与を Reducer が合成した値とし、各事象の確定済み状態と一致させる。診断メトリクスは制御状態の正本にせず、制御状態から診断値を逆算して制御判断に使用しない。
+- [MetricsDeltaApplication] 差分イベントは対象 source の旧寄与を新寄与で置換し、宣言された変更種別の影響項目だけを変更する。イベントの適用を一度だけ行い、削除・変更後に旧状態の寄与を残さない。初期構築と差分更新は同じ寄与・集計モデルを使用する。
+- [MetricsFileInventory] Distribution の物理ファイル件数は Stripe 単位の寄与として保持し、Object 単位の件数と論理 Missing 分類は所属 Stripe の寄与から Reducer が算出・保持する。
+- [MetricsInventoryMutationCoverage] 物理ファイル作成・Present / Missing に応じた削除・Read で確認した欠損・修復・Namespace Unlink の各イベントについて、型付き payload、発生元、Stripe inventory / FileKey 単位の変更項目を定義する。物理イベントは FileKey を、Unlink は ObjectID を運ぶ。物理イベントは Object 単位の Recoverable / Unrecoverable Missing 件数も更新対象とし、その唯一の所有者は Metrics Reducer とする。発生元は CUE の eventSource を正とし、変更確定境界で Metrics Publisher に登録する。イベント発生元は Inventory を直接変更せず、Inventory.Apply を呼ぶのは Metrics の単一 Reducer だけとする。Unlink は Namespace 到達可能性だけを変更し、登録物理ファイル件数・Missing 状態を変更しない。
+- [MetricsStripeDelta] Stripe inventory の差分は同一 Stripe の旧寄与を新寄与へ一度だけ置換し、該当 Object の集計だけを更新する。他 Object の Stripe / Object inventory を走査しない。
+- [MetricsIndependentProcessing] Metrics EventQueue は unbounded FIFO とし、Publish はイベントのキュー登録までで戻る。単一 Reducer が登録順に revision を割り当てて適用し、Reducer ロックと Queue ロックを独立させる。Close は受理済みイベントを drain して終了し、適用エラーは記録・通知する。
+- [MetricsInvalidEventHandling] EventQueue が受理したイベントは共通 Reducer 境界で payload validation と状態遷移を検証する。Conflict / invalid payload / invalid transition は当該イベントだけ適用拒否し、invalid event log と単調増加カウンターへ記録する。Producer へ Reducer エラーを返さず、FIFO の後続イベント処理を継続する。Publish は nil event・context cancellation・queue closed など受付自体が成立しない場合だけ同期エラーを返す。
+- [MetricsPublishOutsideSourceLock] 各発行元は状態変更の確定境界で immutable な差分 payload を確定し、状態所有ロックを解放してから Publish する。Publish 中に状態所有ロックや発行順序制御ロックを保持しない。発行順序が必要な source は、変更順と同じ順序でローカル FIFO に payload を積み、FIFO の drain と EventQueue への Publish は source lock の外で行う。Publisher の同期区間は EventQueue への enqueue に限定し、Reducer の処理完了を待たない。
+- [MetricsEagerAggregateRead] SummaryOnly の GetMetrics は Reducer が保持する集計値を RLock で O(1) 取得する。詳細 GetMetrics は一度の Snapshot 取得で同一 revision の各領域を読み取る。いずれも遅延評価や Distribution / Namespace / Stripe Cache / Cleanup inventory の再走査、全 Object Lock の取得を行わない。診断情報は保持済みリングバッファ・Map・リストから応答分だけをコピーし、そのコピー量は返却データ量に比例する。
+- [MetricsRuntimeEventContract] Namespace / queue / protected-object / warning / file-cache の Runtime state 変更は、変更成立境界で identity と変更された source facts を持つ型付き event として Publish する。Producer は Metrics contribution / aggregate / old-new delta を計算しない。Reducer が source identity ごとの prior facts を保持し、event payload を適用して集計値を差分更新する。Cleanup candidate も候補単位の source facts を event 化し、集計値や全候補一覧を Producer に作らせない。Orchestration の現行 RuntimeContribution patch 経路はこの契約への移行対象であり、完了扱いしない。
+- [MetricsOperationEvent] 全レイヤーの各操作完了はレイヤー・operation 名・成否・所要時間・失敗種別を持つ event として Publish する。I/O は物理 drive identity も含める。全期間の成功 / 失敗件数・所要時間と直近 1,000 件の窓は Reducer が同時に更新する。成功時は成功数のみ、失敗時は失敗数と該当 error type のみを増やし、処理時間は必ず一度だけ加算する。
+- [MetricsReadErrorEvent] Read の診断対象エラーは対象 ObjectID または FileKey・エラー種別・発生元を持つ event として Publish する。context cancellation / deadline exceeded は Read error 集計へ登録しない。全期間の対象別件数・ユニーク対象数と直近 1,000 件の窓は Reducer が更新する。同一対象の再発は occurrence のみを増やし、新規対象の初回発生時だけ unique 数を増やす。
+- Distribution 由来の Missing は、通常 Read 経路で物理ファイルの欠損が確認された場合にだけ記録し、修復・置換のコミット時に解除する。起動時の物理ファイル列挙から Missing を推測しない。物理ファイルイベントは登録件数・Missing 件数・recoverability・Object 単位の論理欠損分類を同じ Reducer 内で更新する。Unlink は Namespace の到達可能性と Cleanup 候補だけを変更し、登録物理ファイル件数・Missing 状態・論理欠損分類を変更しない。Cleanup candidate の件数・物理サイズ・解放見込み・候補詳細は同一イベントで置換する。
+- spec/check-metrics-links.sh は CUE の mutation ID と event kind が Go 実装コメント・Go テストコメントの両方に存在することを CI で照合する。このコメント照合は ID / kind の付け忘れを検出するが、AST による未注釈の state write 検出や、コメントが示す実装経路の意味的な正しさまでは保証しない。
 
 ### Status / Inspect の情報契約
 
@@ -752,3 +767,186 @@ frcon
 - `inspect` は監査用の完全な snapshot とする。構成・デバイス識別情報・Namespace / Object / Stripe / Version / Chunk の監査情報、Cleanup 候補の詳細とサイズ、容量見積もり、統計および取得時刻を含める。全走査が必要な情報は走査結果であることと実施時刻を明示し、未実施の値をゼロとして扱わない。
 - Cleanup Schedule は `status --detail` の Cleanup 情報内に、Cleanup の状態・Policy などと同列の情報項目として含める。`inspect` にも監査情報として含める。独立した公開関数・RPC・CLI コマンドは設けず、Status / Inspect の各応答に含める。スケジュールの設定・変更・無効化機能は別途要件が確定するまで追加しない。
 - Controller API / Worker API の RPC 名や Response 型は、上記の用途を混同しないよう Status と Inspect を別操作として定義する。
+
+## Metrics Event Catalog (required design contract)
+
+### 実装進捗チェックポイント（2026-12-26）
+
+- [x] Producer / Reducer の責務境界を明文化。Producer は mutation owner が保持する identity と source facts のみを immutable event にして渡し、集計・差分・分類計算は Reducer が行う。
+- [x] Distribution の旧 `captureObjectMetricsLocked` / `DistributionStripeContributionChanged` whole-Object 再集計経路を削除。
+- [x] Distribution の Version metadata / membership、Chunk membership、Missing / Restored、Version classification、current Stripe classification を型付き event と Reducer retained state に接続。
+- [x] Distribution の Object / Stripe reference union、detail projection、bootstrap seed、publisher 接続前 IntegrityError 保留を Reducer 経路へ接続。
+- [x] Physical file removal の状態を mutation boundary で capture。Publish helper 内の sibling Version chunk scan を削除。
+- [x] Distribution の集計・detail テスト、全 Go test、CUE suite、metrics traceability check を実行。
+- [x] Orchestration WritebackQueue を QueueEntryID identity event へ移行。各 enqueue occurrence は ObjectID が重複しても独立 ID を持ち、dequeue はその ID を除去、retry は新しい ID で FIFO tail に追加。
+- [x] Orchestration `putObject` / `deleteObject` / `putHeader` / `deleteHeader` を ObjectID membership fact event に移行。Object map と Header map は独立した Reducer identity set を持ち、追加・削除・置換・重複・未登録削除を区別する。
+- [x] Orchestration bootstrap で Object map / Header map の ObjectID 集合を別々に seed し、snapshot 完全性と identity uniqueness を検証し、件数は Reducer が identity から導出。mutation owner map lock 下で event を FIFO queue に enqueue し、Publish / reducer 処理は map lock 解放後に実行。
+- [x] Object / Header の重複追加・置換・重複削除・相互独立性、および Producer が membership transition のみ発行することをテスト。旧 namespace aggregate producer を撤去。
+- [x] Namespace / Header の fact event 契約を CUE の domain event catalog に追加。
+- [x] Directory entry を `ParentID + Name + ObjectID + ObjectKind + Present` fact event に移行。Reducer は ParentID ごとの Name index を保持し、同一 slot の重複追加・未登録削除は no-op、異なる identity の slot 上書きは conflict とする。
+- [x] Create / Mkdir / Symlink / Link / Unlink(File / Symlink / HardLink) / Rmdir / Rename(Directory / Symlink direct move, File / HardLink link+unlink) / Rename destination replacement の全 `children` mutation site を突合し、各 remove/add branch から fact event を enqueue。
+- [x] Bootstrap は全 Object の shared lock を取得して Namespace snapshot cut を確定し、Directory entry identity を seed。snapshot 中の mutation は pending FIFO に残し、Object lock group 解放後にのみ Publish する。Reducer が bootstrap identity 件数から DirectoryEntryCount を導出し、Producer は件数を計算しない。
+- [x] Directory entry の duplicate / conflicting slot / absent remove / bootstrap seed / concurrent parent mutation / Publish outside parent lock / Rename replacement のテストと CUE event fixture を追加。旧 `DirectoryEntryContributionChanged` と `MutationDirectoryEntryAddedRemoved` の Go 実装・Reducer patch を削除。 Traceability: 16 mutations / 28 event kinds.
+- [x] Orchestration Object / Header / Directory entry 移行の検証: `go test ./...`、focused race / concurrency tests、CUE 289 fixtures、Metrics traceability、gofmt / diff check を実行。FUSE/gRPC 実マウント統合は `/dev/fuse` がないため未実施。
+- [x] SymlinkTargetBytes を `OrchestrationSymlinkTargetChanged{ObjectID, TargetBytes, Present}` に移行。Reducer は ObjectID ごとの target length を保持し、追加・置換・削除の集計を差分更新。削除 Producer は旧 length を計算・送信しない。
+- [x] Bootstrap は all-Object shared-lock snapshot から loaded Symlink targets を seed し、Namespace Object map / Header index にない target identity を拒否。NamespaceObjectCount / HeaderIndexEntries / DirectoryEntryCount / SymlinkTargetBytes も初期 identity facts から導出し、Producer numeric source values を使わない。
+- [x] Symlink duplicate / same-length replay / target-length replacement / absent remove / bootstrap seed / seeded unlink、Publish after owner lock release、および CUE create/remove payload validation を追加。旧 `SymlinkTargetContributionChanged` と `captureInitialRuntimeMetricsLocked` の target length 合計走査を削除。Traceability: 16 mutations / 29 event kinds; CUE 292 fixtures。
+- [x] ProtectedObject を `OrchestrationProtectedObjectChanged{ObjectID, Present}` に移行。Reducer は ObjectID identity set を保持し、追加・重複・解除・未登録解除を差分更新。現行 Orchestration には稼働中の解除 producer がないことを確認し、Present=false は将来用として reducer の membership removal / absent no-op を検証。
+- [x] InitializationWarning を `OrchestrationInitializationWarningChanged{ObjectID, Reason, Present}` に移行。identity は ObjectID + reason。完全一致の重複のみ no-op、同一 Object の別 reason は別 warning。現行 Orchestration には稼働中の解消 producer がないことを確認。
+- [x] Bootstrap は ProtectedObjectsMap と warnings slice を各 owner lock 下で snapshot し、Namespace identity facts として seed。Reducer は Object map / Header index 所属、duplicate identity、warning reason、Producer numeric count のゼロを検証し、件数を identity から導出。
+- [x] ProtectedObject / InitializationWarning の duplicate / distinct reason / reducer removal / unknown Object conflict / bootstrap seed / Publish outside owner lock テスト、CUE の duplicate ProtectedObject / duplicate warning / missing Header / numeric contribution / empty reason rejection を追加。旧 numeric contribution event / reducer patch を削除。Traceability: 16 mutations / 31 event kinds; CUE 297 fixtures。
+- [x] DeletionQueue を `OrchestrationDeletionQueueEntryChanged{ObjectID, Present}` に移行。DeletionQueue は ObjectID set であり、重複 enqueue / 未登録 remove は no-op。Reducer が ObjectID membership から件数を差分導出し、Namespace に存在しない Object の enqueue は conflict。
+- [x] Bootstrap は DeletionQueueMap を専用 lock 下で snapshot し、`deletion-queue` source の `DeletionQueueObjectIDs` として seed。Fallback publisher も同じ identity facts を seed。Producer numeric count と旧 `DeletionQueueContributionChanged` / MutationID patch は削除。
+- [x] DeletionQueue duplicate add / absent remove / bootstrap seed / unknown Object / duplicate or wrong-source bootstrap identity / numeric contribution rejection / Publish outside owner lock を検証。CUE は identity event payload と空 ObjectID rejection、aggregate source ownership / membership を定義。Traceability: 16 mutations / 32 event kinds; CUE 298 fixtures。
+- [x] WritebackQueue を `OrchestrationWritebackQueueEntryChanged{QueueEntryID, ObjectID, Present}` に移行。QueueEntryID は Orchestration layer 内の単調増加 ID。重複 ObjectID は別 occurrence として保持し、dequeue は exact ID を削除、retry は新 ID で FIFO tail に enqueue。
+- [x] Reducer は QueueEntryID -> ObjectID を保持。duplicate add / absent remove は no-op、同一 QueueEntryID の異なる ObjectID は conflict。stale Object の通知は Queue の実際の lifecycle に合わせて許容し、Namespace membership へ誤って結合しない。
+- [x] Bootstrap は writebackQueueMu 下で FIFO entry identities を snapshot し、`writeback-queue` source と fallback publisher の両方から seed。Producer numeric count / 旧 WritebackQueueContributionChanged を削除。
+- [x] FIFO duplicate ObjectID / monotonic QueueEntryID / dequeue / retry new ID / stale notification / duplicate bootstrap ID / zero ID / wrong source / numeric contribution / Publish outside queue・file・Object locks を検証。CUE で QueueEntryID > 0、identity-derived aggregate、duplicate bootstrap ID rejection を追加。Traceability: 16 mutations / 33 event kinds; CUE 300 fixtures。
+- [x] EventQueue 共通 invalid-event handling を実装。payload validation / reducer conflict は Publish で Producer に返さず、Reducer worker で log・InvalidEventCount 加算・当該イベント拒否を行い、後続 FIFO event を継続する。invalid payload と状態 Conflict の後に正常イベントが適用されることをテスト。
+- [x] `StripeCacheEntries` / `StripeCacheDataBytes` は `runtimeFile` の共通 map mutation 境界で変更対象だけを更新し、absolute total と単調増加 source revision を同時に event payload へ記録する。Read-through / Write / Truncate / SetAttr / Evict の map mutation を同じ関数へ集約し、Object lock 解放後に Publish する。Reducer は source revision の古い event を無視する。bootstrap の初期値取得だけは map snapshot を許可。検証: Read-through / Write の実経路、追加・置換・削除の連続 absolute payload、Publish 時の map / File / Object lock 解放、source revision 逆順適用をテスト。CUE revision contract と全 mutation traceability を検証。
+- [ ] `ZeroStripeRangeCount` は各 range identity の追加・削除 event へ移行し、bootstrap 以外の再走査を撤去する。
+- [x] `StripeCacheLockEntries` は Stripe lock-set の entry 生成・最終解放境界で owner-maintained absolute count fact を発行する。複数 holder / waiter による同一 Stripe lock identity の共有中は count を重複加算せず、lock-set mutex 解放後に dispatch する。初期値の取得だけは bootstrap snapshot に残す。
+- [ ] Cleanup candidate は `rebuildCleanupCandidateQueue` が候補を再構築して group contribution を発行する。候補 FileKey ごとの source fact と Reducer 側の group/index を実装する必要がある。
+- [x] ProtectedObject / InitializationWarning の全 mutation site を repo 全体で突合。ProtectedObject は初期 state 構築時の追加と `addProtected`、InitializationWarning は `addInitializationWarning` の append のみ。稼働中の解除・解消 producer は存在しないことを確認し、架空の解除 branch は追加しない。
+- [ ] IO / Management / Orchestration の全 public operation wrapper と ReadError producer の success/error/early-return exactly-once 監査。
+
+このチェックポイントは Distribution と Orchestration の完了範囲および残件を分離する。全レイヤーの Producer 網羅性を PASS とするものではない。次の作業単位は Stripe cache / ZeroStripeRange / StripeCacheLock の mutation owner audit と fact event 移行。
+
+
+この一覧は `GetMetrics` が公開する全診断メトリクスを、Reducer が保持・更新するために必要なイベントへ完全対応付けるための開発ゲートである。依存関係の正本グラフは `spec/metrics-dependency-graph.md` とし、各 API leaf field から Reducer state / Apply handler / Event kind・payload / 全 mutation producer / bootstrap seed / API projection / semantic test までを辿れる状態にする。イベント発行実装・Reducer実装・GetMetrics接続の各工程は、このグラフの未接続 edge を順に閉じる。
+
+グラフ上の `GAP` は未実装・未特定を意味し、既存の似たイベントや全体置換イベントで接続済みとみなしてはならない。追加・削除・置換・欠損・復旧・分類遷移・選択遷移は異なる事実として表現する。各 leaf field の経路が閉じるまで、その Metrics をイベント駆動へ移行済みと扱わない。
+
+- メトリクスのために Object / Stripe / Version / Chunk / Orphan 等の現在状態を走査して集計済み置換値を作る関数を、イベント生成方式として設けてはならない。`captureObjectMetricsLocked` 型の全体再集計は通常経路から完全撤去する。
+- イベントは状態遷移の事実を表す。イベントのペイロードは、変更した識別対象と変更内容だけを含める。Reducer は対象の直前状態を保持し、イベントを適用して保持状態と集計値を更新する。
+- Producer は状態変更の所有関数・分岐であり、変更境界で既に保持している source facts を immutable payload に capture して Publish する。Producer に全件走査、Metrics 集計、旧値との差分計算、分類再計算をさせない。Reducer が retained prior state と event payload からそれらを導出する。
+- Producer payload は Reducer が owner を再参照せず更新できる identity と必要な変更後 source values を含める。pointer / map / slice は immutable copy とし、owner lock 下で capture した後、owner lock を解放してから Publish する。
+- Reducer は identity map / set、親子参照数、per-Object / per-Stripe / per-Version の部分集計、逆引き index、bounded window 等を必要に応じてメモ化し、変更対象と影響を受ける親集計だけを差分更新する。runtime event ごとの全 Object / Stripe / Version scan と GetMetrics ごとの全件再集計を禁止する。
+- イベントの発行境界は、実際の状態を変更する所有レイヤーの mutation site とする。ペイロードに必要な値はその境界で取得し、所有レイヤーのロックを解放してから Publish する。
+- 以下のイベント名は要求する論理イベント名である。既存イベント型が全ての要件を満たすことを意味しない。既存の `distribution-cache-contribution-replaced` / `distribution-stripe-summary-contribution-replaced` のような Object 全体置換イベントは、以下の粒度のイベントへ置き換える。
+- 1イベントが複数メトリクスを更新してよい。ただし、一覧の各メトリクスが少なくとも一つのイベントに対応し、イベントから更新される全メトリクスが明示されていなければならない。
+
+### A. Orchestration.GetMetrics — 全 RuntimeMemory / missing-file / detail / operation metrics
+
+| GetMetrics field | Required event | Required payload | Emit when |
+|---|---|---|---|
+| `RuntimeMemory.NamespaceObjectCount` | `NamespaceObjectMembershipChanged` | `ObjectID`, `present` | Namespace Object が追加・除去されたとき |
+| `RuntimeMemory.HeaderIndexEntries` | `HeaderIndexEntryChanged` | `ObjectID`, `present` | Header index entry が追加・除去されたとき |
+| `RuntimeMemory.DirectoryEntryCount` | `DirectoryEntryChanged` | `ParentObjectID`, `EntryObjectID`, `present` | Directory entry が追加・除去されたとき。Rename は移動元削除と移動先追加を表す |
+| `RuntimeMemory.StripeCacheEntries` / `StripeCacheDataBytes` | `StripeCacheContributionChanged` | `ObjectID`, source `Revision`, map 変更完了時点の absolute `StripeCacheEntries` / `StripeCacheDataBytes` | 共通 map mutation 関数が追加・削除・置換を成立させた時点。Producer は変更対象の差分だけで合計と Revision を更新し、所有ロック解放後に Publish。Reducer は Object ごとの最新 Revision のみ適用 |
+| `RuntimeMemory.StripeCacheLockEntries` | `StripeCacheLockCountChanged` | `ObjectID`, absolute `count` | 対象 Object の Stripe cache lock count が変わったとき |
+| `RuntimeMemory.ZeroStripeRangeCount` | `ZeroStripeRangeChanged` | `ObjectID`, `StripeID`, range identity, `present` | zero range が追加・除去されたとき |
+| `RuntimeMemory.SymlinkTargetBytes` | `OrchestrationSymlinkTargetChanged` | `ObjectID`, `TargetBytes` (Present=true のとき), `Present` | Symlink target の作成・削除時。Reducer が prior length から差分を導出し、Producer は削除時に旧 byte 数を送らない |
+| `RuntimeMemory.DeletionQueueEntries` | `OrchestrationDeletionQueueEntryChanged` | `ObjectID`, `Present` | `enqueueDeletion` / `removeDeletion` の membership transition 時。重複 enqueue / absent remove は no-op |
+| `RuntimeMemory.CleanupCandidateCount` | `CleanupCandidateGroupChanged` | `DriveIndex`, `Method`, `FileCount`, `FileBytes`, `ReclaimableBytes` | 一つの (DriveIndex, Method) group が変わったとき |
+| `RuntimeMemory.CleanupCandidateFileCount` | `CleanupCandidateGroupChanged` | 同上 | 同上 |
+| `RuntimeMemory.CleanupCandidateFileBytes` | `CleanupCandidateGroupChanged` | 同上 | 同上 |
+| `RuntimeMemory.CleanupCandidateReclaimableBytes` | `CleanupCandidateGroupChanged` | 同上 | 同上 |
+| `CleanupCandidates[].Method` | `CleanupCandidateGroupChanged` | `DriveIndex`, `Method`, group の現在値。group 削除はゼロ値または `present=false` | group 追加・変更・削除時 |
+| `CleanupCandidates[].DriveIndex` | `CleanupCandidateGroupChanged` | 同上 | 同上 |
+| `CleanupCandidates[].FileCount` | `CleanupCandidateGroupChanged` | 同上 | 同上 |
+| `CleanupCandidates[].FileBytes` | `CleanupCandidateGroupChanged` | 同上 | 同上 |
+| `CleanupCandidates[].ReclaimableBytes` | `CleanupCandidateGroupChanged` | 同上 | 同上 |
+| `RuntimeMemory.WritebackQueueEntries` | `OrchestrationWritebackQueueEntryChanged` | `QueueEntryID`, `ObjectID`, `Present` | enqueue occurrence ごとに追加、dequeue で exact ID を除去、retry は新 ID で追加 |
+| `RuntimeMemory.ProtectedObjectEntries` | `OrchestrationProtectedObjectChanged` | `ObjectID`, `Present` | `addProtected` の新規追加時。現行 runtime lifecycle に解除 producer はない |
+| `RuntimeMemory.InitializationWarnings` | `OrchestrationInitializationWarningChanged` | `ObjectID`, `Reason`, `Present` | `addInitializationWarning` の新規 identity 追加時。現行 runtime lifecycle に解消 producer はない |
+| `RuntimeMemory.RecoverableMissingFiles` | `PhysicalFileMissingClassificationChanged` | `FileKey`, `DriveID`/`DriveIndex`, old/new classification (`unknown`, `recoverable`, `unrecoverable`, `present`, `removed`) | 物理 FileKey の欠損・復旧・削除、または recoverability の変化時 |
+| `RuntimeMemory.UnrecoverableMissingFiles` | `PhysicalFileMissingClassificationChanged` | 同上 | 同上 |
+| `RecoverableMissingFileCount` | `PhysicalFileMissingClassificationChanged` | 同上 | 同上 |
+| `UnrecoverableMissingFileCount` | `PhysicalFileMissingClassificationChanged` | 同上 | 同上 |
+| `Operations[name].SuccessCount` / `FailureCount` / `TotalDuration` / `Recent.{ProcessedCount,SuccessCount,FailureCount,TotalDuration,MaxDuration,ErrorTypes}` | `OperationCompleted` | `OperationName`, `Duration`, `Success`, `ErrorType` | Orchestration operation 完了時。直近窓の extrema と ErrorTypes は Reducer が更新 |
+| `ReadErrors.OccurrenceCount` / `UniqueObjectCount` / `ByObject[].{ObjectID,OccurrenceCount}` / `Recent.{OccurrenceCount,UniqueObjectCount,ErrorTypes}` | `ReadErrorObserved` | `ObjectID`, `ErrorType`, `OccurrenceDelta` (通常 1) | 読み込み失敗をエラー種別まで分類した時。cancel/deadline は除外 |
+
+### B. Distribution.GetMetrics — 全 CacheMemory / Stripes / detail / chunk / operation metrics
+
+| GetMetrics field | Required event | Required payload | Emit when |
+|---|---|---|---|
+| `CacheMemory.ObjectIndexEntries` | `DistributionObjectIndexChanged` | `ObjectID`, `present` | `d.objects` の Object key が作成・削除されたとき。空の Stripe map が残る状態も index membership として扱う |
+| `CacheMemory.StripeIndexEntries` | `DistributionCurrentStripeChanged` | `ObjectID`, `StripeID`, `present` | `d.objects[ObjectID]` の current Stripe entry が作成・削除されたとき |
+| `CacheMemory.VersionIndexEntries` | `DistributionVersionMembershipChanged` | `ObjectID`, `StripeID`, `Version`, `present` | `d.versions` の Version record が作成・削除されたとき。起動時は全 Version record を seed |
+| `CacheMemory.OrphanChunkEntries`, `Stripes.OrphanChunkCount`, `OrphanChunks[]`, `OrphanChunksByDrive[]` | `DistributionOrphanChanged` | `FileKey`, `DriveIndex`, `present` | 起動時の orphan inventory seed、および orphan map entry の追加・除去時。Reducer は FileKey/Drive の組を保持し、Drive 別 count と両 aggregate を差分更新。Object detail は保持 orphan record から返す |
+| `CacheMemory.StripeLockEntries` | `DistributionStripeLockCountChanged` | `ObjectID`, absolute active lock `count` | Object の最初の Stripe lock acquire と最後の release 時 |
+| `CacheMemory.CachedChunkCount` / `CachedChunkBytes` | `DistributionChunkCacheResidencyChanged` | `ObjectID`, `StripeID`, `Version`, `ChunkIndex`, `Source` (`current` / `version`), `ByteLength`, `present` | current / Version map の payload が cache に入る・置換される・外れる時。Reducer は source 別 Chunk identity と byte length を保持し差分更新 |
+| `Stripes.ObjectCount` | `DistributionObjectIndexChanged` / `DistributionVersionMembershipChanged` / `DistributionOrphanChanged` | 各 event の ObjectID を含む source membership fact | current Object key、最初/最後の Version record、最初/最後の orphan location の transition。Reducer は source reference count を持ち union の 0↔1 のみ集計 |
+| `Stripes.StripeCount` | `DistributionCurrentStripeChanged` / `DistributionVersionMembershipChanged` / `DistributionOrphanChanged` | 各 event の ObjectID/StripeID を含む source membership fact | current Stripe entry、最初/最後の Version record、最初/最後の orphan location の transition。Reducer は source reference count を持ち union の 0↔1 のみ集計 |
+| `Stripes.RecoverableStripeCount` | `DistributionStripeClassificationChanged` | `ObjectID`, `StripeID`, selected/current `Version`, `recoverable`, `corrupted`, `current` | current Stripe の選択・解除、recoverability/corruption の変化時 |
+| `Stripes.UnrecoverableStripeCount` | `DistributionStripeClassificationChanged` | 同上 | 同上 |
+| `Stripes.CorruptedStripeCount` | `DistributionStripeClassificationChanged` | 同上 | 同上 |
+| `Stripes.RecoverableVersionCount` | `DistributionVersionClassificationChanged` | `ObjectID`, `StripeID`, `Version`, `recoverable`, `invalid`, `incomplete`, `expectedChunkCount`, `presentChunkCount` | Version 作成・削除・状態変化時 |
+| `Stripes.UnrecoverableVersionCount` | `DistributionVersionClassificationChanged` | 同上 | 同上 |
+| `Stripes.IncompleteVersionCount` | `DistributionVersionClassificationChanged` | 同上 | 同上 |
+| `Stripes.MissingChunkCount` | `DistributionVersionMissingChanged` | `ObjectID`, `StripeID`, `Version`, `ChunkIndex`, `missing` | Version の missing map 追加・除去時 |
+| `Stripes.OrphanChunkCount` | `DistributionOrphanChunkChanged` | `FileKey`, `DriveIndex`, `present` | orphan entry 追加・除去時 |
+| `OrphanChunks[].DriveIndex` / `OrphanChunks[].Key` | `DistributionOrphanChunkChanged` | `FileKey`, `DriveIndex`, `present` | orphan entry 追加・除去時。Reducer は詳細 record を保持 |
+| `OrphanChunksByDrive[].DriveIndex` / `OrphanChunksByDrive[].OrphanChunkCount` | `DistributionOrphanChunkChanged` | 同上 | 同上。Reducer は DriveIndex ごとの集計を更新 |
+| `Objects[].ObjectID` | `DistributionObjectDetailReferenceChanged` | `ObjectID`, `sourceKind` (`current`, `version`, `orphan`), `present` | ObjectID の source 別参照が変わったとき。detail record は source union が空でなくなった時に生成 |
+| `Objects[].StripeCount` | `DistributionCurrentStripeChanged` / `DistributionVersionMembershipChanged` / `DistributionOrphanChanged` | 各 event の ObjectID / StripeID / FileKey identity と `present` | Object 内の Stripe identity が current / Version / orphan source の union に初めて現れた／最後に消えたとき |
+| `Objects[].OrphanChunkCount` | `DistributionOrphanChunkChanged` | `FileKey`, `DriveIndex`, `present` | 当該 Object の orphan location 追加・除去時 |
+| `Objects[].Stripes[].StripeID` / `Version` / `Layout` / `ChunkSize` / `ExpectedChunkCount` / `PresentChunkCount` / `Invalid` / `Recoverable` / `Current` / `Corrupted` | `DistributionVersionStateChanged`, `DistributionVersionChunkChanged`, `DistributionVersionClassificationChanged`, `DistributionStripeClassificationChanged` | ObjectID, StripeID, Version, Layout, ChunkSize, expected/present counts, status flags, `present` | Version create/remove、chunk membership、current selection、classification 変更時 |
+| `Objects[].Stripes[].RegisteredFileKeys` | `DistributionVersionChunkChanged` | `ObjectID`, `StripeID`, `Version`, `ChunkIndex`, `FileKey`, state | FileKey 登録・削除時 |
+| `Objects[].Stripes[].MissingChunkIndexes` | `DistributionVersionMissingChanged` | `ObjectID`, `StripeID`, `Version`, `ChunkIndex`, `missing` | FileKey の missing/restored 遷移時 |
+| `Operations[name].SuccessCount` / `FailureCount` / `TotalDuration` / `MinDuration` / `MaxDuration` / `Recent.{ProcessedCount,SuccessCount,FailureCount,TotalDuration,MinDuration,MaxDuration}` | `DomainOperationCompleted` (domain=`Distribution`) | `OperationName`, `Duration`, `Success`, `ErrorType` | Distribution public operation 完了時 |
+| `Chunks.{Read,Write,Delete,Preserve,Sync}.{SuccessCount,FailureCount,RecentProcessedCount,RecentSuccessCount,RecentFailureCount}` | `DistributionChunkOperationCompleted` | `Operation`, `Success` | 各 Chunk の read/write/delete/preserve/sync 完了時 |
+| `IntegrityErrorCount` | `DistributionIntegrityErrorObserved` | positive `Count` (通常 1), optional error classification | データ整合性・decode・復旧検証で integrity failure を確定した時。New 中の初期 inventory errors は publisher 未接続のため現在 no-op となり、publisher 接続時に合計 Count を seed する必要あり |
+| `RecoveryCount` / `RecoveryFailureCount` | `DistributionRecoveryCompleted` | `Success` | recovery attempt が成功／失敗で確定した時 |
+
+Distribution の detail fields は GetMetrics 時に source map から再構築してはならない。Reducer が Object / Stripe / Version / Orphan の detail record をイベントで保持し、IncludeDetails はその保持値を detached copy して返す。
+
+現行の membership / cache / orphan event だけでは Version / Stripe の詳細状態遷移を表現できない。以下の追加イベント契約は CUE schema と fixture まで定義済み。Go event type / producer / reducer / semantic test は未実装であり、イベント名は契約名であって Go 型が存在することを意味しない。
+
+| 追加イベント契約 | 発行境界 | 必須 payload | 更新する reducer state |
+|---|---|---|---|
+| DistributionVersionStateChanged | Version record の作成・置換・削除、および起動 seed | ObjectID, StripeID, Version, layoutType, numChunks, ChunkSize, TotalLength, ExpectedChunkCount, Invalid, Recoverable, Present | Version detail と Version summary |
+| DistributionVersionChunkChanged | Version chunks map の追加・削除 | ObjectID, StripeID, Version, ChunkIndex, FileKey, Present, SizeBytes | RegisteredFileKeys / PresentChunkCount |
+| DistributionVersionMissingChanged | Version missing map の追加・削除 | ObjectID, StripeID, Version, ChunkIndex, Missing | MissingChunkIndexes / MissingChunkCount |
+| DistributionVersionClassificationChanged | Version の Invalid / Recoverable 変更 | ObjectID, StripeID, Version, Invalid, Recoverable | Recoverable / Unrecoverable / Incomplete Version counts |
+| DistributionStripeClassificationChanged | Current Stripe の選択 Version・Current・Corrupted・Recoverable 分類の変更 | ObjectID, StripeID, present, Version, Recoverable, Corrupted | Current Stripe detail と Stripe classification counts |
+| DistributionObjectIndexChanged (Present=false) | selectStripeVersionLocked が最後の Stripe を削除し d.objects の Object key も削除する分岐 | ObjectID, Present=false | ObjectIndexEntries の減算 |
+
+既存の DistributionCurrentStripeChanged は current Stripe map の membership 専用とし、既存 Stripe の選択 Version や分類値の更新を代替しない。DistributionVersionMembershipChanged も Version map membership 専用とし、Version detail の内容変更を代替しない。全 producer callsite と未対応箇所は spec/metrics-event-producer-inventory.md で管理する。
+
+
+#### Distribution metric counting semantics (derived from the current public GetMetrics implementation)
+
+イベント設計で集計対象を曖昧にしないため、現行 API の意味を次のように固定して扱う。仕様変更を行う場合は別途明示的に変更する。
+
+- `CacheMemory.ObjectIndexEntries`: `d.objects` に存在する Object key の数 (値の Stripe map が空でも key があれば 1)。
+- `CacheMemory.StripeIndexEntries`: `d.objects[ObjectID]` に現在登録されている Stripe entry 数の総和。
+- `CacheMemory.VersionIndexEntries`: `d.versions` の全 Version record 数の総和。Stripe key 数ではない。
+- `CacheMemory.OrphanChunkEntries`: `d.orphans` の全 orphan location 数。
+- `CacheMemory.CachedChunkCount` / `CachedChunkBytes`: 現在 Stripe (`d.objects`) の各 chunk payload と、Version (`d.versions`) の各 chunk payload の両方を走査したときの合計。イベント設計では両方の所有領域を別々の residency transition として扱い、同一 payload を共有する実装変更がある場合は二重計上しない identity 規則を定義する。
+- `CacheMemory.StripeLockEntries`: Object ごとの active Stripe lock count の総和。
+- `Stripes.ObjectCount`: `d.objects`、`d.versions`、`d.orphans` のいずれかに Object が現れる ObjectID のユニーク数。
+- `Stripes.StripeCount`: current Stripe (`d.objects`)、Version key (`d.versions`)、Orphan の StripeID を union したユニークな (ObjectID, StripeID) 数。
+- `Stripes.RecoverableVersionCount` / `UnrecoverableVersionCount`: `d.versions` の各 Version record の `recoverable` による分類数。
+- `Stripes.IncompleteVersionCount` / `MissingChunkCount`: 各 Version について `missing = expectedChunkCount - len(version.chunks) + len(version.missing)` とし、missing が正なら Incomplete を 1 増やし MissingChunkCount に missing を加算する。
+- `Stripes.RecoverableStripeCount` / `UnrecoverableStripeCount` / `CorruptedStripeCount`: `d.objects` の current Stripe を基準に分類する。current Stripe がない場合は Unrecoverable とし、その Stripe のいずれかの Version が invalid または unrecoverable なら Corrupted を 1 増やす。current Stripe がある場合は current Version の存在・recoverability で Recoverable/Unrecoverable を決め、`current.corrupted` または current Version の欠落・invalid・unrecoverable で Corrupted を決める。
+- `Stripes.OrphanChunkCount`: orphan location の総数。
+- `Objects` detail の Object 集合: `d.objects` / `d.versions` / `d.orphans` に現れる ObjectID の union。`ObjectMetrics.StripeCount` はその ObjectID に属する `d.versions` の Stripe key 数 (Version 数ではなく key 数)。`ObjectMetrics.OrphanChunkCount` はその ObjectID の orphan location 数。
+- `Objects[].Stripes`: `d.versions` の各 (ObjectID, StripeID, Version) record。`ExpectedChunkCount` は distribution method が要求する chunk 数、`PresentChunkCount` は `len(version.chunks)`、`RegisteredFileKeys` は各 `version.chunks` location の FileKey、`MissingChunkIndexes` は `version.missing` の index。
+- `StripeVersionMetrics.Invalid` / `Recoverable` は Version record の各 flag。`Current` は `d.objects[ObjectID][StripeID].version == Version`。`Corrupted` は `version.invalid || !version.recoverable || (current Version && current.corrupted)`。
+- `OrphanChunks` は全 orphan location の `(DriveIndex, FileKey)`。`OrphanChunksByDrive` は DriveIndex ごとの orphan location 数を昇順 DriveIndex で返す。
+
+これらは旧 source map を GetMetrics 時に再走査することを許可するものではない。各定義をイベントで維持する Reducer の状態モデルとテストの期待値を明確にするための意味定義である。
+
+### C. IO.GetMetrics — 全 Operation metrics
+
+| GetMetrics field | Required event | Required payload | Emit when |
+|---|---|---|---|
+| `Operations[Operation].SuccessCount` / `FailureCount` / `ReadErrorCount` / `UniqueReadErrorFileCount` / `TotalDuration` / `Recent.{ProcessedCount,SuccessCount,FailureCount,ReadErrorCount,TotalDuration,MaxDuration}` | `DomainOperationCompleted` (domain=`IO`) | `DriveID`, `OperationName`, `Duration`, `Success`, `ErrorType`, `ReadErrorCount` | 各物理 IO operation 完了時 |
+| `Operations[Operation].ReadErrorCount` | `DomainOperationCompleted` (domain=`IO`) | 上記 payload の `ReadErrorCount` | 1 operation 内で分類した read error 数が確定した時 |
+| `Operations[Operation].UniqueReadErrorFileCount` | `IOReadErrorFileObserved` | `DriveID`, `OperationName`, `FileKey`, `OccurrenceCount` | 対象 Drive/Operation で FileKey の read failure を観測した時。Reducer は unique FileKey の初回だけ unique count を増やす |
+
+### D. Management.GetMetrics — Operation / worker metrics
+
+| GetMetrics field | Required event / source | Required payload | Emit/read boundary |
+|---|---|---|---|
+| `Operations[name].SuccessCount` / `FailureCount` / `TotalDuration` / `Recent.{ProcessedCount,SuccessCount,FailureCount,TotalDuration,MaxDuration}` | `DomainOperationCompleted` (domain=`Management`) | `OperationName`, `Duration`, `Success`, `ErrorType` | Management operation 完了時 |
+| `BackgroundWorkers[].ID` / `BasePriority` / `EffectivePriority` / `DeferredToTail` / `RunCount` / `CompletedUnits` / `NoWorkCount` / `FailureCount` / `ConsecutiveFailures` / `TotalDuration` / `LastDuration` / `LastRunAt` / `LastError` | Metrics event は発行しない。`BackgroundDispatcher` の authoritative runtime/control state | N/A | `BackgroundDispatcher.Metrics()` から取得。Reducer 診断集計へ混ぜない |
+
+### E. 共通イベントの適用範囲と初期状態
+
+- `DomainOperationCompleted` は Distribution / IO / Management の Operation metrics を更新する。Orchestration は別型 `OperationCompleted` を使用するが、同じ payload fact (name, duration, success, error type) を記録する。
+- `PhysicalFileMissingClassificationChanged` は Orchestration の recoverable/unrecoverable missing-file counts と Distribution の Version missing state を同じ FileKey transition から更新できる共通 inventory event とする。物理ファイル作成・削除・missing確認・復旧の既存イベントは、この状態遷移を表現できる場合に限り対応付け、必要情報が不足する場合は型を拡張する。
+- 起動時の初期状態は runtime event と区別した bootstrap snapshot として構築する。snapshot の対象、取得元、quiescence/consistent revision の条件を明示し、初期化完了後は通常経路で全体走査を行わない。
+- 上記イベントの CUE contract、Go event type、全 producer mutation site、Reducer handler、GetMetrics field projection、回帰テストの対応が揃うまで当該メトリクスを実装済みと扱わない。

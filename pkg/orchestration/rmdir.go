@@ -40,6 +40,7 @@ func (layer *Orchestration) Rmdir(request RmdirRequest) (response RmdirResponse,
 	return response, nil
 }
 
+// MetricsEventKind: orchestration-directory-entry-changed
 func (layer *Orchestration) rmdirLocked(request RmdirRequest) (response RmdirResponse, err error) {
 	ctx := request.Context
 	if ctx == nil {
@@ -91,6 +92,7 @@ func (layer *Orchestration) rmdirLocked(request RmdirRequest) (response RmdirRes
 	object.header = next
 	layer.putHeader(next.ObjectID, next)
 	delete(parent.children, request.Name)
+	layer.enqueueDirectoryEntryFact(parent, request.Name, object, false)
 	layer.enqueueDeletion(next.ObjectID)
 	return response, nil
 }

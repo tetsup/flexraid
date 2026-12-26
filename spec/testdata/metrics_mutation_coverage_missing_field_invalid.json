@@ -1,0 +1,123 @@
+{
+  "coverage": {
+    "mutations": {
+      "namespace-object-created-removed": {
+        "detectionPoint": "putObject/deleteObject and putHeader/deleteHeader",
+        "updateOwner": "LegacyMetricsOwner",
+        "affectedFields": [
+          "namespaceObjectCount",
+          "headerIndexEntries"
+        ],
+        "updatedFields": [
+          "namespaceObjectCount",
+          "headerIndexEntries"
+        ]
+      },
+      "symlink-target-changed": {
+        "detectionPoint": "Symlink publish/removal",
+        "updateOwner": "LegacyMetricsOwner",
+        "affectedFields": [
+          "symlinkTargetBytes"
+        ],
+        "updatedFields": [
+          "symlinkTargetBytes"
+        ]
+      },
+      "stripe-cache-entry-changed": {
+        "detectionPoint": "updateFileRuntimeMetrics after cache mutation",
+        "updateOwner": "LegacyMetricsOwner",
+        "affectedFields": [
+          "stripeCacheEntries",
+          "stripeCacheDataBytes"
+        ],
+        "updatedFields": [
+          "stripeCacheEntries"
+        ]
+      },
+      "zero-range-changed": {
+        "detectionPoint": "updateFileRuntimeMetrics after zero-range mutation",
+        "updateOwner": "LegacyMetricsOwner",
+        "affectedFields": [
+          "zeroStripeRangeCount"
+        ],
+        "updatedFields": [
+          "zeroStripeRangeCount"
+        ]
+      },
+      "cache-lock-changed": {
+        "detectionPoint": "updateFileRuntimeMetrics after stripe-lock-set mutation",
+        "updateOwner": "LegacyMetricsOwner",
+        "affectedFields": [
+          "stripeCacheLockEntries"
+        ],
+        "updatedFields": [
+          "stripeCacheLockEntries"
+        ]
+      },
+      "deletion-queue-entry-changed": {
+        "detectionPoint": "enqueueDeletion/removeDeletion",
+        "updateOwner": "LegacyMetricsOwner",
+        "affectedFields": [
+          "deletionQueueEntries"
+        ],
+        "updatedFields": [
+          "deletionQueueEntries"
+        ]
+      },
+      "cleanup-candidate-changed": {
+        "detectionPoint": "rebuildCleanupCandidateQueue/removeCleanupCandidates",
+        "updateOwner": "LegacyMetricsOwner",
+        "affectedFields": [
+          "cleanupCandidateCount",
+          "cleanupCandidateFileCount",
+          "cleanupCandidateFileBytes",
+          "cleanupCandidateReclaimableBytes"
+        ],
+        "updatedFields": [
+          "cleanupCandidateCount",
+          "cleanupCandidateFileCount",
+          "cleanupCandidateFileBytes",
+          "cleanupCandidateReclaimableBytes"
+        ]
+      },
+      "writeback-queue-entry-changed": {
+        "detectionPoint": "enqueueDirtyWritebackLocked/dequeueWriteback/requeueWriteback",
+        "updateOwner": "LegacyMetricsOwner",
+        "affectedFields": [
+          "writebackQueueEntries"
+        ],
+        "updatedFields": [
+          "writebackQueueEntries"
+        ]
+      },
+      "protected-object-changed": {
+        "detectionPoint": "ObjectID inserted into protected-object set",
+        "updateOwner": "LegacyMetricsOwner",
+        "affectedFields": [
+          "protectedObjectEntries"
+        ],
+        "updatedFields": [
+          "protectedObjectEntries"
+        ],
+        "eventKind": "orchestration-protected-object-changed",
+        "eventSource": "Orchestration.addProtected; current lifecycle has no in-process release branch",
+        "sourceIdentity": "protected-objects",
+        "payloadKind": "ObjectIdentityMembership"
+      },
+      "initialization-warning-changed": {
+        "detectionPoint": "(ObjectID, reason) warning identity inserted",
+        "updateOwner": "LegacyMetricsOwner",
+        "affectedFields": [
+          "initializationWarnings"
+        ],
+        "updatedFields": [
+          "initializationWarnings"
+        ],
+        "eventKind": "orchestration-initialization-warning-changed",
+        "eventSource": "Orchestration.addInitializationWarning; current lifecycle has no in-process resolution branch",
+        "sourceIdentity": "initialization-warnings",
+        "payloadKind": "ObjectIdentityAndReasonMembership"
+      }
+    }
+  }
+}

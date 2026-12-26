@@ -691,7 +691,7 @@ func (scheduler *Scheduler) run() {
 				continue
 			}
 			_, err := transition(ExclusiveRequested{
-				Request: event.request, BackgroundQueuesEmpty: state.BackgroundQueuesEmpty,
+				Request: event.request, BackgroundQueuesEmpty: state.BackgroundQueuesEmpty && !backgroundMore,
 			})
 			if err == nil && state.Phase == LifecycleDraining && scheduler.background != nil {
 				backgroundMore = true
@@ -805,7 +805,7 @@ func (scheduler *Scheduler) run() {
 			}
 			_, err := transition(ExclusiveRequested{
 				Request:               ExclusiveRequest{ID: "scheduler-stop", Kind: ExclusiveStop},
-				BackgroundQueuesEmpty: state.BackgroundQueuesEmpty,
+				BackgroundQueuesEmpty: state.BackgroundQueuesEmpty && !backgroundMore,
 			})
 			if err == nil && state.Phase == LifecycleDraining && scheduler.background != nil {
 				backgroundMore = true

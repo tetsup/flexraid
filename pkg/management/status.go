@@ -149,8 +149,12 @@ func (layer *Management) GetStatus(request GetStatusRequest) (response GetStatus
 		return GetStatusResponse{Lifecycle: phase}, nil
 	}
 	_, distributionLayer, _, backgroundProcessesStarted := layer.stateSnapshot()
+	operations, operationErr := layer.snapshotOperationMetrics()
+	if operationErr != nil {
+		return GetStatusResponse{}, operationErr
+	}
 	result := statusFromMetrics(phase, distribution.GetMetricsResponse{})
-	result.Operations = layer.metrics.snapshot()
+	result.Operations = operations
 	if distributionLayer == nil {
 		result.DistributionError = "Distribution layer is not initialized"
 	} else {
@@ -162,7 +166,7 @@ func (layer *Management) GetStatus(request GetStatusRequest) (response GetStatus
 			result.IntegrityErrorCount = metrics.IntegrityErrorCount
 			result.RecoveryFailureCount = metrics.RecoveryFailureCount
 			result = statusFromMetrics(phase, metrics)
-			result.Operations = layer.metrics.snapshot()
+			result.Operations = operations
 			result.DistributionAvailable = true
 		}
 	}
@@ -185,7 +189,11 @@ func (layer *Management) GetDetailedStatus(request GetDetailedStatusRequest) (re
 		return GetDetailedStatusResponse{}, err
 	}
 	orchestrationLayer, distributionLayer, ios, backgroundProcessesStarted := layer.stateSnapshot()
-	result := GetDetailedStatusResponse{CollectedAt: time.Now(), Drives: make([]DriveMonitoringStatus, 0, len(layer.driveOrder)), Operations: layer.metrics.snapshot()}
+	operations, operationErr := layer.snapshotOperationMetrics()
+	if operationErr != nil {
+		return GetDetailedStatusResponse{}, operationErr
+	}
+	result := GetDetailedStatusResponse{CollectedAt: time.Now(), Drives: make([]DriveMonitoringStatus, 0, len(layer.driveOrder)), Operations: operations}
 	result.Status = statusFromMetrics(layer.Phase(), distribution.GetMetricsResponse{})
 	if distributionLayer == nil {
 		result.DistributionError = "Distribution layer is not initialized"
@@ -302,7 +310,11 @@ func (layer *Management) Inspect(request InspectRequest) (response InspectRespon
 		return InspectResponse{}, err
 	}
 	orchestrationLayer, distributionLayer, ios, backgroundProcessesStarted := layer.stateSnapshot()
-	result := InspectResponse{CollectedAt: time.Now(), Drives: make([]DriveMonitoringStatus, 0, len(layer.driveOrder)), Operations: layer.metrics.snapshot()}
+	operations, operationErr := layer.snapshotOperationMetrics()
+	if operationErr != nil {
+		return InspectResponse{}, operationErr
+	}
+	result := InspectResponse{CollectedAt: time.Now(), Drives: make([]DriveMonitoringStatus, 0, len(layer.driveOrder)), Operations: operations}
 	result.Status = statusFromMetrics(layer.Phase(), distribution.GetMetricsResponse{})
 	if distributionLayer == nil {
 		result.DistributionError = "Distribution layer is not initialized"

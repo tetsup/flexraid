@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/shared"
 	"github.com/tetsup/flexraid/pkg/storage"
 )
@@ -26,7 +27,7 @@ func (r *testTraceRecorder) Record(operation string, _ time.Time, _ error) {
 
 func TestLockStripeRecordsWaitAndHoldWhenTracingEnabled(t *testing.T) {
 	recorder := &testTraceRecorder{enabled: true}
-	layer := &Distribution{stripeLocks: make(map[stripeIDKey]*sync.RWMutex), versionLocks: make(map[versionIDKey]*versionLockEntry), trace: recorder}
+	layer := &Distribution{stripeLocks: make(map[stripeIDKey]*stripeLockEntry), versionLocks: make(map[versionIDKey]*versionLockEntry), trace: recorder}
 	key := stripeIDKey{}
 
 	unlockStripe, unlockMap := layer.lockStripe(key, false)
@@ -117,6 +118,7 @@ func TestEvictChunkPayloadCacheClearsStripeAndVersionPayloads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	queue := attachDistributionMetricsReducer(t, created.Layer)
 	objectID := testObjectID()
 	written, err := created.Layer.writeStripe(WriteStripeRequest{
 		Context: context.Background(), ObjectID: objectID, StripeID: 3, ChunkSize: 8,
@@ -131,16 +133,27 @@ func TestEvictChunkPayloadCacheClearsStripeAndVersionPayloads(t *testing.T) {
 	for no, location := range created.Layer.objects[objectID][3].chunks {
 		location.data = []byte("cached-payload")
 		created.Layer.objects[objectID][3].chunks[no] = location
+		created.Layer.enqueueChunkCacheResidency(objectID, 3, created.Layer.objects[objectID][3].version, no, metrics.DistributionChunkCacheCurrent, location, true)
 		wantEntries++
 		wantBytes += uint64(len(location.data))
 	}
 	for no, location := range created.Layer.versions[key][written.Version].chunks {
 		location.data = []byte("cached-payload")
 		created.Layer.versions[key][written.Version].chunks[no] = location
+		created.Layer.enqueueChunkCacheResidency(objectID, 3, written.Version, no, metrics.DistributionChunkCacheVersion, location, true)
 		wantEntries++
 		wantBytes += uint64(len(location.data))
 	}
 	created.Layer.mapMu.Unlock()
+	created.Layer.publishObjectMetrics()
+	waitDistributionMetricsReducer(t, queue)
+	before, err := created.Layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.CacheMemory.CachedChunkCount != wantEntries || before.CacheMemory.CachedChunkBytes != wantBytes {
+		t.Fatalf("cached payload aggregate before eviction = %+v, want entries=%d bytes=%d", before.CacheMemory, wantEntries, wantBytes)
+	}
 
 	got, err := created.Layer.EvictChunkPayloadCache(EvictChunkPayloadCacheRequest{Context: context.Background()})
 	if err != nil {
@@ -148,6 +161,14 @@ func TestEvictChunkPayloadCacheClearsStripeAndVersionPayloads(t *testing.T) {
 	}
 	if got.EvictedEntries != wantEntries || got.EvictedBytes != wantBytes {
 		t.Fatalf("eviction = %+v, want entries=%d bytes=%d", got, wantEntries, wantBytes)
+	}
+	waitDistributionMetricsReducer(t, queue)
+	after, err := created.Layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.CacheMemory.CachedChunkCount != 0 || after.CacheMemory.CachedChunkBytes != 0 {
+		t.Fatalf("cached payload aggregate after eviction = %+v", after.CacheMemory)
 	}
 	created.Layer.mapMu.RLock()
 	defer created.Layer.mapMu.RUnlock()

@@ -1,0 +1,1 @@
+{"envelope":{"id":"metrics-event-42","baseRevision":41,"targetRevision":42,"event":{"eventKind":"domain-operation-completed","domain":"Management","operationName":"BackgroundDispatch","durationNanos":12,"success":true,"errorType":""}}}

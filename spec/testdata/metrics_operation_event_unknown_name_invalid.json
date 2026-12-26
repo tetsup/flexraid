@@ -1,0 +1,9 @@
+{
+  "event": {
+    "eventKind": "operation-completed",
+    "operationName": "UnlistedOperation",
+    "durationNanos": 125000,
+    "success": true,
+    "errorType": ""
+  }
+}

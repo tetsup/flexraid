@@ -7,6 +7,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/shared"
 )
 
@@ -35,9 +36,19 @@ func (layer *Orchestration) Unlink(request UnlinkRequest) (response UnlinkRespon
 			}
 		}
 	}()
+	parentBefore := layer.getObject(request.ParentID)
+	var unlinkedObjectID shared.ObjectID
+	if parentBefore != nil {
+		if object := parentBefore.children[request.Name]; object != nil {
+			unlinkedObjectID = object.header.ObjectID
+		}
+	}
 	response, err = layer.unlinkLocked(request)
 	if err != nil {
 		return response, err
+	}
+	if unlinkedObjectID != (shared.ObjectID{}) {
+		layer.publishMetricsEvent(request.Context, metrics.NamespaceUnlinked{ObjectID: unlinkedObjectID})
 	}
 	parent := layer.getObject(request.ParentID)
 	if err = layer.touchDirectoryLocked(request.Context, parent, time.Now()); err != nil {
@@ -46,6 +57,9 @@ func (layer *Orchestration) Unlink(request UnlinkRequest) (response UnlinkRespon
 	return response, nil
 }
 
+// MetricsMutation: symlink-target-changed
+// MetricsEventKind: orchestration-symlink-target-changed
+// MetricsEventKind: orchestration-directory-entry-changed
 func (layer *Orchestration) unlinkLocked(request UnlinkRequest) (response UnlinkResponse, err error) {
 	ctx := request.Context
 	if ctx == nil {
@@ -116,6 +130,7 @@ func (layer *Orchestration) unlinkFile(ctx context.Context, parent, object *runt
 		}
 	}
 	delete(parent.children, next.Name)
+	layer.enqueueDirectoryEntryFact(parent, object.header.Name, object, false)
 	return nil
 }
 
@@ -143,6 +158,10 @@ func (layer *Orchestration) unlinkNamedObject(ctx context.Context, parent, objec
 		object.file.linkCount = 0
 	}
 	delete(parent.children, next.Name)
+	layer.enqueueDirectoryEntryFact(parent, object.header.Name, object, false)
+	if object.header.Kind == objectKindSymlink {
+		layer.enqueueSymlinkTargetFact(next.ObjectID, 0, false)
+	}
 	if object.file == nil || openHandleCount(object.file) == 0 {
 		layer.enqueueDeletion(next.ObjectID)
 	}
@@ -170,6 +189,7 @@ func (layer *Orchestration) unlinkHardLink(ctx context.Context, parent, object *
 	object.header = nextLink
 	layer.putHeader(nextLink.ObjectID, nextLink)
 	delete(parent.children, nextLink.Name)
+	layer.enqueueDirectoryEntryFact(parent, object.header.Name, object, false)
 	layer.enqueueDeletion(nextLink.ObjectID)
 	if target.file.linkCount > 0 {
 		target.file.linkCount--

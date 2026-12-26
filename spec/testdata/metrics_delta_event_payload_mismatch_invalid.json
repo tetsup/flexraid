@@ -1,0 +1,255 @@
+{
+  "application": {
+    "baseRevision": 12,
+    "targetRevision": 13,
+    "mutations": {
+      "mutations": {
+        "namespace-object-created-removed": {
+          "detectionPoint": "Successful Namespace Object and Header index insertion/removal",
+          "updateOwner": "Metrics.EventReducer",
+          "affectedFields": [
+            "namespaceObjectCount",
+            "headerIndexEntries"
+          ],
+          "updatedFields": [
+            "namespaceObjectCount",
+            "headerIndexEntries"
+          ],
+          "eventKind": "runtime-contribution-replaced",
+          "eventSource": "Orchestration putObject/deleteObject and putHeader/deleteHeader commit boundaries",
+          "sourceIdentity": "namespace",
+          "payloadKind": "AffectedFieldContribution"
+        },
+        "symlink-target-changed": {
+          "detectionPoint": "Successful Symlink target publication/removal",
+          "updateOwner": "Metrics.EventReducer",
+          "affectedFields": [
+            "symlinkTargetBytes"
+          ],
+          "updatedFields": [
+            "symlinkTargetBytes"
+          ],
+          "eventKind": "orchestration-symlink-target-changed",
+          "eventSource": "Orchestration Symlink and Unlink commit boundaries",
+          "sourceIdentity": "ObjectID",
+          "payloadKind": "ObjectIdentityAndTargetLength"
+        },
+        "stripe-cache-entry-changed": {
+          "detectionPoint": "Stripe Cache entry/data bytes changed or removed",
+          "updateOwner": "Metrics.EventReducer",
+          "affectedFields": [
+            "stripeCacheEntries",
+            "stripeCacheDataBytes"
+          ],
+          "updatedFields": [
+            "stripeCacheEntries",
+            "stripeCacheDataBytes"
+          ],
+          "eventKind": "runtime-contribution-replaced",
+          "eventSource": "Orchestration file Cache mutation and eviction commit boundaries",
+          "sourceIdentity": "file-cache:<ObjectID>",
+          "payloadKind": "AffectedFieldContribution"
+        },
+        "zero-range-changed": {
+          "detectionPoint": "Zero Stripe Range set changed",
+          "updateOwner": "Metrics.EventReducer",
+          "affectedFields": [
+            "zeroStripeRangeCount"
+          ],
+          "updatedFields": [
+            "zeroStripeRangeCount"
+          ],
+          "eventKind": "runtime-contribution-replaced",
+          "eventSource": "Orchestration file zero-range mutation commit boundaries",
+          "sourceIdentity": "file-zero-ranges:<ObjectID>",
+          "payloadKind": "AffectedFieldContribution"
+        },
+        "cache-lock-changed": {
+          "detectionPoint": "Stripe Cache lock set changed",
+          "updateOwner": "Metrics.EventReducer",
+          "affectedFields": [
+            "stripeCacheLockEntries"
+          ],
+          "updatedFields": [
+            "stripeCacheLockEntries"
+          ],
+          "eventKind": "runtime-contribution-replaced",
+          "eventSource": "Orchestration Stripe Cache lock-set mutation commit boundaries",
+          "sourceIdentity": "file-cache-locks:<ObjectID>",
+          "payloadKind": "AffectedFieldContribution"
+        },
+        "deletion-queue-entry-changed": {
+          "detectionPoint": "Deletion queue entry inserted or removed",
+          "updateOwner": "Metrics.EventReducer",
+          "affectedFields": [
+            "deletionQueueEntries"
+          ],
+          "updatedFields": [
+            "deletionQueueEntries"
+          ],
+          "eventKind": "runtime-contribution-replaced",
+          "eventSource": "Orchestration enqueueDeletion and removeDeletion commit boundaries",
+          "sourceIdentity": "deletion-queue",
+          "payloadKind": "AffectedFieldContribution"
+        },
+        "cleanup-candidate-changed": {
+          "detectionPoint": "Cleanup candidate set and its file/reclaimable totals replaced",
+          "updateOwner": "Metrics.EventReducer",
+          "affectedFields": [
+            "cleanupCandidateCount",
+            "cleanupCandidateFileCount",
+            "cleanupCandidateFileBytes",
+            "cleanupCandidateReclaimableBytes"
+          ],
+          "updatedFields": [
+            "cleanupCandidateCount",
+            "cleanupCandidateFileCount",
+            "cleanupCandidateFileBytes",
+            "cleanupCandidateReclaimableBytes"
+          ],
+          "eventKind": "runtime-contribution-replaced",
+          "eventSource": "Orchestration cleanup candidate rebuild and removal commit boundaries",
+          "sourceIdentity": "cleanup-candidates",
+          "payloadKind": "AffectedFieldContributionAndCandidateList"
+        },
+        "writeback-queue-entry-changed": {
+          "detectionPoint": "Dirty writeback queue entry inserted, dequeued or requeued",
+          "updateOwner": "Metrics.EventReducer",
+          "affectedFields": [
+            "writebackQueueEntries"
+          ],
+          "updatedFields": [
+            "writebackQueueEntries"
+          ],
+          "eventKind": "runtime-contribution-replaced",
+          "eventSource": "Orchestration enqueueDirtyWritebackLocked, dequeueWriteback and requeueWriteback commit boundaries",
+          "sourceIdentity": "writeback-queue",
+          "payloadKind": "AffectedFieldContribution"
+        },
+        "protected-object-changed": {
+          "detectionPoint": "ObjectID inserted into protected-object set",
+          "updateOwner": "Metrics.EventReducer",
+          "affectedFields": [
+            "protectedObjectEntries"
+          ],
+          "updatedFields": [
+            "protectedObjectEntries"
+          ],
+          "eventKind": "orchestration-protected-object-changed",
+          "eventSource": "Orchestration.addProtected; current lifecycle has no in-process release branch",
+          "sourceIdentity": "protected-objects",
+          "payloadKind": "ObjectIdentityMembership"
+        },
+        "initialization-warning-changed": {
+          "detectionPoint": "(ObjectID, reason) warning identity inserted",
+          "updateOwner": "Metrics.EventReducer",
+          "affectedFields": [
+            "initializationWarnings"
+          ],
+          "updatedFields": [
+            "initializationWarnings"
+          ],
+          "eventKind": "orchestration-initialization-warning-changed",
+          "eventSource": "Orchestration.addInitializationWarning; current lifecycle has no in-process resolution branch",
+          "sourceIdentity": "initialization-warnings",
+          "payloadKind": "ObjectIdentityAndReasonMembership"
+        }
+      }
+    },
+    "events": [
+      {
+        "eventID": "event-13",
+        "mutationID": "retired-directory-entry-aggregate-patch",
+        "sourceID": "namespace",
+        "deliveryCount": 3,
+        "effectiveApplicationCount": 1,
+        "before": {
+          "namespaceObjectCount": 0,
+          "headerIndexEntries": 0,
+          "directoryEntryCount": 1,
+          "symlinkTargetBytes": 0,
+          "stripeCacheEntries": 0,
+          "stripeCacheDataBytes": 0,
+          "zeroStripeRangeCount": 0,
+          "stripeCacheLockEntries": 0,
+          "deletionQueueEntries": 0,
+          "cleanupCandidateCount": 0,
+          "writebackQueueEntries": 0,
+          "protectedObjectEntries": 0,
+          "initializationWarnings": 0,
+          "cleanupCandidateFileCount": 0,
+          "cleanupCandidateFileBytes": 0,
+          "cleanupCandidateReclaimableBytes": 0
+        },
+        "after": {
+          "namespaceObjectCount": 0,
+          "headerIndexEntries": 0,
+          "directoryEntryCount": 0,
+          "symlinkTargetBytes": 0,
+          "stripeCacheEntries": 0,
+          "stripeCacheDataBytes": 0,
+          "zeroStripeRangeCount": 0,
+          "stripeCacheLockEntries": 0,
+          "deletionQueueEntries": 0,
+          "cleanupCandidateCount": 0,
+          "writebackQueueEntries": 0,
+          "protectedObjectEntries": 0,
+          "initializationWarnings": 0,
+          "cleanupCandidateFileCount": 0,
+          "cleanupCandidateFileBytes": 0,
+          "cleanupCandidateReclaimableBytes": 0
+        },
+        "revision": 13,
+        "event": {
+          "eventKind": "runtime-contribution-replaced",
+          "mutationID": "retired-directory-entry-aggregate-patch",
+          "sourceID": "namespace",
+          "contribution": {
+            "directoryEntryCount": 1
+          }
+        }
+      }
+    ],
+    "beforeAggregate": {
+      "namespaceObjectCount": 2,
+      "directoryEntryCount": 3,
+      "symlinkTargetBytes": 4,
+      "stripeCacheEntries": 0,
+      "stripeCacheDataBytes": 0,
+      "zeroStripeRangeCount": 0,
+      "stripeCacheLockEntries": 0,
+      "deletionQueueEntries": 0,
+      "cleanupCandidateCount": 0,
+      "writebackQueueEntries": 0,
+      "protectedObjectEntries": 0,
+      "initializationWarnings": 0,
+      "recoverableMissingFiles": 0,
+      "unrecoverableMissingFiles": 0,
+      "headerIndexEntries": 0,
+      "cleanupCandidateFileCount": 0,
+      "cleanupCandidateFileBytes": 0,
+      "cleanupCandidateReclaimableBytes": 0
+    },
+    "afterAggregate": {
+      "namespaceObjectCount": 2,
+      "directoryEntryCount": 2,
+      "symlinkTargetBytes": 4,
+      "stripeCacheEntries": 0,
+      "stripeCacheDataBytes": 0,
+      "zeroStripeRangeCount": 0,
+      "stripeCacheLockEntries": 0,
+      "deletionQueueEntries": 0,
+      "cleanupCandidateCount": 0,
+      "writebackQueueEntries": 0,
+      "protectedObjectEntries": 0,
+      "initializationWarnings": 0,
+      "recoverableMissingFiles": 0,
+      "unrecoverableMissingFiles": 0,
+      "headerIndexEntries": 0,
+      "cleanupCandidateFileCount": 0,
+      "cleanupCandidateFileBytes": 0,
+      "cleanupCandidateReclaimableBytes": 0
+    },
+    "sourceChangesComplete": true
+  }
+}

@@ -1,0 +1,304 @@
+# Metrics Reducer implementation plan
+
+この文書を実装工程のチェックリストとして維持する。各工程は完了条件をすべて満たした場合だけ完了にする。
+
+## Progress
+
+| Step | Scope | Status | Gate |
+|---:|---|---|---|
+| 1 | Event producer callsite inventory and contract audit | IN PROGRESS | Every event-add callsite is mapped to its source mutation, payload, reducer state, and test; missing events are implemented |
+| 2 | Distribution event creation O(1) | IN PROGRESS | No full Object/Stripe/Version/Chunk traversal or unbounded copy on runtime mutation |
+| 3 | Reducer delta application O(1) | BLOCKED | Runtime event apply touches only affected keys and bounded aggregates |
+| 4 | GetMetrics reducer-only reads | BLOCKED | All diagnostic response fields come from retained reducer state; no source-layer scans |
+| 5 | CUE/type/event/test traceability | IN PROGRESS | CUE fixtures and Go ID/kind links pass; semantic producer/reducer coverage remains to be audited |
+| 6 | Locking and concurrency | BLOCKED | Publish outside source locks; no long critical sections or ordering gaps |
+| 7 | Full validation and endurance | BLOCKED | Workflow-equivalent checks and endurance results recorded |
+| 8 | Existing PR update | BLOCKED | Existing PR only; Summary/Test coverage/Validation reflect verified results |
+
+## Step 1 — response field inventory and contract audit
+
+### Checklist (each item is independently gated)
+
+| Check | Result | Evidence / remaining gap |
+|---|---|---|
+| 1.1 Enumerate every public GetMetrics response field in Distribution, IO, Orchestration, and Management | [PASS] | Compared the response structs in `pkg/distribution/metrics.go`, `pkg/io/metrics.go`, `pkg/orchestration/metrics.go`, and `pkg/management/metrics.go` with their GetMetrics implementations. Field groups are inventoried below. |
+| 1.2 Identify the authoritative owner and current read path for every field | [PASS] | Inventory below distinguishes reducer snapshot, source-map detail scan, and live Management dispatcher state. |
+| 1.3 Enumerate every event-add helper caller and map it to the state mutation | [IN PROGRESS] | spec/metrics-event-producer-inventory.md now lists Distribution queue/cache/physical-removal/operation events, Orchestration runtime contributions and operation/read-error events, IO read-error/operation events, Management operation events, and explicit publishes. The callsite-to-branch/payload/reducer/test audit is not complete. |
+| 1.4 Verify GetMetrics reads against the intended reducer-only boundary | [PASS: Distribution] / [IN PROGRESS: Orchestration] | Distribution SummaryOnly and IncludeDetails read reducer-owned state. Orchestration still has source-computed RuntimeContribution patches; Management BackgroundWorkers intentionally reads authoritative live dispatcher state. |
+| 1.5 Verify CUE contract matches the intended response/read ownership | [FAIL] | `spec/metrics_domains.cue` documents summary gauges as reducer-owned and explicitly allows detailed Object/Stripe materialization on request. This does not satisfy the requested retained detail-state boundary. |
+| 1.6 Record intentional live-state exceptions and bootstrap-only scans | [PASS] | Management BackgroundWorkers is live authoritative control state. Startup reconstruction/attachment scans are distinguished from runtime mutation paths; their consistency still has later validation gates. |
+| 1.7 Reconcile every producer callsite with Go event types, reducer state, CUE definitions, and tests | [IN PROGRESS] | The producer inventory identifies missing Version state/chunk/missing/classification and Current Stripe classification events, a missing ObjectIndex removal transition, and startup Integrity errors dropped before publisher connection. Existing event presence is not yet semantic proof. |
+
+### Response field inventory
+
+| API / response fields | Authoritative owner and current read path | Event / reducer-state status |
+|---|---|---|
+| Distribution.CacheMemory: ObjectIndexEntries, StripeIndexEntries, VersionIndexEntries, OrphanChunkEntries, StripeLockEntries, CachedChunkCount, CachedChunkBytes | Distribution source maps are authoritative; `GetMetrics` reads `GetDistributionMetrics` reducer snapshot | Object/current-Stripe membership, orphan membership, Stripe-lock count, and cache residency have dedicated reducer events/state. VersionIndexEntries and remaining summary classification/contribution fields still depend on the legacy contribution path; not all runtime producers are migrated. |
+| Distribution.Stripes: ObjectCount, StripeCount, RecoverableStripeCount, UnrecoverableStripeCount, CorruptedStripeCount, RecoverableVersionCount, UnrecoverableVersionCount, IncompleteVersionCount, MissingChunkCount, OrphanChunkCount | `GetDistributionMetrics` reducer snapshot | Orphan count and some Object/Stripe membership are event-driven; classification and remaining summary fields still depend on the legacy per-Object contribution. |
+| Distribution.Operations, Chunks, IntegrityErrorCount, RecoveryCount, RecoveryFailureCount | `GetDistributionMetrics` reducer snapshot | `DomainOperationCompleted`, `DistributionChunkOperationCompleted`, `DistributionIntegrityErrorObserved`, `DistributionRecoveryCompleted`; reducer-backed. |
+| Distribution.Objects[].{ObjectID,StripeCount,OrphanChunkCount}; Objects[].Stripes[].{StripeID,Version,Layout,ChunkSize,ExpectedChunkCount,PresentChunkCount,RegisteredFileKeys,MissingChunkIndexes,Invalid,Recoverable,Current,Corrupted} | `GetMetrics(IncludeDetails)` reads `Inventory.GetDistributionDetails` | Reducer retains per-Version metadata, chunk keys, missing indexes, current selection and classification. |
+| Distribution.OrphanChunks[].{DriveIndex,Key}; OrphanChunksByDrive[].{DriveIndex,OrphanChunkCount} | `GetMetrics(IncludeDetails)` reads orphan records and counts from `DistributionOrphanChanged` reducer state | Reducer-backed; details and per-Drive counts retained. |
+| IO.Operations[7 names] and all cumulative/recent fields | IO `GetMetrics` reads reducer domain operations keyed by DriveID/operation | `DomainOperationCompleted` + `IOReadErrorFileObserved`; reducer-backed. |
+| Orchestration.RuntimeMemory and RecoverableMissingFileCount / UnrecoverableMissingFileCount | Orchestration `GetMetrics` reads Runtime/physical Inventory reducer snapshots | Runtime contribution event union + physical inventory event union; reducer-backed. |
+| Orchestration.CleanupCandidates[] | Orchestration `GetMetrics` reads retained cleanup-candidate reducer snapshot | `CleanupCandidateContributionChanged`; reducer-backed, but snapshot replacement cost/consistency is audited separately. |
+| Orchestration.Operations and ReadErrors, including ByObject and recent error types | Orchestration `GetMetrics` reads reducer operation/read-error snapshots | `OperationCompleted`, `ReadErrorObserved`; reducer-backed; returned detail copy is proportional to returned data. |
+| Management.Operations | Management `GetMetrics` reads reducer domain operations | `DomainOperationCompleted`; reducer-backed. |
+| Management.BackgroundWorkers | Management `BackgroundDispatcher.Metrics()` | Authoritative live worker/control state; deliberately not diagnostic reducer state and must remain an explicit exception. |
+
+### Contract and architectural findings
+
+- Distribution summary and `IncludeDetails` both read retained reducer state. No GetMetrics path traverses `d.objects` or `d.versions`.
+- `captureObjectMetricsLocked` and its replacement event have been deleted. Runtime Distribution events now carry per-Version / per-Chunk / per-Stripe source facts.
+- `spec/metrics_domains.cue` currently defines reducer-owned summary gauges but allows detail materialization on request. This contract must change if all diagnostic detail is to be retained in the reducer.
+- Management startup seeds physical FileKey inventory from Distribution detailed metrics before connecting the publisher. This is a bootstrap scan, not a runtime event path; revision/locking consistency remains to be verified.
+- Orchestration GetMetrics reads reducer snapshots. Startup initialization scans source state by design. Cleanup-candidate events carry grouped per-drive/method snapshots; candidate update/removal consistency and copy bounds remain separate checks.
+- IO GetMetrics reads reducer state. Management BackgroundWorkers is a live authoritative dispatcher snapshot, not a diagnostic reducer aggregate; it is the explicit ownership exception.
+
+**Step 1 verdict: IN PROGRESS (Distribution summary/detail path migrated; other domains remain).** Distribution no longer uses `captureObjectMetricsLocked` or `DistributionStripeContributionChanged`. Version / Chunk / Missing / classification / selection facts are emitted separately and reduced into retained per-identity state. Bootstrap seeds the same state, early IntegrityError observations are retained until publisher connection, physical-removal classification is captured at the mutation boundary, and IncludeDetails reads reducer state. Orchestration still publishes source-computed RuntimeContribution patches and cache/candidate rescans; IO / Management exactly-once wrapper audit remains open.
+
+## Step 2 — Distribution runtime mutation audit
+
+Historical migration families below are now connected to per-identity fact events; this list records the mutation owners that were audited:
+
+- [PASS] Stripe lock reference-count transitions: `lockStripe` first reference and final release (`locks.go`) now publish an absolute per-Object count event. The reducer replaces one map entry and adjusts the aggregate by old/new delta. `lockStripe` no longer calls `captureObjectMetricsLocked`.
+- Version lifecycle: partial-version removal, partial-write publication, successful version publication, and Stripe 0 commit selection (`write_stripe.go`, `distribution.go`).
+- Physical file lifecycle: cleanup removal, deletion from a Version/current Stripe, orphan removal, and whole-Object physical-data deletion (`cleanup_physical_version.go`, `delete_physical_location.go`, `delete_object_physical_data.go`).
+- Read/recovery transitions: corruption, missing/present chunk, unrecoverable/recoverable Version, repair chunk insertion, and corruption clear (`read_stripe.go`).
+- Write admission transition: marking a candidate Version unrecoverable (`prepare_write_start.go`).
+- Cache eviction: current Stripe and Version chunk payload eviction (`evict_chunk_payload_cache.go`).
+- Startup reconstruction and publisher attachment: `New` rebuilds source maps from I/O metadata; `SetMetricsPublisher` currently scans all Object IDs and builds whole-Object contributions. Startup may scan once, but must seed a complete retained reducer snapshot without overlapping runtime mutations.
+
+No runtime mutation family is considered complete merely because its Publish call occurs after `mapMu.Unlock`. Payload construction and reducer application must also be bounded by the changed entity / configured chunk count, not the number of Objects or retained Versions.
+
+### Step 2 sub-item verification — Stripe lock count
+
+- Change: introduced `DistributionStripeLockCountChanged`; first reference and final release publish the Object's current count. Startup publisher attachment seeds pre-existing counts separately from the whole-Object contribution event.
+- Reducer: `Inventory` stores one count per Object and updates `Cache.StripeLockEntries` using the old/new difference; it does not iterate other Objects.
+- Behavioral checks: while a Stripe lock is held, `GetMetrics(SummaryOnly)` reports one; after release it reports zero. Inventory replacement 1 → 3 → 0 produces 3 → 0 without accumulation drift.
+- Validation: `go test ./pkg/metrics ./pkg/distribution -count=1` PASS; `go vet ./pkg/metrics ./pkg/distribution` PASS; `go test -race ./pkg/metrics ./pkg/distribution -count=1` PASS; `gofmt` check PASS; `git diff --check` PASS; `bash spec/check-metrics-links.sh` PASS (17 mutations / 17 event kinds).
+- Distribution summary/detail producer path is migrated and its Go/CUE tests pass. Step 2 remains IN PROGRESS because Orchestration still publishes source-computed RuntimeContribution patches and cache/candidate paths rescan source state; Step 3 remains BLOCKED pending that migration.
+
+### Step 2 sub-item implementation — orphan detail and Drive counts
+
+- Event: `DistributionOrphanChanged(FileKey, DriveIndex, Present)` is emitted when `SetMetricsPublisher` seeds the startup orphan inventory and when physical deletion / cleanup / Object deletion removes an orphan entry.
+- Reducer: retains `(DriveIndex, FileKey)` membership and per-Drive counts. Duplicate add/remove events are accepted as no-op transitions without count drift. Detail reads copy only the retained orphan records; summary reads copy only the per-Drive count list.
+- GetMetrics: summary, orphan details, and Object/Stripe/Version detail all read reducer-retained state; source-map traversal has been removed.
+- `CacheMemory.OrphanChunkEntries` and `Stripes.OrphanChunkCount` now update directly from the same orphan event; per-Object detail counts are projected from the retained orphan list. `Stripes.ObjectCount` / `StripeCount` still use the legacy per-Object replacement contribution and remain to be converted with current/version membership events.
+- Validation: `go test ./pkg/metrics ./pkg/distribution -count=1` PASS; `go test -race ./pkg/metrics ./pkg/distribution -count=1` PASS; `go vet ./pkg/metrics ./pkg/distribution` PASS; `CUE_BIN=/workspace/.bin/cue bash spec/test.sh` PASS (281 passed, 0 failed); `git diff --check` PASS.
+- Scope boundary: orphan details, Drive counts, `CacheMemory.OrphanChunkEntries`, and `Stripes.OrphanChunkCount` are now reducer-backed.
+
+### Step 2 sub-item implementation — current Object / Stripe index membership
+
+- Events: `DistributionObjectIndexChanged(ObjectID, Present)` tracks `d.objects` key membership; `DistributionCurrentStripeChanged(ObjectID, StripeID, Present)` tracks each current Stripe map entry. Empty `d.objects[ObjectID]` maps remain Object-index members, matching the existing source-map semantics.
+- Reducer: retains Object membership and current Stripe identities; ObjectIndexEntries and StripeIndexEntries update by one membership transition. Duplicate transitions are no-ops.
+- Producers: publisher bootstrap seeds both sets; selection rebuild, Stripe selection, commit selection, physical deletion, and Object deletion emit events at their actual map transitions.
+- Remaining: `Stripes.ObjectCount` / `StripeCount` still come from the legacy per-Object replacement contribution; Version index count, cache payload residency, Version/Stripe classifications, and all non-orphan Object/Stripe details remain to be migrated.
+- Validation: `go test ./pkg/metrics ./pkg/distribution -count=1` PASS; `go test -race ./pkg/metrics ./pkg/distribution -count=1` PASS; `go vet ./pkg/metrics ./pkg/distribution` PASS; `CUE_BIN=/workspace/.bin/cue bash spec/test.sh` PASS (283 passed, 0 failed); `bash spec/check-metrics-links.sh` PASS (17 mutations / 21 event kinds); `git diff --check` PASS. Tests cover WriteStripeSet bootstrap seeding, Object deletion, runtime Stripe selection, and reducer event transitions.
+
+### Step 2 sub-item — cache eviction emits per-slot deltas
+
+- Change: remove the post-eviction union-of-Object scan and `captureObjectMetricsLocked` calls. The eviction loop already emits one removal event for each current-Stripe and Version payload slot it actually clears.
+- Behavioral check: `TestEvictChunkPayloadCacheClearsStripeAndVersionPayloads` seeds both slot classes, checks the retained count/byte totals, runs the real eviction API, then verifies both the source maps and reducer aggregate reach zero.
+- Complexity: event construction is O(1) per changed slot; the explicit eviction operation remains O(number of resident slots) because it must visit and clear those slots. It no longer performs a second Object-wide metrics reconstruction.
+- Validation: focused `go test` PASS; `go test -race ./pkg/distribution -run '^TestEvictChunkPayloadCacheClearsStripeAndVersionPayloads$' -count=1` PASS; `go vet ./pkg/metrics ./pkg/distribution` PASS; `git diff --check` PASS. CUE and event-link checks were run immediately before this isolated Go change and remain applicable; the full suite will be rerun after the next event-family migration.
+
+### Step 2 / 5 sub-item — restore event-kind test traceability
+
+- Change: add explicit Go test links for the five newly introduced Distribution event kinds and remove the stale link for the retired whole-cache replacement event.
+- Validation: `bash spec/check-metrics-links.sh` PASS (17 mutations / 21 event kinds); CUE suite PASS (283 passed, 0 failed); focused Go tests, race tests, vet, and `git diff --check` PASS.
+- Scope boundary: this gate proves that declared mutation/event IDs have matching Go implementation and test annotations. It does not prove every runtime mutation path emits the event or that the reducer preserves every response field; those remain Step 2–4 acceptance criteria.
+
+
+# Required per-function / per-reducer / per-field audit matrices
+
+以下の3表を実装の進捗に合わせて更新する。計算量は平均計算量を基本とし、map は平均 O(1)、slice append は償却 O(1) と明記する。出力をコピーする GetMetrics は O(返却データ量) を別枠で評価する。各項目の PASS はコード確認だけでなく、その性質を守る回帰テストが存在することを条件とする。
+
+## A. Event generation functions — per-function complexity gate
+
+| Layer / function | Event(s) | Current work | Required bound | Status |
+|---|---|---|---|---|
+| Distribution.captureObjectMetricsLocked | 旧 Cache/Stripe contribution replacement | Object 全体を走査していた旧 producer | 関数・イベント・reducer handler を撤去し per-identity fact event に移行 | PASS |
+| Distribution.lockStripe | StripeLockCountChanged | first acquire / final release で Object 単位 count を読む | O(1) | PASS: regression test |
+| Distribution.enqueueMetricsEvents | pending event append | event 数に比例する append | per-event amortized O(1)。variadic batch は O(k) | PARTIAL: batch bound unproven |
+| Distribution.publishObjectMetrics | pending FIFO drain + Publish | 呼出し時の pending 件数 k を drain | 1 event enqueue per dispatch step O(1); total O(k), never under source lock | PARTIAL: FIFO contention / backlog untested |
+| Distribution.recordChunkOperation | DistributionChunkOperationCompleted | fixed event construction + Publish | O(1) | UNVERIFIED |
+| Distribution.recordIntegrityError | DistributionIntegrityErrorObserved | fixed event construction + Publish | O(1) | UNVERIFIED |
+| Distribution.recordRecovery | DistributionRecoveryCompleted | fixed event construction + Publish | O(1) | UNVERIFIED |
+| Distribution.publishPhysicalFileRemoved / delete helpers | PhysicalFileRemoved* | one changed FileKey event | O(1) per FileKey | UNVERIFIED |
+| Distribution WriteStripe / ReadStripe mutation sites | PhysicalFileCreated / MissingConfirmed / Restored | fixed event per changed FileKey; ensure no hidden contribution recapture | O(1) per changed FileKey | FAIL while capture remains |
+| IO.recordOperation | DomainOperationCompleted | fixed event construction | O(1) | UNVERIFIED |
+| IO.recordReadErrorFile | IOReadErrorFileObserved | fixed event construction | O(1) | UNVERIFIED |
+| Management.recordOperation | DomainOperationCompleted | fixed event construction | O(1) | UNVERIFIED |
+| Management.initializeMetricsQueue | PhysicalFileCreated seed events | scans registered FileKeys at startup | O(n) bootstrap only; no runtime invocation | BOOTSTRAP EXCEPTION; boundary test needed |
+| Orchestration.updateRuntimeSource | RuntimeContributionEvent union | keyed source replacement; cleanup candidate copy only for candidate mutation | O(1) except candidate mutation O(g), where g is bounded grouped candidate summary size | PARTIAL |
+| Orchestration.runtimeContributionEvent | Runtime contribution event variants | fixed payloads; cleanup candidates converted from grouped snapshot | O(1) for fixed variants; O(g) for cleanup variant | PARTIAL |
+| Orchestration.drainRuntimeMetricsEvents | pending FIFO drain + Publish | drains pending events | O(k) total for k queued events; each event step O(1) | PARTIAL |
+| Orchestration.recordOperationWithMetadata / recordOperation | OperationCompleted | fixed event construction | O(1) | UNVERIFIED |
+| Orchestration.recordReadError | ReadErrorObserved | fixed event construction | O(1) | UNVERIFIED |
+| Orchestration.initializeRuntimeMetricSources / captureInitialRuntimeMetricsLocked / captureFileRuntimeMetrics | initial RuntimeContribution seed | scans current namespace/files once | O(n) bootstrap only; must be isolated from runtime mutations | BOOTSTRAP EXCEPTION; consistency gate needed |
+
+### A completion rule for event generation
+
+For every function above, inspect its entire call graph and all callers. Record (1) loops/maps/slices traversed, (2) allocations/copies, (3) lock held during each operation, (4) event payload size, (5) whether cost depends on total Objects / Versions / Chunks / candidates, and (6) the test that bounds it. A fixed number of map lookups or fixed-size fields is O(1); iterating a source map is not O(1) merely because it is per Object.
+
+## B. Reducers — per-handler complexity and retained-state gate
+
+| Reducer / handler | State touched | Current complexity / risk | Required bound | Status |
+|---|---|---|---|---|
+| Inventory.Apply envelope dispatch | revision + one event handler | type switch, revision checks, one handler | O(1) dispatch + handler | PARTIAL |
+| applyRuntimeContributionLocked | source contribution map + fixed RuntimeValues fields + aggregate | one source lookup and fixed-field delta; cleanup snapshot replacement also copies candidate slice | O(1) except cleanup candidate state O(g) | PARTIAL |
+| applyOperationEventLocked | operation map + bounded recent ring/deques | keyed update; recent max uses monotonic deque | amortized O(1) | PASS for algorithm; test audit pending |
+| applyReadErrorEventLocked | object counters + recent object/type maps + bounded recent window | keyed updates; check recent-window eviction work | amortized O(1) | PARTIAL |
+| domainOperationState.apply | domain/name map + recent ring/deques | keyed update; recent extrema deques | amortized O(1) | PASS for algorithm; test audit pending |
+| applyDomainOperationLocked | domain/name map | one lookup/update | average O(1) + bounded recent update | PARTIAL |
+| applyDistributionChunkLocked | fixed enum-keyed map + bounded recent counters | one operation key | O(1) | UNVERIFIED |
+| applyIOReadErrorFileLocked | identity set + drive/operation counters | one FileKey identity insert and keyed counters | average O(1) | UNVERIFIED |
+| Distribution cache identity handlers | cache identity maps + fixed aggregate fields | one changed Object / Stripe / Version / Orphan / cache slot plus bounded parent deltas | average O(1) per identity | PASS for Distribution path; cross-domain test audit pending |
+| applyDistributionVersionStateLocked / ChunkLocked / MissingLocked / ClassificationLocked / StripeClassificationLocked | per-Version / per-Stripe retained maps and summaries | one changed identity plus bounded configured-chunk work for metadata replacement | O(1) per fact; O(configured chunks) only for one Version metadata snapshot | PASS for Distribution path |
+| replaceDistributionStripeLockCountLocked | Object lock-count map + one aggregate field | one map lookup/update + old/new delta | average O(1) | PASS: replacement test |
+| Inventory.GetRuntimeAggregate / GetDistributionAggregate | retained aggregate values | copies fixed structs | O(1) | PASS by shape; concurrency test pending |
+| Inventory.GetSnapshot | retained operation/read-error/candidate maps and slices | copies all returned diagnostic data | O(output size), acceptable only as detail output | PARTIAL: complexity + independence tests needed |
+| Inventory.GetDomainOperations | selected domain/drive operation map | copies selected operation entries | O(returned operations) | PARTIAL |
+| EventQueue.Publish | validate event + queue append under q.mu | validation then append; no reducer work | O(event payload validation) + amortized O(1) queue; validation must be bounded | PARTIAL |
+| EventQueue.Run | dequeue then Inventory.Apply outside queue lock | per event reducer cost; queue backlog drain total O(k) | O(reducer(event)) per event | PARTIAL |
+
+Reducer verification must inspect helpers called by each handler, not only the handler body. In particular `refreshVersionSummary`, `refreshObjectSummary`, candidate-snapshot copying, and recent-window eviction must be included wherever reachable. Bootstrap `Initialize` / `InitializeRuntimeState` are classified separately from event application.
+
+## C. GetMetrics response parameters — direct reducer connection gate
+
+"Direct" means the field is read from retained reducer state or a bounded projection of it. Reading a source-layer map and recalculating a metric at GetMetrics time is NOT direct. Copying an already-retained detail list is allowed at O(output size), provided the list itself is maintained by events.
+
+| API / response path | Parameter(s) | Current source | Required reducer state / event | Status |
+|---|---|---|---|---|
+| Distribution default + SummaryOnly | CacheMemory.ObjectIndexEntries, StripeIndexEntries, VersionIndexEntries, OrphanChunkEntries, StripeLockEntries, CachedChunkCount, CachedChunkBytes | Distribution aggregate provider | retained cache aggregate + per-Object contributions + lock-count deltas | PARTIAL: StripeLockEntries fixed; other fields rebuilt by whole-Object scan |
+| Distribution default + SummaryOnly | Stripes.ObjectCount, StripeCount, RecoverableStripeCount, UnrecoverableStripeCount, CorruptedStripeCount, RecoverableVersionCount, UnrecoverableVersionCount, IncompleteVersionCount, MissingChunkCount, OrphanChunkCount | Distribution aggregate provider | retained per-Object/per-Stripe/per-Version state and deltas | FAIL: per-Object replacement payload scans source maps |
+| Distribution default | OrphanChunksByDrive[].DriveIndex / OrphanChunkCount | `d.orphans` scan in GetMetrics | per-FileKey orphan add/remove reducer state + drive aggregate | FAIL: source map scan |
+| Distribution IncludeDetails | Objects[].ObjectID / StripeCount / OrphanChunkCount | reducer retained version/current/orphan identity sets | retained Object index/detail records | PASS |
+| Distribution IncludeDetails | Objects[].Stripes[].StripeID / Version / Layout / ChunkSize / ExpectedChunkCount / PresentChunkCount / Invalid / Recoverable / Current / Corrupted | `Inventory.GetDistributionDetails` retained per-Version / per-Stripe state | typed Version / Chunk / Missing / classification events | PASS |
+| Distribution IncludeDetails | Objects[].Stripes[].RegisteredFileKeys / MissingChunkIndexes | version chunk/missing maps | per-Version FileKey add/remove + missing/restored events | FAIL |
+| Distribution IncludeDetails | OrphanChunks[].DriveIndex / Key | `d.orphans` | retained orphan identity records updated by add/remove events | FAIL |
+| Distribution | Operations[name].SuccessCount / FailureCount / TotalDuration / MinDuration / MaxDuration / Recent.* | Inventory domain operation snapshot | DomainOperationCompleted → domainOperationState | PASS: reducer-backed |
+| Distribution | Chunks.{Read,Write,Delete,Preserve,Sync}.{SuccessCount,FailureCount,RecentProcessedCount,RecentSuccessCount,RecentFailureCount} | Inventory distribution chunk state | DistributionChunkOperationCompleted | PASS: reducer-backed |
+| Distribution | IntegrityErrorCount / RecoveryCount / RecoveryFailureCount | Inventory counters | DistributionIntegrityErrorObserved / DistributionRecoveryCompleted | PASS: reducer-backed |
+| IO | Operations[Read,Write,Delete,ListChunks,ScanHeaders,Preserve,Sync].{SuccessCount,FailureCount,ReadErrorCount,UniqueReadErrorFileCount,TotalDuration,Recent.*} | Inventory domain operations by drive | DomainOperationCompleted + IOReadErrorFileObserved | PASS: reducer-backed |
+| Orchestration | RuntimeMemory.* (all 18 RuntimeMemoryMetrics fields) | RuntimeAggregate / MetricsSnapshot | RuntimeContributionEvent union + physical inventory events | PASS for direct connection; generation/reducer complexity audit pending |
+| Orchestration | RecoverableMissingFileCount / UnrecoverableMissingFileCount | RuntimeAggregate | Runtime inventory retained aggregate | PASS: direct aggregate projection |
+| Orchestration | CleanupCandidates[].Method / DriveIndex / FileCount / FileBytes / ReclaimableBytes | MetricsSnapshot.CleanupCandidates | CleanupCandidateContributionChanged retained candidate records | PASS: reducer-backed; candidate mutation cost pending |
+| Orchestration | Operations[name].SuccessCount / FailureCount / TotalDuration / Recent.* / ErrorTypes | MetricsSnapshot.Operations | OperationCompleted → operation reducer | PASS: reducer-backed |
+| Orchestration | ReadErrors.OccurrenceCount / UniqueObjectCount / ByObject[].{ObjectID,OccurrenceCount} / Recent.* | MetricsSnapshot.ReadErrors | ReadErrorObserved → read-error reducer | PASS: reducer-backed; returned detail copy O(output size) |
+| Management | Operations[name].SuccessCount / FailureCount / TotalDuration / Recent.* | GetDomainOperations(DomainManagement) | DomainOperationCompleted | PASS: reducer-backed |
+| Management | BackgroundWorkers[].* | BackgroundDispatcher.Metrics() | BackgroundDispatcher remains authoritative control/runtime owner | EXPLICIT EXCEPTION: not a diagnostic reducer field |
+
+### C completion rule for response parameters
+
+For every public response field, verify: source of truth, exact reducer field, event kind(s), mutation sites that update it, initialization seed, and GetMetrics read expression. The test must mutate the source, wait for the reducer, and assert the field; for fields that formerly scanned maps, hold the source map lock and prove GetMetrics does not wait on it. IncludeDetails must read retained detail records, not reconstruct them from Distribution maps. `SummaryOnly`, default, and `IncludeDetails` are separate read-path cases.
+
+
+## D. Follow-up findings that refine the first pass
+
+The initial table's physical-removal helper needs an explicit failure classification: `Distribution.publishPhysicalFileRemoved` currently iterates `version.chunks` to rediscover whether the removed FileKey was missing. Its cost is O(chunks in that Version), so it is NOT O(1). The mutation must carry the missing/present fact at the removal boundary, or the event model must make that fact derivable from the removed entry without scanning.
+
+The reducer's physical inventory event family also needs its helper call graph audited individually:
+
+| Reducer helper | Work | Required bound | Status |
+|---|---|---|---|
+| applyInventoryEvent | one FileKey transition, then updates version/stripe/object retained summaries | O(1) with respect to total inventory; bounded by configured drive/chunk slots only | PARTIAL: inspect all event branches |
+| refreshVersionSummary | iterates a Version's registered and missing FileKeys | O(D) where D is configured drive count; document/verify D bound | PARTIAL |
+| applyVersionSummaryDelta / addVersionSummary / removeVersionSummary | fixed summary-field arithmetic | O(1) | UNVERIFIED |
+| replaceStripeSummary / removeStripeSummary | one Stripe identity in one Object summary map | average O(1) | UNVERIFIED |
+| equalCleanupCandidates | compares complete candidate slices | O(g) | candidate replacement only; must establish bounded g |
+| Inventory.GetSnapshot | copies/sorts diagnostic maps and slices | O(returned diagnostics), read-only projection only | PARTIAL; not an event reducer |
+| Inventory.GetMetrics | returns precomputed InventoryMetrics struct | O(1) | PASS by implementation |
+
+`updateRuntimeSource` and `runtimeContributionEvent` are not strictly O(1) for cleanup candidate changes: they copy/convert the entire grouped candidate snapshot. The intended bound is O(g), where g is the number of (drive, cleanup method) groups, not raw candidate files. This must be proven by the candidate grouping contract and a test that event size does not grow with candidate file count. If g is not statically/configurably bounded, convert this path to per-group deltas.
+
+The `publishObjectMetrics` and `drainRuntimeMetricsEvents` functions drain the entire currently pending FIFO in one caller. Their total work is O(k) for k pending events; this is acceptable only as a dispatcher responsibility outside source locks. Tests must prove that producers do not wait for Publish and that no state lock is held while the FIFO is drained.
+
+## Step 2 — event-first contract (authoritative design; replaces function-first inventory)
+
+`captureObjectMetricsLocked` はイベント生成関数ではない。Object 全体を再走査して集計済みの置換値を作る旧方式であり、通常の実行経路から完全撤去する。これを含む関数名を「イベント生成関数一覧」に載せて合否判定する方式は採用しない。以下のイベント契約を先に確定し、その後で各状態遷移の実装箇所を発行元として列挙する。
+
+### 2.1 Distribution — required event catalog
+
+| Metric / retained record | Required event fact | Minimum payload (proposed) | Emit at state transition | Reducer effect |
+|---|---|---|---|---|
+| CacheMemory.ObjectIndexEntries | Object index membership added/removed | ObjectID, present | Object's first/last indexed state transition | one Object membership + aggregate delta |
+| CacheMemory.StripeIndexEntries; Stripes.StripeCount | Stripe identity added/removed | ObjectID, StripeID, present | current Stripe creation/removal or first/last Version/orphan reference transition, according to actual ownership semantics | one Stripe identity + aggregate delta |
+| CacheMemory.VersionIndexEntries | Version record added/removed | ObjectID, StripeID, Version, present | partial Version insertion/removal and committed Version insertion/replacement | one Version membership + aggregate delta |
+| CacheMemory.OrphanChunkEntries; Stripes.OrphanChunkCount; OrphanChunksByDrive; IncludeDetails.OrphanChunks | orphan FileKey added/removed | FileKey, DriveIndex, and any identity fields needed by detail output | exact orphan map insertion/deletion | one orphan record + Object/drive aggregates |
+| CacheMemory.CachedChunkCount / CachedChunkBytes | cached payload became resident/absent | FileKey or (ObjectID, StripeID, Version, ChunkIndex), present, byte length | every payload load, replacement, and eviction that changes `location.data` | one payload residency record + count/byte delta |
+| CacheMemory.StripeLockEntries | active Stripe lock count changed | ObjectID, absolute count (or signed delta) | first lock acquire / final lock release | one Object lock count + aggregate delta |
+| Stripes.ObjectCount | Object became represented/unrepresented in Distribution inventory | ObjectID, present | first/last Stripe, Version, or orphan reference according to defined membership semantics | one Object membership + aggregate delta |
+| Stripes.RecoverableStripeCount / UnrecoverableStripeCount / CorruptedStripeCount | selected/current Stripe classification changed | ObjectID, StripeID, current Version, recoverable, corrupted | current Stripe selection, corruption set/clear, recoverability transition, current Stripe removal | replace one retained Stripe classification + aggregate delta |
+| Stripes.RecoverableVersionCount / UnrecoverableVersionCount / IncompleteVersionCount / MissingChunkCount | Version classification or missing membership changed | ObjectID, StripeID, Version, method/layout, chunk size, expected count, recoverable/invalid flags, changed missing FileKey/index (or a complete bounded per-Version record for creation) | Version create/remove; missing/present transition; recoverability/invalid transition | update one Version record and its summary; work bounded by configured chunk slots |
+| IncludeDetails.Objects[].ObjectID / StripeCount / OrphanChunkCount | Object detail membership/summary changed | ObjectID and relevant membership delta | Object membership and child Stripe/orphan transitions | retain Object detail record; no source-map reads |
+| IncludeDetails.Objects[].Stripes[] fields | Stripe-Version detail created/removed/changed | ObjectID, StripeID, Version, Layout, ChunkSize, ExpectedChunkCount, present count, status flags, RegisteredFileKeys, MissingChunkIndexes; use per-FileKey deltas after initial creation | Version insertion/removal, chunk insertion/removal, missing/restored, classification/current-selection changes | retain detail record; per-FileKey updates O(1), initial fixed-layout record O(configured chunk slots) |
+
+Payload policy: runtime events carry facts about one changed identity, never a whole-Object replacement reconstructed by walking source maps. A Version creation event may carry its fixed/configuration-bounded chunk description; subsequent chunk/missing/present changes are individual deltas. Every payload field must be sourced from the mutation boundary while its owning state is known, then published after releasing source locks. Do not infer removed/present/missing state by rescanning sibling chunks.
+
+**Semantics now encoded in reducer and tests:** Object / Stripe membership uses source-reference unions; CachedChunk* counts current-Stripe and Version-map slots independently; Stripe classification is derived from selected/current Version state. The old `captureObjectMetricsLocked` implementation has been removed.
+
+### 2.2 Existing event families — non-Distribution
+
+| Metric | Event fact | Minimum payload | Emission boundary |
+|---|---|---|---|
+| Orchestration.RuntimeMemory.* | one source contribution field changed | stable source identity + absolute value or signed delta for only the changed field | the owner that mutates namespace/cache/queue/protection/warning state |
+| RuntimeMemory missing-file counts | physical FileKey created/removed/missing/restored | FileKey + transition kind; DriveID where required | Distribution/IO physical inventory mutation boundary |
+| CleanupCandidates[] | one (DriveIndex, Method) group changed | DriveIndex, Method, FileCount, FileBytes, ReclaimableBytes (or signed field deltas) | cleanup-candidate group membership/size transition; avoid copying all groups per event |
+| Orchestration.Operations | one operation completed | operation name, duration, success, error type | operation completion boundary |
+| Orchestration.ReadErrors | one read error observed | ObjectID, error type, occurrence delta | read-error observation boundary |
+| IO.Operations | one physical IO operation completed | DriveID, operation, duration, success, error/read-error count | IO operation completion boundary |
+| IO.UniqueReadErrorFileCount | one failed FileKey first observed for an operation/drive | DriveID, operation, FileKey, occurrence delta | classified read-failure boundary |
+| Management.Operations | one management operation completed | operation name, duration, success, error type | management operation completion boundary |
+| Distribution.Operations / Chunks / Integrity / Recovery | operation/chunk action/error/recovery outcome observed | operation identity + duration/result or count delta | corresponding Distribution operation completion / integrity / recovery boundary |
+
+### 2.3 Derive the producer inventory from the catalog
+
+For each row above, enumerate every state transition and its concrete mutation site (function + branch), then record the emitted event type and payload fields. A single function may emit multiple event facts; one event type may have multiple producer sites. Startup seeding is a separate producer class and must have an explicit quiescence/consistency boundary. Only after this mapping exists can the list be called the event-generation-function inventory.
+
+The previous section `A. Event generation functions — per-function complexity gate` is a preliminary legacy inventory only. Its rows such as `captureObjectMetricsLocked` are not acceptable producer candidates; replace it with the derived transition-to-producer matrix. The complexity gate applies to each producer site after this derivation: event construction O(1) per changed identity, or O(C) only where C is a fixed configured chunk/layout bound; no iteration over all Objects, Versions, Orphans, or unrelated candidates.
+
+### Step 2 sub-item implementation — Version index membership
+
+- Event: `DistributionVersionMembershipChanged(ObjectID, StripeID, Version, Present)` tracks one `d.versions` Version record.
+- Producers: startup seeding, partial-write creation/removal, successful Version publication, physical deletion, cleanup deletion, and Object deletion.
+- Reducer: retains Version identities and updates `CacheMemory.VersionIndexEntries` by one membership transition. `captureObjectMetricsLocked` no longer calculates this field.
+- Validation: `go test ./pkg/metrics ./pkg/distribution -count=1` PASS; `go test -race ./pkg/metrics ./pkg/distribution -count=1` PASS; `go vet ./pkg/metrics ./pkg/distribution` PASS; `CUE_BIN=/workspace/.bin/cue bash spec/test.sh` PASS (284 passed, 0 failed).
+
+### Step 2 sub-item implementation — Chunk payload cache residency
+
+- Event: `DistributionChunkCacheResidencyChanged(ObjectID, StripeID, Version, ChunkIndex, Source, ByteLength, Present)` distinguishes current-Stripe and Version-map slots; the same payload referenced by both maps counts as two resident slots, matching the existing metric.
+- Producers: eviction, physical deletion, Version cleanup, partial Version replacement, and Object deletion emit removal events for non-nil payloads. The current production read path does not retain decoded payloads in the maps, so no runtime cache-insertion mutation exists there; the reducer accepts insertion/resize events for any future cache-owning mutation.
+- Reducer: retains each slot's byte length and applies count/byte deltas on insert, resize, and removal. `captureObjectMetricsLocked` no longer traverses Chunk payloads to calculate these fields.
+- All `CacheMemory` fields are now event-owned; the obsolete `DistributionCacheContributionChanged` whole-Object replacement event and its reducer map were removed.
+- Validation: `go test ./pkg/metrics ./pkg/distribution -count=1` PASS; `go test -race ./pkg/metrics ./pkg/distribution -count=1` PASS; `go vet ./pkg/metrics ./pkg/distribution` PASS; CUE suite PASS after event-contract cleanup.
+
+### Step 2 sub-item implementation — Object / Stripe reference unions
+
+- Existing ObjectIndex, current Stripe, Version membership, and orphan events now maintain per-source reference counts. `Stripes.ObjectCount` and `Stripes.StripeCount` increment only on union 0→1 and decrement only on 1→0.
+- `captureObjectMetricsLocked` no longer supplies ObjectCount, StripeCount, or OrphanChunkCount through per-Object replacement contributions.
+- Validation: `go test ./...` PASS; `go test ./pkg/metrics ./pkg/distribution -count=1` PASS; `go test -race ./pkg/metrics ./pkg/distribution -count=1` PASS; `go vet ./pkg/metrics ./pkg/distribution` PASS; CUE reducer-state union fixture PASS (`283 passed, 0 failed`). Integration tests assert GetMetrics union counts on bootstrap, Object deletion, and orphan-only membership.
+
+### Startup bootstrap separation
+
+- Removed the bootstrap dependency on `Distribution.GetMetrics(IncludeDetails:true)`. `GetMetricsBootstrapFileKeys` is the explicit startup-only scan used to seed the physical inventory before the reducer is connected. Runtime `GetMetrics` now requires the reducer; it does not fall back to source-map collection when the provider is absent.
+- Updated the orchestration read-cache test to wait for the asynchronous reducer before comparing operation counters.
+- Validation: `go test ./...` PASS.
+
+
+## Producer callsite inventory — current audit result
+
+- The source-level inventory is in spec/metrics-event-producer-inventory.md. It enumerates direct Distribution event queue calls, cache-residency calls, all legacy aggregate callsites, Orchestration runtime contribution calls, operation-event wrapper callers, ReadError callers, and explicit event publishes.
+- The list is not yet a PASS list: all present callsites remain 発行あり・意味確認待ち until their mutation branch, payload values, lock boundary, reducer effect, and regression test are verified.
+- Historical baseline: Distribution had 20 runtime/bootstrap callsites to `captureObjectMetricsLocked`. That whole-Object replacement path is now removed and replaced by per-Version / per-Stripe fact events. Remaining producer violations are in Orchestration runtime contribution and file/candidate aggregation paths.
+- Confirmed missing transition coverage includes Version record details, Version chunk membership, Missing membership, Invalid/Recoverable classification, Current Stripe selected-Version/status replacement, and ObjectIndex removal when selectStripeVersionLocked deletes the final Stripe and then removes the Object map entry.
+- The event contract names in the inventory are proposed contracts, not yet Go event types. Do not report them as implemented.
+
+
+### Step 1 interim deliverable — producer inventory and CUE event contracts
+
+- Producer callsites: added a callsite-level inventory in spec/metrics-event-producer-inventory.md, including the historical 20 `captureObjectMetricsLocked` callsites (now retired), current Distribution fact-event producers, Orchestration runtime contribution callsites, and operation/read-error wrapper callers across Distribution, Orchestration, IO, and Management.
+- Missing contracts: added five CUE event schemas for Version state, Version chunk membership, Version missing state, Version classification, and Current Stripe classification. Added them to the domain event union, event-kind contract, mutation coverage, and retained Version/Current Stripe detail state schema.
+- Confirmed producer defects: eight constructor-time IntegrityError observations are dropped before publisher attachment; markChunkPresent clears Missing without a Missing/Restored event; selectStripeVersionLocked removes the final Object index without emitting ObjectIndexChanged(false); publishPhysicalFileRemoved scans Version chunks to infer the physical-file result.
+- Validation: CUE contract suite PASS (288 passed, 0 failed); git diff --check PASS.
+- Not complete: Go event types, reducer application, every listed producer branch, bootstrap IntegrityError seed, and semantic producer/reducer tests remain outstanding. No claim that all events are emitted yet.

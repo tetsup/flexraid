@@ -29,7 +29,6 @@ func New(request NewRequest) NewResponse {
 		root:             request.Root,
 		preservationRoot: preservationRoot,
 		logger:           logger,
-		metrics:          newMetricsCollector(),
 		deviceProbe:      probeDevice,
 	}
 	logResult(logger, "New", nil, "root", request.Root, "preservation_root", preservationRoot)

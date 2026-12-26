@@ -5,6 +5,8 @@ import (
 	"errors"
 	"sort"
 	"time"
+
+	"github.com/tetsup/flexraid/pkg/metrics"
 )
 
 type EvictChunkPayloadCacheRequest struct {
@@ -83,6 +85,7 @@ func (d *Distribution) EvictChunkPayloadCache(request EvictChunkPayloadCacheRequ
 		for i := len(versionUnlocks) - 1; i >= 0; i-- {
 			versionUnlocks[i]()
 		}
+		d.publishObjectMetrics()
 	}()
 	for _, key := range versionKeys {
 		if err := request.Context.Err(); err != nil {
@@ -92,32 +95,34 @@ func (d *Distribution) EvictChunkPayloadCache(request EvictChunkPayloadCacheRequ
 	}
 
 	d.mapMu.Lock()
-	defer d.mapMu.Unlock()
-	for _, stripes := range d.objects {
-		for _, stripe := range stripes {
+	for objectID, stripes := range d.objects {
+		for stripeID, stripe := range stripes {
 			for no, location := range stripe.chunks {
 				if location.data == nil {
 					continue
 				}
 				response.EvictedEntries++
 				response.EvictedBytes += uint64(len(location.data))
+				d.enqueueChunkCacheResidency(objectID, stripeID, stripe.version, no, metrics.DistributionChunkCacheCurrent, location, false)
 				location.data = nil
 				stripe.chunks[no] = location
 			}
 		}
 	}
-	for _, versions := range d.versions {
-		for _, version := range versions {
+	for key, versions := range d.versions {
+		for versionID, version := range versions {
 			for no, location := range version.chunks {
 				if location.data == nil {
 					continue
 				}
 				response.EvictedEntries++
 				response.EvictedBytes += uint64(len(location.data))
+				d.enqueueChunkCacheResidency(key.objectID, key.stripeID, versionID, no, metrics.DistributionChunkCacheVersion, location, false)
 				location.data = nil
 				version.chunks[no] = location
 			}
 		}
 	}
+	d.mapMu.Unlock()
 	return response, nil
 }

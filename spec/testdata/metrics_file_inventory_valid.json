@@ -1,0 +1,81 @@
+{
+  "snapshot": {
+    "sourceRevision": 42,
+    "complete": true,
+    "stripes": [
+      {
+        "objectID": "123e4567-e89b-42d3-a456-426614174000",
+        "stripeID": 0,
+        "registeredPhysicalFileCount": 4,
+        "confirmedMissingFileCount": 1,
+        "confirmedMissingFileKeys": [
+          "file-key-a"
+        ],
+        "recoverableMissing": true,
+        "unrecoverableMissing": false,
+        "registeredPhysicalFileKeys": [
+          "file-key-a",
+          "file-key-a2",
+          "file-key-a3",
+          "file-key-a4"
+        ]
+      },
+      {
+        "objectID": "123e4567-e89b-42d3-a456-426614174000",
+        "stripeID": 1,
+        "registeredPhysicalFileCount": 2,
+        "confirmedMissingFileCount": 0,
+        "confirmedMissingFileKeys": [],
+        "recoverableMissing": false,
+        "unrecoverableMissing": false,
+        "registeredPhysicalFileKeys": [
+          "file-key-a5",
+          "file-key-a6"
+        ]
+      },
+      {
+        "objectID": "123e4567-e89b-42d3-a456-426614174000",
+        "stripeID": 2,
+        "registeredPhysicalFileCount": 1,
+        "confirmedMissingFileCount": 1,
+        "confirmedMissingFileKeys": [
+          "file-key-b"
+        ],
+        "recoverableMissing": false,
+        "unrecoverableMissing": true,
+        "registeredPhysicalFileKeys": [
+          "file-key-b"
+        ]
+      },
+      {
+        "objectID": "223e4567-e89b-42d3-a456-426614174001",
+        "stripeID": 0,
+        "registeredPhysicalFileCount": 3,
+        "confirmedMissingFileCount": 0,
+        "confirmedMissingFileKeys": [],
+        "recoverableMissing": false,
+        "unrecoverableMissing": false,
+        "registeredPhysicalFileKeys": [
+          "file-key-b2",
+          "file-key-b3",
+          "file-key-b4"
+        ]
+      },
+      {
+        "objectID": "323e4567-e89b-42d3-a456-426614174002",
+        "stripeID": 0,
+        "registeredPhysicalFileCount": 2,
+        "confirmedMissingFileCount": 1,
+        "confirmedMissingFileKeys": [
+          "file-key-c"
+        ],
+        "recoverableMissing": true,
+        "unrecoverableMissing": false,
+        "registeredPhysicalFileKeys": [
+          "file-key-c",
+          "file-key-c2"
+        ]
+      }
+    ]
+  }
+}

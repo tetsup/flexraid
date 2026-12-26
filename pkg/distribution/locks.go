@@ -4,8 +4,17 @@ import (
 	"runtime"
 	"sync"
 
+	"github.com/tetsup/flexraid/pkg/metrics"
+	"github.com/tetsup/flexraid/pkg/shared"
 	"github.com/tetsup/flexraid/pkg/storage"
 )
+
+// stripeLockEntry keeps one Mutex identity for all holders and waiters of a
+// resource. refs is protected by Distribution.mapMu.
+type stripeLockEntry struct {
+	mu   sync.RWMutex
+	refs uint64
+}
 
 // lockStripe waits without retaining mapMu. Read-only operations share the
 // Stripe lock; writes and in-place recovery acquire it exclusively.
@@ -13,19 +22,30 @@ func (d *Distribution) lockStripe(key stripeIDKey, exclusive bool) (unlockStripe
 	finishWait := d.startTraceSpan("StripeLockWait")
 	d.mapMu.Lock()
 	if d.stripeLocks == nil {
-		d.stripeLocks = make(map[stripeIDKey]*sync.RWMutex)
+		d.stripeLocks = make(map[stripeIDKey]*stripeLockEntry)
 	}
-	lock := d.stripeLocks[key]
-	if lock == nil {
-		lock = &sync.RWMutex{}
-		d.stripeLocks[key] = lock
+	if d.stripeLocks == nil {
+		d.stripeLocks = make(map[stripeIDKey]*stripeLockEntry)
+	}
+	if d.stripeLockCountByObject == nil {
+		d.stripeLockCountByObject = make(map[shared.ObjectID]uint64)
+	}
+	entry := d.stripeLocks[key]
+	if entry == nil {
+		entry = &stripeLockEntry{}
+		d.stripeLocks[key] = entry
+	}
+	entry.refs++ // Include waiters before releasing mapMu.
+	firstReference := entry.refs == 1
+	if firstReference {
+		d.stripeLockCountByObject[key.objectID]++
 	}
 	for {
 		var acquired bool
 		if exclusive {
-			acquired = lock.TryLock()
+			acquired = entry.mu.TryLock()
 		} else {
-			acquired = lock.TryRLock()
+			acquired = entry.mu.TryRLock()
 		}
 		if acquired {
 			break
@@ -34,16 +54,35 @@ func (d *Distribution) lockStripe(key stripeIDKey, exclusive bool) (unlockStripe
 		runtime.Gosched()
 		d.mapMu.Lock()
 	}
+	if firstReference {
+		d.enqueueMetricsEvents(metrics.DistributionStripeLockCountChanged{ObjectID: key.objectID, Count: d.stripeLockCountByObject[key.objectID]})
+	}
 	finishWait(nil)
 	finishHold := d.startTraceSpan("StripeLockHold")
 	return func() {
-		if exclusive {
-			lock.Unlock()
-		} else {
-			lock.RUnlock()
+			if exclusive {
+				entry.mu.Unlock()
+			} else {
+				entry.mu.RUnlock()
+			}
+			finishHold(nil)
+			d.mapMu.Lock()
+			entry.refs--
+			if entry.refs == 0 && d.stripeLocks[key] == entry {
+				delete(d.stripeLocks, key)
+				if d.stripeLockCountByObject[key.objectID] > 1 {
+					d.stripeLockCountByObject[key.objectID]--
+				} else {
+					delete(d.stripeLockCountByObject, key.objectID)
+				}
+				d.enqueueMetricsEvents(metrics.DistributionStripeLockCountChanged{ObjectID: key.objectID, Count: d.stripeLockCountByObject[key.objectID]})
+			}
+			d.mapMu.Unlock()
+			d.publishObjectMetrics()
+		}, func() {
+			d.mapMu.Unlock()
+			d.publishObjectMetrics()
 		}
-		finishHold(nil)
-	}, d.mapMu.Unlock
 }
 
 type versionIDKey struct {

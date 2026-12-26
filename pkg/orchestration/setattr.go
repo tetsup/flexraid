@@ -36,16 +36,17 @@ type SetAttrResponse struct{}
 // setattr for path-based operations without an open file description.
 func (layer *Orchestration) SetAttr(request SetAttrRequest) (response SetAttrResponse, err error) {
 	started := time.Now()
+	defer layer.updateFileZeroRangeMetrics(request.ObjectID)
 	group, lockErr := layer.lockFileObjectsWithModes(request.ObjectID, objectLockShared, objectLockExclusive)
 	if lockErr != nil {
 		return response, lockErr
 	}
 	defer group.Unlock()
 	defer func() { layer.recordOperation("SetAttr", started, err) }()
-	return layer.setAttrLocked(request)
+	return layer.setAttrLocked(request, group)
 }
 
-func (layer *Orchestration) setAttrLocked(request SetAttrRequest) (response SetAttrResponse, err error) {
+func (layer *Orchestration) setAttrLocked(request SetAttrRequest, group *objectLockGroup) (response SetAttrResponse, err error) {
 	ctx := request.Context
 	if ctx == nil {
 		ctx = context.Background()
@@ -108,6 +109,7 @@ func (layer *Orchestration) setAttrLocked(request SetAttrRequest) (response SetA
 		// Apply changes to a private snapshot. A failed synchronous persistence
 		// must not leak the requested attributes or partially rebuilt cache into
 		// the live Runtime file.
+		changedStripeIDs := []uint64{0}
 		staged := &runtimeFile{
 			objectID: file.objectID, header: file.header, openCount: file.openCount,
 			stripeCache: make(map[uint64]*stripeCacheEntry),
@@ -125,6 +127,10 @@ func (layer *Orchestration) setAttrLocked(request SetAttrRequest) (response SetA
 			if planErr != nil {
 				return response, planErr
 			}
+			changedStripeIDs = make([]uint64, 0, len(plan))
+			for _, placement := range plan {
+				changedStripeIDs = append(changedStripeIDs, placement.StripeID)
+			}
 			if len(plan) > 1 {
 				next.Layout.ChunkSize = plan[1].ChunkSize
 			} else {
@@ -134,7 +140,7 @@ func (layer *Orchestration) setAttrLocked(request SetAttrRequest) (response SetA
 				return response, err
 			}
 			staged.stripeCache = file.stripeCache
-			if err = layer.rebuildFileCacheFromStripes(ctx, staged, file.header, next, plan, ^uint64(0), nil); err != nil {
+			if err = layer.rebuildFileCacheFromStripes(ctx, staged, file, file.header, next, plan, ^uint64(0), nil, group); err != nil {
 				return response, err
 			}
 		} else {
@@ -156,8 +162,12 @@ func (layer *Orchestration) setAttrLocked(request SetAttrRequest) (response SetA
 				return response, err
 			}
 		}
+		if request.Size != nil && *request.Size != file.header.Size {
+			replaceStripeCacheEntries(file, staged.stripeCache, nil, group)
+		} else {
+			replaceStripeCacheEntries(file, staged.stripeCache, changedStripeIDs, group)
+		}
 		file.header = staged.header
-		file.stripeCache = staged.stripeCache
 		file.zeroStripeRanges = staged.zeroStripeRanges
 		layer.enqueueDirtyWritebackLocked(file)
 		layer.putHeader(file.objectID, staged.header)
@@ -299,9 +309,11 @@ func (layer *Orchestration) persistDirtyStripesLocked(ctx context.Context, file 
 	}
 
 	targetVersion := storage.StripeVersion(1)
+	finishWatermark := layer.startTraceSpan("PersistWatermarkLookup")
 	watermarkResponse, watermarkErr := layer.distribution.ObjectWatermark(distribution.ObjectWatermarkRequest{
 		Context: ctx, ObjectID: file.objectID,
 	})
+	finishWatermark(watermarkErr)
 	if watermarkErr == nil {
 		if stripe0 := file.stripeCache[0]; stripe0 != nil && stripe0.version != watermarkResponse.Version {
 			return 0, fmt.Errorf("cached Stripe 0 Version %d differs from committed watermark %d: %w", stripe0.version, watermarkResponse.Version, distribution.ErrDataCorrupted)
@@ -311,7 +323,9 @@ func (layer *Orchestration) persistDirtyStripesLocked(ctx context.Context, file 
 		return 0, fmt.Errorf("get Stripe 0 watermark for Object %s: %w", file.objectID.String(), watermarkErr)
 	}
 
+	finishPlacement := layer.startTraceSpan("PersistPlacementReservation")
 	placementPlan, err := layer.reserveDirtyStripePlacement(ctx, file, merged)
+	finishPlacement(err)
 	if err != nil {
 		return 0, err
 	}
@@ -373,6 +387,7 @@ func (layer *Orchestration) persistDirtyStripesLocked(ctx context.Context, file 
 	}
 
 	var zeroData []byte
+	finishWriteStripeSet := layer.startTraceSpan("PersistWriteStripeSet")
 	writeResponse, writeErr := layer.distribution.WriteStripeSet(distribution.WriteStripeSetRequest{
 		Context: ctx, ObjectID: file.objectID, Version: targetVersion, Sync: sync, StripeIDs: stripeIDs,
 		LoadStripe: func(ctx context.Context, stripeID storage.StripeID) (distribution.WriteStripeRequest, error) {
@@ -410,6 +425,7 @@ func (layer *Orchestration) persistDirtyStripesLocked(ctx context.Context, file 
 			}, nil
 		},
 	})
+	finishWriteStripeSet(writeErr)
 	if writeResponse.WrittenChunks > 0 {
 		attemptedWrite = true
 	}

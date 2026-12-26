@@ -1,0 +1,9 @@
+{
+  "event": {
+    "eventKind": "operation-completed",
+    "operationName": "Read",
+    "durationNanos": 125000,
+    "success": false,
+    "errorType": "not_found"
+  }
+}

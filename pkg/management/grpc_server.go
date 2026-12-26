@@ -32,7 +32,7 @@ type workerServiceServer interface {
 	GetStatus(context.Context, *emptypb.Empty) (*structpb.Struct, error)
 	StartTrace(context.Context, *emptypb.Empty) (*structpb.Struct, error)
 	StopTrace(context.Context, *emptypb.Empty) (*structpb.Struct, error)
-	GetTrace(context.Context, *emptypb.Empty) (*structpb.Struct, error)
+	GetTrace(context.Context, *structpb.Struct) (*structpb.Struct, error)
 	GetRuntimeMetrics(context.Context, *emptypb.Empty) (*structpb.Struct, error)
 	EvictCleanStripeCache(context.Context, *emptypb.Empty) (*structpb.Struct, error)
 	GetDetailedStatus(context.Context, *emptypb.Empty) (*structpb.Struct, error)
@@ -65,8 +65,17 @@ func (service *workerService) StopTrace(ctx context.Context, _ *emptypb.Empty) (
 	return encodeWorkerResponse(response)
 }
 
-func (service *workerService) GetTrace(ctx context.Context, _ *emptypb.Empty) (*structpb.Struct, error) {
-	response, err := service.management.GetTrace(GetTraceRequest{Context: ctx})
+func (service *workerService) GetTrace(ctx context.Context, request *structpb.Struct) (*structpb.Struct, error) {
+	offset, limit := 0, 10_000
+	if request != nil {
+		if value := request.Fields["offset"]; value != nil {
+			offset = int(value.GetNumberValue())
+		}
+		if value := request.Fields["limit"]; value != nil {
+			limit = int(value.GetNumberValue())
+		}
+	}
+	response, err := service.management.GetTrace(GetTraceRequest{Context: ctx, Offset: offset, Limit: limit})
 	if err != nil {
 		return nil, managementRPCError(err)
 	}
@@ -110,17 +119,18 @@ func (service *workerService) GetRuntimeMetrics(ctx context.Context, _ *emptypb.
 			return nil, managementRPCError(err)
 		}
 		values["flexraid_orchestration_cache"] = map[string]any{
-			"namespace_object_count":   float64(cache.RuntimeMemory.NamespaceObjectCount),
-			"header_index_entries":     float64(cache.RuntimeMemory.HeaderIndexEntries),
-			"directory_entry_count":    float64(cache.RuntimeMemory.DirectoryEntryCount),
-			"stripe_cache_entries":     float64(cache.RuntimeMemory.StripeCacheEntries),
-			"stripe_cache_data_bytes":  float64(cache.RuntimeMemory.StripeCacheDataBytes),
-			"zero_stripe_range_count":  float64(cache.RuntimeMemory.ZeroStripeRangeCount),
-			"symlink_target_bytes":     float64(cache.RuntimeMemory.SymlinkTargetBytes),
-			"deletion_queue_entries":   float64(cache.RuntimeMemory.DeletionQueueEntries),
-			"cleanup_candidate_count":  float64(cache.RuntimeMemory.CleanupCandidateCount),
-			"protected_object_entries": float64(cache.RuntimeMemory.ProtectedObjectEntries),
-			"initialization_warnings":  float64(cache.RuntimeMemory.InitializationWarnings),
+			"namespace_object_count":    float64(cache.RuntimeMemory.NamespaceObjectCount),
+			"header_index_entries":      float64(cache.RuntimeMemory.HeaderIndexEntries),
+			"directory_entry_count":     float64(cache.RuntimeMemory.DirectoryEntryCount),
+			"stripe_cache_entries":      float64(cache.RuntimeMemory.StripeCacheEntries),
+			"stripe_cache_lock_entries": float64(cache.RuntimeMemory.StripeCacheLockEntries),
+			"stripe_cache_data_bytes":   float64(cache.RuntimeMemory.StripeCacheDataBytes),
+			"zero_stripe_range_count":   float64(cache.RuntimeMemory.ZeroStripeRangeCount),
+			"symlink_target_bytes":      float64(cache.RuntimeMemory.SymlinkTargetBytes),
+			"deletion_queue_entries":    float64(cache.RuntimeMemory.DeletionQueueEntries),
+			"cleanup_candidate_count":   float64(cache.RuntimeMemory.CleanupCandidateCount),
+			"protected_object_entries":  float64(cache.RuntimeMemory.ProtectedObjectEntries),
+			"initialization_warnings":   float64(cache.RuntimeMemory.InitializationWarnings),
 		}
 	}
 	if distributionLayer != nil {
@@ -323,9 +333,17 @@ func workerStopTraceHandler(server any, ctx context.Context, decoder func(any) e
 	})
 }
 func workerGetTraceHandler(server any, ctx context.Context, decoder func(any) error, interceptor grpc.UnaryServerInterceptor) (any, error) {
-	return workerEmptyHandler(server, ctx, decoder, interceptor, "GetTrace", func(ctx context.Context, service workerServiceServer) (any, error) {
-		return service.GetTrace(ctx, &emptypb.Empty{})
-	})
+	in := new(structpb.Struct)
+	if err := decoder(in); err != nil {
+		return nil, err
+	}
+	handler := func(ctx context.Context, request any) (any, error) {
+		return server.(workerServiceServer).GetTrace(ctx, request.(*structpb.Struct))
+	}
+	if interceptor == nil {
+		return handler(ctx, in)
+	}
+	return interceptor(ctx, in, &grpc.UnaryServerInfo{Server: server, FullMethod: "/flexraid.worker.v1.WorkerService/GetTrace"}, handler)
 }
 func workerEmptyHandler(server any, ctx context.Context, decoder func(any) error, interceptor grpc.UnaryServerInterceptor, method string, call func(context.Context, workerServiceServer) (any, error)) (any, error) {
 	in := new(emptypb.Empty)

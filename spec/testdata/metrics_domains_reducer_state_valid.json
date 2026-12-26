@@ -1,0 +1,82 @@
+{
+  "state": {
+    "operations": {
+      "Orchestration": {},
+      "Distribution": {},
+      "IO": {},
+      "Management": {}
+    },
+    "distributionChunks": {},
+    "distributionIntegrityErrorCount": 0,
+    "distributionRecoveryCount": 0,
+    "distributionRecoveryFailureCount": 0,
+    "distributionCache": {
+      "aggregate": {
+        "objectIndexEntries": 1,
+        "stripeIndexEntries": 1,
+        "versionIndexEntries": 1,
+        "orphanChunkEntries": 1,
+        "stripeLockEntries": 0,
+        "cachedChunkCount": 1,
+        "cachedChunkBytes": 10
+      }
+    },
+    "distributionStripes": {
+      "aggregate": {
+        "objectCount": 1,
+        "stripeCount": 1,
+        "recoverableStripeCount": 0,
+        "unrecoverableStripeCount": 0,
+        "corruptedStripeCount": 0,
+        "recoverableVersionCount": 0,
+        "unrecoverableVersionCount": 0,
+        "incompleteVersionCount": 0,
+        "missingChunkCount": 0,
+        "orphanChunkCount": 1
+      }
+    },
+    "distributionStripeLockCounts": [],
+    "distributionObjectIndexes": [
+      "obj-1"
+    ],
+    "distributionCurrentStripes": [
+      {
+        "objectID": "obj-1",
+        "stripeID": 1
+      }
+    ],
+    "distributionVersionIndexes": [
+      {
+        "objectID": "obj-1",
+        "stripeID": 1,
+        "version": 1
+      }
+    ],
+    "distributionCachedChunks": [
+      {
+        "objectID": "obj-1",
+        "stripeID": 1,
+        "version": 1,
+        "chunkIndex": 0,
+        "source": "version",
+        "byteLength": 10
+      }
+    ],
+    "distributionOrphans": [
+      {
+        "fileKey": "file-key-1",
+        "driveIndex": 0,
+        "objectID": "obj-1",
+        "stripeID": 1
+      }
+    ],
+    "distributionOrphanCountsByDrive": [
+      {
+        "driveIndex": 0,
+        "count": 1
+      }
+    ],
+    "distributionVersionDetails": [],
+    "distributionCurrentStripeDetails": []
+  }
+}

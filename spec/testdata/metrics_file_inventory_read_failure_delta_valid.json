@@ -1,0 +1,47 @@
+{
+  "delta": {
+    "eventID": "read-missing:file-key-1",
+    "baseRevision": 42,
+    "targetRevision": 43,
+    "mutationID": "physical-file-read-failed",
+    "fileKey": {
+      "objectID": "123e4567-e89b-42d3-a456-426614174000",
+      "stripeVersion": 7,
+      "layoutID": "M2D1",
+      "stripeID": 0
+    },
+    "before": {
+      "objectID": "123e4567-e89b-42d3-a456-426614174000",
+      "stripeID": 0,
+      "registeredPhysicalFileCount": 4,
+      "confirmedMissingFileCount": 0,
+      "confirmedMissingFileKeys": [],
+      "recoverableMissing": false,
+      "unrecoverableMissing": false,
+      "registeredPhysicalFileKeys": [
+        "file-key-1",
+        "file-key-2",
+        "file-key-3",
+        "file-key-4"
+      ]
+    },
+    "after": {
+      "objectID": "123e4567-e89b-42d3-a456-426614174000",
+      "stripeID": 0,
+      "registeredPhysicalFileCount": 4,
+      "confirmedMissingFileCount": 1,
+      "confirmedMissingFileKeys": [
+        "file-key-1"
+      ],
+      "recoverableMissing": true,
+      "unrecoverableMissing": false,
+      "registeredPhysicalFileKeys": [
+        "file-key-1",
+        "file-key-2",
+        "file-key-3",
+        "file-key-4"
+      ]
+    },
+    "effectiveApplicationCount": 1
+  }
+}

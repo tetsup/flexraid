@@ -2,10 +2,13 @@ package distribution
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"time"
 
 	physicalio "github.com/tetsup/flexraid/pkg/io"
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/shared"
 	"github.com/tetsup/flexraid/pkg/storage"
 )
@@ -131,18 +134,31 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 				d.mapMu.Unlock()
 				return response, ErrVersionAlreadyExists
 			}
-			for _, location := range existing.chunks {
+			for number, location := range existing.chunks {
+				_, location.missing = existing.missing[number]
 				partial = append(partial, location)
 			}
 		}
 		d.mapMu.Unlock()
 		for _, location := range partial {
-			if _, deleteErr := d.ios[location.ioIndex].Delete(physicalio.DeleteRequest{Context: request.Context, Key: location.key}); deleteErr != nil {
+			if _, deleteErr := d.ios[location.ioIndex].Delete(physicalio.DeleteRequest{Context: request.Context, Key: location.key}); deleteErr != nil && !errors.Is(deleteErr, os.ErrNotExist) {
 				return response, fmt.Errorf("remove incomplete Version %d chunk: %w", version, deleteErr)
 			}
+			d.publishPhysicalFileRemoved(location)
 		}
 		if len(partial) > 0 {
 			d.mapMu.Lock()
+			if existing := d.versions[key][version]; existing != nil {
+				for chunk, location := range existing.chunks {
+					d.enqueueChunkCacheResidency(request.ObjectID, request.StripeID, version, chunk, metrics.DistributionChunkCacheVersion, location, false)
+					d.enqueueVersionChunk(request.ObjectID, request.StripeID, version, chunk, location, false)
+				}
+				for chunk := range existing.missing {
+					d.enqueueVersionMissing(request.ObjectID, request.StripeID, version, chunk, false)
+				}
+				d.enqueueVersionState(request.ObjectID, request.StripeID, version, existing, false)
+				d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: request.ObjectID, StripeID: request.StripeID, Version: version, Present: false})
+			}
 			delete(d.versions[key], version)
 			d.mapMu.Unlock()
 		}
@@ -166,13 +182,30 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 	savePartial := func() {
 		if len(written) > 0 {
 			d.mapMu.Lock()
-			defer d.mapMu.Unlock()
 			versions := d.versions[key]
 			if versions == nil {
 				versions = make(map[storage.StripeVersion]*versionInfo)
 				d.versions[key] = versions
+				d.addVersionKeyLocked(key)
 			}
-			versions[version] = &versionInfo{method: method, chunkSize: request.ChunkSize, totalLength: uint64(len(request.Data)), hasTotalLength: true, chunks: cloneChunks(written), recoverable: false}
+			if existing := versions[version]; existing != nil {
+				for chunk, location := range existing.chunks {
+					d.enqueueChunkCacheResidency(request.ObjectID, request.StripeID, version, chunk, metrics.DistributionChunkCacheVersion, location, false)
+					d.enqueueVersionChunk(request.ObjectID, request.StripeID, version, chunk, location, false)
+				}
+				for chunk := range existing.missing {
+					d.enqueueVersionMissing(request.ObjectID, request.StripeID, version, chunk, false)
+				}
+			} else {
+				d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: request.ObjectID, StripeID: request.StripeID, Version: version, Present: true})
+			}
+			partial := &versionInfo{method: method, chunkSize: request.ChunkSize, totalLength: uint64(len(request.Data)), hasTotalLength: true, chunks: cloneChunks(written), recoverable: false}
+			versions[version] = partial
+			d.enqueueVersionState(request.ObjectID, request.StripeID, version, partial, true)
+			for chunk, location := range written {
+				d.enqueueVersionChunk(request.ObjectID, request.StripeID, version, chunk, location, true)
+			}
+			d.mapMu.Unlock()
 		}
 	}
 	chunkNos := orderedChunkNos(chunks)
@@ -190,10 +223,14 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 		finishEncode := d.startTraceSpan("ChunkEncode")
 		encoded := encodeChunk(uint64(len(request.Data)), chunks[no])
 		finishEncode(nil)
+		sparseTailOffset := 0
+		if allZeroBytes(chunks[no]) {
+			sparseTailOffset = 8 // Preserve the encoded logical length; the payload is all zeroes.
+		}
 		writeRequests[index] = chunkWriteRequest{
 			chunk:   no,
 			ioIndex: ioIndex,
-			request: physicalio.WriteRequest{Context: request.Context, Key: fileKey, Data: encoded, Sync: request.Sync},
+			request: physicalio.WriteRequest{Context: request.Context, Key: fileKey, Data: encoded, SparseTailOffset: sparseTailOffset, Sync: request.Sync},
 		}
 	}
 	writeResults := writeChunksConcurrently(writeRequests, func(writeRequest chunkWriteRequest) error {
@@ -216,6 +253,7 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 			totalLength: uint64(len(request.Data)),
 			sizeBytes:   uint64(len(writeRequest.request.Data)),
 		}
+		d.enqueueMetricsEvents(metrics.PhysicalFileCreated{FileKey: writeRequest.request.Key})
 		response.WrittenChunks++
 	}
 	if firstWriteErr != nil {
@@ -227,18 +265,36 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 	finishPublish := d.startTraceSpan("StripeVersionPublish")
 	defer func() { finishPublish(err) }()
 	d.mapMu.Lock()
-	defer d.mapMu.Unlock()
 	versions := d.versions[key]
 	if versions == nil {
 		versions = make(map[storage.StripeVersion]*versionInfo)
 		d.versions[key] = versions
+		d.addVersionKeyLocked(key)
 	}
-	versions[version] = &versionInfo{method: method, chunkSize: request.ChunkSize, totalLength: uint64(len(request.Data)), hasTotalLength: true, chunks: cloneChunks(written), recoverable: true}
+	if existing := versions[version]; existing != nil {
+		for chunk, location := range existing.chunks {
+			d.enqueueChunkCacheResidency(request.ObjectID, request.StripeID, version, chunk, metrics.DistributionChunkCacheVersion, location, false)
+			d.enqueueVersionChunk(request.ObjectID, request.StripeID, version, chunk, location, false)
+		}
+		for chunk := range existing.missing {
+			d.enqueueVersionMissing(request.ObjectID, request.StripeID, version, chunk, false)
+		}
+	} else {
+		d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: request.ObjectID, StripeID: request.StripeID, Version: version, Present: true})
+	}
+	committedVersion := &versionInfo{method: method, chunkSize: request.ChunkSize, totalLength: uint64(len(request.Data)), hasTotalLength: true, chunks: cloneChunks(written), recoverable: true}
+	versions[version] = committedVersion
+	d.enqueueVersionState(request.ObjectID, request.StripeID, version, committedVersion, true)
+	for chunk, location := range written {
+		d.enqueueVersionChunk(request.ObjectID, request.StripeID, version, chunk, location, true)
+	}
 	if request.StripeID == 0 && len(commitStripeIDs) > 0 {
 		if err = d.commitStripeSetSelectionLocked(request.ObjectID, version, commitStripeIDs); err != nil {
+			d.mapMu.Unlock()
 			return response, err
 		}
 	}
+	d.mapMu.Unlock()
 	response.Version = version
 	return response, nil
 }
@@ -306,4 +362,13 @@ func orderedChunkNos(chunks map[chunkNo][]byte) []chunkNo {
 		}
 	}
 	return result
+}
+
+func allZeroBytes(data []byte) bool {
+	for _, value := range data {
+		if value != 0 {
+			return false
+		}
+	}
+	return true
 }

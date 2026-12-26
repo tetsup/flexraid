@@ -37,6 +37,8 @@ func encodeInitial(t *testing.T, h header) initialObject {
 	return initialObject{objectID: h.ObjectID, data: data, stripe0Data: append([]byte(nil), data...)}
 }
 
+// MetricsContractTest: protected-object-changed
+// MetricsContractTest: initialization-warning-changed
 func TestDecodeInitialHeader(t *testing.T) {
 	want := sampleHeader()
 	data, err := want.MarshalBinary()

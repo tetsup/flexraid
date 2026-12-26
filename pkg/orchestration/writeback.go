@@ -2,7 +2,10 @@ package orchestration
 
 import (
 	"context"
+	"math"
 	"time"
+
+	"github.com/tetsup/flexraid/pkg/metrics"
 
 	"github.com/tetsup/flexraid/pkg/shared"
 )
@@ -17,29 +20,64 @@ type WritebackNextResponse struct {
 	PersistedStripes uint32
 }
 
-// enqueueDirtyWritebackLocked appends a notification for a dirty RuntimeFile.
-// The caller holds file.mu; duplicate ObjectIDs are intentional.
+type writebackQueueEntry struct {
+	id       uint64
+	objectID shared.ObjectID
+}
+
+// enqueueDirtyWritebackLocked appends one notification occurrence for a dirty RuntimeFile.
+// The caller holds file.mu and an Object lock group; dispatch is deferred until that group unlocks.
+// MetricsMutation: writeback-queue-entry-changed
 func (layer *Orchestration) enqueueDirtyWritebackLocked(file *runtimeFile) {
 	if file == nil || !hasDirtyStripeCacheLocked(file) {
 		return
 	}
 	file.lastDirtyAt = time.Now()
-	layer.writebackQueueMu.Lock()
-	layer.writebackQueue = append(layer.writebackQueue, file.objectID)
-	layer.writebackQueueMu.Unlock()
+	layer.enqueueWritebackEntry(file.objectID)
 }
 
+func (layer *Orchestration) enqueueWritebackEntry(objectID shared.ObjectID) {
+	layer.writebackQueueMu.Lock()
+	entry, ok := layer.appendWritebackEntryLocked(objectID)
+	if ok {
+		layer.enqueueRuntimeFactEventLocked(metrics.OrchestrationWritebackQueueEntryChanged{QueueEntryID: entry.id, ObjectID: entry.objectID, Present: true})
+	}
+	layer.writebackQueueMu.Unlock()
+	if ok {
+		layer.dispatchPendingRuntimeMetricsEvents()
+	}
+}
+
+// appendWritebackEntryLocked assigns an instance-local monotonic identity while
+// preserving the FIFO occurrence, including repeated ObjectIDs.
+func (layer *Orchestration) appendWritebackEntryLocked(objectID shared.ObjectID) (writebackQueueEntry, bool) {
+	if layer.nextWritebackQueueEntryID == math.MaxUint64 {
+		if layer.logger != nil {
+			layer.logger.Error("Writeback QueueEntryID exhausted", "object_id", objectID.String())
+		}
+		return writebackQueueEntry{}, false
+	}
+	layer.nextWritebackQueueEntryID++
+	entry := writebackQueueEntry{id: layer.nextWritebackQueueEntryID, objectID: objectID}
+	layer.writebackQueue = append(layer.writebackQueue, entry)
+	return entry, true
+}
+
+// MetricsMutation: writeback-queue-entry-changed
 func (layer *Orchestration) dequeueWriteback() (shared.ObjectID, bool) {
 	layer.writebackQueueMu.Lock()
-	defer layer.writebackQueueMu.Unlock()
 	if len(layer.writebackQueue) == 0 {
+		layer.writebackQueueMu.Unlock()
 		return shared.ObjectID{}, false
 	}
-	id := layer.writebackQueue[0]
+	entry := layer.writebackQueue[0]
 	copy(layer.writebackQueue, layer.writebackQueue[1:])
-	layer.writebackQueue[len(layer.writebackQueue)-1] = shared.ObjectID{}
+	layer.writebackQueue[len(layer.writebackQueue)-1] = writebackQueueEntry{}
 	layer.writebackQueue = layer.writebackQueue[:len(layer.writebackQueue)-1]
-	return id, true
+	layer.enqueueRuntimeFactEventLocked(metrics.OrchestrationWritebackQueueEntryChanged{QueueEntryID: entry.id, ObjectID: entry.objectID, Present: false})
+	layer.writebackQueueMu.Unlock()
+	layer.dispatchPendingRuntimeMetricsEvents()
+	return entry.objectID, true
 }
 
 // WritebackNext processes at most one FIFO candidate. Dirty state is rechecked
@@ -49,6 +87,11 @@ func (layer *Orchestration) dequeueWriteback() (shared.ObjectID, bool) {
 // Dirty state and move the candidate to the queue tail.
 func (layer *Orchestration) WritebackNext(request WritebackNextRequest) (response WritebackNextResponse, err error) {
 	started := time.Now()
+	defer func() {
+		if response.ObjectID != (shared.ObjectID{}) {
+			layer.updateFileZeroRangeMetrics(response.ObjectID)
+		}
+	}()
 	defer func() { layer.recordOperation("WritebackNext", started, err) }()
 	ctx := request.Context
 	if ctx == nil {
@@ -98,10 +141,15 @@ func (layer *Orchestration) WritebackNext(request WritebackNextRequest) (respons
 	return response, nil
 }
 
+// MetricsMutation: writeback-queue-entry-changed
 func (layer *Orchestration) requeueWriteback(objectID shared.ObjectID) {
+	layer.enqueueWritebackEntry(objectID)
+}
+
+func (layer *Orchestration) snapshotWritebackQueue() []writebackQueueEntry {
 	layer.writebackQueueMu.Lock()
-	layer.writebackQueue = append(layer.writebackQueue, objectID)
-	layer.writebackQueueMu.Unlock()
+	defer layer.writebackQueueMu.Unlock()
+	return append([]writebackQueueEntry(nil), layer.writebackQueue...)
 }
 
 func (layer *Orchestration) writebackQueueLength() uint64 {

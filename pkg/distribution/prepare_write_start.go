@@ -91,13 +91,17 @@ func (d *Distribution) PrepareWriteStart(request PrepareWriteStartRequest) error
 
 func (d *Distribution) removeWriteStartVersion(ctx context.Context, objectID shared.ObjectID, candidate writeStartVersion) error {
 	unlockVersion := d.lockVersion(candidate.key, candidate.version, true)
-	defer unlockVersion()
+	defer func() {
+		unlockVersion()
+		d.publishObjectMetrics()
+	}()
 
 	d.mapMu.Lock()
 	locations := make([]chunkLocation, 0)
 	if versions := d.versions[candidate.key]; versions != nil {
 		if version := versions[candidate.version]; version != nil {
-			for _, location := range version.chunks {
+			for number, location := range version.chunks {
+				_, location.missing = version.missing[number]
 				locations = append(locations, location)
 			}
 		}
@@ -122,6 +126,7 @@ func (d *Distribution) removeWriteStartVersion(ctx context.Context, objectID sha
 	if versions := d.versions[candidate.key]; versions != nil {
 		if version := versions[candidate.version]; version != nil {
 			version.recoverable = false
+			d.enqueueVersionClassification(objectID, candidate.key.stripeID, candidate.version, version)
 		}
 	}
 	d.mapMu.Unlock()

@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/tetsup/flexraid/pkg/distribution"
+	"github.com/tetsup/flexraid/pkg/metrics"
 )
 
 // [ObjectStripeRead]
@@ -19,6 +20,7 @@ func (layer *Orchestration) readStripeCacheEntryLocked(
 	header header,
 	loadOnMiss bool,
 	consumeZeroRange bool,
+	groups ...*objectLockGroup,
 ) (result *stripeCacheEntry, err error) {
 	finishLookup := layer.startTraceSpan("StripeCacheLookup")
 	defer func() { finishLookup(err) }()
@@ -65,7 +67,7 @@ func (layer *Orchestration) readStripeCacheEntryLocked(
 	if cached := file.stripeCache[key]; cached != nil {
 		entry = cloneStripeCacheEntry(cached)
 	} else {
-		file.stripeCache[key] = cloneStripeCacheEntry(entry)
+		recordStripeCacheMapMutationLocked(file, key, cloneStripeCacheEntry(entry), firstObjectLockGroup(groups))
 	}
 	file.stripeCacheMu.Unlock()
 	return entry, nil
@@ -79,5 +81,75 @@ func cloneStripeCacheEntry(entry *stripeCacheEntry) *stripeCacheEntry {
 		data:    append([]byte(nil), entry.data...),
 		version: entry.version,
 		state:   entry.state,
+	}
+}
+
+// recordStripeCacheMapMutationLocked applies one authoritative map mutation and
+// captures its absolute metrics fact before releasing the map lock.
+func recordStripeCacheMapMutationLocked(file *runtimeFile, key uint64, next *stripeCacheEntry, group *objectLockGroup) {
+	previous, existed := file.stripeCache[key]
+	if next == nil {
+		if !existed {
+			return
+		}
+		delete(file.stripeCache, key)
+		file.stripeCacheEntries--
+		if previous != nil {
+			file.stripeCacheDataBytes -= uint64(len(previous.data))
+		}
+	} else {
+		if file.stripeCache == nil {
+			file.stripeCache = make(map[uint64]*stripeCacheEntry)
+		}
+		file.stripeCache[key] = next
+		if !existed {
+			file.stripeCacheEntries++
+		} else if previous != nil {
+			file.stripeCacheDataBytes -= uint64(len(previous.data))
+		}
+		file.stripeCacheDataBytes += uint64(len(next.data))
+	}
+	file.stripeCacheRevision++
+	if group != nil {
+		group.addMetricsEvent(metrics.StripeCacheContributionChanged{ObjectID: file.objectID, Revision: file.stripeCacheRevision, Contribution: metrics.StripeCacheContribution{StripeCacheEntries: file.stripeCacheEntries, StripeCacheDataBytes: file.stripeCacheDataBytes}})
+	}
+}
+
+func firstObjectLockGroup(groups []*objectLockGroup) *objectLockGroup {
+	if len(groups) == 0 {
+		return nil
+	}
+	return groups[0]
+}
+
+// replaceStripeCacheEntries applies only the supplied map identities. A nil ID
+// slice means the complete key union, used only for geometry-changing rebuilds.
+func replaceStripeCacheEntries(file *runtimeFile, next map[uint64]*stripeCacheEntry, stripeIDs []uint64, group *objectLockGroup) {
+	file.stripeCacheMu.Lock()
+	defer file.stripeCacheMu.Unlock()
+	if stripeIDs == nil {
+		seen := make(map[uint64]struct{}, len(file.stripeCache)+len(next))
+		stripeIDs = make([]uint64, 0, len(file.stripeCache)+len(next))
+		for id := range file.stripeCache {
+			seen[id] = struct{}{}
+			stripeIDs = append(stripeIDs, id)
+		}
+		for id := range next {
+			if _, ok := seen[id]; !ok {
+				stripeIDs = append(stripeIDs, id)
+			}
+		}
+	}
+	for _, id := range stripeIDs {
+		previous, existed := file.stripeCache[id]
+		after, present := next[id]
+		if existed == present && previous == after {
+			continue
+		}
+		if !present {
+			recordStripeCacheMapMutationLocked(file, id, nil, group)
+			continue
+		}
+		recordStripeCacheMapMutationLocked(file, id, cloneStripeCacheEntry(after), group)
 	}
 }
