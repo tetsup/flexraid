@@ -36,12 +36,6 @@ func TestRuntimeContributionEventContract(t *testing.T) {
 			sourceID:   "namespace",
 		},
 		{
-			name:       "symlink target",
-			event:      SymlinkTargetContributionChanged{Contribution: SymlinkTargetContribution{SymlinkTargetBytes: 64}},
-			mutationID: MutationSymlinkTargetChanged,
-			sourceID:   "namespace",
-		},
-		{
 			name:       "stripe cache",
 			event:      StripeCacheContributionChanged{ObjectID: objectID, Contribution: StripeCacheContribution{StripeCacheEntries: 1, StripeCacheDataBytes: 4096}},
 			mutationID: MutationStripeCacheEntryChanged,
@@ -251,6 +245,27 @@ func TestReadErrorEventContract(t *testing.T) {
 	}
 }
 
+func TestOrchestrationSymlinkTargetEventValidatesCreateAndRemovalPayloads(t *testing.T) {
+	objectID := mustMetricsObjectID(t)
+	for _, event := range []OrchestrationSymlinkTargetChanged{
+		{ObjectID: objectID, TargetBytes: 24, Present: true},
+		{ObjectID: objectID, Present: false},
+	} {
+		if err := event.Validate(); err != nil {
+			t.Fatalf("valid Symlink target event rejected: %+v: %v", event, err)
+		}
+	}
+	for _, event := range []OrchestrationSymlinkTargetChanged{
+		{ObjectID: objectID, Present: true},
+		{ObjectID: objectID, TargetBytes: 24, Present: false},
+		{Present: true, TargetBytes: 24},
+	} {
+		if err := event.Validate(); err == nil {
+			t.Fatalf("invalid Symlink target event accepted: %+v", event)
+		}
+	}
+}
+
 func TestTypedEventPayloadFieldCoverage(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -259,7 +274,7 @@ func TestTypedEventPayloadFieldCoverage(t *testing.T) {
 	}{
 		{"NamespaceObjectEvent", reflect.TypeOf(NamespaceObjectContributionChanged{}), []string{"contribution"}},
 		{"DirectoryEntryEvent", reflect.TypeOf(OrchestrationDirectoryEntryChanged{}), []string{"directoryEntryIdentity", "present"}},
-		{"SymlinkTargetEvent", reflect.TypeOf(SymlinkTargetContributionChanged{}), []string{"contribution"}},
+		{"SymlinkTargetEvent", reflect.TypeOf(OrchestrationSymlinkTargetChanged{}), []string{"objectID", "targetBytes", "present"}},
 		{"StripeCacheEntryEvent", reflect.TypeOf(StripeCacheContributionChanged{}), []string{"objectID", "contribution"}},
 		{"ZeroRangeEvent", reflect.TypeOf(ZeroRangeContributionChanged{}), []string{"objectID", "contribution"}},
 		{"CacheLockEvent", reflect.TypeOf(CacheLockContributionChanged{}), []string{"objectID", "contribution"}},
@@ -321,7 +336,7 @@ func TestRuntimeValueAndReducerRecordFieldCoverage(t *testing.T) {
 		{
 			name:   "RuntimeContribution",
 			typeOf: reflect.TypeOf(RuntimeContribution{}),
-			want:   []string{"sourceID", "values", "cleanupCandidates", "namespaceObjectIDs", "headerIndexObjectIDs", "directoryEntries", "namespaceIdentitySnapshotComplete"},
+			want:   []string{"sourceID", "values", "cleanupCandidates", "namespaceObjectIDs", "headerIndexObjectIDs", "directoryEntries", "symlinkTargets", "namespaceIdentitySnapshotComplete"},
 		},
 		{
 			name:   "NamespaceObjectContribution",
@@ -333,11 +348,7 @@ func TestRuntimeValueAndReducerRecordFieldCoverage(t *testing.T) {
 			typeOf: reflect.TypeOf(DirectoryEntryIdentity{}),
 			want:   []string{"parentID", "name", "objectID", "objectKind"},
 		},
-		{
-			name:   "SymlinkTargetContribution",
-			typeOf: reflect.TypeOf(SymlinkTargetContribution{}),
-			want:   []string{"symlinkTargetBytes"},
-		},
+
 		{
 			name:   "StripeCacheContribution",
 			typeOf: reflect.TypeOf(StripeCacheContribution{}),

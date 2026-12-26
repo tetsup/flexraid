@@ -777,9 +777,9 @@ frcon
 - [x] Distribution の Object / Stripe reference union、detail projection、bootstrap seed、publisher 接続前 IntegrityError 保留を Reducer 経路へ接続。
 - [x] Physical file removal の状態を mutation boundary で capture。Publish helper 内の sibling Version chunk scan を削除。
 - [x] Distribution の集計・detail テスト、全 Go test、CUE suite、metrics traceability check を実行。
-- [ ] Orchestration の Queue / ProtectedObject / Warning / Symlink target は現状 `RuntimeContributionEvent` + `updateRuntimeSource` 経路。Producer が集計値を組み立てているため、新しい identity/source-fact event への移行が必要。
+- [ ] Orchestration の Queue / ProtectedObject / Warning は現状 `RuntimeContributionEvent` + `updateRuntimeSource` 経路。Producer が集計値を組み立てているため、新しい identity/source-fact event への移行が必要。
 - [x] Orchestration `putObject` / `deleteObject` / `putHeader` / `deleteHeader` を ObjectID membership fact event に移行。Object map と Header map は独立した Reducer identity set を持ち、追加・削除・置換・重複・未登録削除を区別する。
-- [x] Orchestration bootstrap で Object map / Header map の ObjectID 集合を別々に seed し、snapshot 完全性と件数整合を検証。mutation owner map lock 下で event を FIFO queue に enqueue し、Publish / reducer 処理は map lock 解放後に実行。
+- [x] Orchestration bootstrap で Object map / Header map の ObjectID 集合を別々に seed し、snapshot 完全性と identity uniqueness を検証し、件数は Reducer が identity から導出。mutation owner map lock 下で event を FIFO queue に enqueue し、Publish / reducer 処理は map lock 解放後に実行。
 - [x] Object / Header の重複追加・置換・重複削除・相互独立性、および Producer が membership transition のみ発行することをテスト。旧 namespace aggregate producer を撤去。
 - [x] Namespace / Header の fact event 契約を CUE の domain event catalog に追加。
 - [x] Directory entry を `ParentID + Name + ObjectID + ObjectKind + Present` fact event に移行。Reducer は ParentID ごとの Name index を保持し、同一 slot の重複追加・未登録削除は no-op、異なる identity の slot 上書きは conflict とする。
@@ -787,12 +787,15 @@ frcon
 - [x] Bootstrap は全 Object の shared lock を取得して Namespace snapshot cut を確定し、Directory entry identity を seed。snapshot 中の mutation は pending FIFO に残し、Object lock group 解放後にのみ Publish する。Reducer が bootstrap identity 件数から DirectoryEntryCount を導出し、Producer は件数を計算しない。
 - [x] Directory entry の duplicate / conflicting slot / absent remove / bootstrap seed / concurrent parent mutation / Publish outside parent lock / Rename replacement のテストと CUE event fixture を追加。旧 `DirectoryEntryContributionChanged` と `MutationDirectoryEntryAddedRemoved` の Go 実装・Reducer patch を削除。 Traceability: 16 mutations / 28 event kinds.
 - [x] Orchestration Object / Header / Directory entry 移行の検証: `go test ./...`、focused race / concurrency tests、CUE 289 fixtures、Metrics traceability、gofmt / diff check を実行。FUSE/gRPC 実マウント統合は `/dev/fuse` がないため未実施。
+- [x] SymlinkTargetBytes を `OrchestrationSymlinkTargetChanged{ObjectID, TargetBytes, Present}` に移行。Reducer は ObjectID ごとの target length を保持し、追加・置換・削除の集計を差分更新。削除 Producer は旧 length を計算・送信しない。
+- [x] Bootstrap は all-Object shared-lock snapshot から loaded Symlink targets を seed し、Namespace Object map / Header index にない target identity を拒否。NamespaceObjectCount / HeaderIndexEntries / DirectoryEntryCount / SymlinkTargetBytes も初期 identity facts から導出し、Producer numeric source values を使わない。
+- [x] Symlink duplicate / same-length replay / target-length replacement / absent remove / bootstrap seed / seeded unlink、Publish after owner lock release、および CUE create/remove payload validation を追加。旧 `SymlinkTargetContributionChanged` と `captureInitialRuntimeMetricsLocked` の target length 合計走査を削除。Traceability: 16 mutations / 29 event kinds; CUE 292 fixtures。
 - [ ] Orchestration の Stripe cache / zero range / cache lock は `replaceFileRuntimeMetrics` が Stripe cache 等を再走査する。個別 mutation site から entry / payload / lock / range fact を発行する必要がある。
 - [ ] Cleanup candidate は `rebuildCleanupCandidateQueue` が候補を再構築して group contribution を発行する。候補 FileKey ごとの source fact と Reducer 側の group/index を実装する必要がある。
-- [ ] Initialization warning の解消経路、ProtectedObject の全解除経路、writeback queue の retry/no-op、Symlink target の replace/remove を branch 単位で突き合わせる。
+- [ ] Initialization warning の解消経路、ProtectedObject の全解除経路、writeback queue の retry/no-op を branch 単位で突き合わせる。
 - [ ] IO / Management / Orchestration の全 public operation wrapper と ReadError producer の success/error/early-return exactly-once 監査。
 
-このチェックポイントは Distribution の完了範囲と Orchestration 等の残件を分離する。全レイヤーの Producer 網羅性を PASS とするものではない。次の作業単位は Symlink target bytes の producer / reducer を ObjectID + target-length facts に移行し、target replacement / unlink の遷移を突き合わせること。
+このチェックポイントは Distribution と Orchestration の完了範囲および残件を分離する。全レイヤーの Producer 網羅性を PASS とするものではない。次の作業単位は ProtectedObject と InitializationWarning の追加・解除経路を全 branch で突き合わせること。
 
 
 この一覧は `GetMetrics` が公開する全診断メトリクスを、Reducer が保持・更新するために必要なイベントへ完全対応付けるための開発ゲートである。依存関係の正本グラフは `spec/metrics-dependency-graph.md` とし、各 API leaf field から Reducer state / Apply handler / Event kind・payload / 全 mutation producer / bootstrap seed / API projection / semantic test までを辿れる状態にする。イベント発行実装・Reducer実装・GetMetrics接続の各工程は、このグラフの未接続 edge を順に閉じる。
@@ -819,7 +822,7 @@ frcon
 | `RuntimeMemory.StripeCacheDataBytes` | `StripeCachePayloadChanged` | `ObjectID`, `StripeID`, `oldBytes`, `newBytes` (または `ObjectID`, `StripeID`, `byteDelta`) | キャッシュデータの追加・置換・解放時 |
 | `RuntimeMemory.StripeCacheLockEntries` | `StripeCacheLockCountChanged` | `ObjectID`, absolute `count` | 対象 Object の Stripe cache lock count が変わったとき |
 | `RuntimeMemory.ZeroStripeRangeCount` | `ZeroStripeRangeChanged` | `ObjectID`, `StripeID`, range identity, `present` | zero range が追加・除去されたとき |
-| `RuntimeMemory.SymlinkTargetBytes` | `SymlinkTargetChanged` | `ObjectID`, `oldBytes`, `newBytes` (または `byteDelta`) | Symlink target の作成・変更・削除時 |
+| `RuntimeMemory.SymlinkTargetBytes` | `OrchestrationSymlinkTargetChanged` | `ObjectID`, `TargetBytes` (Present=true のとき), `Present` | Symlink target の作成・削除時。Reducer が prior length から差分を導出し、Producer は削除時に旧 byte 数を送らない |
 | `RuntimeMemory.DeletionQueueEntries` | `DeletionQueueEntryChanged` | `ObjectID` または queue entry identity, `present` | deletion queue entry の追加・除去時 |
 | `RuntimeMemory.CleanupCandidateCount` | `CleanupCandidateGroupChanged` | `DriveIndex`, `Method`, `FileCount`, `FileBytes`, `ReclaimableBytes` | 一つの (DriveIndex, Method) group が変わったとき |
 | `RuntimeMemory.CleanupCandidateFileCount` | `CleanupCandidateGroupChanged` | 同上 | 同上 |

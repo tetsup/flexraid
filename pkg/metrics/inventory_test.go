@@ -526,7 +526,7 @@ func TestInitializeRuntimeStateSeedsDirectoryEntryIdentityIndex(t *testing.T) {
 	if err := inventory.Initialize(nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := inventory.InitializeRuntimeState([]RuntimeContribution{{SourceID: "namespace", Values: RuntimeValues{DirectoryEntryCount: 0}, DirectoryEntries: []DirectoryEntryIdentity{entry}, NamespaceIdentitySnapshotComplete: true}}); err != nil {
+	if err := inventory.InitializeRuntimeState([]RuntimeContribution{{SourceID: "namespace", Values: RuntimeValues{}, DirectoryEntries: []DirectoryEntryIdentity{entry}, NamespaceIdentitySnapshotComplete: true}}); err != nil {
 		t.Fatal(err)
 	}
 	if result := applyInventoryEventForTest(t, inventory, "seeded-remove", 1, OrchestrationDirectoryEntryChanged{DirectoryEntryIdentity: entry, Present: false}); !result.Changed {
@@ -551,7 +551,6 @@ func TestRuntimeContributionEventsReduceEveryOwnedMetric(t *testing.T) {
 
 	events := []Event{
 		NamespaceObjectContributionChanged{Contribution: NamespaceObjectContribution{NamespaceObjectCount: 2, HeaderIndexEntries: 3}},
-		SymlinkTargetContributionChanged{Contribution: SymlinkTargetContribution{SymlinkTargetBytes: 10}},
 		StripeCacheContributionChanged{ObjectID: objectID, Contribution: StripeCacheContribution{StripeCacheEntries: 2, StripeCacheDataBytes: 8192}},
 		ZeroRangeContributionChanged{ObjectID: objectID, Contribution: ZeroRangeContribution{ZeroStripeRangeCount: 3}},
 		CacheLockContributionChanged{ObjectID: objectID, Contribution: CacheLockContribution{StripeCacheLockEntries: 1}},
@@ -591,7 +590,7 @@ func TestRuntimeContributionEventsReduceEveryOwnedMetric(t *testing.T) {
 	want := RuntimeAggregate{
 		RuntimeValues: RuntimeValues{
 			NamespaceObjectCount: 2, HeaderIndexEntries: 3, DirectoryEntryCount: 0,
-			SymlinkTargetBytes: 10, StripeCacheEntries: 2, StripeCacheDataBytes: 8192,
+			SymlinkTargetBytes: 0, StripeCacheEntries: 2, StripeCacheDataBytes: 8192,
 			ZeroStripeRangeCount: 3, StripeCacheLockEntries: 1, DeletionQueueEntries: 2,
 			CleanupCandidateCount: 1, CleanupCandidateFileCount: 2, CleanupCandidateFileBytes: 8192,
 			CleanupCandidateReclaimableBytes: 4096, WritebackQueueEntries: 4,
@@ -609,7 +608,68 @@ func TestRuntimeContributionEventsReduceEveryOwnedMetric(t *testing.T) {
 	}
 }
 
+func TestOrchestrationSymlinkTargetReducerTracksIdentityAndRetainedLength(t *testing.T) {
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	initializeRuntimeStateForTest(t, inventory)
+	objectID := validInventoryObjectID(t)
+	applyInventoryEventForTest(t, inventory, "symlink-object-add", 1, OrchestrationObjectMembershipChanged{ObjectID: objectID, Present: true})
+	applyInventoryEventForTest(t, inventory, "symlink-header-add", 2, OrchestrationHeaderMembershipChanged{ObjectID: objectID, Present: true})
+	applyInventoryEventForTest(t, inventory, "symlink-add", 3, OrchestrationSymlinkTargetChanged{ObjectID: objectID, TargetBytes: 12, Present: true})
+	applyInventoryEventForTest(t, inventory, "symlink-duplicate", 4, OrchestrationSymlinkTargetChanged{ObjectID: objectID, TargetBytes: 12, Present: true})
+	if got, _ := inventory.GetRuntimeAggregate(); got.SymlinkTargetBytes != 12 {
+		t.Fatalf("after duplicate add: %d", got.SymlinkTargetBytes)
+	}
+	applyInventoryEventForTest(t, inventory, "symlink-replace", 5, OrchestrationSymlinkTargetChanged{ObjectID: objectID, TargetBytes: 27, Present: true})
+	if got, _ := inventory.GetRuntimeAggregate(); got.SymlinkTargetBytes != 27 {
+		t.Fatalf("after target replacement: %d", got.SymlinkTargetBytes)
+	}
+	applyInventoryEventForTest(t, inventory, "symlink-remove", 6, OrchestrationSymlinkTargetChanged{ObjectID: objectID, Present: false})
+	applyInventoryEventForTest(t, inventory, "symlink-absent-remove", 7, OrchestrationSymlinkTargetChanged{ObjectID: objectID, Present: false})
+	if got, _ := inventory.GetRuntimeAggregate(); got.SymlinkTargetBytes != 0 {
+		t.Fatalf("after removal: %d", got.SymlinkTargetBytes)
+	}
+}
+
+func TestInitializeRuntimeStateRejectsSymlinkTargetOutsideNamespaceIdentity(t *testing.T) {
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	objectID := validInventoryObjectID(t)
+	err := inventory.InitializeRuntimeState([]RuntimeContribution{{SourceID: "namespace", NamespaceIdentitySnapshotComplete: true, SymlinkTargets: []SymlinkTargetIdentity{{ObjectID: objectID, TargetBytes: 9}}}})
+	if !errors.Is(err, ErrRuntimeInitialStateInvalid) {
+		t.Fatalf("InitializeRuntimeState error = %v", err)
+	}
+}
+
+func TestInitializeRuntimeStateSeedsSymlinkTargetIdentityLengths(t *testing.T) {
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	objectID := validInventoryObjectID(t)
+	if err := inventory.InitializeRuntimeState([]RuntimeContribution{{SourceID: "namespace", NamespaceIdentitySnapshotComplete: true, NamespaceObjectIDs: []shared.ObjectID{objectID}, HeaderIndexObjectIDs: []shared.ObjectID{objectID}, SymlinkTargets: []SymlinkTargetIdentity{{ObjectID: objectID, TargetBytes: 19}}}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := inventory.GetRuntimeAggregate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SymlinkTargetBytes != 19 {
+		t.Fatalf("bootstrap SymlinkTargetBytes = %d, want 19", got.SymlinkTargetBytes)
+	}
+	applyInventoryEventForTest(t, inventory, "seeded-symlink-remove", 1, OrchestrationSymlinkTargetChanged{ObjectID: objectID, Present: false})
+	got, _ = inventory.GetRuntimeAggregate()
+	if got.SymlinkTargetBytes != 0 {
+		t.Fatalf("seeded target removal left %d bytes", got.SymlinkTargetBytes)
+	}
+}
+
 func TestRuntimeContributionPatchPreservesOtherSourceFieldsAndIsIdempotent(t *testing.T) {
+	objectID := validInventoryObjectID(t)
 	inventory := NewInventory()
 	if err := inventory.Initialize(nil); err != nil {
 		t.Fatal(err)
@@ -623,8 +683,8 @@ func TestRuntimeContributionPatchPreservesOtherSourceFieldsAndIsIdempotent(t *te
 		t.Fatal(err)
 	}
 	second := EventEnvelope{
-		ID: "directory-1", BaseRevision: 1, TargetRevision: 2,
-		Event: SymlinkTargetContributionChanged{Contribution: SymlinkTargetContribution{SymlinkTargetBytes: 7}},
+		ID: "cache-1", BaseRevision: 1, TargetRevision: 2,
+		Event: StripeCacheContributionChanged{ObjectID: objectID, Contribution: StripeCacheContribution{StripeCacheEntries: 1}},
 	}
 	if _, err := inventory.Apply(second); err != nil {
 		t.Fatal(err)
@@ -640,7 +700,7 @@ func TestRuntimeContributionPatchPreservesOtherSourceFieldsAndIsIdempotent(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.NamespaceObjectCount != 2 || got.HeaderIndexEntries != 4 || got.DirectoryEntryCount != 0 || got.SymlinkTargetBytes != 7 {
+	if got.NamespaceObjectCount != 2 || got.HeaderIndexEntries != 4 || got.DirectoryEntryCount != 0 || got.SymlinkTargetBytes != 0 || got.StripeCacheEntries != 1 {
 		t.Fatalf("patch changed unrelated fields or replayed: %+v", got)
 	}
 }
@@ -781,7 +841,7 @@ func TestInventoryInitializeRuntimeStateRetainsGroupedCleanupDetailsAtInventoryR
 	}
 	parentID := validInventoryObjectID(t)
 	contributions := []RuntimeContribution{
-		{SourceID: "namespace", Values: RuntimeValues{NamespaceObjectCount: 3, HeaderIndexEntries: 3, DirectoryEntryCount: 2}, NamespaceObjectIDs: []shared.ObjectID{validInventoryObjectID(t), validInventoryObjectID(t), validInventoryObjectID(t)}, HeaderIndexObjectIDs: []shared.ObjectID{validInventoryObjectID(t), validInventoryObjectID(t), validInventoryObjectID(t)}, DirectoryEntries: []DirectoryEntryIdentity{{ParentID: parentID, Name: "a", ObjectID: validInventoryObjectID(t), ObjectKind: shared.ObjectKind(1)}, {ParentID: parentID, Name: "b", ObjectID: validInventoryObjectID(t), ObjectKind: shared.ObjectKind(1)}}, NamespaceIdentitySnapshotComplete: true},
+		{SourceID: "namespace", Values: RuntimeValues{}, NamespaceObjectIDs: []shared.ObjectID{validInventoryObjectID(t), validInventoryObjectID(t), validInventoryObjectID(t)}, HeaderIndexObjectIDs: []shared.ObjectID{validInventoryObjectID(t), validInventoryObjectID(t), validInventoryObjectID(t)}, DirectoryEntries: []DirectoryEntryIdentity{{ParentID: parentID, Name: "a", ObjectID: validInventoryObjectID(t), ObjectKind: shared.ObjectKind(1)}, {ParentID: parentID, Name: "b", ObjectID: validInventoryObjectID(t), ObjectKind: shared.ObjectKind(1)}}, NamespaceIdentitySnapshotComplete: true},
 		{SourceID: "cleanup-candidates", Values: RuntimeValues{CleanupCandidateCount: 6, CleanupCandidateFileCount: 6, CleanupCandidateFileBytes: 12288, CleanupCandidateReclaimableBytes: 8192}, CleanupCandidates: []CleanupCandidate{{Method: CleanupMethodDeleteOldVersion, DriveIndex: 0, FileCount: 6, FileBytes: 12288, ReclaimableBytes: 8192}}},
 	}
 	if err := inventory.InitializeRuntimeState(contributions); err != nil {
@@ -819,7 +879,7 @@ func TestOrchestrationMembershipFactsAreIdentityBasedAndIdempotent(t *testing.T)
 	}
 	if err := inventory.InitializeRuntimeState([]RuntimeContribution{{
 		SourceID:                          "namespace",
-		Values:                            RuntimeValues{NamespaceObjectCount: 1, HeaderIndexEntries: 1},
+		Values:                            RuntimeValues{},
 		NamespaceObjectIDs:                []shared.ObjectID{objectID},
 		HeaderIndexObjectIDs:              []shared.ObjectID{headerID},
 		NamespaceIdentitySnapshotComplete: true,

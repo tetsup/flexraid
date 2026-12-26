@@ -2,7 +2,7 @@ package spec
 
 import "list"
 
-// Metrics values are split between runtime source contributions and the inventory aggregate.
+// Metrics values combine identity-derived Namespace facts, remaining runtime source contributions, and the physical inventory aggregate.
 #MetricsValues: close({
 	namespaceObjectCount:             int & >=0
 	headerIndexEntries:               int & >=0
@@ -57,18 +57,24 @@ import "list"
 	objectKind: int & >=1 & <=4
 })
 
+#MetricsSymlinkTargetIdentity: close({
+	objectID: string & !=""
+	targetBytes: int & >0
+})
+
 #MetricsContribution: close({
 	sourceID: string & !=""
 	values:   #MetricsRuntimeValues
 	cleanupCandidates?: [...#MetricsCleanupCandidate]
 	// Namespace bootstrap retains independent Object map, Header index and Directory entry identities.
-	namespaceObjectIDs?: [...string] | *[]
-	headerIndexObjectIDs?: [...string] | *[]
+	namespaceObjectIDs: [...string]
+	headerIndexObjectIDs: [...string]
 	directoryEntries: [...#MetricsDirectoryEntryIdentity]
+	symlinkTargets: [...#MetricsSymlinkTargetIdentity]
 	namespaceIdentitySnapshotComplete?: bool
 })
 
-// Aggregate values must equal the sum of all source contributions.
+// Aggregate values must equal identity-derived Namespace facts plus the remaining source contributions and physical inventory aggregate.
 // [MetricsEagerAggregateRead]
 #MetricsEagerAggregateRead: close({
 	updateMode:                  "EagerDelta"
@@ -86,7 +92,6 @@ import "list"
 	inventory: #MetricsInventoryAggregate
 	aggregate: #MetricsValues
 	let runtimeFields = [
-		"namespaceObjectCount", "headerIndexEntries", "symlinkTargetBytes",
 		"stripeCacheEntries", "stripeCacheDataBytes", "zeroStripeRangeCount",
 		"stripeCacheLockEntries", "deletionQueueEntries", "cleanupCandidateCount",
 		"cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes",
@@ -96,12 +101,33 @@ import "list"
 		for field in runtimeFields {
 			"\(field)": list.Sum([for _, item in contributions {item.values["\(field)"]}])
 		}
+		namespaceObjectCount:      list.Sum([for _, item in contributions {len(item.namespaceObjectIDs)}])
+		headerIndexEntries:        list.Sum([for _, item in contributions {len(item.headerIndexObjectIDs)}])
 		directoryEntryCount:       list.Sum([for _, item in contributions {len(item.directoryEntries)}])
+		symlinkTargetBytes:        list.Sum([for _, item in contributions {list.Sum([for _, target in item.symlinkTargets {target.targetBytes}])}])
 		recoverableMissingFiles:   inventory.recoverableMissingFiles
 		unrecoverableMissingFiles: inventory.unrecoverableMissingFiles
 	}
 	let sourceIDs = {for _, item in contributions {(item.sourceID): true}}
 	_uniqueContributionSources: true & (len(sourceIDs) == len(contributions))
+	for _, item in contributions {
+		if item.sourceID == "namespace" {
+			_namespaceSnapshotComplete: true & (item.namespaceIdentitySnapshotComplete == true)
+			_namespaceAggregateValuesZero: true & (item.values.namespaceObjectCount == 0 && item.values.headerIndexEntries == 0 && item.values.directoryEntryCount == 0 && item.values.symlinkTargetBytes == 0)
+			let objectIDs = {for _, id in item.namespaceObjectIDs {(id): true}}
+			let headerIDs = {for _, id in item.headerIndexObjectIDs {(id): true}}
+			let symlinkIDs = {for _, target in item.symlinkTargets {(target.objectID): true}}
+			_uniqueSymlinkTargetIDs: len(symlinkIDs) == len(item.symlinkTargets)
+			for _, target in item.symlinkTargets {
+				_targetObjectExists: true & objectIDs[target.objectID]
+				_targetHeaderExists: true & headerIDs[target.objectID]
+			}
+		}
+		if item.sourceID != "namespace" {
+			_nonNamespaceIdentityArraysEmpty: true & (len(item.namespaceObjectIDs) == 0 && len(item.headerIndexObjectIDs) == 0 && len(item.directoryEntries) == 0 && len(item.symlinkTargets) == 0)
+			_nonNamespaceIdentityAggregatesZero: true & (item.values.namespaceObjectCount == 0 && item.values.headerIndexEntries == 0 && item.values.directoryEntryCount == 0 && item.values.symlinkTargetBytes == 0)
+		}
+	}
 }
 
 // Startup must build a complete snapshot from one source revision before it
@@ -117,7 +143,6 @@ import "list"
 	_complete:          true & (sourceSnapshotComplete == true && inventoryAggregate.complete)
 	_sameRevision:      true & (appliedRevision == sourceRevision && inventoryAggregate.revision == sourceRevision)
 	let runtimeFields = [
-		"namespaceObjectCount", "headerIndexEntries", "symlinkTargetBytes",
 		"stripeCacheEntries", "stripeCacheDataBytes", "zeroStripeRangeCount",
 		"stripeCacheLockEntries", "deletionQueueEntries", "cleanupCandidateCount",
 		"cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes",
@@ -127,12 +152,33 @@ import "list"
 		for field in runtimeFields {
 			"\(field)": list.Sum([for _, item in contributions {item.values["\(field)"]}])
 		}
+		namespaceObjectCount:      list.Sum([for _, item in contributions {len(item.namespaceObjectIDs)}])
+		headerIndexEntries:        list.Sum([for _, item in contributions {len(item.headerIndexObjectIDs)}])
 		directoryEntryCount:       list.Sum([for _, item in contributions {len(item.directoryEntries)}])
+		symlinkTargetBytes:        list.Sum([for _, item in contributions {list.Sum([for _, target in item.symlinkTargets {target.targetBytes}])}])
 		recoverableMissingFiles:   inventoryAggregate.recoverableMissingFiles
 		unrecoverableMissingFiles: inventoryAggregate.unrecoverableMissingFiles
 	}
 	let sourceIDs = {for _, item in contributions {(item.sourceID): true}}
 	_uniqueContributionSources: true & (len(sourceIDs) == len(contributions))
+	for _, item in contributions {
+		if item.sourceID == "namespace" {
+			_namespaceSnapshotComplete: true & (item.namespaceIdentitySnapshotComplete == true)
+			_namespaceAggregateValuesZero: true & (item.values.namespaceObjectCount == 0 && item.values.headerIndexEntries == 0 && item.values.directoryEntryCount == 0 && item.values.symlinkTargetBytes == 0)
+			let objectIDs = {for _, id in item.namespaceObjectIDs {(id): true}}
+			let headerIDs = {for _, id in item.headerIndexObjectIDs {(id): true}}
+			let symlinkIDs = {for _, target in item.symlinkTargets {(target.objectID): true}}
+			_uniqueSymlinkTargetIDs: len(symlinkIDs) == len(item.symlinkTargets)
+			for _, target in item.symlinkTargets {
+				_targetObjectExists: true & objectIDs[target.objectID]
+				_targetHeaderExists: true & headerIDs[target.objectID]
+			}
+		}
+		if item.sourceID != "namespace" {
+			_nonNamespaceIdentityArraysEmpty: true & (len(item.namespaceObjectIDs) == 0 && len(item.headerIndexObjectIDs) == 0 && len(item.directoryEntries) == 0 && len(item.symlinkTargets) == 0)
+			_nonNamespaceIdentityAggregatesZero: true & (item.values.namespaceObjectCount == 0 && item.values.headerIndexEntries == 0 && item.values.directoryEntryCount == 0 && item.values.symlinkTargetBytes == 0)
+		}
+	}
 	let cleanupSources = [for _, item in contributions if item.sourceID == "cleanup-candidates" {item}]
 	if len(cleanupSources) == 1 {
 		if cleanupSources[0].values.cleanupCandidateCount == 0 {
@@ -150,7 +196,7 @@ import "list"
 	}
 })
 
-// Each runtime mutation has one typed queue event contract. The event carries
+// Each Orchestration runtime mutation has one typed source-fact contract. The event carries
 // only the changed fields for one stable source; the reducer patches its retained
 // contribution and computes the aggregate delta. Physical Missing classification
 // is exclusively owned by the inventory aggregate.
@@ -162,11 +208,11 @@ import "list"
 	"protected-object-changed" | "initialization-warning-changed"
 
 #MetricsMutation: close({
-	eventKind:      #MetricsRuntimeEventKind
+	eventKind:      #MetricsRuntimeEventKind | "orchestration-symlink-target-changed"
 	detectionPoint: string & !=""
 	eventSource:    string & !=""
 	sourceIdentity: string & !=""
-	payloadKind:    "AffectedFieldContribution" | "AffectedFieldContributionAndCandidateList"
+	payloadKind:    "AffectedFieldContribution" | "AffectedFieldContributionAndCandidateList" | "ObjectIdentityAndTargetLength"
 	updateOwner:    "Metrics.EventReducer"
 	affectedFields: [...#MetricsField]
 	updatedFields: [...#MetricsField]
@@ -191,11 +237,11 @@ import "list"
 		}
 
 		"symlink-target-changed": #MetricsMutation & {
-			eventKind:      #MetricsRuntimeEventKind
+			eventKind:      "orchestration-symlink-target-changed"
 			detectionPoint: "Successful Symlink target publication/removal"
 			eventSource:    "Orchestration Symlink and Unlink commit boundaries"
-			sourceIdentity: "namespace"
-			payloadKind:    "AffectedFieldContribution"
+			sourceIdentity: "ObjectID"
+			payloadKind:    "ObjectIdentityAndTargetLength"
 			affectedFields: ["symlinkTargetBytes"]
 			updatedFields: ["symlinkTargetBytes"]
 		}
@@ -301,14 +347,14 @@ import "list"
 })
 
 
-#MetricsSymlinkTargetContribution: close({
-	symlinkTargetBytes: int & >=0
-})
 #MetricsSymlinkTargetEvent: close({
-	eventKind:    #MetricsRuntimeEventKind
-	mutationID:   "symlink-target-changed"
-	sourceID:     "namespace"
-	contribution: #MetricsSymlinkTargetContribution
+	eventKind: "orchestration-symlink-target-changed"
+	mutationID: "symlink-target-changed"
+	objectID: string & !=""
+	targetBytes?: int & >0
+	present: bool
+	if present { targetBytes: int & >0 }
+	if !present { targetBytes?: _|_ }
 })
 
 #MetricsStripeCacheEntryContribution: close({
@@ -400,7 +446,7 @@ import "list"
 	contribution: #MetricsInitializationWarningContribution
 })
 
-#MetricsRuntimeContributionEvent: #MetricsNamespaceObjectEvent | #MetricsSymlinkTargetEvent | #MetricsStripeCacheEntryEvent | #MetricsZeroRangeEvent | #MetricsCacheLockEvent | #MetricsDeletionQueueEvent | #MetricsCleanupCandidateEvent | #MetricsWritebackQueueEvent | #MetricsProtectedObjectEvent | #MetricsInitializationWarningEvent
+#MetricsRuntimeContributionEvent: #MetricsNamespaceObjectEvent | #MetricsStripeCacheEntryEvent | #MetricsZeroRangeEvent | #MetricsCacheLockEvent | #MetricsDeletionQueueEvent | #MetricsCleanupCandidateEvent | #MetricsWritebackQueueEvent | #MetricsProtectedObjectEvent | #MetricsInitializationWarningEvent
 
 // Reducer application record: the old contribution is read from reducer-owned
 // state and paired with the event's new contribution. Delivery may be repeated,
@@ -442,13 +488,6 @@ import "list"
 	}
 }
 
-#MetricsSymlinkTargetDelta: #MetricsDeltaBase & {
-	event:      #MetricsSymlinkTargetEvent
-	mutationID: event.mutationID
-	sourceID:   event.sourceID
-	affectedFields: ["symlinkTargetBytes"]
-	after: {symlinkTargetBytes: event.contribution.symlinkTargetBytes}
-}
 #MetricsStripeCacheEntryDelta: #MetricsDeltaBase & {
 	event:      #MetricsStripeCacheEntryEvent
 	mutationID: event.mutationID
@@ -513,7 +552,7 @@ import "list"
 	affectedFields: ["initializationWarnings"]
 	after: {initializationWarnings: event.contribution.initializationWarnings}
 }
-#MetricsDeltaEvent: #MetricsNamespaceObjectDelta | #MetricsSymlinkTargetDelta | #MetricsStripeCacheEntryDelta | #MetricsZeroRangeDelta | #MetricsCacheLockDelta | #MetricsDeletionQueueDelta | #MetricsCleanupCandidateDelta | #MetricsWritebackQueueDelta | #MetricsProtectedObjectDelta | #MetricsInitializationWarningDelta
+#MetricsDeltaEvent: #MetricsNamespaceObjectDelta | #MetricsStripeCacheEntryDelta | #MetricsZeroRangeDelta | #MetricsCacheLockDelta | #MetricsDeletionQueueDelta | #MetricsCleanupCandidateDelta | #MetricsWritebackQueueDelta | #MetricsProtectedObjectDelta | #MetricsInitializationWarningDelta
 
 // Reducer eagerly updates the retained final aggregate on every accepted event.
 // GetMetrics only reads that aggregate; it never evaluates pending deltas.

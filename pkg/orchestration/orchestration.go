@@ -197,6 +197,13 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 		layer.metrics.mu.Unlock()
 		return fmt.Errorf("snapshot Orchestration Directory entries: %w", snapshotErr)
 	}
+	symlinkTargets := make([]metrics.SymlinkTargetIdentity, 0)
+	for objectID, object := range objects {
+		if object != nil && object.header.Kind == objectKindSymlink && object.linkTargetLoaded {
+			symlinkTargets = append(symlinkTargets, metrics.SymlinkTargetIdentity{ObjectID: objectID, TargetBytes: uint64(len(object.linkTarget))})
+		}
+	}
+	sort.Slice(symlinkTargets, func(i, j int) bool { return symlinkTargets[i].ObjectID.String() < symlinkTargets[j].ObjectID.String() })
 	layer.headerMapMu.RLock()
 	headerIndexObjectIDs := make([]shared.ObjectID, 0, len(layer.headers))
 	for objectID := range layer.headers {
@@ -217,12 +224,20 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 		sort.Strings(sourceIDs)
 		initial := make([]metrics.RuntimeContribution, 0, len(sourceIDs))
 		for _, sourceID := range sourceIDs {
-			contribution := metrics.RuntimeContribution{SourceID: sourceID, Values: runtimeValuesFromMemory(contributions[sourceID])}
+			values := runtimeValuesFromMemory(contributions[sourceID])
+			if sourceID == "namespace" {
+				values.NamespaceObjectCount = 0
+				values.HeaderIndexEntries = 0
+				values.DirectoryEntryCount = 0
+				values.SymlinkTargetBytes = 0
+			}
+			contribution := metrics.RuntimeContribution{SourceID: sourceID, Values: values}
 			if sourceID == "namespace" {
 				contribution.NamespaceIdentitySnapshotComplete = true
 				contribution.NamespaceObjectIDs = append([]shared.ObjectID(nil), namespaceObjectIDs...)
 				contribution.HeaderIndexObjectIDs = append([]shared.ObjectID(nil), headerIndexObjectIDs...)
 				contribution.DirectoryEntries = append([]metrics.DirectoryEntryIdentity(nil), directoryEntries...)
+				contribution.SymlinkTargets = append([]metrics.SymlinkTargetIdentity(nil), symlinkTargets...)
 			}
 			if sourceID == "cleanup-candidates" {
 				contribution.CleanupCandidates = make([]metrics.CleanupCandidate, 0, len(cleanupCandidateSnapshot))
@@ -248,7 +263,16 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 			return fmt.Errorf("initialize Orchestration runtime Metrics state: %w", err)
 		}
 	} else {
-		initialEvents := make([]metrics.Event, 0, len(contributions)+len(directoryEntries))
+		initialEvents := make([]metrics.Event, 0, len(contributions)+len(namespaceObjectIDs)+len(headerIndexObjectIDs)+len(directoryEntries)+len(symlinkTargets))
+		for _, objectID := range namespaceObjectIDs {
+			initialEvents = append(initialEvents, metrics.OrchestrationObjectMembershipChanged{ObjectID: objectID, Present: true})
+		}
+		for _, objectID := range headerIndexObjectIDs {
+			initialEvents = append(initialEvents, metrics.OrchestrationHeaderMembershipChanged{ObjectID: objectID, Present: true})
+		}
+		for _, target := range symlinkTargets {
+			initialEvents = append(initialEvents, metrics.OrchestrationSymlinkTargetChanged{ObjectID: target.ObjectID, TargetBytes: target.TargetBytes, Present: true})
+		}
 		for _, entry := range directoryEntries {
 			initialEvents = append(initialEvents, metrics.OrchestrationDirectoryEntryChanged{DirectoryEntryIdentity: entry, Present: true})
 		}
@@ -256,7 +280,7 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 			mutations := []metrics.MutationID{}
 			switch {
 			case sourceID == "namespace":
-				mutations = []metrics.MutationID{metrics.MutationSymlinkTargetChanged}
+				// Namespace identity facts are emitted from the frozen bootstrap snapshot above.
 			case sourceID == "deletion-queue":
 				mutations = []metrics.MutationID{metrics.MutationDeletionQueueChanged}
 			case sourceID == "cleanup-candidates":

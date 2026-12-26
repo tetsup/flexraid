@@ -29,10 +29,10 @@
           "updatedFields": [
             "symlinkTargetBytes"
           ],
-          "eventKind": "runtime-contribution-replaced",
+          "eventKind": "orchestration-symlink-target-changed",
           "eventSource": "Orchestration Symlink and Unlink commit boundaries",
-          "sourceIdentity": "namespace",
-          "payloadKind": "AffectedFieldContribution"
+          "sourceIdentity": "ObjectID",
+          "payloadKind": "ObjectIdentityAndTargetLength"
         },
         "stripe-cache-entry-changed": {
           "detectionPoint": "Stripe Cache entry/data bytes changed or removed",
@@ -159,15 +159,15 @@
     "events": [
       {
         "eventID": "event-13",
-        "mutationID": "symlink-target-changed",
-        "sourceID": "namespace",
+        "mutationID": "stripe-cache-entry-changed",
+        "sourceID": "file-cache:123e4567-e89b-42d3-a456-426614174000",
         "deliveryCount": 3,
         "effectiveApplicationCount": 1,
         "before": {
           "namespaceObjectCount": 0,
           "headerIndexEntries": 0,
           "directoryEntryCount": 3,
-          "symlinkTargetBytes": 4,
+          "symlinkTargetBytes": 0,
           "stripeCacheEntries": 0,
           "stripeCacheDataBytes": 0,
           "zeroStripeRangeCount": 0,
@@ -186,8 +186,8 @@
           "headerIndexEntries": 0,
           "directoryEntryCount": 3,
           "symlinkTargetBytes": 0,
-          "stripeCacheEntries": 0,
-          "stripeCacheDataBytes": 0,
+          "stripeCacheEntries": 1,
+          "stripeCacheDataBytes": 4096,
           "zeroStripeRangeCount": 0,
           "stripeCacheLockEntries": 0,
           "deletionQueueEntries": 0,
@@ -202,10 +202,11 @@
         "revision": 13,
         "event": {
           "eventKind": "runtime-contribution-replaced",
-          "mutationID": "symlink-target-changed",
-          "sourceID": "namespace",
+          "mutationID": "stripe-cache-entry-changed",
+          "sourceID": "file-cache:123e4567-e89b-42d3-a456-426614174000",
           "contribution": {
-            "symlinkTargetBytes": 0
+            "stripeCacheEntries": 1,
+            "stripeCacheDataBytes": 4096
           }
         }
       }
@@ -213,7 +214,7 @@
     "beforeAggregate": {
       "namespaceObjectCount": 2,
       "directoryEntryCount": 3,
-      "symlinkTargetBytes": 4,
+      "symlinkTargetBytes": 0,
       "stripeCacheEntries": 0,
       "stripeCacheDataBytes": 0,
       "zeroStripeRangeCount": 0,
@@ -234,8 +235,8 @@
       "namespaceObjectCount": 2,
       "directoryEntryCount": 3,
       "symlinkTargetBytes": 0,
-      "stripeCacheEntries": 0,
-      "stripeCacheDataBytes": 0,
+      "stripeCacheEntries": 1,
+      "stripeCacheDataBytes": 4096,
       "zeroStripeRangeCount": 0,
       "stripeCacheLockEntries": 0,
       "deletionQueueEntries": 0,

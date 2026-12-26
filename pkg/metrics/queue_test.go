@@ -242,7 +242,7 @@ func TestEventQueueRuntimeInitializationWaitsForAcceptedInventoryEvents(t *testi
 	if err := queue.Publish(context.Background(), PhysicalFileMissingConfirmed{FileKey: file}); err != nil {
 		t.Fatal(err)
 	}
-	if err := queue.InitializeRuntimeState([]RuntimeContribution{{SourceID: "namespace", Values: RuntimeValues{NamespaceObjectCount: 2}, NamespaceObjectIDs: []shared.ObjectID{validInventoryObjectID(t), validInventoryObjectID(t)}, NamespaceIdentitySnapshotComplete: true}}); err != nil {
+	if err := queue.InitializeRuntimeState([]RuntimeContribution{{SourceID: "namespace", Values: RuntimeValues{}, NamespaceObjectIDs: []shared.ObjectID{validInventoryObjectID(t), validInventoryObjectID(t)}, NamespaceIdentitySnapshotComplete: true}}); err != nil {
 		t.Fatal(err)
 	}
 	snapshot, err := queue.GetSnapshot()

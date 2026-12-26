@@ -31,6 +31,12 @@ type RuntimeAggregate struct {
 	UnrecoverableMissingFiles uint64
 }
 
+// SymlinkTargetIdentity is one loaded Symlink target in the Namespace bootstrap snapshot.
+type SymlinkTargetIdentity struct {
+	ObjectID    shared.ObjectID
+	TargetBytes uint64
+}
+
 // RuntimeContribution is one source's complete retained runtime contribution.
 // Runtime event payloads patch only the fields owned by their MutationID.
 type RuntimeContribution struct {
@@ -40,6 +46,7 @@ type RuntimeContribution struct {
 	NamespaceObjectIDs                []shared.ObjectID
 	HeaderIndexObjectIDs              []shared.ObjectID
 	DirectoryEntries                  []DirectoryEntryIdentity
+	SymlinkTargets                    []SymlinkTargetIdentity
 	NamespaceIdentitySnapshotComplete bool
 }
 

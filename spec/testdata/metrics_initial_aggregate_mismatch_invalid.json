@@ -7,7 +7,7 @@
       {
         "sourceID": "namespace",
         "values": {
-          "namespaceObjectCount": 2,
+          "namespaceObjectCount": 0,
           "directoryEntryCount": 0,
           "symlinkTargetBytes": 0,
           "stripeCacheEntries": 0,
@@ -49,14 +49,15 @@
             "objectKind": 3
           }
         ],
-        "namespaceIdentitySnapshotComplete": true
+        "namespaceIdentitySnapshotComplete": true,
+        "symlinkTargets": []
       },
       {
         "sourceID": "file-a",
         "values": {
           "namespaceObjectCount": 0,
           "directoryEntryCount": 0,
-          "symlinkTargetBytes": 4,
+          "symlinkTargetBytes": 0,
           "stripeCacheEntries": 0,
           "stripeCacheDataBytes": 0,
           "zeroStripeRangeCount": 0,
@@ -71,7 +72,10 @@
           "cleanupCandidateFileBytes": 0,
           "cleanupCandidateReclaimableBytes": 0
         },
-        "directoryEntries": []
+        "directoryEntries": [],
+        "symlinkTargets": [],
+        "namespaceObjectIDs": [],
+        "headerIndexObjectIDs": []
       }
     ],
     "aggregate": {

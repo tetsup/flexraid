@@ -29,10 +29,10 @@
           "updatedFields": [
             "symlinkTargetBytes"
           ],
-          "eventKind": "runtime-contribution-replaced",
+          "eventKind": "orchestration-symlink-target-changed",
           "eventSource": "Orchestration Symlink and Unlink commit boundaries",
-          "sourceIdentity": "namespace",
-          "payloadKind": "AffectedFieldContribution"
+          "sourceIdentity": "ObjectID",
+          "payloadKind": "ObjectIdentityAndTargetLength"
         },
         "stripe-cache-entry-changed": {
           "detectionPoint": "Stripe Cache entry/data bytes changed or removed",

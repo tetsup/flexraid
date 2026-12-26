@@ -16,6 +16,7 @@
       "orchestration-object-membership-changed",
       "orchestration-header-membership-changed",
       "orchestration-directory-entry-changed",
+      "orchestration-symlink-target-changed",
       "distribution-version-membership-changed",
       "distribution-version-state-changed",
       "distribution-version-chunk-changed",

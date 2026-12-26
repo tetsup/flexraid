@@ -58,7 +58,7 @@ flowchart TB
   A --> PH[applyInventoryEvent + version/stripe summary delta]
 ~~~
 
-**現状の重要な境界:** Distribution の summary と IncludeDetails は Version / Chunk / Missing / Stripe fact events から Reducer が保持する状態を参照する。Orchestration の Object map / Header map は identity fact event と Reducer retained set に移行済み。Directory entry は ParentID + Name index を持つ identity fact event に移行済み。Symlink target / cache / queue / protection / warning / cleanup candidate は RuntimeContribution patch が残り、Producer の source-fact 化が未完了。
+**現状の重要な境界:** Distribution の summary と IncludeDetails は Version / Chunk / Missing / Stripe fact events から Reducer が保持する状態を参照する。Orchestration の Object map / Header map は identity fact event と Reducer retained set に移行済み。Directory entry は ParentID + Name index を持つ identity fact event に移行済み。Symlink target は ObjectID + target-length fact event に移行済み。cache / queue / protection / warning / cleanup candidate は RuntimeContribution patch が残り、Producer の source-fact 化が未完了。
 
 ## Orchestration.GetMetrics
 
@@ -72,7 +72,7 @@ flowchart TB
 | RuntimeMemory.StripeCacheEntries / StripeCacheDataBytes | runtimeAggregate fields; applyRuntimeContributionLocked | CacheEntryAdded / CacheEntryRemoved; CachePayloadAdded / CachePayloadReplaced / CachePayloadRemoved | replaceFileRuntimeMetrics and its cache mutation callers; seed: captureFileRuntimeMetrics |
 | RuntimeMemory.StripeCacheLockEntries | runtimeAggregate.StripeCacheLockEntries | CacheLockAcquired / CacheLockReleased (現行: absolute contribution replacement) | replaceFileRuntimeMetrics; seed: captureFileRuntimeMetrics |
 | RuntimeMemory.ZeroStripeRangeCount | runtimeAggregate.ZeroStripeRangeCount | ZeroRangeAdded / ZeroRangeRemoved | replaceFileRuntimeMetrics; seed: captureFileRuntimeMetrics |
-| RuntimeMemory.SymlinkTargetBytes | runtimeAggregate.SymlinkTargetBytes | SymlinkTargetCreated / SymlinkTargetReplaced / SymlinkTargetRemoved | symlinkLocked, unlinkNamedObject; seed: captureInitialRuntimeMetricsLocked |
+| RuntimeMemory.SymlinkTargetBytes | `symlinkTargetBytesByObject` + `runtimeAggregate.SymlinkTargetBytes`; `applyOrchestrationSymlinkTargetLocked` | `OrchestrationSymlinkTargetChanged{ObjectID, TargetBytes, Present}` | `symlinkLocked` (create), `unlinkNamedObject` (remove); bootstrap: all-Object shared-lock snapshot of loaded Symlink targets |
 | RuntimeMemory.DeletionQueueEntries | runtimeAggregate.DeletionQueueEntries | DeletionQueueEntryAdded / DeletionQueueEntryRemoved | enqueueDeletion / removeDeletion; seed: captureInitialRuntimeMetricsLocked |
 | RuntimeMemory.CleanupCandidateCount / CleanupCandidateFileCount / CleanupCandidateFileBytes / CleanupCandidateReclaimableBytes; CleanupCandidates[].* | cleanupCandidates + runtimeAggregate; applyRuntimeContributionLocked | CleanupCandidateGroupAdded / CleanupCandidateGroupReplaced / CleanupCandidateGroupRemoved | rebuildCleanupCandidateQueue; seed: rebuildCleanupCandidateQueue + initializeRuntimeMetricSources |
 | RuntimeMemory.WritebackQueueEntries | runtimeAggregate.WritebackQueueEntries | WritebackEntryEnqueued / WritebackEntryDequeued | enqueueDirtyWritebackLocked, dequeueWriteback, requeueWriteback; seed: captureInitialRuntimeMetricsLocked |

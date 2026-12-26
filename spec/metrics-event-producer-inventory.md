@@ -143,7 +143,7 @@
 
 ## 8. Orchestration: 残存 updateRuntimeSource 呼び出し元
 
-Object map / Header map / Directory entry は fact event 経路へ移行済み。以下はまだ `RuntimeContributionEvent` を使う実際の `updateRuntimeSource` 呼び出しのみを列挙する。
+Object map / Header map / Directory entry / Symlink target は fact event 経路へ移行済み。以下はまだ `RuntimeContributionEvent` を使う実際の `updateRuntimeSource` 呼び出しのみを列挙する。
 
 | 呼び出し元 | 関数 | 現行更新 | 判定 |
 |---|---|---|---|
@@ -153,7 +153,6 @@ Object map / Header map / Directory entry は fact event 経路へ移行済み�
 | `pkg/orchestration/object_lock_group.go` | `addProtected` | ProtectedObject count の加算 | 未移行。ObjectID membership と全解除経路が必要 |
 | `pkg/orchestration/object_lock_group.go` | `enqueueDeletion` / `removeDeletion` | Deletion queue count の加算・置換 | 未移行。queue identity の enqueue / dequeue fact が必要 |
 | `pkg/orchestration/writeback.go` | `enqueueDirtyWritebackLocked` / `dequeueWriteback` / `requeueWriteback` | Writeback queue count の加算・置換 | 未移行。queue identity と retry / duplicate semantics が必要 |
-| `pkg/orchestration/symlink.go` / `unlink.go` | `symlinkLocked` / `unlinkNamedObject` | Symlink target byte length の加算・減算 | 未移行。ObjectID + target length facts が必要 |
 
 Directory entry の producer はこの一覧から除外し、Section 24 の identity fact event 台帳で管理する。`updateRuntimeSource` の dispatch は Object lock group が1つでも保持されている間は保留され、全 owner lock 解放後に FIFO drainer が Publish する。
 
@@ -463,7 +462,7 @@ Sections 8–14 の呼び出し元一覧を、Metrics event の意味と payload
 | DeletionQueueEntries | `enqueueDeletion` / `removeDeletion` (`object_lock_group.go`) | source contribution count patch | 未移行。ObjectID queue membership fact と no-op / duplicate semantics を定義 |
 | WritebackQueueEntries | `enqueueDirtyWritebackLocked`, `dequeueWriteback`, `requeueWriteback` (`writeback.go`) | source contribution count patch | 未移行。Queue identity の enqueue / dequeue / retry を区別 |
 | InitializationWarnings | `addInitializationWarning` (`inspect.go`) | warning count の追加 patch | 未移行。Warning identity / kind と resolution branch の両方が必要 |
-| SymlinkTargetBytes | `symlinkLocked`, `unlinkNamedObject` (`symlink.go`, `unlink.go`) | target length の加算・削除 patch | 未移行。ObjectID + target byte length fact。Producer で合計値を保持しない |
+| SymlinkTargetBytes | `symlinkLocked`, `unlinkNamedObject` (`symlink.go`, `unlink.go`) | `OrchestrationSymlinkTargetChanged{ObjectID, TargetBytes, Present}` | 完了。Reducer `symlinkTargetBytesByObject` が prior target length を保持し、追加・置換・削除の合計差分を導出。Producer は削除時に旧 byte 数を渡さない |
 | StripeCacheEntries / StripeCacheDataBytes | `replaceFileRuntimeMetrics` と呼び出し元 | `updateFileRuntimeMetrics` / `captureFileRuntimeMetrics` で File の cache state を再走査して置換 | 明確な違反。cache entry / payload mutation owner から identity + byte length event を直接発行 |
 | StripeCacheLockEntries | `replaceFileRuntimeMetrics` と呼び出し元 | File ごとに lock count を再取得して置換 | 明確な違反。lock acquire/release の identity event に変更 |
 | ZeroStripeRangeCount | `replaceFileRuntimeMetrics` と呼び出し元 | File ごとの zero range 数を再走査して置換 | 明確な違反。range identity add/remove event に変更 |
@@ -484,13 +483,21 @@ Directory entry の event payload は `ParentID + Name + ObjectID + ObjectKind +
 
 Bootstrap は全 Object の shared lock を取得して snapshot cut を確定し、Object map / Header map / Directory parent-name index を別々に seed する。snapshot 中の mutation は bootstrapping pending FIFO に残り、snapshot lock 解放後の mutation は Object lock group 解放後に Publish する。Reducer は初期 Directory entry identity の件数から DirectoryEntryCount を導出し、Producer は集計値を計算しない。`DirectoryEntryContributionChanged` とその Reducer patch は削除済み。
 
+### 24.2 Symlink target の実装結果
+
+- `symlinkLocked` は target データの永続化と Namespace entry 追加が成功した後、ObjectID + target byte length + Present=true を enqueue する。
+- `unlinkNamedObject` は Symlink の論理 unlink 成功時に ObjectID + Present=false を enqueue する。削除イベントに旧 byte length は含めず、Reducer が retained prior length を引く。
+- 現行 API に Symlink target の in-place replacement 操作はない。Reducer は同一 ObjectID の Present=true / 異なる target length を置換 fact として扱い、旧値との差分を計算する。
+- Bootstrap は all-Object shared-lock snapshot から、target が正常にロード済みの Symlink identity と byte length を seed する。Object map / Header map に存在しない Symlink target identity は拒否する。
+- Duplicate add / 同一長再通知 / absent remove / target length replacement / bootstrap seed / seed 後の unlink をテストし、CUE は create / remove payload と不正な payload 組合せを検証する。
+- `SymlinkTargetContributionChanged` とその RuntimeContribution reducer patch、および `captureInitialRuntimeMetricsLocked` の target byte 合計走査を削除。SymlinkTargetBytes は identity facts からのみ導出する。
+
 ### 次回の実装順序
 
-1. Symlink target の生成 / replacement / removal を ObjectID + target length fact に移行する。
-2. ProtectedObject と InitializationWarning の identity / resolution event を全 branch で突き合わせる。
-3. DeletionQueue / WritebackQueue を identity-based enqueue / dequeue / retry facts に移行する。
-4. Stripe cache / zero range / cache lock の mutation owner から fact event を発行し、再走査経路を撤去する。
-5. Cleanup candidate の FileKey identity reducer を作り、候補集合の全再構築・集計置換を撤去する。
-6. 各段階で bootstrap seed、Publish outside owner lock、no-op / retry / idempotency、GetMetrics projection、意味テストを同時に確認する。
+1. ProtectedObject と InitializationWarning の identity / resolution event を全 branch で突き合わせる。
+2. DeletionQueue / WritebackQueue を identity-based enqueue / dequeue / retry facts に移行する。
+3. Stripe cache / zero range / cache lock の mutation owner から fact event を発行し、再走査経路を撤去する。
+4. Cleanup candidate の FileKey identity reducer を作り、候補集合の全再構築・集計置換を撤去する。
+5. 各段階で bootstrap seed、Publish outside owner lock、no-op / retry / idempotency、GetMetrics projection、意味テストを同時に確認する。
 
 Directory entry は fact event 経路へ移行済み。残る Orchestration producer は下記チェックリストと依存グラフで未接続扱いとし、Distribution / Directory entry の完了をもって全レイヤー完了とはしない。

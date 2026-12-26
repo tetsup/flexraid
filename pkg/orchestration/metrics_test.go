@@ -177,6 +177,98 @@ func TestGetMetricsReturnsRetainedFileCacheSnapshot(t *testing.T) {
 }
 
 // MetricsContractTest: namespace-object-created-removed
+// MetricsEventContractTest: orchestration-symlink-target-changed
+func TestSymlinkTargetFactPublishesIdentityAndLengthAfterOwnerUnlock(t *testing.T) {
+	fixture := newNamespaceFixture(t)
+	if err := fixture.layer.SetMetricsPublisher(nil); err != nil {
+		t.Fatal(err)
+	}
+	publisher := &recordingMetricsPublisher{}
+	if err := fixture.layer.SetMetricsPublisher(publisher); err != nil {
+		t.Fatal(err)
+	}
+	publisher.mu.Lock()
+	publisher.events = nil
+	publisher.mu.Unlock()
+	target := "../対象/with-length"
+	created, err := fixture.layer.Symlink(SymlinkRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "symbol", Target: target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := publisher.snapshot()
+	var found bool
+	for _, event := range events {
+		fact, ok := event.(metrics.OrchestrationSymlinkTargetChanged)
+		if ok && fact.ObjectID == created.ObjectID && fact.Present && fact.TargetBytes == uint64(len(target)) {
+			found = true
+		}
+		if _, legacy := event.(metrics.RuntimeContributionEvent); legacy && event.Kind() == metrics.EventRuntimeContributionChanged {
+			t.Fatalf("Symlink mutation published legacy runtime contribution: %#v", event)
+		}
+	}
+	if !found {
+		t.Fatalf("Symlink target fact not published: %#v", events)
+	}
+	fixture.layer.updateRuntimeSource("namespace", metrics.MutationSymlinkTargetChanged, func(memory *RuntimeMemoryMetrics) { memory.SymlinkTargetBytes += 999 })
+	fixture.layer.metrics.mu.RLock()
+	legacyBytes := fixture.layer.metrics.contributions["namespace"].SymlinkTargetBytes
+	fixture.layer.metrics.mu.RUnlock()
+	if legacyBytes != 0 {
+		t.Fatalf("Symlink Producer retained an aggregate byte count: %d", legacyBytes)
+	}
+}
+
+func TestSymlinkTargetBootstrapSeedsLoadedTargetsAndRemovalUsesRetainedLength(t *testing.T) {
+	fixture := newNamespaceFixture(t)
+	if err := fixture.layer.SetMetricsPublisher(nil); err != nil {
+		t.Fatal(err)
+	}
+	target := "bootstrap/target/path"
+	created, err := fixture.layer.Symlink(SymlinkRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "bootstrap-link", Target: target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventory := metrics.NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	queue, err := metrics.NewEventQueue(inventory, func(err error) { t.Errorf("metrics reducer: %v", err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	go queue.Run(context.Background())
+	t.Cleanup(func() {
+		queue.Close()
+		if err := queue.Wait(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := fixture.layer.SetMetricsPublisher(queue); err != nil {
+		t.Fatal(err)
+	}
+	got, err := queue.GetRuntimeAggregate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SymlinkTargetBytes != uint64(len(target)) || got.NamespaceObjectCount != 2 || got.HeaderIndexEntries != 2 || got.DirectoryEntryCount != 1 {
+		t.Fatalf("bootstrapped runtime aggregate = %+v, want symlink bytes %d and namespace/header/directory counts 2/2/1", got, len(target))
+	}
+	if _, err := fixture.layer.Unlink(UnlinkRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "bootstrap-link"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := queue.WaitIdle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got, err = queue.GetRuntimeAggregate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SymlinkTargetBytes != 0 {
+		t.Fatalf("SymlinkTargetBytes after seeded target removal = %d, want 0", got.SymlinkTargetBytes)
+	}
+	_ = created
+}
+
 // MetricsEventContractTest: orchestration-directory-entry-changed
 // MetricsContractTest: symlink-target-changed
 func TestGetMetricsTracksNamespaceAndSymlinkMutations(t *testing.T) {
@@ -223,6 +315,25 @@ func TestGetMetricsTracksNamespaceAndSymlinkMutations(t *testing.T) {
 	}
 	if _, err := fixture.layer.Unlink(UnlinkRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "file"}); err != nil {
 		t.Fatal(err)
+	}
+
+	replacementTarget := "destination-symlink-target"
+	if _, err := fixture.layer.Symlink(SymlinkRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "replace-link", Target: replacementTarget}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.layer.Create(CreateRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "replacement-source", Mode: 0644}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.layer.Rename(RenameRequest{Context: context.Background(), SourceParentID: fixture.rootID, SourceName: "replacement-source", DestinationParentID: fixture.rootID, DestinationName: "replace-link"}); err != nil {
+		t.Fatal(err)
+	}
+	waitForMetricsEvents(t, fixture.layer)
+	afterReplacement, err := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterReplacement.RuntimeMemory.SymlinkTargetBytes != initial.RuntimeMemory.SymlinkTargetBytes {
+		t.Fatalf("SymlinkTargetBytes after Rename destination replacement = %d, want %d", afterReplacement.RuntimeMemory.SymlinkTargetBytes, initial.RuntimeMemory.SymlinkTargetBytes)
 	}
 	_ = created
 	_ = link

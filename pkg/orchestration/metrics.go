@@ -121,6 +121,12 @@ func (layer *Orchestration) updateRuntimeSource(sourceID string, mutationID metr
 	if layer.metrics == nil {
 		return
 	}
+	if mutationID == metrics.MutationSymlinkTargetChanged {
+		if layer.logger != nil {
+			layer.logger.Error("reject legacy Symlink target aggregate update", "source_id", sourceID)
+		}
+		return
+	}
 	layer.metrics.mu.Lock()
 	next := layer.metrics.contributions[sourceID]
 	update(&next)
@@ -186,6 +192,12 @@ func (layer *Orchestration) enqueueDirectoryEntryFact(parent *runtimeObject, nam
 	layer.metrics.pendingEvents = append(layer.metrics.pendingEvents, event)
 }
 
+// enqueueSymlinkTargetFact captures the target length for one Symlink identity.
+// Removal deliberately carries no length: the Reducer subtracts its retained value.
+func (layer *Orchestration) enqueueSymlinkTargetFact(objectID shared.ObjectID, targetBytes uint64, present bool) {
+	layer.enqueueRuntimeFactEventLocked(metrics.OrchestrationSymlinkTargetChanged{ObjectID: objectID, TargetBytes: targetBytes, Present: present})
+}
+
 func (layer *Orchestration) dispatchPendingRuntimeMetricsEvents() {
 	if layer.metrics == nil {
 		return
@@ -242,7 +254,7 @@ func metricsCleanupMethod(method distribution.CleanupMethod) (metrics.CleanupMet
 func runtimeContributionEvent(sourceID string, mutationID metrics.MutationID, value RuntimeMemoryMetrics, candidates []CleanupCandidateMetrics) (metrics.Event, error) {
 	switch mutationID {
 	case metrics.MutationSymlinkTargetChanged:
-		return metrics.SymlinkTargetContributionChanged{Contribution: metrics.SymlinkTargetContribution{SymlinkTargetBytes: value.SymlinkTargetBytes}}, nil
+		return nil, fmt.Errorf("Symlink target metrics require an ObjectID fact event")
 	case metrics.MutationStripeCacheEntryChanged, metrics.MutationZeroRangeChanged, metrics.MutationCacheLockChanged:
 		separator := strings.IndexByte(sourceID, ':')
 		if separator < 0 {
@@ -507,7 +519,7 @@ func (layer *Orchestration) initializeRuntimeMetricSources(ctx context.Context) 
 	seed := func(sourceID string, values RuntimeMemoryMetrics) {
 		layer.metrics.contributions[sourceID] = values
 	}
-	seed("namespace", RuntimeMemoryMetrics{NamespaceObjectCount: memory.NamespaceObjectCount, HeaderIndexEntries: memory.HeaderIndexEntries, DirectoryEntryCount: memory.DirectoryEntryCount, SymlinkTargetBytes: memory.SymlinkTargetBytes})
+	seed("namespace", RuntimeMemoryMetrics{})
 	seed("deletion-queue", RuntimeMemoryMetrics{DeletionQueueEntries: memory.DeletionQueueEntries})
 	seed("cleanup-candidates", RuntimeMemoryMetrics{CleanupCandidateCount: memory.CleanupCandidateCount, CleanupCandidateFileCount: memory.CleanupCandidateFileCount, CleanupCandidateFileBytes: memory.CleanupCandidateFileBytes, CleanupCandidateReclaimableBytes: memory.CleanupCandidateReclaimableBytes})
 	seed("writeback-queue", RuntimeMemoryMetrics{WritebackQueueEntries: memory.WritebackQueueEntries})
@@ -527,8 +539,6 @@ func (layer *Orchestration) initializeRuntimeMetricSources(ctx context.Context) 
 
 func (layer *Orchestration) captureInitialRuntimeMetricsLocked() RuntimeMemoryMetrics {
 	var result RuntimeMemoryMetrics
-	result.NamespaceObjectCount = uint64(layer.objectCount())
-	result.HeaderIndexEntries = uint64(layer.headerCount())
 	result.DeletionQueueEntries = uint64(layer.deletionCount())
 	layer.cleanupCandidateMu.Lock()
 	result.CleanupCandidateCount = uint64(len(layer.cleanupCandidates))
@@ -536,9 +546,6 @@ func (layer *Orchestration) captureInitialRuntimeMetricsLocked() RuntimeMemoryMe
 	result.WritebackQueueEntries = layer.writebackQueueLength()
 	result.ProtectedObjectEntries = uint64(layer.protectedCount())
 	result.InitializationWarnings = uint64(layer.initializationWarningCount())
-	for _, object := range layer.snapshotObjects() {
-		result.SymlinkTargetBytes += uint64(len(object.linkTarget))
-	}
 	return result
 }
 

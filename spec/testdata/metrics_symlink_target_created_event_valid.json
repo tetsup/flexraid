@@ -1,0 +1,9 @@
+{
+  "event": {
+    "eventKind": "orchestration-symlink-target-changed",
+    "mutationID": "symlink-target-changed",
+    "objectID": "123e4567-e89b-42d3-a456-426614174000",
+    "targetBytes": 24,
+    "present": true
+  }
+}

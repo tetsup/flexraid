@@ -58,6 +58,7 @@ func (layer *Orchestration) Unlink(request UnlinkRequest) (response UnlinkRespon
 }
 
 // MetricsMutation: symlink-target-changed
+// MetricsEventKind: orchestration-symlink-target-changed
 // MetricsEventKind: orchestration-directory-entry-changed
 func (layer *Orchestration) unlinkLocked(request UnlinkRequest) (response UnlinkResponse, err error) {
 	ctx := request.Context
@@ -158,17 +159,8 @@ func (layer *Orchestration) unlinkNamedObject(ctx context.Context, parent, objec
 	}
 	delete(parent.children, next.Name)
 	layer.enqueueDirectoryEntryFact(parent, object.header.Name, object, false)
-	if layer.metrics != nil {
-		if object.header.Kind == objectKindSymlink {
-			bytes := uint64(len(object.linkTarget))
-			layer.updateRuntimeSource("namespace", metrics.MutationSymlinkTargetChanged, func(memory *RuntimeMemoryMetrics) {
-				if bytes >= memory.SymlinkTargetBytes {
-					memory.SymlinkTargetBytes = 0
-				} else {
-					memory.SymlinkTargetBytes -= bytes
-				}
-			})
-		}
+	if object.header.Kind == objectKindSymlink {
+		layer.enqueueSymlinkTargetFact(next.ObjectID, 0, false)
 	}
 	if object.file == nil || openHandleCount(object.file) == 0 {
 		layer.enqueueDeletion(next.ObjectID)

@@ -150,6 +150,7 @@ type Inventory struct {
 	orchestrationObjectIDs            map[shared.ObjectID]struct{}
 	orchestrationHeaderIDs            map[shared.ObjectID]struct{}
 	directoryEntriesByParent          map[shared.ObjectID]map[string]directoryEntryIdentity
+	symlinkTargetBytesByObject        map[shared.ObjectID]uint64
 	runtimeAggregate                  RuntimeAggregate
 	cleanupCandidates                 []CleanupCandidate
 	operations                        map[OperationName]*operationState
@@ -198,6 +199,7 @@ func NewInventory() *Inventory {
 		orchestrationObjectIDs:            make(map[shared.ObjectID]struct{}),
 		orchestrationHeaderIDs:            make(map[shared.ObjectID]struct{}),
 		directoryEntriesByParent:          make(map[shared.ObjectID]map[string]directoryEntryIdentity),
+		symlinkTargetBytesByObject:        make(map[shared.ObjectID]uint64),
 		operations:                        make(map[OperationName]*operationState),
 		readErrorObjects:                  make(map[shared.ObjectID]uint64),
 		recentReadErrorObjects:            make(map[shared.ObjectID]uint64),
@@ -327,6 +329,8 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 	objectIDs := make(map[shared.ObjectID]struct{})
 	headerIDs := make(map[shared.ObjectID]struct{})
 	directoryEntries := make(map[shared.ObjectID]map[string]directoryEntryIdentity)
+	symlinkTargets := make(map[shared.ObjectID]uint64)
+	var symlinkTargetBytes uint64
 	for _, contribution := range initial.Contributions {
 		retained[contribution.SourceID] = contribution.Values
 		if contribution.NamespaceIdentitySnapshotComplete && contribution.SourceID != "namespace" {
@@ -335,20 +339,14 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 		if contribution.SourceID == "namespace" && !contribution.NamespaceIdentitySnapshotComplete {
 			return fmt.Errorf("%w: namespace source requires a complete identity snapshot", ErrRuntimeInitialStateInvalid)
 		}
-		if !contribution.NamespaceIdentitySnapshotComplete && (len(contribution.NamespaceObjectIDs) != 0 || len(contribution.HeaderIndexObjectIDs) != 0 || len(contribution.DirectoryEntries) != 0) {
+		if !contribution.NamespaceIdentitySnapshotComplete && (len(contribution.NamespaceObjectIDs) != 0 || len(contribution.HeaderIndexObjectIDs) != 0 || len(contribution.DirectoryEntries) != 0 || len(contribution.SymlinkTargets) != 0) {
 			return fmt.Errorf("%w: incomplete namespace identity snapshot contains identities", ErrRuntimeInitialStateInvalid)
 		}
-		if contribution.NamespaceIdentitySnapshotComplete && (uint64(len(contribution.NamespaceObjectIDs)) != contribution.Values.NamespaceObjectCount || uint64(len(contribution.HeaderIndexObjectIDs)) != contribution.Values.HeaderIndexEntries) {
-			return fmt.Errorf("%w: namespace identity snapshot does not match source counts", ErrRuntimeInitialStateInvalid)
+		if contribution.NamespaceIdentitySnapshotComplete && (contribution.Values.NamespaceObjectCount != 0 || contribution.Values.HeaderIndexEntries != 0 || contribution.Values.DirectoryEntryCount != 0 || contribution.Values.SymlinkTargetBytes != 0) {
+			return fmt.Errorf("%w: Namespace aggregate values must be derived from identity facts", ErrRuntimeInitialStateInvalid)
 		}
-		if contribution.SourceID != "namespace" && (len(contribution.NamespaceObjectIDs) != 0 || len(contribution.HeaderIndexObjectIDs) != 0 || len(contribution.DirectoryEntries) != 0) {
+		if contribution.SourceID != "namespace" && (len(contribution.NamespaceObjectIDs) != 0 || len(contribution.HeaderIndexObjectIDs) != 0 || len(contribution.DirectoryEntries) != 0 || len(contribution.SymlinkTargets) != 0) {
 			return fmt.Errorf("%w: namespace identities on non-namespace source %q", ErrRuntimeInitialStateInvalid, contribution.SourceID)
-		}
-		if len(contribution.NamespaceObjectIDs) != 0 && uint64(len(contribution.NamespaceObjectIDs)) != contribution.Values.NamespaceObjectCount {
-			return fmt.Errorf("%w: namespace identity count does not match aggregate", ErrRuntimeInitialStateInvalid)
-		}
-		if len(contribution.HeaderIndexObjectIDs) != 0 && uint64(len(contribution.HeaderIndexObjectIDs)) != contribution.Values.HeaderIndexEntries {
-			return fmt.Errorf("%w: Header identity count does not match aggregate", ErrRuntimeInitialStateInvalid)
 		}
 		for _, entry := range contribution.DirectoryEntries {
 			event := OrchestrationDirectoryEntryChanged{DirectoryEntryIdentity: entry, Present: true}
@@ -362,6 +360,27 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 				return fmt.Errorf("%w: duplicate initial Directory slot", ErrRuntimeInitialStateInvalid)
 			}
 			directoryEntries[entry.ParentID][entry.Name] = directoryEntryIdentity{parentID: entry.ParentID, name: entry.Name, objectID: entry.ObjectID, kind: entry.ObjectKind}
+		}
+		if contribution.SourceID == "namespace" {
+			if contribution.Values.SymlinkTargetBytes != 0 {
+				return fmt.Errorf("%w: Symlink target bytes must be derived from identities", ErrRuntimeInitialStateInvalid)
+			}
+			for _, target := range contribution.SymlinkTargets {
+				if err := validateObjectID(target.ObjectID); err != nil || target.TargetBytes == 0 {
+					return fmt.Errorf("%w: invalid initial Symlink target identity", ErrRuntimeInitialStateInvalid)
+				}
+				if _, exists := symlinkTargets[target.ObjectID]; exists {
+					return fmt.Errorf("%w: duplicate initial Symlink target identity", ErrRuntimeInitialStateInvalid)
+				}
+				next, ok := addMetricCount(symlinkTargetBytes, target.TargetBytes)
+				if !ok {
+					return fmt.Errorf("%w: initial Symlink target byte overflow", ErrRuntimeInitialStateInvalid)
+				}
+				symlinkTargetBytes = next
+				symlinkTargets[target.ObjectID] = target.TargetBytes
+			}
+		} else if contribution.Values.SymlinkTargetBytes != 0 {
+			return fmt.Errorf("%w: Symlink target bytes on non-namespace source", ErrRuntimeInitialStateInvalid)
 		}
 		for _, objectID := range contribution.NamespaceObjectIDs {
 			if err := validateObjectID(objectID); err != nil {
@@ -382,10 +401,20 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 			headerIDs[objectID] = struct{}{}
 		}
 	}
+	for objectID := range symlinkTargets {
+		if _, exists := objectIDs[objectID]; !exists {
+			return fmt.Errorf("%w: initial Symlink target is not a Namespace Object", ErrRuntimeInitialStateInvalid)
+		}
+		if _, exists := headerIDs[objectID]; !exists {
+			return fmt.Errorf("%w: initial Symlink target has no Header index entry", ErrRuntimeInitialStateInvalid)
+		}
+	}
 	i.runtimeContributions = retained
 	i.orchestrationObjectIDs = objectIDs
 	i.orchestrationHeaderIDs = headerIDs
 	i.directoryEntriesByParent = directoryEntries
+	i.symlinkTargetBytesByObject = symlinkTargets
+	initial.Aggregate.SymlinkTargetBytes = symlinkTargetBytes
 	for _, contribution := range initial.Contributions {
 		if contribution.SourceID == "cleanup-candidates" {
 			i.cleanupCandidates = append([]CleanupCandidate(nil), contribution.CleanupCandidates...)
@@ -403,12 +432,30 @@ func buildRuntimeInitialState(revision uint64, inventory InventoryMetrics, contr
 	}
 	seen := make(map[string]struct{}, len(contributions))
 	var aggregate RuntimeValues
+	var symlinkTargetBytes uint64
 	cleanupSourceFound := false
 	retained := append([]RuntimeContribution(nil), contributions...)
 	for index := range retained {
 		contribution := &retained[index]
-		if contribution.SourceID == "namespace" && contribution.NamespaceIdentitySnapshotComplete {
-			contribution.Values.DirectoryEntryCount = uint64(len(contribution.DirectoryEntries))
+		if contribution.SourceID == "namespace" {
+			if !contribution.NamespaceIdentitySnapshotComplete {
+				return RuntimeInitialState{}, fmt.Errorf("%w: complete namespace identity snapshot is required", ErrRuntimeInitialStateInvalid)
+			}
+			if contribution.Values.NamespaceObjectCount != 0 || contribution.Values.HeaderIndexEntries != 0 || contribution.Values.DirectoryEntryCount != 0 || contribution.Values.SymlinkTargetBytes != 0 {
+				return RuntimeInitialState{}, fmt.Errorf("%w: Namespace aggregate values must be derived from identity facts", ErrRuntimeInitialStateInvalid)
+			}
+			for _, target := range contribution.SymlinkTargets {
+				if target.TargetBytes == 0 {
+					return RuntimeInitialState{}, fmt.Errorf("%w: initial Symlink target length must be positive", ErrRuntimeInitialStateInvalid)
+				}
+				next, ok := addMetricCount(symlinkTargetBytes, target.TargetBytes)
+				if !ok {
+					return RuntimeInitialState{}, fmt.Errorf("%w: initial Symlink target byte overflow", ErrRuntimeInitialStateInvalid)
+				}
+				symlinkTargetBytes = next
+			}
+		} else if len(contribution.NamespaceObjectIDs) != 0 || len(contribution.HeaderIndexObjectIDs) != 0 || len(contribution.DirectoryEntries) != 0 || len(contribution.SymlinkTargets) != 0 || contribution.Values.NamespaceObjectCount != 0 || contribution.Values.HeaderIndexEntries != 0 || contribution.Values.DirectoryEntryCount != 0 || contribution.Values.SymlinkTargetBytes != 0 {
+			return RuntimeInitialState{}, fmt.Errorf("%w: Symlink target facts must belong to namespace source", ErrRuntimeInitialStateInvalid)
 		}
 		if contribution.SourceID == "" {
 			return RuntimeInitialState{}, fmt.Errorf("%w: source ID is required", ErrRuntimeInitialStateInvalid)
@@ -443,6 +490,15 @@ func buildRuntimeInitialState(revision uint64, inventory InventoryMetrics, contr
 	if !cleanupSourceFound && (aggregate.CleanupCandidateCount != 0 || aggregate.CleanupCandidateFileCount != 0 || aggregate.CleanupCandidateFileBytes != 0 || aggregate.CleanupCandidateReclaimableBytes != 0) {
 		return RuntimeInitialState{}, fmt.Errorf("%w: cleanup aggregate has no cleanup-candidates source", ErrRuntimeInitialStateInvalid)
 	}
+	for _, contribution := range retained {
+		if contribution.SourceID == "namespace" {
+			aggregate.NamespaceObjectCount = uint64(len(contribution.NamespaceObjectIDs))
+			aggregate.HeaderIndexEntries = uint64(len(contribution.HeaderIndexObjectIDs))
+			aggregate.DirectoryEntryCount = uint64(len(contribution.DirectoryEntries))
+			break
+		}
+	}
+	aggregate.SymlinkTargetBytes = symlinkTargetBytes
 	runtimeAggregate := RuntimeAggregate{RuntimeValues: aggregate, RecoverableMissingFiles: inventory.RecoverableMissingFiles, UnrecoverableMissingFiles: inventory.UnrecoverableMissingFiles}
 	return RuntimeInitialState{
 		SourceSnapshotComplete: true,
@@ -562,6 +618,23 @@ func (i *Inventory) Apply(envelope EventEnvelope) (ApplyResult, error) {
 			return ApplyResult{}, ErrInvalidInventoryEvent
 		}
 		changed, err := i.applyOrchestrationDirectoryEntryLocked(*event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case OrchestrationSymlinkTargetChanged:
+		changed, err := i.applyOrchestrationSymlinkTargetLocked(event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case *OrchestrationSymlinkTargetChanged:
+		if event == nil {
+			return ApplyResult{}, ErrInvalidInventoryEvent
+		}
+		changed, err := i.applyOrchestrationSymlinkTargetLocked(*event)
 		if err != nil {
 			return ApplyResult{}, err
 		}
@@ -1134,6 +1207,50 @@ func (i *Inventory) commitRevision(envelope EventEnvelope) {
 	i.metrics.Revision = envelope.TargetRevision
 }
 
+func (i *Inventory) applyOrchestrationSymlinkTargetLocked(event OrchestrationSymlinkTargetChanged) (bool, error) {
+	if !i.runtimeInitialized {
+		return false, ErrRuntimeInitialStateInvalid
+	}
+	if err := event.Validate(); err != nil {
+		return false, err
+	}
+	current, exists := i.symlinkTargetBytesByObject[event.ObjectID]
+	if event.Present {
+		if _, objectExists := i.orchestrationObjectIDs[event.ObjectID]; !objectExists {
+			return false, fmt.Errorf("%w: Symlink target Object is not registered", ErrInventoryEventConflict)
+		}
+		if _, headerExists := i.orchestrationHeaderIDs[event.ObjectID]; !headerExists {
+			return false, fmt.Errorf("%w: Symlink target Header is not registered", ErrInventoryEventConflict)
+		}
+		if exists && current == event.TargetBytes {
+			return false, nil
+		}
+		base := i.runtimeAggregate.SymlinkTargetBytes
+		if exists {
+			if base < current {
+				return false, ErrInvalidInventoryEvent
+			}
+			base -= current
+		}
+		next, ok := addMetricCount(base, event.TargetBytes)
+		if !ok {
+			return false, ErrInvalidInventoryEvent
+		}
+		i.symlinkTargetBytesByObject[event.ObjectID] = event.TargetBytes
+		i.runtimeAggregate.SymlinkTargetBytes = next
+		return true, nil
+	}
+	if !exists {
+		return false, nil
+	}
+	if i.runtimeAggregate.SymlinkTargetBytes < current {
+		return false, ErrInvalidInventoryEvent
+	}
+	i.runtimeAggregate.SymlinkTargetBytes -= current
+	delete(i.symlinkTargetBytesByObject, event.ObjectID)
+	return true, nil
+}
+
 func (i *Inventory) applyOrchestrationDirectoryEntryLocked(event OrchestrationDirectoryEntryChanged) (bool, error) {
 	if err := event.Validate(); err != nil {
 		return false, err
@@ -1236,10 +1353,6 @@ func (i *Inventory) applyRuntimeContributionLocked(event RuntimeContributionEven
 		if value == nil {
 			return false, ErrInvalidInventoryEvent
 		}
-	case *SymlinkTargetContributionChanged:
-		if value == nil {
-			return false, ErrInvalidInventoryEvent
-		}
 	case *StripeCacheContributionChanged:
 		if value == nil {
 			return false, ErrInvalidInventoryEvent
@@ -1291,13 +1404,6 @@ func (i *Inventory) applyRuntimeContributionLocked(event RuntimeContributionEven
 		}
 		after.NamespaceObjectCount = value.Contribution.NamespaceObjectCount
 		after.HeaderIndexEntries = value.Contribution.HeaderIndexEntries
-	case SymlinkTargetContributionChanged:
-		after.SymlinkTargetBytes = value.Contribution.SymlinkTargetBytes
-	case *SymlinkTargetContributionChanged:
-		if value == nil {
-			return false, ErrInvalidInventoryEvent
-		}
-		after.SymlinkTargetBytes = value.Contribution.SymlinkTargetBytes
 	case StripeCacheContributionChanged:
 		if err := validateObjectID(value.ObjectID); err != nil {
 			return false, err

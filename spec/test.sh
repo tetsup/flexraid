@@ -1718,11 +1718,32 @@ run_case \
   "pass"
 
 run_case \
-  "metrics-runtime-symlink-target-event-valid" \
+  "metrics-symlink-target-created-event-valid" \
   "spec/metrics.cue" \
-  "spec/testdata/metrics_runtime_symlink_target_event_valid.json" \
-  "event: #MetricsRuntimeContributionEvent" \
+  "spec/testdata/metrics_symlink_target_created_event_valid.json" \
+  "event: #MetricsSymlinkTargetEvent" \
   "pass"
+
+run_case \
+  "metrics-symlink-target-removed-event-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_symlink_target_removed_event_valid.json" \
+  "event: #MetricsSymlinkTargetEvent" \
+  "pass"
+
+run_case \
+  "metrics-symlink-target-add-missing-length-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_symlink_target_add_missing_length_invalid.json" \
+  "event: #MetricsSymlinkTargetEvent" \
+  "reject"
+
+run_case \
+  "metrics-symlink-target-remove-with-length-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_symlink_target_remove_with_length_invalid.json" \
+  "event: #MetricsSymlinkTargetEvent" \
+  "reject"
 
 run_case \
   "metrics-runtime-stripe-cache-entry-event-valid" \

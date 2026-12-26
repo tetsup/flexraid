@@ -58,6 +58,8 @@ const (
 	EventOrchestrationHeaderMembershipChanged EventKind = "orchestration-header-membership-changed"
 	// MetricsEventKind: orchestration-directory-entry-changed
 	EventOrchestrationDirectoryEntryChanged EventKind = "orchestration-directory-entry-changed"
+	// MetricsEventKind: orchestration-symlink-target-changed
+	EventOrchestrationSymlinkTargetChanged EventKind = "orchestration-symlink-target-changed"
 	// MetricsEventKind: distribution-version-membership-changed
 	EventDistributionVersionMembershipChanged EventKind = "distribution-version-membership-changed"
 	// MetricsEventKind: distribution-chunk-cache-residency-changed
@@ -250,6 +252,35 @@ func (event OrchestrationDirectoryEntryChanged) Validate() error {
 	}
 	if event.ObjectKind < shared.ObjectKind(1) || event.ObjectKind > shared.ObjectKind(4) {
 		return fmt.Errorf("%w: invalid Directory entry kind", ErrInvalidInventoryEvent)
+	}
+	return nil
+}
+
+// OrchestrationSymlinkTargetChanged records one Symlink's retained target length.
+// TargetBytes is present only when Present is true; removal uses the reducer's
+// retained prior length rather than asking the producer to calculate a delta.
+type OrchestrationSymlinkTargetChanged struct {
+	ObjectID    shared.ObjectID
+	TargetBytes uint64
+	Present     bool
+}
+
+func (OrchestrationSymlinkTargetChanged) Kind() EventKind {
+	return EventOrchestrationSymlinkTargetChanged
+}
+func (OrchestrationSymlinkTargetChanged) metricsEvent() {}
+func (event OrchestrationSymlinkTargetChanged) MutationID() MutationID {
+	return MutationSymlinkTargetChanged
+}
+func (event OrchestrationSymlinkTargetChanged) Validate() error {
+	if err := validateObjectID(event.ObjectID); err != nil {
+		return err
+	}
+	if event.Present && event.TargetBytes == 0 {
+		return fmt.Errorf("%w: Symlink target length must be positive", ErrInvalidInventoryEvent)
+	}
+	if !event.Present && event.TargetBytes != 0 {
+		return fmt.Errorf("%w: Symlink removal cannot carry a replacement length", ErrInvalidInventoryEvent)
 	}
 	return nil
 }
@@ -590,23 +621,6 @@ func (NamespaceObjectContributionChanged) MutationID() MutationID {
 func (NamespaceObjectContributionChanged) SourceID() string { return "namespace" }
 func (NamespaceObjectContributionChanged) metricsEvent()    {}
 func (NamespaceObjectContributionChanged) Validate() error  { return nil }
-
-type SymlinkTargetContribution struct {
-	SymlinkTargetBytes uint64
-}
-
-// MetricsMutation: symlink-target-changed
-type SymlinkTargetContributionChanged struct {
-	Contribution SymlinkTargetContribution
-}
-
-func (SymlinkTargetContributionChanged) Kind() EventKind { return EventRuntimeContributionChanged }
-func (SymlinkTargetContributionChanged) MutationID() MutationID {
-	return MutationSymlinkTargetChanged
-}
-func (SymlinkTargetContributionChanged) SourceID() string { return "namespace" }
-func (SymlinkTargetContributionChanged) metricsEvent()    {}
-func (SymlinkTargetContributionChanged) Validate() error  { return nil }
 
 type StripeCacheContribution struct {
 	StripeCacheEntries   uint64
