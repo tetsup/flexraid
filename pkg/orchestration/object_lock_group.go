@@ -3,11 +3,11 @@ package orchestration
 import (
 	"bytes"
 	"fmt"
-	"github.com/tetsup/flexraid/pkg/metrics"
 	"sort"
 	"sync"
 	"time"
 
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/shared"
 )
 
@@ -28,13 +28,14 @@ type objectLockMember struct {
 // objectLockGroup acquires namespace Object locks in ObjectID byte order.
 // It never holds the Object map lock while waiting for an Object lock.
 type objectLockGroup struct {
-	layer        *Orchestration
-	mu           sync.Mutex
-	members      map[shared.ObjectID]objectLockMode
-	locked       []objectLockMember
-	diagnosticID uint64
-	diagnosticOp string
-	acquiredAt   time.Time
+	layer                 *Orchestration
+	mu                    sync.Mutex
+	members               map[shared.ObjectID]objectLockMode
+	locked                []objectLockMember
+	diagnosticID          uint64
+	diagnosticOp          string
+	acquiredAt            time.Time
+	metricsLockRegistered bool
 }
 
 func newObjectLockGroup(layer *Orchestration) *objectLockGroup {
@@ -126,6 +127,12 @@ func (group *objectLockGroup) Lock() error {
 		}
 		group.layer.objectMapMu.RUnlock()
 		if stable {
+			if group.layer.metrics != nil {
+				group.layer.metrics.mu.Lock()
+				group.layer.metrics.activeObjectLockGroups++
+				group.layer.metrics.mu.Unlock()
+				group.metricsLockRegistered = true
+			}
 			group.acquiredAt = time.Now()
 			if group.layer.trace != nil {
 				metadata := shared.TraceMetadata{}
@@ -156,7 +163,6 @@ func (group *objectLockGroup) Lock() error {
 
 func (group *objectLockGroup) Unlock() {
 	group.mu.Lock()
-	defer group.mu.Unlock()
 	for i := len(group.locked) - 1; i >= 0; i-- {
 		member := group.locked[i]
 		if member.mode == objectLockExclusive {
@@ -183,6 +189,17 @@ func (group *objectLockGroup) Unlock() {
 	}
 	group.layer.objectLockDiagnostics.end(group.diagnosticID)
 	group.diagnosticID = 0
+	registered := group.metricsLockRegistered
+	group.metricsLockRegistered = false
+	group.mu.Unlock()
+	if registered && group.layer.metrics != nil {
+		group.layer.metrics.mu.Lock()
+		if group.layer.metrics.activeObjectLockGroups > 0 {
+			group.layer.metrics.activeObjectLockGroups--
+		}
+		group.layer.metrics.mu.Unlock()
+	}
+	group.layer.dispatchPendingRuntimeMetricsEvents()
 }
 
 func (layer *Orchestration) lockObjects(members ...objectLockMemberRequest) (*objectLockGroup, error) {
@@ -508,14 +525,10 @@ func (layer *Orchestration) putObject(id shared.ObjectID, object *runtimeObject)
 		layer.objects = make(map[shared.ObjectID]*runtimeObject)
 	}
 	layer.objects[id] = object
-	startDispatch := false
 	if !existed {
-		startDispatch = layer.enqueueRuntimeFactEventLocked(metrics.OrchestrationObjectMembershipChanged{ObjectID: id, Present: true})
+		layer.enqueueRuntimeFactEventLocked(metrics.OrchestrationObjectMembershipChanged{ObjectID: id, Present: true})
 	}
 	layer.objectMapMu.Unlock()
-	if startDispatch {
-		layer.drainRuntimeMetricsEvents()
-	}
 	if object != nil && object.header.Kind == objectKindFile && object.file != nil && layer.metrics != nil {
 		layer.updateFileRuntimeMetrics(object.file.objectID)
 	}
@@ -526,17 +539,37 @@ func (layer *Orchestration) deleteObject(id shared.ObjectID) {
 	layer.objectMapMu.Lock()
 	object, existed := layer.objects[id]
 	delete(layer.objects, id)
-	startDispatch := false
 	if existed {
-		startDispatch = layer.enqueueRuntimeFactEventLocked(metrics.OrchestrationObjectMembershipChanged{ObjectID: id, Present: false})
+		layer.enqueueRuntimeFactEventLocked(metrics.OrchestrationObjectMembershipChanged{ObjectID: id, Present: false})
 	}
 	layer.objectMapMu.Unlock()
-	if startDispatch {
-		layer.drainRuntimeMetricsEvents()
-	}
 	if existed && object != nil && object.header.Kind == objectKindFile && object.file != nil && layer.metrics != nil {
 		layer.removeFileRuntimeMetrics(object.file.objectID)
 	}
+}
+
+// snapshotDirectoryEntries copies parent/name bindings while the caller holds
+// shared locks for every current Object.
+func snapshotDirectoryEntries(objects map[shared.ObjectID]*runtimeObject) ([]metrics.DirectoryEntryIdentity, error) {
+	entries := make([]metrics.DirectoryEntryIdentity, 0)
+	for _, parent := range objects {
+		if parent == nil || parent.header.Kind != objectKindDirectory {
+			continue
+		}
+		for name, child := range parent.children {
+			if child == nil {
+				return nil, fmt.Errorf("Directory %s contains nil child %q", parent.header.ObjectID.String(), name)
+			}
+			entries = append(entries, metrics.DirectoryEntryIdentity{ParentID: parent.header.ObjectID, Name: name, ObjectID: child.header.ObjectID, ObjectKind: child.header.Kind})
+		}
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].ParentID != entries[j].ParentID {
+			return bytes.Compare(entries[i].ParentID[:], entries[j].ParentID[:]) < 0
+		}
+		return entries[i].Name < entries[j].Name
+	})
+	return entries, nil
 }
 
 // [OrchestrationMapSynchronization]
@@ -573,14 +606,10 @@ func (layer *Orchestration) putHeader(id shared.ObjectID, value header) {
 		layer.headers = make(map[shared.ObjectID]header)
 	}
 	layer.headers[id] = value
-	startDispatch := false
 	if !existed {
-		startDispatch = layer.enqueueRuntimeFactEventLocked(metrics.OrchestrationHeaderMembershipChanged{ObjectID: id, Present: true})
+		layer.enqueueRuntimeFactEventLocked(metrics.OrchestrationHeaderMembershipChanged{ObjectID: id, Present: true})
 	}
 	layer.headerMapMu.Unlock()
-	if startDispatch {
-		layer.drainRuntimeMetricsEvents()
-	}
 }
 func (layer *Orchestration) headerCount() int {
 	layer.headerMapMu.RLock()
@@ -591,14 +620,10 @@ func (layer *Orchestration) deleteHeader(id shared.ObjectID) {
 	layer.headerMapMu.Lock()
 	_, existed := layer.headers[id]
 	delete(layer.headers, id)
-	startDispatch := false
 	if existed {
-		startDispatch = layer.enqueueRuntimeFactEventLocked(metrics.OrchestrationHeaderMembershipChanged{ObjectID: id, Present: false})
+		layer.enqueueRuntimeFactEventLocked(metrics.OrchestrationHeaderMembershipChanged{ObjectID: id, Present: false})
 	}
 	layer.headerMapMu.Unlock()
-	if startDispatch {
-		layer.drainRuntimeMetricsEvents()
-	}
 }
 func (layer *Orchestration) isProtected(id shared.ObjectID) bool {
 	layer.protectedObjectsMu.RLock()

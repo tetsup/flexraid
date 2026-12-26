@@ -7,7 +7,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/shared"
 )
 
@@ -62,7 +61,7 @@ func (layer *Orchestration) Rename(request RenameRequest) (response RenameRespon
 	return response, nil
 }
 
-// MetricsMutation: directory-entry-added-removed
+// MetricsEventKind: orchestration-directory-entry-changed
 func (layer *Orchestration) renameLocked(request RenameRequest) (response RenameResponse, err error) {
 	ctx := request.Context
 	if ctx == nil {
@@ -175,6 +174,7 @@ func (layer *Orchestration) renameLocked(request RenameRequest) (response Rename
 	}
 
 	delete(sourceParent.children, request.SourceName)
+	layer.enqueueDirectoryEntryFact(sourceParent, request.SourceName, source, false)
 	source.header = next
 	layer.putHeader(next.ObjectID, next)
 	if source.file != nil && next.Kind == objectKindFile {
@@ -184,6 +184,7 @@ func (layer *Orchestration) renameLocked(request RenameRequest) (response Rename
 		destinationParent.children = make(map[string]*runtimeObject)
 	}
 	destinationParent.children[request.DestinationName] = source
+	layer.enqueueDirectoryEntryFact(destinationParent, request.DestinationName, source, true)
 	response.Changed = true
 	return response, nil
 }
@@ -256,13 +257,7 @@ func (layer *Orchestration) removeRenameDestination(ctx context.Context, parent,
 		object.header = next
 		layer.putHeader(next.ObjectID, next)
 		delete(parent.children, next.Name)
-		if layer.metrics != nil {
-			layer.updateRuntimeSource("namespace", metrics.MutationDirectoryEntryAddedRemoved, func(memory *RuntimeMemoryMetrics) {
-				if memory.DirectoryEntryCount > 0 {
-					memory.DirectoryEntryCount--
-				}
-			})
-		}
+		layer.enqueueDirectoryEntryFact(parent, object.header.Name, object, false)
 		layer.enqueueDeletion(next.ObjectID)
 		return nil
 	default:

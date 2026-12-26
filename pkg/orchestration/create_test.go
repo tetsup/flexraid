@@ -12,7 +12,7 @@ import (
 
 // [ObjectCreateCache]
 // MetricsContractTest: namespace-object-created-removed
-// MetricsContractTest: directory-entry-added-removed
+// MetricsEventContractTest: orchestration-directory-entry-changed
 func TestCreatePersistsAndPublishesFileWithDerivedNlink(t *testing.T) {
 	fixture := newNamespaceFixture(t)
 	rootNlink := func() uint32 {

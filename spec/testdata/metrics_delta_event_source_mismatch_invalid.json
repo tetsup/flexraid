@@ -20,20 +20,6 @@
           "sourceIdentity": "namespace",
           "payloadKind": "AffectedFieldContribution"
         },
-        "directory-entry-added-removed": {
-          "detectionPoint": "Successful Directory children entry insertion/removal/move",
-          "updateOwner": "Metrics.EventReducer",
-          "affectedFields": [
-            "directoryEntryCount"
-          ],
-          "updatedFields": [
-            "directoryEntryCount"
-          ],
-          "eventKind": "runtime-contribution-replaced",
-          "eventSource": "Orchestration Create, Mkdir, Symlink, Link, Unlink, Rmdir and Rename commit boundaries",
-          "sourceIdentity": "namespace",
-          "payloadKind": "AffectedFieldContribution"
-        },
         "symlink-target-changed": {
           "detectionPoint": "Successful Symlink target publication/removal",
           "updateOwner": "Metrics.EventReducer",
@@ -173,7 +159,7 @@
     "events": [
       {
         "eventID": "event-13",
-        "mutationID": "directory-entry-added-removed",
+        "mutationID": "retired-directory-entry-aggregate-patch",
         "sourceID": "namespace",
         "deliveryCount": 3,
         "effectiveApplicationCount": 1,
@@ -216,7 +202,7 @@
         "revision": 13,
         "event": {
           "eventKind": "runtime-contribution-replaced",
-          "mutationID": "directory-entry-added-removed",
+          "mutationID": "retired-directory-entry-aggregate-patch",
           "sourceID": "other-namespace",
           "contribution": {
             "directoryEntryCount": 0

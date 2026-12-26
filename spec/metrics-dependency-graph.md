@@ -58,7 +58,7 @@ flowchart TB
   A --> PH[applyInventoryEvent + version/stripe summary delta]
 ~~~
 
-**現状の重要な境界:** Distribution の summary と IncludeDetails は Version / Chunk / Missing / Stripe fact events から Reducer が保持する状態を参照する。Orchestration の Object map / Header map は identity fact event と Reducer retained set に移行済み。Directory entry / cache / queue / protection / warning / cleanup candidate は RuntimeContribution patch が残り、Producer の source-fact 化が未完了。
+**現状の重要な境界:** Distribution の summary と IncludeDetails は Version / Chunk / Missing / Stripe fact events から Reducer が保持する状態を参照する。Orchestration の Object map / Header map は identity fact event と Reducer retained set に移行済み。Directory entry は ParentID + Name index を持つ identity fact event に移行済み。Symlink target / cache / queue / protection / warning / cleanup candidate は RuntimeContribution patch が残り、Producer の source-fact 化が未完了。
 
 ## Orchestration.GetMetrics
 
@@ -68,7 +68,7 @@ flowchart TB
 |---|---|---|---|
 | RuntimeMemory.NamespaceObjectCount | `orchestrationObjectIDs`; `applyOrchestrationObjectMembershipLocked` | `OrchestrationObjectMembershipChanged{ObjectID, Present}` | `putObject` / `deleteObject`; seed: `SetMetricsPublisher` の Namespace identity snapshot |
 | RuntimeMemory.HeaderIndexEntries | `orchestrationHeaderIDs`; `applyOrchestrationHeaderMembershipLocked` | `OrchestrationHeaderMembershipChanged{ObjectID, Present}` | `putHeader` / `deleteHeader`; seed: `SetMetricsPublisher` の独立 Header identity snapshot |
-| RuntimeMemory.DirectoryEntryCount | runtimeAggregate.DirectoryEntryCount; applyRuntimeContributionLocked | DirectoryEntryAdded / DirectoryEntryRemoved | createLocked, linkLocked, mkdirLocked, rename/unlink/rmdir/symlink mutation branches; same seed |
+| RuntimeMemory.DirectoryEntryCount | `directoryEntriesByParent`; `applyOrchestrationDirectoryEntryLocked` | `OrchestrationDirectoryEntryChanged{ParentID, Name, ObjectID, ObjectKind, Present}` | all `parent.children` add/remove sites; bootstrap: all-Object shared-lock snapshot |
 | RuntimeMemory.StripeCacheEntries / StripeCacheDataBytes | runtimeAggregate fields; applyRuntimeContributionLocked | CacheEntryAdded / CacheEntryRemoved; CachePayloadAdded / CachePayloadReplaced / CachePayloadRemoved | replaceFileRuntimeMetrics and its cache mutation callers; seed: captureFileRuntimeMetrics |
 | RuntimeMemory.StripeCacheLockEntries | runtimeAggregate.StripeCacheLockEntries | CacheLockAcquired / CacheLockReleased (現行: absolute contribution replacement) | replaceFileRuntimeMetrics; seed: captureFileRuntimeMetrics |
 | RuntimeMemory.ZeroStripeRangeCount | runtimeAggregate.ZeroStripeRangeCount | ZeroRangeAdded / ZeroRangeRemoved | replaceFileRuntimeMetrics; seed: captureFileRuntimeMetrics |

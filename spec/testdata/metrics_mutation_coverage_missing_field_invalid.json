@@ -13,16 +13,6 @@
           "headerIndexEntries"
         ]
       },
-      "directory-entry-added-removed": {
-        "detectionPoint": "Namespace children publication/removal",
-        "updateOwner": "LegacyMetricsOwner",
-        "affectedFields": [
-          "directoryEntryCount"
-        ],
-        "updatedFields": [
-          "directoryEntryCount"
-        ]
-      },
       "symlink-target-changed": {
         "detectionPoint": "Symlink publish/removal",
         "updateOwner": "LegacyMetricsOwner",

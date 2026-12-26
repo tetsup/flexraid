@@ -141,38 +141,21 @@
 | pkg/distribution/read_stripe.go:160 | ReadStripe | d.recordRecovery(true) | 発行あり・意味確認待ち |
 
 
-## 8. Orchestration: updateRuntimeSource 呼び出し元
+## 8. Orchestration: 残存 updateRuntimeSource 呼び出し元
 
-| 呼び出し元 | 関数 | 呼び出し式 | 初期判定 |
+Object map / Header map / Directory entry は fact event 経路へ移行済み。以下はまだ `RuntimeContributionEvent` を使う実際の `updateRuntimeSource` 呼び出しのみを列挙する。
+
+| 呼び出し元 | 関数 | 現行更新 | 判定 |
 |---|---|---|---|
-| pkg/orchestration/cleanup.go:373 | rebuildCleanupCandidateQueue | layer.updateRuntimeSource("cleanup-candidates", metrics.MutationCleanupCandidateChanged, func(memory *RuntimeMemoryMetrics) { | 発行あり・意味確認待ち |
-| pkg/orchestration/create.go:130 | createLocked | layer.updateRuntimeSource("namespace", metrics.MutationDirectoryEntryAddedRemoved, func(memory *RuntimeMemoryMetrics) { memory.DirectoryEntryCount++ }) | 発行あり・意味確認待ち |
-| pkg/orchestration/inspect.go:91 | addInitializationWarning | layer.updateRuntimeSource("initialization-warnings", metrics.MutationInitializationWarningChanged, func(memory *RuntimeMemoryMetrics) { memory.InitializationWarnings++ }) | 発行あり・意味確認待ち |
-| pkg/orchestration/link.go:157 | linkLocked | layer.updateRuntimeSource("namespace", metrics.MutationDirectoryEntryAddedRemoved, func(memory *RuntimeMemoryMetrics) { memory.DirectoryEntryCount++ }) | 発行あり・意味確認待ち |
-| pkg/orchestration/metrics.go:246 | replaceFileRuntimeMetrics | layer.updateRuntimeSource("file-cache:"+key, metrics.MutationStripeCacheEntryChanged, func(value *RuntimeMemoryMetrics) { | 発行あり・意味確認待ち |
-| pkg/orchestration/metrics.go:250 | replaceFileRuntimeMetrics | layer.updateRuntimeSource("file-zero-ranges:"+key, metrics.MutationZeroRangeChanged, func(value *RuntimeMemoryMetrics) { value.ZeroStripeRangeCount = next.ZeroStripeRangeCount }) | 発行あり・意味確認待ち |
-| pkg/orchestration/metrics.go:251 | replaceFileRuntimeMetrics | layer.updateRuntimeSource("file-cache-locks:"+key, metrics.MutationCacheLockChanged, func(value *RuntimeMemoryMetrics) { value.StripeCacheLockEntries = next.StripeCacheLockEntries }) | 発行あり・意味確認待ち |
-| pkg/orchestration/mkdir.go:107 | mkdirLocked | layer.updateRuntimeSource("namespace", metrics.MutationDirectoryEntryAddedRemoved, func(memory *RuntimeMemoryMetrics) { memory.DirectoryEntryCount++ }) | 発行あり・意味確認待ち |
-| pkg/orchestration/object_lock_group.go:513 | putObject | layer.updateRuntimeSource("namespace", metrics.MutationNamespaceObjectCreatedRemoved, func(memory *RuntimeMemoryMetrics) { memory.NamespaceObjectCount++ }) | 発行あり・意味確認待ち |
-| pkg/orchestration/object_lock_group.go:530 | deleteObject | layer.updateRuntimeSource("namespace", metrics.MutationNamespaceObjectCreatedRemoved, func(memory *RuntimeMemoryMetrics) { | 発行あり・意味確認待ち |
-| pkg/orchestration/object_lock_group.go:574 | putHeader | layer.updateRuntimeSource("namespace", metrics.MutationNamespaceObjectCreatedRemoved, func(memory *RuntimeMemoryMetrics) { memory.HeaderIndexEntries++ }) | 発行あり・意味確認待ち |
-| pkg/orchestration/object_lock_group.go:588 | deleteHeader | layer.updateRuntimeSource("namespace", metrics.MutationNamespaceObjectCreatedRemoved, func(memory *RuntimeMemoryMetrics) { | 発行あり・意味確認待ち |
-| pkg/orchestration/object_lock_group.go:612 | addProtected | layer.updateRuntimeSource("protected-objects", metrics.MutationProtectedObjectChanged, func(memory *RuntimeMemoryMetrics) { memory.ProtectedObjectEntries++ }) | 発行あり・意味確認待ち |
-| pkg/orchestration/object_lock_group.go:641 | enqueueDeletion | layer.updateRuntimeSource("deletion-queue", metrics.MutationDeletionQueueChanged, func(memory *RuntimeMemoryMetrics) { memory.DeletionQueueEntries++ }) | 発行あり・意味確認待ち |
-| pkg/orchestration/object_lock_group.go:652 | removeDeletion | layer.updateRuntimeSource("deletion-queue", metrics.MutationDeletionQueueChanged, func(memory *RuntimeMemoryMetrics) { | 発行あり・意味確認待ち |
-| pkg/orchestration/rename.go:260 | removeRenameDestination | layer.updateRuntimeSource("namespace", metrics.MutationDirectoryEntryAddedRemoved, func(memory *RuntimeMemoryMetrics) { | 発行あり・意味確認待ち |
-| pkg/orchestration/rmdir.go:97 | rmdirLocked | layer.updateRuntimeSource("namespace", metrics.MutationDirectoryEntryAddedRemoved, func(memory *RuntimeMemoryMetrics) { | 発行あり・意味確認待ち |
-| pkg/orchestration/symlink.go:118 | symlinkLocked | layer.updateRuntimeSource("namespace", metrics.MutationDirectoryEntryAddedRemoved, func(memory *RuntimeMemoryMetrics) { memory.DirectoryEntryCount++ }) | 発行あり・意味確認待ち |
-| pkg/orchestration/symlink.go:119 | symlinkLocked | layer.updateRuntimeSource("namespace", metrics.MutationSymlinkTargetChanged, func(memory *RuntimeMemoryMetrics) { memory.SymlinkTargetBytes += uint64(len(request.Target)) }) | 発行あり・意味確認待ち |
-| pkg/orchestration/unlink.go:133 | unlinkFile | layer.updateRuntimeSource("namespace", metrics.MutationDirectoryEntryAddedRemoved, func(memory *RuntimeMemoryMetrics) { | 発行あり・意味確認待ち |
-| pkg/orchestration/unlink.go:167 | unlinkNamedObject | layer.updateRuntimeSource("namespace", metrics.MutationDirectoryEntryAddedRemoved, func(memory *RuntimeMemoryMetrics) { | 発行あり・意味確認待ち |
-| pkg/orchestration/unlink.go:174 | unlinkNamedObject | layer.updateRuntimeSource("namespace", metrics.MutationSymlinkTargetChanged, func(memory *RuntimeMemoryMetrics) { | 発行あり・意味確認待ち |
-| pkg/orchestration/unlink.go:211 | unlinkHardLink | layer.updateRuntimeSource("namespace", metrics.MutationDirectoryEntryAddedRemoved, func(memory *RuntimeMemoryMetrics) { | 発行あり・意味確認待ち |
-| pkg/orchestration/unlink.go:218 | unlinkHardLink | layer.updateRuntimeSource("namespace", metrics.MutationDirectoryEntryAddedRemoved, func(memory *RuntimeMemoryMetrics) { | 発行あり・意味確認待ち |
-| pkg/orchestration/writeback.go:33 | enqueueDirtyWritebackLocked | layer.updateRuntimeSource("writeback-queue", metrics.MutationWritebackQueueChanged, func(memory *RuntimeMemoryMetrics) { memory.WritebackQueueEntries++ }) | 発行あり・意味確認待ち |
-| pkg/orchestration/writeback.go:49 | dequeueWriteback | layer.updateRuntimeSource("writeback-queue", metrics.MutationWritebackQueueChanged, func(memory *RuntimeMemoryMetrics) { | 発行あり・意味確認待ち |
-| pkg/orchestration/writeback.go:125 | requeueWriteback | layer.updateRuntimeSource("writeback-queue", metrics.MutationWritebackQueueChanged, func(memory *RuntimeMemoryMetrics) { memory.WritebackQueueEntries++ }) | 発行あり・意味確認待ち |
+| `pkg/orchestration/cleanup.go` | `rebuildCleanupCandidateQueue` | Cleanup candidate 集合・集計 contribution の置換 | 未移行。FileKey ごとの add/remove facts と Reducer index が必要 |
+| `pkg/orchestration/inspect.go` | `addInitializationWarning` | warning count の加算 | 未移行。warning identity / kind / resolution fact が必要 |
+| `pkg/orchestration/metrics.go` | `replaceFileRuntimeMetrics` | File cache / zero-range / cache-lock の各 source contribution を再走査・置換 | 未移行。個別 mutation owner から entry / payload / lock / range facts が必要 |
+| `pkg/orchestration/object_lock_group.go` | `addProtected` | ProtectedObject count の加算 | 未移行。ObjectID membership と全解除経路が必要 |
+| `pkg/orchestration/object_lock_group.go` | `enqueueDeletion` / `removeDeletion` | Deletion queue count の加算・置換 | 未移行。queue identity の enqueue / dequeue fact が必要 |
+| `pkg/orchestration/writeback.go` | `enqueueDirtyWritebackLocked` / `dequeueWriteback` / `requeueWriteback` | Writeback queue count の加算・置換 | 未移行。queue identity と retry / duplicate semantics が必要 |
+| `pkg/orchestration/symlink.go` / `unlink.go` | `symlinkLocked` / `unlinkNamedObject` | Symlink target byte length の加算・減算 | 未移行。ObjectID + target length facts が必要 |
 
+Directory entry の producer はこの一覧から除外し、Section 24 の identity fact event 台帳で管理する。`updateRuntimeSource` の dispatch は Object lock group が1つでも保持されている間は保留され、全 owner lock 解放後に FIFO drainer が Publish する。
 
 ## 9. Distribution: logOperation 呼び出し元
 
@@ -475,7 +458,7 @@ Sections 8–14 の呼び出し元一覧を、Metrics event の意味と payload
 |---|---|---|---|
 | NamespaceObjectCount | `putObject` / `deleteObject` (`object_lock_group.go`) | `OrchestrationObjectMembershipChanged{ObjectID, Present}` | 完了。Reducer `orchestrationObjectIDs` が identity を保持し、重複・no-op を判定して件数を差分更新 |
 | HeaderIndexEntries | `putHeader` / `deleteHeader` (`object_lock_group.go`) | `OrchestrationHeaderMembershipChanged{ObjectID, Present}` | 完了。Reducer `orchestrationHeaderIDs` が Object map と独立して identity を保持 |
-| DirectoryEntryCount | `createLocked`, `linkLocked`, `mkdirLocked`, `rmdirLocked`, `rename`、`unlink`、`symlinkLocked` | Namespace source の数値を increment/decrement する patch | 未移行。ParentID + Name + Entry ObjectID + kind を mutation branch で capture。Rename は old entry remove / new entry add の2 fact |
+| DirectoryEntryCount | `directoryEntriesByParent[ParentID][Name]`; `applyOrchestrationDirectoryEntryLocked` | `OrchestrationDirectoryEntryChanged{ParentID, Name, ObjectID, ObjectKind, Present}` | 完了: Create / Mkdir / Symlink / Link / Unlink / Rmdir / Rename / replacement の全 children mutation site。bootstrap: all-Object shared-lock snapshot |
 | ProtectedObjectEntries | `addProtected` と解除経路 (`object_lock_group.go`) | source contribution count patch | 未移行。ObjectID membership の追加・解除を全解除経路まで追跡 |
 | DeletionQueueEntries | `enqueueDeletion` / `removeDeletion` (`object_lock_group.go`) | source contribution count patch | 未移行。ObjectID queue membership fact と no-op / duplicate semantics を定義 |
 | WritebackQueueEntries | `enqueueDirtyWritebackLocked`, `dequeueWriteback`, `requeueWriteback` (`writeback.go`) | source contribution count patch | 未移行。Queue identity の enqueue / dequeue / retry を区別 |
@@ -486,26 +469,28 @@ Sections 8–14 の呼び出し元一覧を、Metrics event の意味と payload
 | ZeroStripeRangeCount | `replaceFileRuntimeMetrics` と呼び出し元 | File ごとの zero range 数を再走査して置換 | 明確な違反。range identity add/remove event に変更 |
 | CleanupCandidate* / CleanupCandidates[] | `rebuildCleanupCandidateQueue` (`cleanup.go`) | 候補集合を再構築し、group 集計 contribution を置換 | 明確な違反。候補 FileKey ごとの追加・削除・source facts を出し、Reducer が group index / totals を更新 |
 
-### 24.1 Object map / Header map の実コード突合結果 (2026-12-26)
+### 24.1 Object map / Header map / Directory entry の実装結果
 
-| Mutation owner | 状態変更の実際の意味 | 現行 Metrics 発行条件 | 未接続・矛盾点 |
+| Mutation owner | 状態変更の実際の意味 | 現行 Metrics 発行条件 | Reducer 側の保証 |
 |---|---|---|---|
-| `putObject(id, object)` | ObjectID の map entry を追加または置換。既存 ID の pointer / runtime object 置換は map cardinality を変えない | `!existed` のときだけ NamespaceObjectCount を増加 | ObjectID と Present=true を渡す fact event がない。置換時に count event を出さない意味は正しいが、Reducer が identity を保持していない |
-| `deleteObject(id)` | ObjectID の map entry を削除。未登録 ID の削除は no-op | `existed` のときだけ NamespaceObjectCount を減少 | ObjectID と Present=false を渡す fact event がない。`count > 0` のガードは不整合を隠すため、identity reducer 移行後は削除し、未登録削除を no-op として扱う |
-| `putHeader(id, value)` | Header index の ObjectID entry を追加または置換 | `!existed` のときだけ HeaderIndexEntries を増加 | Header map は Object map と独立した index。Object の存在から Header entry の存在を推測してはならない |
-| `deleteHeader(id)` | Header index の ObjectID entry を削除。未登録 ID の削除は no-op | `existed` のときだけ HeaderIndexEntries を減少 | `count > 0` のガードは不整合を隠す。Header identity set の membership から Reducer が件数を導出する |
+| `putObject(id, object)` | ObjectID map entry の追加または置換 | `!existed` のときだけ ObjectID + Present=true | identity set による重複追加 no-op。置換は件数遷移なし |
+| `deleteObject(id)` | ObjectID map entry の削除。未登録削除は no-op | `existed` のときだけ ObjectID + Present=false | identity set から削除。存在しない ID は no-op |
+| `putHeader(id, value)` | Header index entry の追加または置換 | `!existed` のときだけ独立 Header ObjectID + Present=true | Object map と独立した Header identity set |
+| `deleteHeader(id)` | Header index entry の削除。未登録削除は no-op | `existed` のときだけ独立 Header ObjectID + Present=false | Header identity set から削除。存在しない ID は no-op |
+| `parent.children[name] = object` | ParentID + Name slot に ObjectID / ObjectKind を登録 | 全 Create / Mkdir / Symlink / Link / Rename add branch で追加 fact | slot 重複は no-op、別 identity による slot 上書きは conflict |
+| `delete(parent.children, name)` | ParentID + Name slot の削除 | 全 Unlink / Rmdir / Rename remove / replacement branch で削除 fact | identity が一致する場合のみ削除。未登録削除は no-op、identity 不一致は conflict |
 
-この4関数は map lock を解放してから `updateRuntimeSource` を呼ぶため、Publish を map lock 外で行う点は現状維持できる。一方、source contribution lock の中で数値を更新する旧方式は Producer が集計値を保持する契約に反する。置換後は mutation owner が ObjectID + Present のみを capture し、Reducer が prior membership と照合して count を更新する。Bootstrap は初期 ObjectID 集合と初期 Header ObjectID 集合を別々に seed する必要がある。
+Directory entry の event payload は `ParentID + Name + ObjectID + ObjectKind + Present`。Rename は remove と add の2 fact とし、File / HardLink の Rename は既存 Link + Unlink lifecycle が両端を発行する。Directory / Symlink の直接移動は renameLocked が両端を発行し、destination replacement は removeRenameDestination の kind-specific unlink branch が先に削除 fact を発行する。
 
-判定: Object map / Header map は fact event・Reducer identity set・bootstrap seed・producer transition test まで接続済み。Bootstrap は別々の ObjectID 集合を seed し、snapshot complete flag が件数との一致を検証する。Producer は map lock 下で FIFO pending queue に event を enqueue し、map lock 解放後に Publisher を呼ぶ。旧 namespace aggregate producer と `count > 0` 減算ガードは撤去した。`NamespaceObjectContributionChanged` 型は既存契約・テストとの互換性のため残存するが、Orchestration の mutation producer / bootstrap fallback からは使用しない。Directory entry 以下の行は引き続き未移行。
+Bootstrap は全 Object の shared lock を取得して snapshot cut を確定し、Object map / Header map / Directory parent-name index を別々に seed する。snapshot 中の mutation は bootstrapping pending FIFO に残り、snapshot lock 解放後の mutation は Object lock group 解放後に Publish する。Reducer は初期 Directory entry identity の件数から DirectoryEntryCount を導出し、Producer は集計値を計算しない。`DirectoryEntryContributionChanged` とその Reducer patch は削除済み。
 
 ### 次回の実装順序
 
-1. Namespace Object / Header index / Directory entry の mutation branch を正確に特定し、source facts と event identity を確定する。Directory rename は2つの entry transition として扱う。
-2. Reducer identity map / parent-child reference count と seed を先に実装・テストする。
-3. `updateRuntimeSource` を使う Namespace / queue / protected / warning / symlink の producer を fact event に置換し、旧 RuntimeContribution の該当 source contribution を削除する。
-4. Stripe cache / zero range / cache lock の actual mutation site を追い、`replaceFileRuntimeMetrics` / `captureFileRuntimeMetrics` の再走査経路を撤去する。
-5. Cleanup candidate の FileKey identity reducer を作り、`rebuildCleanupCandidateQueue` の全候補再構築・集計置換を runtime event 経路から撤去する。
+1. Symlink target の生成 / replacement / removal を ObjectID + target length fact に移行する。
+2. ProtectedObject と InitializationWarning の identity / resolution event を全 branch で突き合わせる。
+3. DeletionQueue / WritebackQueue を identity-based enqueue / dequeue / retry facts に移行する。
+4. Stripe cache / zero range / cache lock の mutation owner から fact event を発行し、再走査経路を撤去する。
+5. Cleanup candidate の FileKey identity reducer を作り、候補集合の全再構築・集計置換を撤去する。
 6. 各段階で bootstrap seed、Publish outside owner lock、no-op / retry / idempotency、GetMetrics projection、意味テストを同時に確認する。
 
-このチェックポイント時点では Orchestration の上記 producer は未接続扱い。Distribution の完了をもって全レイヤー完了とはしない。
+Directory entry は fact event 経路へ移行済み。残る Orchestration producer は下記チェックリストと依存グラフで未接続扱いとし、Distribution / Directory entry の完了をもって全レイヤー完了とはしない。

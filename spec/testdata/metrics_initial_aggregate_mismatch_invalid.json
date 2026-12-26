@@ -5,10 +5,10 @@
     "appliedRevision": 12,
     "contributions": [
       {
-        "sourceID": "root",
+        "sourceID": "namespace",
         "values": {
-          "namespaceObjectCount": 1,
-          "directoryEntryCount": 1,
+          "namespaceObjectCount": 2,
+          "directoryEntryCount": 0,
           "symlinkTargetBytes": 0,
           "stripeCacheEntries": 0,
           "stripeCacheDataBytes": 0,
@@ -23,13 +23,39 @@
           "cleanupCandidateFileCount": 0,
           "cleanupCandidateFileBytes": 0,
           "cleanupCandidateReclaimableBytes": 0
-        }
+        },
+        "namespaceObjectIDs": [
+          "123e4567-e89b-42d3-a456-426614174010",
+          "123e4567-e89b-42d3-a456-426614174011"
+        ],
+        "headerIndexObjectIDs": [],
+        "directoryEntries": [
+          {
+            "parentID": "123e4567-e89b-42d3-a456-426614174010",
+            "name": "one",
+            "objectID": "123e4567-e89b-42d3-a456-426614174012",
+            "objectKind": 1
+          },
+          {
+            "parentID": "123e4567-e89b-42d3-a456-426614174010",
+            "name": "two",
+            "objectID": "123e4567-e89b-42d3-a456-426614174013",
+            "objectKind": 2
+          },
+          {
+            "parentID": "123e4567-e89b-42d3-a456-426614174011",
+            "name": "three",
+            "objectID": "123e4567-e89b-42d3-a456-426614174014",
+            "objectKind": 3
+          }
+        ],
+        "namespaceIdentitySnapshotComplete": true
       },
       {
         "sourceID": "file-a",
         "values": {
-          "namespaceObjectCount": 1,
-          "directoryEntryCount": 2,
+          "namespaceObjectCount": 0,
+          "directoryEntryCount": 0,
           "symlinkTargetBytes": 4,
           "stripeCacheEntries": 0,
           "stripeCacheDataBytes": 0,
@@ -44,7 +70,8 @@
           "cleanupCandidateFileCount": 0,
           "cleanupCandidateFileBytes": 0,
           "cleanupCandidateReclaimableBytes": 0
-        }
+        },
+        "directoryEntries": []
       }
     ],
     "aggregate": {

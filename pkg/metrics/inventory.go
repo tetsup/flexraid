@@ -39,6 +39,13 @@ type versionIdentity struct {
 	version storage.StripeVersion
 }
 
+type directoryEntryIdentity struct {
+	parentID shared.ObjectID
+	name     string
+	objectID shared.ObjectID
+	kind     shared.ObjectKind
+}
+
 type distributionOrphanIdentity struct {
 	driveIndex int
 	fileKey    storage.FileKey
@@ -142,6 +149,7 @@ type Inventory struct {
 	runtimeContributions              map[string]RuntimeValues
 	orchestrationObjectIDs            map[shared.ObjectID]struct{}
 	orchestrationHeaderIDs            map[shared.ObjectID]struct{}
+	directoryEntriesByParent          map[shared.ObjectID]map[string]directoryEntryIdentity
 	runtimeAggregate                  RuntimeAggregate
 	cleanupCandidates                 []CleanupCandidate
 	operations                        map[OperationName]*operationState
@@ -189,6 +197,7 @@ func NewInventory() *Inventory {
 		runtimeContributions:              make(map[string]RuntimeValues),
 		orchestrationObjectIDs:            make(map[shared.ObjectID]struct{}),
 		orchestrationHeaderIDs:            make(map[shared.ObjectID]struct{}),
+		directoryEntriesByParent:          make(map[shared.ObjectID]map[string]directoryEntryIdentity),
 		operations:                        make(map[OperationName]*operationState),
 		readErrorObjects:                  make(map[shared.ObjectID]uint64),
 		recentReadErrorObjects:            make(map[shared.ObjectID]uint64),
@@ -317,15 +326,22 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 	retained := make(map[string]RuntimeValues, len(initial.Contributions))
 	objectIDs := make(map[shared.ObjectID]struct{})
 	headerIDs := make(map[shared.ObjectID]struct{})
+	directoryEntries := make(map[shared.ObjectID]map[string]directoryEntryIdentity)
 	for _, contribution := range initial.Contributions {
 		retained[contribution.SourceID] = contribution.Values
 		if contribution.NamespaceIdentitySnapshotComplete && contribution.SourceID != "namespace" {
 			return fmt.Errorf("%w: namespace identity snapshot on non-namespace source %q", ErrRuntimeInitialStateInvalid, contribution.SourceID)
 		}
+		if contribution.SourceID == "namespace" && !contribution.NamespaceIdentitySnapshotComplete {
+			return fmt.Errorf("%w: namespace source requires a complete identity snapshot", ErrRuntimeInitialStateInvalid)
+		}
+		if !contribution.NamespaceIdentitySnapshotComplete && (len(contribution.NamespaceObjectIDs) != 0 || len(contribution.HeaderIndexObjectIDs) != 0 || len(contribution.DirectoryEntries) != 0) {
+			return fmt.Errorf("%w: incomplete namespace identity snapshot contains identities", ErrRuntimeInitialStateInvalid)
+		}
 		if contribution.NamespaceIdentitySnapshotComplete && (uint64(len(contribution.NamespaceObjectIDs)) != contribution.Values.NamespaceObjectCount || uint64(len(contribution.HeaderIndexObjectIDs)) != contribution.Values.HeaderIndexEntries) {
 			return fmt.Errorf("%w: namespace identity snapshot does not match source counts", ErrRuntimeInitialStateInvalid)
 		}
-		if contribution.SourceID != "namespace" && (len(contribution.NamespaceObjectIDs) != 0 || len(contribution.HeaderIndexObjectIDs) != 0) {
+		if contribution.SourceID != "namespace" && (len(contribution.NamespaceObjectIDs) != 0 || len(contribution.HeaderIndexObjectIDs) != 0 || len(contribution.DirectoryEntries) != 0) {
 			return fmt.Errorf("%w: namespace identities on non-namespace source %q", ErrRuntimeInitialStateInvalid, contribution.SourceID)
 		}
 		if len(contribution.NamespaceObjectIDs) != 0 && uint64(len(contribution.NamespaceObjectIDs)) != contribution.Values.NamespaceObjectCount {
@@ -333,6 +349,19 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 		}
 		if len(contribution.HeaderIndexObjectIDs) != 0 && uint64(len(contribution.HeaderIndexObjectIDs)) != contribution.Values.HeaderIndexEntries {
 			return fmt.Errorf("%w: Header identity count does not match aggregate", ErrRuntimeInitialStateInvalid)
+		}
+		for _, entry := range contribution.DirectoryEntries {
+			event := OrchestrationDirectoryEntryChanged{DirectoryEntryIdentity: entry, Present: true}
+			if err := event.Validate(); err != nil {
+				return fmt.Errorf("%w: invalid initial Directory entry: %v", ErrRuntimeInitialStateInvalid, err)
+			}
+			if directoryEntries[entry.ParentID] == nil {
+				directoryEntries[entry.ParentID] = make(map[string]directoryEntryIdentity)
+			}
+			if _, exists := directoryEntries[entry.ParentID][entry.Name]; exists {
+				return fmt.Errorf("%w: duplicate initial Directory slot", ErrRuntimeInitialStateInvalid)
+			}
+			directoryEntries[entry.ParentID][entry.Name] = directoryEntryIdentity{parentID: entry.ParentID, name: entry.Name, objectID: entry.ObjectID, kind: entry.ObjectKind}
 		}
 		for _, objectID := range contribution.NamespaceObjectIDs {
 			if err := validateObjectID(objectID); err != nil {
@@ -356,6 +385,7 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 	i.runtimeContributions = retained
 	i.orchestrationObjectIDs = objectIDs
 	i.orchestrationHeaderIDs = headerIDs
+	i.directoryEntriesByParent = directoryEntries
 	for _, contribution := range initial.Contributions {
 		if contribution.SourceID == "cleanup-candidates" {
 			i.cleanupCandidates = append([]CleanupCandidate(nil), contribution.CleanupCandidates...)
@@ -375,7 +405,11 @@ func buildRuntimeInitialState(revision uint64, inventory InventoryMetrics, contr
 	var aggregate RuntimeValues
 	cleanupSourceFound := false
 	retained := append([]RuntimeContribution(nil), contributions...)
-	for _, contribution := range retained {
+	for index := range retained {
+		contribution := &retained[index]
+		if contribution.SourceID == "namespace" && contribution.NamespaceIdentitySnapshotComplete {
+			contribution.Values.DirectoryEntryCount = uint64(len(contribution.DirectoryEntries))
+		}
 		if contribution.SourceID == "" {
 			return RuntimeInitialState{}, fmt.Errorf("%w: source ID is required", ErrRuntimeInitialStateInvalid)
 		}
@@ -511,6 +545,23 @@ func (i *Inventory) Apply(envelope EventEnvelope) (ApplyResult, error) {
 			return ApplyResult{}, ErrInvalidInventoryEvent
 		}
 		changed, err := i.applyOrchestrationHeaderMembershipLocked(*event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case OrchestrationDirectoryEntryChanged:
+		changed, err := i.applyOrchestrationDirectoryEntryLocked(event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case *OrchestrationDirectoryEntryChanged:
+		if event == nil {
+			return ApplyResult{}, ErrInvalidInventoryEvent
+		}
+		changed, err := i.applyOrchestrationDirectoryEntryLocked(*event)
 		if err != nil {
 			return ApplyResult{}, err
 		}
@@ -1083,6 +1134,49 @@ func (i *Inventory) commitRevision(envelope EventEnvelope) {
 	i.metrics.Revision = envelope.TargetRevision
 }
 
+func (i *Inventory) applyOrchestrationDirectoryEntryLocked(event OrchestrationDirectoryEntryChanged) (bool, error) {
+	if err := event.Validate(); err != nil {
+		return false, err
+	}
+	entries := i.directoryEntriesByParent[event.ParentID]
+	current, exists := entries[event.Name]
+	next := directoryEntryIdentity{parentID: event.ParentID, name: event.Name, objectID: event.ObjectID, kind: event.ObjectKind}
+	if event.Present {
+		if exists {
+			if current == next {
+				return false, nil
+			}
+			return false, fmt.Errorf("%w: Directory slot %s/%s already identifies Object %s", ErrInventoryEventConflict, event.ParentID.String(), event.Name, current.objectID.String())
+		}
+		nextCount, ok := addMetricCount(i.runtimeAggregate.DirectoryEntryCount, 1)
+		if !ok {
+			return false, ErrInvalidInventoryEvent
+		}
+		if entries == nil {
+			entries = make(map[string]directoryEntryIdentity)
+			i.directoryEntriesByParent[event.ParentID] = entries
+		}
+		entries[event.Name] = next
+		i.runtimeAggregate.DirectoryEntryCount = nextCount
+		return true, nil
+	}
+	if !exists {
+		return false, nil
+	}
+	if current != next {
+		return false, fmt.Errorf("%w: Directory removal identity does not match current slot", ErrInventoryEventConflict)
+	}
+	if i.runtimeAggregate.DirectoryEntryCount == 0 {
+		return false, ErrInvalidInventoryEvent
+	}
+	delete(entries, event.Name)
+	if len(entries) == 0 {
+		delete(i.directoryEntriesByParent, event.ParentID)
+	}
+	i.runtimeAggregate.DirectoryEntryCount--
+	return true, nil
+}
+
 func (i *Inventory) applyOrchestrationObjectMembershipLocked(event OrchestrationObjectMembershipChanged) (bool, error) {
 	if err := event.Validate(); err != nil {
 		return false, err
@@ -1142,10 +1236,6 @@ func (i *Inventory) applyRuntimeContributionLocked(event RuntimeContributionEven
 		if value == nil {
 			return false, ErrInvalidInventoryEvent
 		}
-	case *DirectoryEntryContributionChanged:
-		if value == nil {
-			return false, ErrInvalidInventoryEvent
-		}
 	case *SymlinkTargetContributionChanged:
 		if value == nil {
 			return false, ErrInvalidInventoryEvent
@@ -1201,13 +1291,6 @@ func (i *Inventory) applyRuntimeContributionLocked(event RuntimeContributionEven
 		}
 		after.NamespaceObjectCount = value.Contribution.NamespaceObjectCount
 		after.HeaderIndexEntries = value.Contribution.HeaderIndexEntries
-	case DirectoryEntryContributionChanged:
-		after.DirectoryEntryCount = value.Contribution.DirectoryEntryCount
-	case *DirectoryEntryContributionChanged:
-		if value == nil {
-			return false, ErrInvalidInventoryEvent
-		}
-		after.DirectoryEntryCount = value.Contribution.DirectoryEntryCount
 	case SymlinkTargetContributionChanged:
 		after.SymlinkTargetBytes = value.Contribution.SymlinkTargetBytes
 	case *SymlinkTargetContributionChanged:

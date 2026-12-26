@@ -3,6 +3,7 @@ package orchestration
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -61,29 +62,100 @@ func TestOperationAndReadErrorSourcesPublishTypedMetricsEvents(t *testing.T) {
 	}
 }
 
-func TestRuntimeMutationPublishesTypedContributionEvent(t *testing.T) {
+func TestDirectoryEntryFactPublishesAfterParentObjectUnlock(t *testing.T) {
+	parentID, err := shared.NewObjectID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	childID, err := shared.NewObjectID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := &runtimeObject{header: header{ObjectID: parentID, Kind: objectKindDirectory}, children: make(map[string]*runtimeObject)}
+	child := &runtimeObject{header: header{ObjectID: childID, Kind: objectKindFile}}
 	publisher := &recordingMetricsPublisher{}
-	layer := &Orchestration{metrics: newRuntimeMetricsSources(), metricsPublisher: publisher}
-	layer.updateRuntimeSource("namespace", metrics.MutationDirectoryEntryAddedRemoved, func(value *RuntimeMemoryMetrics) {
-		value.DirectoryEntryCount++
-	})
+	layer := &Orchestration{metrics: newRuntimeMetricsSources(), metricsPublisher: publisher, objects: map[shared.ObjectID]*runtimeObject{parentID: parent}}
+	group := newObjectLockGroup(layer)
+	if err := group.Add(parentID, objectLockExclusive); err != nil {
+		t.Fatal(err)
+	}
+	if err := group.Lock(); err != nil {
+		t.Fatal(err)
+	}
+	parent.children["entry"] = child
+	layer.enqueueDirectoryEntryFact(parent, "entry", child, true)
+	if got := len(publisher.snapshot()); got != 0 {
+		t.Fatalf("published %d events while parent Object was locked", got)
+	}
+	group.Unlock()
 	events := publisher.snapshot()
 	if len(events) != 1 {
 		t.Fatalf("published %d events, want one", len(events))
 	}
-	event, ok := events[0].(metrics.DirectoryEntryContributionChanged)
-	if !ok || event.Contribution.DirectoryEntryCount != 1 {
-		t.Fatalf("runtime mutation event = %#v", events[0])
+	event, ok := events[0].(metrics.OrchestrationDirectoryEntryChanged)
+	if !ok || event.ParentID != (shared.ObjectID{}) { /* promoted fields are checked below */
 	}
-	layer.metrics.mu.RLock()
-	contribution := layer.metrics.contributions["namespace"]
-	layer.metrics.mu.RUnlock()
-	if contribution.DirectoryEntryCount != 1 {
-		t.Fatalf("source contribution = %+v", contribution)
+	if !ok || event.DirectoryEntryIdentity.ParentID != parentID || event.Name != "entry" || event.ObjectID != childID || event.ObjectKind != objectKindFile || !event.Present {
+		t.Fatalf("directory entry event = %#v", events[0])
 	}
 }
 
-func TestConcurrentRuntimeMutationsRemainOrderedInReducer(t *testing.T) {
+func TestMetricsBootstrapCutDoesNotLoseOrDoubleCountConcurrentDirectoryEntries(t *testing.T) {
+	fixture := newNamespaceFixture(t)
+	if err := fixture.layer.SetMetricsPublisher(nil); err != nil {
+		t.Fatal(err)
+	}
+	inventory := metrics.NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	queue, err := metrics.NewEventQueue(inventory, func(err error) { t.Errorf("metrics reducer: %v", err) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	go queue.Run(context.Background())
+	t.Cleanup(func() {
+		queue.Close()
+		if err := queue.Wait(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+
+	const creates = 32
+	start := make(chan struct{})
+	var workers sync.WaitGroup
+	workers.Add(creates)
+	for index := 0; index < creates; index++ {
+		go func(index int) {
+			defer workers.Done()
+			<-start
+			_, err := fixture.layer.Create(CreateRequest{Context: context.Background(), ParentID: fixture.rootID, Name: fmt.Sprintf("bootstrap-%02d", index), Mode: 0644})
+			if err != nil {
+				t.Errorf("Create(%d): %v", index, err)
+			}
+		}(index)
+	}
+	close(start)
+	if err := fixture.layer.SetMetricsPublisher(queue); err != nil {
+		t.Fatal(err)
+	}
+	workers.Wait()
+	if err := queue.WaitIdle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RuntimeMemory.DirectoryEntryCount != creates {
+		t.Fatalf("DirectoryEntryCount after bootstrap cut = %d, want %d", got.RuntimeMemory.DirectoryEntryCount, creates)
+	}
+	if got.RuntimeMemory.NamespaceObjectCount != creates+1 {
+		t.Fatalf("NamespaceObjectCount after bootstrap cut = %d, want %d", got.RuntimeMemory.NamespaceObjectCount, creates+1)
+	}
+}
+
+func TestConcurrentDirectoryEntryFactsRemainOrderedInReducer(t *testing.T) {
 	inventory := metrics.NewInventory()
 	if err := inventory.Initialize(nil); err != nil {
 		t.Fatal(err)
@@ -102,17 +174,38 @@ func TestConcurrentRuntimeMutationsRemainOrderedInReducer(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	layer := &Orchestration{metrics: newRuntimeMetricsSources(), metricsPublisher: queue}
+	parentID, err := shared.NewObjectID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := &runtimeObject{header: header{ObjectID: parentID, Kind: objectKindDirectory}, children: make(map[string]*runtimeObject)}
+	layer := &Orchestration{metrics: newRuntimeMetricsSources(), metricsPublisher: queue, objects: map[shared.ObjectID]*runtimeObject{parentID: parent}}
 	const updates = 128
 	var workers sync.WaitGroup
 	workers.Add(updates)
 	for i := 0; i < updates; i++ {
-		go func() {
+		go func(index int) {
 			defer workers.Done()
-			layer.updateRuntimeSource("namespace", metrics.MutationDirectoryEntryAddedRemoved, func(value *RuntimeMemoryMetrics) {
-				value.DirectoryEntryCount++
-			})
-		}()
+			childID, err := shared.NewObjectID()
+			if err != nil {
+				t.Errorf("NewObjectID: %v", err)
+				return
+			}
+			name := fmt.Sprintf("entry-%03d", index)
+			child := &runtimeObject{header: header{ObjectID: childID, Kind: objectKindFile}}
+			group := newObjectLockGroup(layer)
+			if err := group.Add(parentID, objectLockExclusive); err != nil {
+				t.Errorf("Add: %v", err)
+				return
+			}
+			if err := group.Lock(); err != nil {
+				t.Errorf("Lock: %v", err)
+				return
+			}
+			parent.children[name] = child
+			layer.enqueueDirectoryEntryFact(parent, name, child, true)
+			group.Unlock()
+		}(i)
 	}
 	workers.Wait()
 	if err := queue.WaitIdle(context.Background()); err != nil {
@@ -142,23 +235,50 @@ func (publisher *sourceLockCheckingPublisher) Publish(_ context.Context, event m
 }
 
 // [MetricsPublishOutsideSourceLock]
-func TestRuntimeContributionPublishesAfterSourceLockRelease(t *testing.T) {
-	layer := &Orchestration{metrics: newRuntimeMetricsSources()}
-	publisher := &sourceLockCheckingPublisher{layer: layer}
-	if err := layer.SetMetricsPublisher(publisher); err != nil {
+func TestDirectoryEntryFactPublishesAfterSourceLockRelease(t *testing.T) {
+	parentID, err := shared.NewObjectID()
+	if err != nil {
 		t.Fatal(err)
 	}
-	layer.updateRuntimeSource("namespace", metrics.MutationDirectoryEntryAddedRemoved, func(value *RuntimeMemoryMetrics) {
-		value.DirectoryEntryCount++
-	})
+	childID, err := shared.NewObjectID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := &runtimeObject{header: header{ObjectID: parentID, Kind: objectKindDirectory}, children: make(map[string]*runtimeObject)}
+	child := &runtimeObject{header: header{ObjectID: childID, Kind: objectKindFile}}
+	layer := &Orchestration{metrics: newRuntimeMetricsSources(), objects: map[shared.ObjectID]*runtimeObject{parentID: parent}}
+	publisher := &sourceLockCheckingPublisher{layer: layer}
+	layer.metricsPublisher = publisher
+	group := newObjectLockGroup(layer)
+	if err := group.Add(parentID, objectLockExclusive); err != nil {
+		t.Fatal(err)
+	}
+	if err := group.Lock(); err != nil {
+		t.Fatal(err)
+	}
+	parent.children["entry"] = child
+	layer.enqueueDirectoryEntryFact(parent, "entry", child, true)
+	group.Unlock()
 	if publisher.failed {
-		t.Fatal("Orchestration published a Metrics event while its source lock was held")
+		t.Fatal("Orchestration published a Metrics event while source lock was held")
 	}
 }
 
 func TestObjectAndHeaderMembershipPublishIdentityFactsOnlyForTransitions(t *testing.T) {
 	publisher := &recordingMetricsPublisher{}
-	layer := &Orchestration{metrics: newRuntimeMetricsSources(), metricsPublisher: publisher}
+	parentID, err := shared.NewObjectID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := &runtimeObject{header: header{ObjectID: parentID, Kind: objectKindDirectory}, children: make(map[string]*runtimeObject)}
+	layer := &Orchestration{metrics: newRuntimeMetricsSources(), metricsPublisher: publisher, objects: map[shared.ObjectID]*runtimeObject{parentID: parent}}
+	group := newObjectLockGroup(layer)
+	if err := group.Add(parentID, objectLockExclusive); err != nil {
+		t.Fatal(err)
+	}
+	if err := group.Lock(); err != nil {
+		t.Fatal(err)
+	}
 	objectID, err := shared.NewObjectID()
 	if err != nil {
 		t.Fatal(err)
@@ -176,6 +296,7 @@ func TestObjectAndHeaderMembershipPublishIdentityFactsOnlyForTransitions(t *test
 	layer.putHeader(headerID, header{}) // replacement is not a membership transition.
 	layer.deleteHeader(headerID)
 	layer.deleteHeader(headerID)
+	group.Unlock()
 
 	events := publisher.snapshot()
 	if len(events) != 4 {

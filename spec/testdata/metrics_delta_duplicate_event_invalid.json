@@ -20,20 +20,6 @@
           "sourceIdentity": "namespace",
           "payloadKind": "AffectedFieldContribution"
         },
-        "directory-entry-added-removed": {
-          "detectionPoint": "Successful Directory children entry insertion/removal/move",
-          "updateOwner": "Metrics.EventReducer",
-          "affectedFields": [
-            "directoryEntryCount"
-          ],
-          "updatedFields": [
-            "directoryEntryCount"
-          ],
-          "eventKind": "runtime-contribution-replaced",
-          "eventSource": "Orchestration Create, Mkdir, Symlink, Link, Unlink, Rmdir and Rename commit boundaries",
-          "sourceIdentity": "namespace",
-          "payloadKind": "AffectedFieldContribution"
-        },
         "symlink-target-changed": {
           "detectionPoint": "Successful Symlink target publication/removal",
           "updateOwner": "Metrics.EventReducer",
@@ -172,7 +158,7 @@
     },
     "events": [
       {
-        "mutationID": "directory-entry-added-removed",
+        "mutationID": "retired-directory-entry-aggregate-patch",
         "sourceID": "namespace",
         "before": {
           "namespaceObjectCount": 0,
@@ -213,7 +199,7 @@
         "revision": 13,
         "event": {
           "eventKind": "runtime-contribution-replaced",
-          "mutationID": "directory-entry-added-removed",
+          "mutationID": "retired-directory-entry-aggregate-patch",
           "sourceID": "namespace",
           "contribution": {
             "directoryEntryCount": 0
@@ -221,7 +207,7 @@
         }
       },
       {
-        "mutationID": "directory-entry-added-removed",
+        "mutationID": "retired-directory-entry-aggregate-patch",
         "sourceID": "namespace",
         "before": {
           "namespaceObjectCount": 0,
@@ -262,7 +248,7 @@
         "revision": 13,
         "event": {
           "eventKind": "runtime-contribution-replaced",
-          "mutationID": "directory-entry-added-removed",
+          "mutationID": "retired-directory-entry-aggregate-patch",
           "sourceID": "namespace",
           "contribution": {
             "directoryEntryCount": 0

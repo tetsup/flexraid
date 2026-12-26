@@ -15,6 +15,7 @@
       "distribution-object-index-changed",
       "orchestration-object-membership-changed",
       "orchestration-header-membership-changed",
+      "orchestration-directory-entry-changed",
       "distribution-version-membership-changed",
       "distribution-version-state-changed",
       "distribution-version-chunk-changed",

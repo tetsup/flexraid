@@ -777,18 +777,22 @@ frcon
 - [x] Distribution の Object / Stripe reference union、detail projection、bootstrap seed、publisher 接続前 IntegrityError 保留を Reducer 経路へ接続。
 - [x] Physical file removal の状態を mutation boundary で capture。Publish helper 内の sibling Version chunk scan を削除。
 - [x] Distribution の集計・detail テスト、全 Go test、CUE suite、metrics traceability check を実行。
-- [ ] Orchestration の Directory entry / queue / protected object / warning は現状 `RuntimeContributionEvent` + `updateRuntimeSource` 経路。Producer が `RuntimeMemoryMetrics` の source contribution を組み立てているため、新しい identity/source-fact event への移行が必要。
+- [ ] Orchestration の Queue / ProtectedObject / Warning / Symlink target は現状 `RuntimeContributionEvent` + `updateRuntimeSource` 経路。Producer が集計値を組み立てているため、新しい identity/source-fact event への移行が必要。
 - [x] Orchestration `putObject` / `deleteObject` / `putHeader` / `deleteHeader` を ObjectID membership fact event に移行。Object map と Header map は独立した Reducer identity set を持ち、追加・削除・置換・重複・未登録削除を区別する。
 - [x] Orchestration bootstrap で Object map / Header map の ObjectID 集合を別々に seed し、snapshot 完全性と件数整合を検証。mutation owner map lock 下で event を FIFO queue に enqueue し、Publish / reducer 処理は map lock 解放後に実行。
 - [x] Object / Header の重複追加・置換・重複削除・相互独立性、および Producer が membership transition のみ発行することをテスト。旧 namespace aggregate producer を撤去。
 - [x] Namespace / Header の fact event 契約を CUE の domain event catalog に追加。
-- [x] Orchestration Object / Header 移行の検証: `go test ./...`、coverage 付き全 Go test、`go tool gizmo ./pkg/management`、Python dashboard unittest、Management scheduler race test 10回、Orchestration membership/namespace race test 10回、CUE 289 fixtures、Metrics traceability、gofmt / diff check を実行。FUSE/gRPC 実マウント統合は `/dev/fuse` がないため未実施。
+- [x] Directory entry を `ParentID + Name + ObjectID + ObjectKind + Present` fact event に移行。Reducer は ParentID ごとの Name index を保持し、同一 slot の重複追加・未登録削除は no-op、異なる identity の slot 上書きは conflict とする。
+- [x] Create / Mkdir / Symlink / Link / Unlink(File / Symlink / HardLink) / Rmdir / Rename(Directory / Symlink direct move, File / HardLink link+unlink) / Rename destination replacement の全 `children` mutation site を突合し、各 remove/add branch から fact event を enqueue。
+- [x] Bootstrap は全 Object の shared lock を取得して Namespace snapshot cut を確定し、Directory entry identity を seed。snapshot 中の mutation は pending FIFO に残し、Object lock group 解放後にのみ Publish する。Reducer が bootstrap identity 件数から DirectoryEntryCount を導出し、Producer は件数を計算しない。
+- [x] Directory entry の duplicate / conflicting slot / absent remove / bootstrap seed / concurrent parent mutation / Publish outside parent lock / Rename replacement のテストと CUE event fixture を追加。旧 `DirectoryEntryContributionChanged` と `MutationDirectoryEntryAddedRemoved` の Go 実装・Reducer patch を削除。 Traceability: 16 mutations / 28 event kinds.
+- [x] Orchestration Object / Header / Directory entry 移行の検証: `go test ./...`、focused race / concurrency tests、CUE 289 fixtures、Metrics traceability、gofmt / diff check を実行。FUSE/gRPC 実マウント統合は `/dev/fuse` がないため未実施。
 - [ ] Orchestration の Stripe cache / zero range / cache lock は `replaceFileRuntimeMetrics` が Stripe cache 等を再走査する。個別 mutation site から entry / payload / lock / range fact を発行する必要がある。
 - [ ] Cleanup candidate は `rebuildCleanupCandidateQueue` が候補を再構築して group contribution を発行する。候補 FileKey ごとの source fact と Reducer 側の group/index を実装する必要がある。
-- [ ] Initialization warning の解消経路、ProtectedObject の全解除経路、Directory entry Rename / Link / Unlink の両端、writeback queue の retry/no-op を branch 単位で突き合わせる。
+- [ ] Initialization warning の解消経路、ProtectedObject の全解除経路、writeback queue の retry/no-op、Symlink target の replace/remove を branch 単位で突き合わせる。
 - [ ] IO / Management / Orchestration の全 public operation wrapper と ReadError producer の success/error/early-return exactly-once 監査。
 
-このチェックポイントは Distribution の完了範囲と Orchestration 等の残件を分離する。全レイヤーの Producer 網羅性を PASS とするものではない。次の作業単位は Directory entry の ParentID + Name + ObjectID + kind identity を mutation branch ごとに capture し、Rename の remove/add 両端と reducer parent index を実装すること。
+このチェックポイントは Distribution の完了範囲と Orchestration 等の残件を分離する。全レイヤーの Producer 網羅性を PASS とするものではない。次の作業単位は Symlink target bytes の producer / reducer を ObjectID + target-length facts に移行し、target replacement / unlink の遷移を突き合わせること。
 
 
 この一覧は `GetMetrics` が公開する全診断メトリクスを、Reducer が保持・更新するために必要なイベントへ完全対応付けるための開発ゲートである。依存関係の正本グラフは `spec/metrics-dependency-graph.md` とし、各 API leaf field から Reducer state / Apply handler / Event kind・payload / 全 mutation producer / bootstrap seed / API projection / semantic test までを辿れる状態にする。イベント発行実装・Reducer実装・GetMetrics接続の各工程は、このグラフの未接続 edge を順に閉じる。

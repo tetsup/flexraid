@@ -53,7 +53,7 @@ func newNamespaceFixture(t *testing.T) namespaceFixture {
 	return namespaceFixture{layer: layer, ios: ios, roots: roots, rootID: rootID}
 }
 
-// MetricsContractTest: directory-entry-added-removed
+// MetricsEventContractTest: orchestration-directory-entry-changed
 // MetricsContractTest: symlink-target-changed
 func TestMkdirPersistsAndPublishesDirectory(t *testing.T) {
 	fixture := newNamespaceFixture(t)

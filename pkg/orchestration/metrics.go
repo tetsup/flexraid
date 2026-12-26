@@ -103,6 +103,7 @@ type runtimeMetricsSources struct {
 	pendingEvents            []metrics.Event
 	dispatching              bool
 	bootstrapping            bool
+	activeObjectLockGroups   int
 }
 
 func newRuntimeMetricsSources() *runtimeMetricsSources {
@@ -143,7 +144,7 @@ func (layer *Orchestration) updateRuntimeSource(sourceID string, mutationID metr
 	if event != nil {
 		layer.metrics.pendingEvents = append(layer.metrics.pendingEvents, event)
 	}
-	startDispatch := layer.metricsPublisher != nil && len(layer.metrics.pendingEvents) > 0 && !layer.metrics.dispatching
+	startDispatch := layer.metricsPublisher != nil && layer.metrics.activeObjectLockGroups == 0 && len(layer.metrics.pendingEvents) > 0 && !layer.metrics.dispatching
 	if startDispatch {
 		layer.metrics.dispatching = true
 	}
@@ -154,28 +155,58 @@ func (layer *Orchestration) updateRuntimeSource(sourceID string, mutationID metr
 }
 
 // enqueueRuntimeFactEventLocked appends an immutable identity fact while the
-// mutation owner's map lock is still held. The caller drains only after release.
-func (layer *Orchestration) enqueueRuntimeFactEventLocked(event metrics.Event) bool {
+// mutation owner's map lock is still held. The Object lock group drains only after all owner locks are released.
+func (layer *Orchestration) enqueueRuntimeFactEventLocked(event metrics.Event) {
 	if layer.metrics == nil || event == nil {
-		return false
+		return
 	}
 	layer.metrics.mu.Lock()
 	defer layer.metrics.mu.Unlock()
 	if layer.metricsPublisher == nil && !layer.metrics.bootstrapping {
-		return false
+		return
 	}
 	layer.metrics.pendingEvents = append(layer.metrics.pendingEvents, event)
-	if layer.metricsPublisher != nil && !layer.metrics.dispatching {
-		layer.metrics.dispatching = true
-		return true
+}
+
+// enqueueDirectoryEntryFact captures a Namespace binding while its parent
+// Object lock is held. objectLockGroup.Unlock drains it after releasing owners.
+func (layer *Orchestration) enqueueDirectoryEntryFact(parent *runtimeObject, name string, object *runtimeObject, present bool) {
+	if layer.metrics == nil || parent == nil || object == nil {
+		return
 	}
-	return false
+	event := metrics.OrchestrationDirectoryEntryChanged{
+		DirectoryEntryIdentity: metrics.DirectoryEntryIdentity{ParentID: parent.header.ObjectID, Name: name, ObjectID: object.header.ObjectID, ObjectKind: object.header.Kind},
+		Present:                present,
+	}
+	layer.metrics.mu.Lock()
+	defer layer.metrics.mu.Unlock()
+	if layer.metricsPublisher == nil && !layer.metrics.bootstrapping {
+		return
+	}
+	layer.metrics.pendingEvents = append(layer.metrics.pendingEvents, event)
+}
+
+func (layer *Orchestration) dispatchPendingRuntimeMetricsEvents() {
+	if layer.metrics == nil {
+		return
+	}
+	layer.metrics.mu.Lock()
+	if layer.metricsPublisher == nil || layer.metrics.bootstrapping || layer.metrics.activeObjectLockGroups != 0 || layer.metrics.dispatching || len(layer.metrics.pendingEvents) == 0 {
+		layer.metrics.mu.Unlock()
+		return
+	}
+	layer.metrics.dispatching = true
+	layer.metrics.mu.Unlock()
+	layer.drainRuntimeMetricsEvents()
 }
 
 func (layer *Orchestration) drainRuntimeMetricsEvents() {
+	if layer.metrics == nil {
+		return
+	}
 	for {
 		layer.metrics.mu.Lock()
-		if len(layer.metrics.pendingEvents) == 0 {
+		if len(layer.metrics.pendingEvents) == 0 || layer.metricsPublisher == nil {
 			layer.metrics.dispatching = false
 			layer.metrics.mu.Unlock()
 			return
@@ -210,8 +241,6 @@ func metricsCleanupMethod(method distribution.CleanupMethod) (metrics.CleanupMet
 // so event construction never reacquires the source lock.
 func runtimeContributionEvent(sourceID string, mutationID metrics.MutationID, value RuntimeMemoryMetrics, candidates []CleanupCandidateMetrics) (metrics.Event, error) {
 	switch mutationID {
-	case metrics.MutationDirectoryEntryAddedRemoved:
-		return metrics.DirectoryEntryContributionChanged{Contribution: metrics.DirectoryEntryContribution{DirectoryEntryCount: value.DirectoryEntryCount}}, nil
 	case metrics.MutationSymlinkTargetChanged:
 		return metrics.SymlinkTargetContributionChanged{Contribution: metrics.SymlinkTargetContribution{SymlinkTargetBytes: value.SymlinkTargetBytes}}, nil
 	case metrics.MutationStripeCacheEntryChanged, metrics.MutationZeroRangeChanged, metrics.MutationCacheLockChanged:
@@ -508,7 +537,6 @@ func (layer *Orchestration) captureInitialRuntimeMetricsLocked() RuntimeMemoryMe
 	result.ProtectedObjectEntries = uint64(layer.protectedCount())
 	result.InitializationWarnings = uint64(layer.initializationWarningCount())
 	for _, object := range layer.snapshotObjects() {
-		result.DirectoryEntryCount += uint64(len(object.children))
 		result.SymlinkTargetBytes += uint64(len(object.linkTarget))
 	}
 	return result

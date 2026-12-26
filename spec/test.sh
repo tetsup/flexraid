@@ -1718,13 +1718,6 @@ run_case \
   "pass"
 
 run_case \
-  "metrics-runtime-directory-entry-event-valid" \
-  "spec/metrics.cue" \
-  "spec/testdata/metrics_runtime_directory_entry_event_valid.json" \
-  "event: #MetricsRuntimeContributionEvent" \
-  "pass"
-
-run_case \
   "metrics-runtime-symlink-target-event-valid" \
   "spec/metrics.cue" \
   "spec/testdata/metrics_runtime_symlink_target_event_valid.json" \
@@ -2362,6 +2355,14 @@ run_case \
   "spec/metrics_domains.cue" \
   "spec/testdata/metrics_domains_orchestration_header_membership_valid.json" \
   $'event: #MetricsOrchestrationHeaderMembershipEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-orchestration-directory-entry-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_orchestration_directory_entry_valid.json" \
+  $'event: #MetricsOrchestrationDirectoryEntryEvent' \
   "pass" \
   "spec/metrics.cue"
 

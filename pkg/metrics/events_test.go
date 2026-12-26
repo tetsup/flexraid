@@ -36,12 +36,6 @@ func TestRuntimeContributionEventContract(t *testing.T) {
 			sourceID:   "namespace",
 		},
 		{
-			name:       "directory entry",
-			event:      DirectoryEntryContributionChanged{Contribution: DirectoryEntryContribution{DirectoryEntryCount: 3}},
-			mutationID: MutationDirectoryEntryAddedRemoved,
-			sourceID:   "namespace",
-		},
-		{
 			name:       "symlink target",
 			event:      SymlinkTargetContributionChanged{Contribution: SymlinkTargetContribution{SymlinkTargetBytes: 64}},
 			mutationID: MutationSymlinkTargetChanged,
@@ -264,7 +258,7 @@ func TestTypedEventPayloadFieldCoverage(t *testing.T) {
 		want   []string
 	}{
 		{"NamespaceObjectEvent", reflect.TypeOf(NamespaceObjectContributionChanged{}), []string{"contribution"}},
-		{"DirectoryEntryEvent", reflect.TypeOf(DirectoryEntryContributionChanged{}), []string{"contribution"}},
+		{"DirectoryEntryEvent", reflect.TypeOf(OrchestrationDirectoryEntryChanged{}), []string{"directoryEntryIdentity", "present"}},
 		{"SymlinkTargetEvent", reflect.TypeOf(SymlinkTargetContributionChanged{}), []string{"contribution"}},
 		{"StripeCacheEntryEvent", reflect.TypeOf(StripeCacheContributionChanged{}), []string{"objectID", "contribution"}},
 		{"ZeroRangeEvent", reflect.TypeOf(ZeroRangeContributionChanged{}), []string{"objectID", "contribution"}},
@@ -327,7 +321,7 @@ func TestRuntimeValueAndReducerRecordFieldCoverage(t *testing.T) {
 		{
 			name:   "RuntimeContribution",
 			typeOf: reflect.TypeOf(RuntimeContribution{}),
-			want:   []string{"sourceID", "values", "cleanupCandidates", "namespaceObjectIDs", "headerIndexObjectIDs", "namespaceIdentitySnapshotComplete"},
+			want:   []string{"sourceID", "values", "cleanupCandidates", "namespaceObjectIDs", "headerIndexObjectIDs", "directoryEntries", "namespaceIdentitySnapshotComplete"},
 		},
 		{
 			name:   "NamespaceObjectContribution",
@@ -335,9 +329,9 @@ func TestRuntimeValueAndReducerRecordFieldCoverage(t *testing.T) {
 			want:   []string{"namespaceObjectCount", "headerIndexEntries"},
 		},
 		{
-			name:   "DirectoryEntryContribution",
-			typeOf: reflect.TypeOf(DirectoryEntryContribution{}),
-			want:   []string{"directoryEntryCount"},
+			name:   "DirectoryEntryIdentity",
+			typeOf: reflect.TypeOf(DirectoryEntryIdentity{}),
+			want:   []string{"parentID", "name", "objectID", "objectKind"},
 		},
 		{
 			name:   "SymlinkTargetContribution",

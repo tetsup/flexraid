@@ -141,6 +141,14 @@ import "list"
 	objectID:  string & != ""
 	present:   bool
 })
+#MetricsOrchestrationDirectoryEntryEvent: close({
+	eventKind: "orchestration-directory-entry-changed"
+	parentID:  string & != ""
+	name:      string & != ""
+	objectID:  string & != ""
+	objectKind: int & >=1 & <=4
+	present:   bool
+})
 #MetricsDistributionVersionMembershipEvent: close({
 	eventKind: "distribution-version-membership-changed"
 	objectID:  string & !=""
@@ -377,7 +385,7 @@ import "list"
 
 #MetricsAllLayersContract: close({
 	domains: ["Orchestration", "Distribution", "IO", "Management"]
-	domainEventKinds: ["domain-operation-completed", "distribution-chunk-operation-completed", "distribution-stripe-lock-count-changed", "distribution-orphan-changed", "distribution-current-stripe-changed", "distribution-object-index-changed", "orchestration-object-membership-changed", "orchestration-header-membership-changed", "distribution-version-membership-changed", "distribution-version-state-changed", "distribution-version-chunk-changed", "distribution-version-missing-changed", "distribution-version-classification-changed", "distribution-stripe-classification-changed", "distribution-chunk-cache-residency-changed", "distribution-integrity-error-observed", "distribution-recovery-completed", "io-read-error-file-observed"]
+	domainEventKinds: ["domain-operation-completed", "distribution-chunk-operation-completed", "distribution-stripe-lock-count-changed", "distribution-orphan-changed", "distribution-current-stripe-changed", "distribution-object-index-changed", "orchestration-object-membership-changed", "orchestration-header-membership-changed", "orchestration-directory-entry-changed", "distribution-version-membership-changed", "distribution-version-state-changed", "distribution-version-chunk-changed", "distribution-version-missing-changed", "distribution-version-classification-changed", "distribution-stripe-classification-changed", "distribution-chunk-cache-residency-changed", "distribution-integrity-error-observed", "distribution-recovery-completed", "io-read-error-file-observed"]
 	queuedEventUnion:                              "ExistingRuntimeInventoryOperationEventsPlusAllDomainEvents"
 	singleQueueOwner:                              "Metrics.EventQueue"
 	singleReducerOwner:                            "Metrics.EventReducer"

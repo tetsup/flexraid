@@ -58,7 +58,7 @@ func (layer *Orchestration) Unlink(request UnlinkRequest) (response UnlinkRespon
 }
 
 // MetricsMutation: symlink-target-changed
-// MetricsMutation: directory-entry-added-removed
+// MetricsEventKind: orchestration-directory-entry-changed
 func (layer *Orchestration) unlinkLocked(request UnlinkRequest) (response UnlinkResponse, err error) {
 	ctx := request.Context
 	if ctx == nil {
@@ -129,13 +129,7 @@ func (layer *Orchestration) unlinkFile(ctx context.Context, parent, object *runt
 		}
 	}
 	delete(parent.children, next.Name)
-	if layer.metrics != nil {
-		layer.updateRuntimeSource("namespace", metrics.MutationDirectoryEntryAddedRemoved, func(memory *RuntimeMemoryMetrics) {
-			if memory.DirectoryEntryCount > 0 {
-				memory.DirectoryEntryCount--
-			}
-		})
-	}
+	layer.enqueueDirectoryEntryFact(parent, object.header.Name, object, false)
 	return nil
 }
 
@@ -163,12 +157,8 @@ func (layer *Orchestration) unlinkNamedObject(ctx context.Context, parent, objec
 		object.file.linkCount = 0
 	}
 	delete(parent.children, next.Name)
+	layer.enqueueDirectoryEntryFact(parent, object.header.Name, object, false)
 	if layer.metrics != nil {
-		layer.updateRuntimeSource("namespace", metrics.MutationDirectoryEntryAddedRemoved, func(memory *RuntimeMemoryMetrics) {
-			if memory.DirectoryEntryCount > 0 {
-				memory.DirectoryEntryCount--
-			}
-		})
 		if object.header.Kind == objectKindSymlink {
 			bytes := uint64(len(object.linkTarget))
 			layer.updateRuntimeSource("namespace", metrics.MutationSymlinkTargetChanged, func(memory *RuntimeMemoryMetrics) {
@@ -207,20 +197,7 @@ func (layer *Orchestration) unlinkHardLink(ctx context.Context, parent, object *
 	object.header = nextLink
 	layer.putHeader(nextLink.ObjectID, nextLink)
 	delete(parent.children, nextLink.Name)
-	if layer.metrics != nil {
-		layer.updateRuntimeSource("namespace", metrics.MutationDirectoryEntryAddedRemoved, func(memory *RuntimeMemoryMetrics) {
-			if memory.DirectoryEntryCount > 0 {
-				memory.DirectoryEntryCount--
-			}
-		})
-	}
-	if layer.metrics != nil {
-		layer.updateRuntimeSource("namespace", metrics.MutationDirectoryEntryAddedRemoved, func(memory *RuntimeMemoryMetrics) {
-			if memory.DirectoryEntryCount > 0 {
-				memory.DirectoryEntryCount--
-			}
-		})
-	}
+	layer.enqueueDirectoryEntryFact(parent, object.header.Name, object, false)
 	layer.enqueueDeletion(nextLink.ObjectID)
 	if target.file.linkCount > 0 {
 		target.file.linkCount--

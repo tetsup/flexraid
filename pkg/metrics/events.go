@@ -3,7 +3,10 @@ package metrics
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tetsup/flexraid/pkg/shared"
 	"github.com/tetsup/flexraid/pkg/storage"
@@ -53,6 +56,8 @@ const (
 	EventOrchestrationObjectMembershipChanged EventKind = "orchestration-object-membership-changed"
 	// MetricsEventKind: orchestration-header-membership-changed
 	EventOrchestrationHeaderMembershipChanged EventKind = "orchestration-header-membership-changed"
+	// MetricsEventKind: orchestration-directory-entry-changed
+	EventOrchestrationDirectoryEntryChanged EventKind = "orchestration-directory-entry-changed"
 	// MetricsEventKind: distribution-version-membership-changed
 	EventDistributionVersionMembershipChanged EventKind = "distribution-version-membership-changed"
 	// MetricsEventKind: distribution-chunk-cache-residency-changed
@@ -213,6 +218,40 @@ func (OrchestrationObjectMembershipChanged) Kind() EventKind {
 func (OrchestrationObjectMembershipChanged) metricsEvent() {}
 func (event OrchestrationObjectMembershipChanged) Validate() error {
 	return validateObjectID(event.ObjectID)
+}
+
+// DirectoryEntryIdentity identifies one visible Namespace name binding.
+type DirectoryEntryIdentity struct {
+	ParentID   shared.ObjectID
+	Name       string
+	ObjectID   shared.ObjectID
+	ObjectKind shared.ObjectKind
+}
+
+// OrchestrationDirectoryEntryChanged records one parent/name binding transition.
+type OrchestrationDirectoryEntryChanged struct {
+	DirectoryEntryIdentity
+	Present bool
+}
+
+func (OrchestrationDirectoryEntryChanged) Kind() EventKind {
+	return EventOrchestrationDirectoryEntryChanged
+}
+func (OrchestrationDirectoryEntryChanged) metricsEvent() {}
+func (event OrchestrationDirectoryEntryChanged) Validate() error {
+	if err := validateObjectID(event.ParentID); err != nil {
+		return err
+	}
+	if err := validateObjectID(event.ObjectID); err != nil {
+		return err
+	}
+	if event.Name == "" || event.Name == "." || event.Name == ".." || !utf8.ValidString(event.Name) || len(event.Name) > 255 || strings.ContainsAny(event.Name, "/\x00") {
+		return fmt.Errorf("%w: invalid Directory entry name", ErrInvalidInventoryEvent)
+	}
+	if event.ObjectKind < shared.ObjectKind(1) || event.ObjectKind > shared.ObjectKind(4) {
+		return fmt.Errorf("%w: invalid Directory entry kind", ErrInvalidInventoryEvent)
+	}
+	return nil
 }
 
 // OrchestrationHeaderMembershipChanged records one Header index membership fact.
@@ -459,7 +498,6 @@ type MutationID string
 
 const (
 	MutationNamespaceObjectCreatedRemoved MutationID = "namespace-object-created-removed"
-	MutationDirectoryEntryAddedRemoved    MutationID = "directory-entry-added-removed"
 	MutationSymlinkTargetChanged          MutationID = "symlink-target-changed"
 	MutationStripeCacheEntryChanged       MutationID = "stripe-cache-entry-changed"
 	MutationZeroRangeChanged              MutationID = "zero-range-changed"
@@ -552,23 +590,6 @@ func (NamespaceObjectContributionChanged) MutationID() MutationID {
 func (NamespaceObjectContributionChanged) SourceID() string { return "namespace" }
 func (NamespaceObjectContributionChanged) metricsEvent()    {}
 func (NamespaceObjectContributionChanged) Validate() error  { return nil }
-
-type DirectoryEntryContribution struct {
-	DirectoryEntryCount uint64
-}
-
-// MetricsMutation: directory-entry-added-removed
-type DirectoryEntryContributionChanged struct {
-	Contribution DirectoryEntryContribution
-}
-
-func (DirectoryEntryContributionChanged) Kind() EventKind { return EventRuntimeContributionChanged }
-func (DirectoryEntryContributionChanged) MutationID() MutationID {
-	return MutationDirectoryEntryAddedRemoved
-}
-func (DirectoryEntryContributionChanged) SourceID() string { return "namespace" }
-func (DirectoryEntryContributionChanged) metricsEvent()    {}
-func (DirectoryEntryContributionChanged) Validate() error  { return nil }
 
 type SymlinkTargetContribution struct {
 	SymlinkTargetBytes uint64

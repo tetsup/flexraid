@@ -177,7 +177,7 @@ func TestGetMetricsReturnsRetainedFileCacheSnapshot(t *testing.T) {
 }
 
 // MetricsContractTest: namespace-object-created-removed
-// MetricsContractTest: directory-entry-added-removed
+// MetricsEventContractTest: orchestration-directory-entry-changed
 // MetricsContractTest: symlink-target-changed
 func TestGetMetricsTracksNamespaceAndSymlinkMutations(t *testing.T) {
 	fixture := newNamespaceFixture(t)
@@ -317,6 +317,90 @@ func TestGetMetricsSummaryOnlyReadsO1ReducerAggregate(t *testing.T) {
 	if got.RuntimeMemory.NamespaceObjectCount != 42 || got.RuntimeMemory.DirectoryEntryCount != 17 || got.RecoverableMissingFileCount != 3 || got.UnrecoverableMissingFileCount != 2 {
 		t.Fatalf("summary metrics = %+v", got)
 	}
+}
+
+// MetricsEventContractTest: orchestration-directory-entry-changed
+func TestDirectoryEntryReducerTracksLinkRenameMoveAndRemoval(t *testing.T) {
+	fixture := newNamespaceFixture(t)
+	assertCount := func(want uint64) {
+		t.Helper()
+		waitForMetricsEvents(t, fixture.layer)
+		got, err := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.RuntimeMemory.DirectoryEntryCount != want {
+			t.Fatalf("DirectoryEntryCount = %d, want %d", got.RuntimeMemory.DirectoryEntryCount, want)
+		}
+	}
+
+	file, err := fixture.layer.Create(CreateRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "file", Mode: 0644})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertCount(1)
+	if _, err := fixture.layer.Link(LinkRequest{Context: context.Background(), SourceID: file.ObjectID, ParentID: fixture.rootID, Name: "alias"}); err != nil {
+		t.Fatal(err)
+	}
+	assertCount(2)
+	if _, err := fixture.layer.Rename(RenameRequest{Context: context.Background(), SourceParentID: fixture.rootID, SourceName: "alias", DestinationParentID: fixture.rootID, DestinationName: "renamed-alias"}); err != nil {
+		t.Fatal(err)
+	}
+	assertCount(2)
+
+	sourceDir, err := fixture.layer.Mkdir(MkdirRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "source-dir", Mode: 0755})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertCount(3)
+	destinationDir, err := fixture.layer.Mkdir(MkdirRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "destination-dir", Mode: 0755})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertCount(4)
+	childDir, err := fixture.layer.Mkdir(MkdirRequest{Context: context.Background(), ParentID: sourceDir.ObjectID, Name: "child", Mode: 0755})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertCount(5)
+	if _, err := fixture.layer.Rename(RenameRequest{Context: context.Background(), SourceParentID: sourceDir.ObjectID, SourceName: "child", DestinationParentID: destinationDir.ObjectID, DestinationName: "moved-child"}); err != nil {
+		t.Fatal(err)
+	}
+	assertCount(5)
+	if _, err := fixture.layer.Rmdir(RmdirRequest{Context: context.Background(), ParentID: destinationDir.ObjectID, Name: "moved-child"}); err != nil {
+		t.Fatal(err)
+	}
+	assertCount(4)
+	if _, err := fixture.layer.Rmdir(RmdirRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "source-dir"}); err != nil {
+		t.Fatal(err)
+	}
+	assertCount(3)
+	if _, err := fixture.layer.Rmdir(RmdirRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "destination-dir"}); err != nil {
+		t.Fatal(err)
+	}
+	assertCount(2)
+
+	if _, err := fixture.layer.Symlink(SymlinkRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "symbol", Target: "target"}); err != nil {
+		t.Fatal(err)
+	}
+	assertCount(3)
+	if _, err := fixture.layer.Rename(RenameRequest{Context: context.Background(), SourceParentID: fixture.rootID, SourceName: "symbol", DestinationParentID: fixture.rootID, DestinationName: "renamed-symbol"}); err != nil {
+		t.Fatal(err)
+	}
+	assertCount(3)
+	if _, err := fixture.layer.Unlink(UnlinkRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "renamed-symbol"}); err != nil {
+		t.Fatal(err)
+	}
+	assertCount(2)
+	if _, err := fixture.layer.Unlink(UnlinkRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "renamed-alias"}); err != nil {
+		t.Fatal(err)
+	}
+	assertCount(1)
+	if _, err := fixture.layer.Unlink(UnlinkRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "file"}); err != nil {
+		t.Fatal(err)
+	}
+	assertCount(0)
+	_ = childDir
 }
 
 func TestRenameReplacingDirectoryPublishesEntryCountChange(t *testing.T) {

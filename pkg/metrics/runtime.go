@@ -39,6 +39,7 @@ type RuntimeContribution struct {
 	CleanupCandidates                 []CleanupCandidate
 	NamespaceObjectIDs                []shared.ObjectID
 	HeaderIndexObjectIDs              []shared.ObjectID
+	DirectoryEntries                  []DirectoryEntryIdentity
 	NamespaceIdentitySnapshotComplete bool
 }
 

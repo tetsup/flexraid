@@ -3,7 +3,6 @@ package orchestration
 import (
 	"context"
 	"fmt"
-	"github.com/tetsup/flexraid/pkg/metrics"
 	"os"
 	"time"
 
@@ -38,7 +37,7 @@ func (layer *Orchestration) Create(request CreateRequest) (response CreateRespon
 	return layer.createLocked(request)
 }
 
-// MetricsMutation: directory-entry-added-removed
+// MetricsEventKind: orchestration-directory-entry-changed
 func (layer *Orchestration) createLocked(request CreateRequest) (response CreateResponse, err error) {
 	started := time.Now()
 	ctx := request.Context
@@ -126,9 +125,7 @@ func (layer *Orchestration) createLocked(request CreateRequest) (response Create
 		return response, fmt.Errorf("update parent directory timestamps: %w", err)
 	}
 	parent.children[request.Name] = object
-	if layer.metrics != nil {
-		layer.updateRuntimeSource("namespace", metrics.MutationDirectoryEntryAddedRemoved, func(memory *RuntimeMemoryMetrics) { memory.DirectoryEntryCount++ })
-	}
+	layer.enqueueDirectoryEntryFact(parent, request.Name, object, true)
 	layer.putObject(objectID, object)
 	layer.putHeader(objectID, objectHeader)
 	return CreateResponse{ObjectID: objectID}, nil

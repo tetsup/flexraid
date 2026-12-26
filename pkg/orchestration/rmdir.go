@@ -3,7 +3,6 @@ package orchestration
 import (
 	"context"
 	"fmt"
-	"github.com/tetsup/flexraid/pkg/metrics"
 	"os"
 	"syscall"
 	"time"
@@ -41,7 +40,7 @@ func (layer *Orchestration) Rmdir(request RmdirRequest) (response RmdirResponse,
 	return response, nil
 }
 
-// MetricsMutation: directory-entry-added-removed
+// MetricsEventKind: orchestration-directory-entry-changed
 func (layer *Orchestration) rmdirLocked(request RmdirRequest) (response RmdirResponse, err error) {
 	ctx := request.Context
 	if ctx == nil {
@@ -93,13 +92,7 @@ func (layer *Orchestration) rmdirLocked(request RmdirRequest) (response RmdirRes
 	object.header = next
 	layer.putHeader(next.ObjectID, next)
 	delete(parent.children, request.Name)
-	if layer.metrics != nil {
-		layer.updateRuntimeSource("namespace", metrics.MutationDirectoryEntryAddedRemoved, func(memory *RuntimeMemoryMetrics) {
-			if memory.DirectoryEntryCount > 0 {
-				memory.DirectoryEntryCount--
-			}
-		})
-	}
+	layer.enqueueDirectoryEntryFact(parent, request.Name, object, false)
 	layer.enqueueDeletion(next.ObjectID)
 	return response, nil
 }

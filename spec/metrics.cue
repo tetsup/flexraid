@@ -50,13 +50,21 @@ import "list"
 	initializationWarnings:           int & >=0
 })
 
+#MetricsDirectoryEntryIdentity: close({
+	parentID:  string & !=""
+	name:      string & !=""
+	objectID:  string & !=""
+	objectKind: int & >=1 & <=4
+})
+
 #MetricsContribution: close({
 	sourceID: string & !=""
 	values:   #MetricsRuntimeValues
 	cleanupCandidates?: [...#MetricsCleanupCandidate]
-	// Namespace bootstrap retains independent Object map and Header index identities.
-	namespaceObjectIDs?: [...string]
-	headerIndexObjectIDs?: [...string]
+	// Namespace bootstrap retains independent Object map, Header index and Directory entry identities.
+	namespaceObjectIDs?: [...string] | *[]
+	headerIndexObjectIDs?: [...string] | *[]
+	directoryEntries: [...#MetricsDirectoryEntryIdentity]
 	namespaceIdentitySnapshotComplete?: bool
 })
 
@@ -78,7 +86,7 @@ import "list"
 	inventory: #MetricsInventoryAggregate
 	aggregate: #MetricsValues
 	let runtimeFields = [
-		"namespaceObjectCount", "headerIndexEntries", "directoryEntryCount", "symlinkTargetBytes",
+		"namespaceObjectCount", "headerIndexEntries", "symlinkTargetBytes",
 		"stripeCacheEntries", "stripeCacheDataBytes", "zeroStripeRangeCount",
 		"stripeCacheLockEntries", "deletionQueueEntries", "cleanupCandidateCount",
 		"cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes",
@@ -88,6 +96,7 @@ import "list"
 		for field in runtimeFields {
 			"\(field)": list.Sum([for _, item in contributions {item.values["\(field)"]}])
 		}
+		directoryEntryCount:       list.Sum([for _, item in contributions {len(item.directoryEntries)}])
 		recoverableMissingFiles:   inventory.recoverableMissingFiles
 		unrecoverableMissingFiles: inventory.unrecoverableMissingFiles
 	}
@@ -108,7 +117,7 @@ import "list"
 	_complete:          true & (sourceSnapshotComplete == true && inventoryAggregate.complete)
 	_sameRevision:      true & (appliedRevision == sourceRevision && inventoryAggregate.revision == sourceRevision)
 	let runtimeFields = [
-		"namespaceObjectCount", "headerIndexEntries", "directoryEntryCount", "symlinkTargetBytes",
+		"namespaceObjectCount", "headerIndexEntries", "symlinkTargetBytes",
 		"stripeCacheEntries", "stripeCacheDataBytes", "zeroStripeRangeCount",
 		"stripeCacheLockEntries", "deletionQueueEntries", "cleanupCandidateCount",
 		"cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes",
@@ -118,6 +127,7 @@ import "list"
 		for field in runtimeFields {
 			"\(field)": list.Sum([for _, item in contributions {item.values["\(field)"]}])
 		}
+		directoryEntryCount:       list.Sum([for _, item in contributions {len(item.directoryEntries)}])
 		recoverableMissingFiles:   inventoryAggregate.recoverableMissingFiles
 		unrecoverableMissingFiles: inventoryAggregate.unrecoverableMissingFiles
 	}
@@ -146,7 +156,7 @@ import "list"
 // is exclusively owned by the inventory aggregate.
 // [MetricsMutationCoverage]
 #MetricsRuntimeEventKind: "runtime-contribution-replaced"
-#MetricsMutationID:       "namespace-object-created-removed" | "directory-entry-added-removed" | "symlink-target-changed" |
+#MetricsMutationID:       "namespace-object-created-removed" | "symlink-target-changed" |
 	"stripe-cache-entry-changed" | "zero-range-changed" | "cache-lock-changed" |
 	"deletion-queue-changed" | "cleanup-candidate-changed" | "writeback-queue-changed" |
 	"protected-object-changed" | "initialization-warning-changed"
@@ -179,15 +189,7 @@ import "list"
 			affectedFields: ["namespaceObjectCount", "headerIndexEntries"]
 			updatedFields: ["namespaceObjectCount", "headerIndexEntries"]
 		}
-		"directory-entry-added-removed": #MetricsMutation & {
-			eventKind:      #MetricsRuntimeEventKind
-			detectionPoint: "Successful Directory children entry insertion/removal/move"
-			eventSource:    "Orchestration Create, Mkdir, Symlink, Link, Unlink, Rmdir and Rename commit boundaries"
-			sourceIdentity: "namespace"
-			payloadKind:    "AffectedFieldContribution"
-			affectedFields: ["directoryEntryCount"]
-			updatedFields: ["directoryEntryCount"]
-		}
+
 		"symlink-target-changed": #MetricsMutation & {
 			eventKind:      #MetricsRuntimeEventKind
 			detectionPoint: "Successful Symlink target publication/removal"
@@ -298,15 +300,6 @@ import "list"
 	contribution: #MetricsNamespaceObjectContribution
 })
 
-#MetricsDirectoryEntryContribution: close({
-	directoryEntryCount: int & >=0
-})
-#MetricsDirectoryEntryEvent: close({
-	eventKind:    #MetricsRuntimeEventKind
-	mutationID:   "directory-entry-added-removed"
-	sourceID:     "namespace"
-	contribution: #MetricsDirectoryEntryContribution
-})
 
 #MetricsSymlinkTargetContribution: close({
 	symlinkTargetBytes: int & >=0
@@ -407,7 +400,7 @@ import "list"
 	contribution: #MetricsInitializationWarningContribution
 })
 
-#MetricsRuntimeContributionEvent: #MetricsNamespaceObjectEvent | #MetricsDirectoryEntryEvent | #MetricsSymlinkTargetEvent | #MetricsStripeCacheEntryEvent | #MetricsZeroRangeEvent | #MetricsCacheLockEvent | #MetricsDeletionQueueEvent | #MetricsCleanupCandidateEvent | #MetricsWritebackQueueEvent | #MetricsProtectedObjectEvent | #MetricsInitializationWarningEvent
+#MetricsRuntimeContributionEvent: #MetricsNamespaceObjectEvent | #MetricsSymlinkTargetEvent | #MetricsStripeCacheEntryEvent | #MetricsZeroRangeEvent | #MetricsCacheLockEvent | #MetricsDeletionQueueEvent | #MetricsCleanupCandidateEvent | #MetricsWritebackQueueEvent | #MetricsProtectedObjectEvent | #MetricsInitializationWarningEvent
 
 // Reducer application record: the old contribution is read from reducer-owned
 // state and paired with the event's new contribution. Delivery may be repeated,
@@ -448,13 +441,7 @@ import "list"
 		headerIndexEntries:   event.contribution.headerIndexEntries
 	}
 }
-#MetricsDirectoryEntryDelta: #MetricsDeltaBase & {
-	event:      #MetricsDirectoryEntryEvent
-	mutationID: event.mutationID
-	sourceID:   event.sourceID
-	affectedFields: ["directoryEntryCount"]
-	after: {directoryEntryCount: event.contribution.directoryEntryCount}
-}
+
 #MetricsSymlinkTargetDelta: #MetricsDeltaBase & {
 	event:      #MetricsSymlinkTargetEvent
 	mutationID: event.mutationID
@@ -526,7 +513,7 @@ import "list"
 	affectedFields: ["initializationWarnings"]
 	after: {initializationWarnings: event.contribution.initializationWarnings}
 }
-#MetricsDeltaEvent: #MetricsNamespaceObjectDelta | #MetricsDirectoryEntryDelta | #MetricsSymlinkTargetDelta | #MetricsStripeCacheEntryDelta | #MetricsZeroRangeDelta | #MetricsCacheLockDelta | #MetricsDeletionQueueDelta | #MetricsCleanupCandidateDelta | #MetricsWritebackQueueDelta | #MetricsProtectedObjectDelta | #MetricsInitializationWarningDelta
+#MetricsDeltaEvent: #MetricsNamespaceObjectDelta | #MetricsSymlinkTargetDelta | #MetricsStripeCacheEntryDelta | #MetricsZeroRangeDelta | #MetricsCacheLockDelta | #MetricsDeletionQueueDelta | #MetricsCleanupCandidateDelta | #MetricsWritebackQueueDelta | #MetricsProtectedObjectDelta | #MetricsInitializationWarningDelta
 
 // Reducer eagerly updates the retained final aggregate on every accepted event.
 // GetMetrics only reads that aggregate; it never evaluates pending deltas.

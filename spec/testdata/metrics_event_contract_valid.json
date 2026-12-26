@@ -1,6 +1,6 @@
 {
   "contract": {
-    "runtimeMutationCount": 11,
+    "runtimeMutationCount": 10,
     "inventoryMutationCount": 6,
     "queuedEventKinds": [
       "runtime-contribution-replaced",

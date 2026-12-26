@@ -20,20 +20,6 @@
           "sourceIdentity": "namespace",
           "payloadKind": "AffectedFieldContribution"
         },
-        "directory-entry-added-removed": {
-          "detectionPoint": "Successful Directory children entry insertion/removal/move",
-          "updateOwner": "Metrics.EventReducer",
-          "affectedFields": [
-            "directoryEntryCount"
-          ],
-          "updatedFields": [
-            "directoryEntryCount"
-          ],
-          "eventKind": "runtime-contribution-replaced",
-          "eventSource": "Orchestration Create, Mkdir, Symlink, Link, Unlink, Rmdir and Rename commit boundaries",
-          "sourceIdentity": "namespace",
-          "payloadKind": "AffectedFieldContribution"
-        },
         "symlink-target-changed": {
           "detectionPoint": "Successful Symlink target publication/removal",
           "updateOwner": "Metrics.EventReducer",
@@ -173,15 +159,15 @@
     "events": [
       {
         "eventID": "event-13",
-        "mutationID": "directory-entry-added-removed",
+        "mutationID": "symlink-target-changed",
         "sourceID": "namespace",
         "deliveryCount": 3,
         "effectiveApplicationCount": 1,
         "before": {
           "namespaceObjectCount": 0,
           "headerIndexEntries": 0,
-          "directoryEntryCount": 1,
-          "symlinkTargetBytes": 0,
+          "directoryEntryCount": 3,
+          "symlinkTargetBytes": 4,
           "stripeCacheEntries": 0,
           "stripeCacheDataBytes": 0,
           "zeroStripeRangeCount": 0,
@@ -198,7 +184,7 @@
         "after": {
           "namespaceObjectCount": 0,
           "headerIndexEntries": 0,
-          "directoryEntryCount": 0,
+          "directoryEntryCount": 3,
           "symlinkTargetBytes": 0,
           "stripeCacheEntries": 0,
           "stripeCacheDataBytes": 0,
@@ -216,10 +202,10 @@
         "revision": 13,
         "event": {
           "eventKind": "runtime-contribution-replaced",
-          "mutationID": "directory-entry-added-removed",
+          "mutationID": "symlink-target-changed",
           "sourceID": "namespace",
           "contribution": {
-            "directoryEntryCount": 0
+            "symlinkTargetBytes": 0
           }
         }
       }
@@ -246,8 +232,8 @@
     },
     "afterAggregate": {
       "namespaceObjectCount": 2,
-      "directoryEntryCount": 2,
-      "symlinkTargetBytes": 4,
+      "directoryEntryCount": 3,
+      "symlinkTargetBytes": 0,
       "stripeCacheEntries": 0,
       "stripeCacheDataBytes": 0,
       "zeroStripeRangeCount": 0,
