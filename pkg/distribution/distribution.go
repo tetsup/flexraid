@@ -24,24 +24,25 @@ type NewRequest struct {
 type NewResponse struct{ Layer *Distribution }
 
 type Distribution struct {
-	mapMu                   sync.RWMutex
-	stripeLocks             map[stripeIDKey]*stripeLockEntry
-	versionLocks            map[versionIDKey]*versionLockEntry
-	ios                     []*physicalio.IO
-	logger                  *slog.Logger
-	objects                 map[shared.ObjectID]map[storage.StripeID]*stripeInfo
-	versions                map[stripeIDKey]map[storage.StripeVersion]*versionInfo
-	watermarks              map[shared.ObjectID]storage.StripeVersion
-	failedObjects           map[shared.ObjectID]struct{}
-	trace                   shared.TraceRecorder
-	metricsPublisher        metrics.Publisher
-	metricsPublisherMu      sync.RWMutex
-	metricsEventsMu         sync.Mutex
-	metricsPendingEvents    []metrics.Event
-	metricsDispatching      bool
-	versionKeysByObject     map[shared.ObjectID]map[stripeIDKey]struct{}
-	stripeLockCountByObject map[shared.ObjectID]uint64
-	orphans                 map[shared.ObjectID][]chunkLocation
+	mapMu                         sync.RWMutex
+	stripeLocks                   map[stripeIDKey]*stripeLockEntry
+	versionLocks                  map[versionIDKey]*versionLockEntry
+	ios                           []*physicalio.IO
+	logger                        *slog.Logger
+	objects                       map[shared.ObjectID]map[storage.StripeID]*stripeInfo
+	versions                      map[stripeIDKey]map[storage.StripeVersion]*versionInfo
+	watermarks                    map[shared.ObjectID]storage.StripeVersion
+	failedObjects                 map[shared.ObjectID]struct{}
+	trace                         shared.TraceRecorder
+	metricsPublisher              metrics.Publisher
+	metricsPublisherMu            sync.RWMutex
+	metricsEventsMu               sync.Mutex
+	metricsPendingEvents          []metrics.Event
+	metricsDispatching            bool
+	metricsPendingIntegrityErrors uint64
+	versionKeysByObject           map[shared.ObjectID]map[stripeIDKey]struct{}
+	stripeLockCountByObject       map[shared.ObjectID]uint64
+	orphans                       map[shared.ObjectID][]chunkLocation
 }
 type stripeIDKey struct {
 	objectID shared.ObjectID
@@ -70,6 +71,7 @@ type chunkLocation struct {
 	data        []byte
 	totalLength uint64
 	sizeBytes   uint64
+	missing     bool
 }
 
 func New(request NewRequest) (NewResponse, error) {
@@ -280,11 +282,17 @@ func (d *Distribution) selectObjectVersionsLocked(objectID shared.ObjectID) {
 		delete(d.watermarks, objectID)
 	}
 
+	if _, exists := d.objects[objectID]; exists {
+		d.enqueueMetricsEvents(metrics.DistributionObjectIndexChanged{ObjectID: objectID, Present: false})
+	}
+	for stripeID, stripe := range d.objects[objectID] {
+		d.enqueueMetricsEvents(metrics.DistributionCurrentStripeChanged{ObjectID: objectID, StripeID: stripeID, Present: false})
+		d.enqueueStripeClassification(objectID, stripeID, stripe, false)
+	}
 	delete(d.objects, objectID)
 	for key := range d.versionKeysByObject[objectID] {
 		d.selectStripeVersionLocked(key, watermark, hasWatermark)
 	}
-	d.captureObjectMetricsLocked(objectID)
 }
 
 // selectStripeVersionLocked reconstructs one Stripe selection from its known
@@ -311,6 +319,10 @@ func (d *Distribution) selectStripeVersionLocked(key stripeIDKey, watermark stor
 	}
 	if selectedInfo == nil {
 		if stripes := d.objects[key.objectID]; stripes != nil {
+			if existing, exists := stripes[key.stripeID]; exists {
+				d.enqueueMetricsEvents(metrics.DistributionCurrentStripeChanged{ObjectID: key.objectID, StripeID: key.stripeID, Present: false})
+				d.enqueueStripeClassification(key.objectID, key.stripeID, existing, false)
+			}
 			delete(stripes, key.stripeID)
 			if len(stripes) == 0 {
 				delete(d.objects, key.objectID)
@@ -318,14 +330,20 @@ func (d *Distribution) selectStripeVersionLocked(key stripeIDKey, watermark stor
 		}
 	} else {
 		stripes := d.objects[key.objectID]
+		if _, exists := stripes[key.stripeID]; !exists {
+			d.enqueueMetricsEvents(metrics.DistributionCurrentStripeChanged{ObjectID: key.objectID, StripeID: key.stripeID, Present: true})
+		}
 		if stripes == nil {
+			d.enqueueMetricsEvents(metrics.DistributionObjectIndexChanged{ObjectID: key.objectID, Present: true})
 			stripes = make(map[storage.StripeID]*stripeInfo)
 			d.objects[key.objectID] = stripes
 		}
-		stripes[key.stripeID] = &stripeInfo{
+		selectedStripe := &stripeInfo{
 			version: selected, method: selectedInfo.method, chunkSize: selectedInfo.chunkSize,
 			chunks: cloneChunks(selectedInfo.chunks),
 		}
+		stripes[key.stripeID] = selectedStripe
+		d.enqueueStripeClassification(key.objectID, key.stripeID, selectedStripe, true)
 	}
 }
 
@@ -344,17 +362,23 @@ func (d *Distribution) commitStripeSetSelectionLocked(objectID shared.ObjectID, 
 
 	stripes := d.objects[objectID]
 	if stripes == nil {
+		d.enqueueMetricsEvents(metrics.DistributionObjectIndexChanged{ObjectID: objectID, Present: true})
 		stripes = make(map[storage.StripeID]*stripeInfo)
 		d.objects[objectID] = stripes
 	}
 	d.watermarks[objectID] = version
 	for _, stripeID := range stripeIDs {
 		key := stripeIDKey{objectID: objectID, stripeID: stripeID}
+		if _, exists := stripes[stripeID]; !exists {
+			d.enqueueMetricsEvents(metrics.DistributionCurrentStripeChanged{ObjectID: objectID, StripeID: stripeID, Present: true})
+		}
 		candidate := d.versions[key][version]
-		stripes[stripeID] = &stripeInfo{
+		selectedStripe := &stripeInfo{
 			version: version, method: candidate.method, chunkSize: candidate.chunkSize,
 			chunks: cloneChunks(candidate.chunks),
 		}
+		stripes[stripeID] = selectedStripe
+		d.enqueueStripeClassification(objectID, stripeID, selectedStripe, true)
 	}
 	return nil
 }
@@ -466,8 +490,15 @@ func (d *Distribution) SetMetricsPublisher(publisher metrics.Publisher) {
 		return
 	}
 	d.metricsPublisher = publisher
+	pendingIntegrityErrors := d.metricsPendingIntegrityErrors
+	if publisher != nil {
+		d.metricsPendingIntegrityErrors = 0
+	}
 	d.metricsPublisherMu.Unlock()
 	if publisher != nil {
+		if pendingIntegrityErrors > 0 {
+			d.enqueueMetricsEvents(metrics.DistributionIntegrityErrorObserved{Count: pendingIntegrityErrors})
+		}
 		objectIDs := make(map[shared.ObjectID]struct{})
 		for objectID := range d.objects {
 			objectIDs[objectID] = struct{}{}
@@ -481,8 +512,32 @@ func (d *Distribution) SetMetricsPublisher(publisher metrics.Publisher) {
 		for objectID := range d.stripeLockCountByObject {
 			objectIDs[objectID] = struct{}{}
 		}
+		for key, versions := range d.versions {
+			for versionNo, version := range versions {
+				d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: key.objectID, StripeID: key.stripeID, Version: versionNo, Present: true})
+				d.enqueueVersionState(key.objectID, key.stripeID, versionNo, version, true)
+				for chunk, location := range version.chunks {
+					d.enqueueVersionChunk(key.objectID, key.stripeID, versionNo, chunk, location, true)
+				}
+				for chunk := range version.missing {
+					d.enqueueVersionMissing(key.objectID, key.stripeID, versionNo, chunk, true)
+				}
+			}
+		}
+		for objectID, stripes := range d.objects {
+			d.enqueueMetricsEvents(metrics.DistributionObjectIndexChanged{ObjectID: objectID, Present: true})
+			for stripeID, stripe := range stripes {
+				d.enqueueMetricsEvents(metrics.DistributionCurrentStripeChanged{ObjectID: objectID, StripeID: stripeID, Present: true})
+				d.enqueueStripeClassification(objectID, stripeID, stripe, true)
+			}
+		}
+		for objectID, locations := range d.orphans {
+			for _, location := range locations {
+				d.enqueueMetricsEvents(metrics.DistributionOrphanChanged{FileKey: location.key, DriveIndex: location.ioIndex, Present: true})
+			}
+			objectIDs[objectID] = struct{}{}
+		}
 		for objectID := range objectIDs {
-			d.captureObjectMetricsLocked(objectID)
 			d.enqueueMetricsEvents(metrics.DistributionStripeLockCountChanged{ObjectID: objectID, Count: d.stripeLockCountByObject[objectID]})
 		}
 	}
@@ -505,22 +560,8 @@ func (d *Distribution) publishMetricsEvent(ctx context.Context, event metrics.Ev
 	}
 }
 
-func (d *Distribution) publishPhysicalFileRemoved(ctx context.Context, location chunkLocation) {
-	d.mapMu.RLock()
-	missing := false
-	key := stripeIDKey{objectID: location.key.ObjectID, stripeID: location.key.StripeID}
-	if versions := d.versions[key]; versions != nil {
-		if version := versions[location.key.StripeVersion]; version != nil {
-			for number, existing := range version.chunks {
-				if existing.key == location.key && existing.ioIndex == location.ioIndex {
-					_, missing = version.missing[number]
-					break
-				}
-			}
-		}
-	}
-	d.mapMu.RUnlock()
-	if missing {
+func (d *Distribution) publishPhysicalFileRemoved(location chunkLocation) {
+	if location.missing {
 		d.enqueueMetricsEvents(metrics.PhysicalFileRemovedMissing{FileKey: location.key})
 	} else {
 		d.enqueueMetricsEvents(metrics.PhysicalFileRemoved{FileKey: location.key})

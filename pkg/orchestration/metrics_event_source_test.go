@@ -155,3 +155,50 @@ func TestRuntimeContributionPublishesAfterSourceLockRelease(t *testing.T) {
 		t.Fatal("Orchestration published a Metrics event while its source lock was held")
 	}
 }
+
+func TestObjectAndHeaderMembershipPublishIdentityFactsOnlyForTransitions(t *testing.T) {
+	publisher := &recordingMetricsPublisher{}
+	layer := &Orchestration{metrics: newRuntimeMetricsSources(), metricsPublisher: publisher}
+	objectID, err := shared.NewObjectID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	headerID, err := shared.NewObjectID()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	layer.putObject(objectID, nil)
+	layer.putObject(objectID, nil) // replacement is not a membership transition.
+	layer.deleteObject(objectID)
+	layer.deleteObject(objectID) // absent deletion is a no-op.
+	layer.putHeader(headerID, header{})
+	layer.putHeader(headerID, header{}) // replacement is not a membership transition.
+	layer.deleteHeader(headerID)
+	layer.deleteHeader(headerID)
+
+	events := publisher.snapshot()
+	if len(events) != 4 {
+		t.Fatalf("published %d events, want four identity transitions: %#v", len(events), events)
+	}
+	want := []struct {
+		objectID shared.ObjectID
+		present  bool
+		header   bool
+	}{
+		{objectID, true, false}, {objectID, false, false}, {headerID, true, true}, {headerID, false, true},
+	}
+	for index, expected := range want {
+		if expected.header {
+			event, ok := events[index].(metrics.OrchestrationHeaderMembershipChanged)
+			if !ok || event.ObjectID != expected.objectID || event.Present != expected.present {
+				t.Fatalf("event[%d] = %#v", index, events[index])
+			}
+		} else {
+			event, ok := events[index].(metrics.OrchestrationObjectMembershipChanged)
+			if !ok || event.ObjectID != expected.objectID || event.Present != expected.present {
+				t.Fatalf("event[%d] = %#v", index, events[index])
+			}
+		}
+	}
+}

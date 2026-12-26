@@ -349,7 +349,10 @@ func TestInventoryInitializeFromCompleteRegisteredFileKeys(t *testing.T) {
 }
 
 func TestInventoryAcceptsPointerEventsForEveryEventKind(t *testing.T) {
-	objectID := inventoryObjectID(14)
+	objectID, err := shared.NewObjectID()
+	if err != nil {
+		t.Fatal(err)
+	}
 	base := mirrorFile(objectID, 1, 1, 1)
 	extra := mirrorFile(objectID, 2, 1, 1)
 	inventory := NewInventory()
@@ -366,6 +369,8 @@ func TestInventoryAcceptsPointerEventsForEveryEventKind(t *testing.T) {
 		&PhysicalFileMissingConfirmed{FileKey: extra},
 		&PhysicalFileRemovedMissing{FileKey: extra},
 		&NamespaceUnlinked{ObjectID: objectID},
+		&OrchestrationObjectMembershipChanged{ObjectID: objectID, Present: true},
+		&OrchestrationHeaderMembershipChanged{ObjectID: objectID, Present: true},
 	}
 	for index, event := range events {
 		result := applyInventoryEventForTest(t, inventory, fmt.Sprintf("pointer-%d", index+1), uint64(index+1), event)
@@ -729,6 +734,118 @@ func TestInventoryInitializeRuntimeStateRetainsGroupedCleanupDetailsAtInventoryR
 	}
 }
 
+// MetricsEventContractTest: orchestration-object-membership-changed
+// MetricsEventContractTest: orchestration-header-membership-changed
+func TestOrchestrationMembershipFactsAreIdentityBasedAndIdempotent(t *testing.T) {
+	objectID, err := shared.NewObjectID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	headerID, err := shared.NewObjectID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := inventory.InitializeRuntimeState([]RuntimeContribution{{
+		SourceID:             "namespace",
+		Values:               RuntimeValues{NamespaceObjectCount: 1, HeaderIndexEntries: 1},
+		NamespaceObjectIDs:   []shared.ObjectID{objectID},
+		HeaderIndexObjectIDs: []shared.ObjectID{headerID},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	result := applyInventoryEventForTest(t, inventory, "object-duplicate-add", 1, OrchestrationObjectMembershipChanged{ObjectID: objectID, Present: true})
+	if result.Changed {
+		t.Fatal("duplicate Object membership changed the aggregate")
+	}
+	result = applyInventoryEventForTest(t, inventory, "header-duplicate-add", 2, OrchestrationHeaderMembershipChanged{ObjectID: headerID, Present: true})
+	if result.Changed {
+		t.Fatal("duplicate Header membership changed the aggregate")
+	}
+	result = applyInventoryEventForTest(t, inventory, "object-remove", 3, OrchestrationObjectMembershipChanged{ObjectID: objectID, Present: false})
+	if !result.Changed {
+		t.Fatal("Object removal was not applied")
+	}
+	result = applyInventoryEventForTest(t, inventory, "object-duplicate-remove", 4, OrchestrationObjectMembershipChanged{ObjectID: objectID, Present: false})
+	if result.Changed {
+		t.Fatal("duplicate Object removal changed the aggregate")
+	}
+	result = applyInventoryEventForTest(t, inventory, "header-remove", 5, OrchestrationHeaderMembershipChanged{ObjectID: headerID, Present: false})
+	if !result.Changed {
+		t.Fatal("Header removal was not applied")
+	}
+	result = applyInventoryEventForTest(t, inventory, "header-duplicate-remove", 6, OrchestrationHeaderMembershipChanged{ObjectID: headerID, Present: false})
+	if result.Changed {
+		t.Fatal("duplicate Header removal changed the aggregate")
+	}
+
+	snapshot, err := inventory.GetSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Runtime.NamespaceObjectCount != 0 || snapshot.Runtime.HeaderIndexEntries != 0 {
+		t.Fatalf("membership aggregates after removal = namespace:%d header:%d", snapshot.Runtime.NamespaceObjectCount, snapshot.Runtime.HeaderIndexEntries)
+	}
+}
+
+func TestOrchestrationMembershipFactsKeepObjectAndHeaderIndexesIndependent(t *testing.T) {
+	objectID, err := shared.NewObjectID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := inventory.InitializeRuntimeState(nil); err != nil {
+		t.Fatal(err)
+	}
+	applyInventoryEventForTest(t, inventory, "object-add", 1, OrchestrationObjectMembershipChanged{ObjectID: objectID, Present: true})
+	snapshot, err := inventory.GetSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Runtime.NamespaceObjectCount != 1 || snapshot.Runtime.HeaderIndexEntries != 0 {
+		t.Fatalf("Object membership leaked into Header index: %+v", snapshot.Runtime)
+	}
+	applyInventoryEventForTest(t, inventory, "header-add", 2, OrchestrationHeaderMembershipChanged{ObjectID: objectID, Present: true})
+	snapshot, err = inventory.GetSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Runtime.NamespaceObjectCount != 1 || snapshot.Runtime.HeaderIndexEntries != 1 {
+		t.Fatalf("independent membership aggregates = %+v", snapshot.Runtime)
+	}
+}
+
+func TestInventoryInitializeRuntimeStateRejectsIncompleteNamespaceIdentitySnapshot(t *testing.T) {
+	objectID, err := shared.NewObjectID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	err = inventory.InitializeRuntimeState([]RuntimeContribution{{
+		SourceID:                          "namespace",
+		Values:                            RuntimeValues{NamespaceObjectCount: 2, HeaderIndexEntries: 1},
+		NamespaceObjectIDs:                []shared.ObjectID{objectID},
+		HeaderIndexObjectIDs:              []shared.ObjectID{objectID},
+		NamespaceIdentitySnapshotComplete: true,
+	}})
+	if !errors.Is(err, ErrRuntimeInitialStateInvalid) {
+		t.Fatalf("InitializeRuntimeState error = %v", err)
+	}
+	if inventory.runtimeInitialized || len(inventory.orchestrationObjectIDs) != 0 || len(inventory.orchestrationHeaderIDs) != 0 {
+		t.Fatal("rejected identity snapshot partially mutated reducer bootstrap state")
+	}
+}
+
 func TestInventoryInitializeRuntimeStateRejectsCleanupDetailsWithoutMatchingSource(t *testing.T) {
 	inventory := NewInventory()
 	if err := inventory.Initialize(nil); err != nil {
@@ -745,8 +862,6 @@ func TestInventoryInitializeRuntimeStateRejectsCleanupDetailsWithoutMatchingSour
 // MetricsEventContractTest: distribution-chunk-operation-completed
 // MetricsEventContractTest: distribution-integrity-error-observed
 // MetricsEventContractTest: distribution-recovery-completed
-// MetricsEventContractTest: distribution-cache-contribution-replaced
-// MetricsEventContractTest: distribution-stripe-summary-contribution-replaced
 func TestInventoryReducesAllDiagnosticDomainEvents(t *testing.T) {
 	inventory := NewInventory()
 	if err := inventory.Initialize(nil); err != nil {
@@ -815,34 +930,266 @@ func TestDomainOperationRejectsInvalidDriveIdentityAndOperation(t *testing.T) {
 	}
 }
 
-func TestDistributionContributionEventsReplaceRetainedAggregates(t *testing.T) {
+// MetricsEventContractTest: distribution-orphan-changed
+func TestDistributionOrphanEventsRetainDetailsAndDriveCounts(t *testing.T) {
 	inventory := NewInventory()
 	if err := inventory.Initialize(nil); err != nil {
 		t.Fatal(err)
 	}
-	cacheA := DistributionCacheContribution{ObjectIndexEntries: 1, StripeIndexEntries: 2, VersionIndexEntries: 3, CachedChunkCount: 4, CachedChunkBytes: 4096}
-	stripeA := DistributionStripeContribution{ObjectCount: 1, StripeCount: 2, RecoverableStripeCount: 1, UnrecoverableStripeCount: 1, RecoverableVersionCount: 2, MissingChunkCount: 1}
-	applyInventoryEventForTest(t, inventory, "cache-a", 1, DistributionCacheContributionChanged{SourceID: "object-a", Contribution: cacheA})
-	applyInventoryEventForTest(t, inventory, "stripe-a", 2, DistributionStripeContributionChanged{SourceID: "object-a", Contribution: stripeA})
-	cacheB := DistributionCacheContribution{ObjectIndexEntries: 1, StripeIndexEntries: 3, VersionIndexEntries: 4, CachedChunkCount: 5, CachedChunkBytes: 8192}
-	stripeB := DistributionStripeContribution{ObjectCount: 1, StripeCount: 3, RecoverableStripeCount: 2, UnrecoverableStripeCount: 1, RecoverableVersionCount: 3, MissingChunkCount: 2}
-	applyInventoryEventForTest(t, inventory, "cache-b", 3, DistributionCacheContributionChanged{SourceID: "object-a", Contribution: cacheB})
-	applyInventoryEventForTest(t, inventory, "stripe-b", 4, DistributionStripeContributionChanged{SourceID: "object-a", Contribution: stripeB})
+	objectID, err := shared.ParseObjectID("12345678-9abc-4def-8abc-1234567890ab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := mirrorFile(objectID, 4, 2, 1)
+	second := mirrorFile(objectID, 5, 3, 2)
+	applyInventoryEventForTest(t, inventory, "orphan-add-first", 1, DistributionOrphanChanged{FileKey: first, DriveIndex: 2, Present: true})
+	applyInventoryEventForTest(t, inventory, "orphan-add-second", 2, DistributionOrphanChanged{FileKey: second, DriveIndex: 1, Present: true})
+	// Repeated add/remove notifications must not drift the retained counters.
+	duplicateAdd := applyInventoryEventForTest(t, inventory, "orphan-add-duplicate", 3, DistributionOrphanChanged{FileKey: first, DriveIndex: 2, Present: true})
+	if duplicateAdd.Changed {
+		t.Fatal("duplicate orphan add changed retained state")
+	}
+	metricsSnapshot, err := inventory.GetDistributionMetrics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if metricsSnapshot.Cache.OrphanChunkEntries != 2 || metricsSnapshot.Stripes.OrphanChunkCount != 2 || len(metricsSnapshot.OrphanChunksByDrive) != 2 || metricsSnapshot.OrphanChunksByDrive[0] != (DistributionDriveOrphanMetrics{DriveIndex: 1, OrphanChunkCount: 1}) || metricsSnapshot.OrphanChunksByDrive[1] != (DistributionDriveOrphanMetrics{DriveIndex: 2, OrphanChunkCount: 1}) {
+		t.Fatalf("orphan drive counts = %+v", metricsSnapshot.OrphanChunksByDrive)
+	}
+	details, err := inventory.GetDistributionOrphans()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(details) != 2 || details[0].Key != second || details[1].Key != first {
+		t.Fatalf("orphan details = %+v", details)
+	}
+	applyInventoryEventForTest(t, inventory, "orphan-remove-first", 4, DistributionOrphanChanged{FileKey: first, DriveIndex: 2, Present: false})
+	duplicateRemove := applyInventoryEventForTest(t, inventory, "orphan-remove-duplicate", 5, DistributionOrphanChanged{FileKey: first, DriveIndex: 2, Present: false})
+	if duplicateRemove.Changed {
+		t.Fatal("duplicate orphan removal changed retained state")
+	}
+	details, err = inventory.GetDistributionOrphans()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(details) != 1 || details[0].Key != second {
+		t.Fatalf("orphan details after removal = %+v", details)
+	}
+	metricsSnapshot, err = inventory.GetDistributionMetrics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if metricsSnapshot.Cache.OrphanChunkEntries != 1 || metricsSnapshot.Stripes.OrphanChunkCount != 1 {
+		t.Fatalf("orphan aggregate after removal = cache:%d stripes:%d", metricsSnapshot.Cache.OrphanChunkEntries, metricsSnapshot.Stripes.OrphanChunkCount)
+	}
+}
+
+// MetricsEventContractTest: distribution-chunk-cache-residency-changed
+func TestDistributionChunkCacheResidencyEventsApplyByteDeltas(t *testing.T) {
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	objectID, err := shared.ParseObjectID("12345678-9abc-4def-8abc-1234567890ab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := DistributionChunkCacheResidencyChanged{ObjectID: objectID, StripeID: 3, Version: 2, ChunkIndex: 1, Source: DistributionChunkCacheVersion, ByteLength: 10, Present: true}
+	applyInventoryEventForTest(t, inventory, "cache-add", 1, event)
 	aggregate, err := inventory.GetDistributionAggregate()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if aggregate.Cache != cacheB || aggregate.Stripes != stripeB {
-		t.Fatalf("replacement did not remove old contribution: %+v", aggregate)
+	if aggregate.Cache.CachedChunkCount != 1 || aggregate.Cache.CachedChunkBytes != 10 {
+		t.Fatalf("cache aggregate after add = %+v", aggregate.Cache)
 	}
-	applyInventoryEventForTest(t, inventory, "cache-remove", 5, DistributionCacheContributionChanged{SourceID: "object-a"})
-	applyInventoryEventForTest(t, inventory, "stripe-remove", 6, DistributionStripeContributionChanged{SourceID: "object-a"})
+	event.ByteLength = 15
+	applyInventoryEventForTest(t, inventory, "cache-resize", 2, event)
 	aggregate, err = inventory.GetDistributionAggregate()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if aggregate.Cache != (DistributionCacheContribution{}) || aggregate.Stripes != (DistributionStripeContribution{}) {
-		t.Fatalf("zero contribution did not remove source: %+v", aggregate)
+	if aggregate.Cache.CachedChunkCount != 1 || aggregate.Cache.CachedChunkBytes != 15 {
+		t.Fatalf("cache aggregate after resize = %+v", aggregate.Cache)
+	}
+	event.Present = false
+	applyInventoryEventForTest(t, inventory, "cache-remove", 3, event)
+	aggregate, err = inventory.GetDistributionAggregate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if aggregate.Cache.CachedChunkCount != 0 || aggregate.Cache.CachedChunkBytes != 0 {
+		t.Fatalf("cache aggregate after removal = %+v", aggregate.Cache)
+	}
+}
+
+// MetricsEventContractTest: distribution-version-membership-changed
+func TestDistributionVersionMembershipEventsUpdateCacheCount(t *testing.T) {
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	objectID, err := shared.ParseObjectID("12345678-9abc-4def-8abc-1234567890ab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := DistributionVersionMembershipChanged{ObjectID: objectID, StripeID: 7, Version: 2, Present: true}
+	applyInventoryEventForTest(t, inventory, "version-add", 1, event)
+	duplicate := applyInventoryEventForTest(t, inventory, "version-add-duplicate", 2, event)
+	if duplicate.Changed {
+		t.Fatal("duplicate Version add changed retained state")
+	}
+	aggregate, err := inventory.GetDistributionAggregate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if aggregate.Cache.VersionIndexEntries != 1 {
+		t.Fatalf("Version index count after add = %d", aggregate.Cache.VersionIndexEntries)
+	}
+	event.Present = false
+	applyInventoryEventForTest(t, inventory, "version-remove", 3, event)
+	aggregate, err = inventory.GetDistributionAggregate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if aggregate.Cache.VersionIndexEntries != 0 {
+		t.Fatalf("Version index count after removal = %d", aggregate.Cache.VersionIndexEntries)
+	}
+}
+
+// MetricsEventContractTest: distribution-object-index-changed
+// MetricsEventContractTest: distribution-current-stripe-changed
+func TestDistributionObjectAndStripeIndexEventsUpdateCacheCounts(t *testing.T) {
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	objectID, err := shared.ParseObjectID("12345678-9abc-4def-8abc-1234567890ab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	applyInventoryEventForTest(t, inventory, "object-index-add", 1, DistributionObjectIndexChanged{ObjectID: objectID, Present: true})
+	applyInventoryEventForTest(t, inventory, "stripe-index-add-a", 2, DistributionCurrentStripeChanged{ObjectID: objectID, StripeID: 3, Present: true})
+	applyInventoryEventForTest(t, inventory, "stripe-index-add-b", 3, DistributionCurrentStripeChanged{ObjectID: objectID, StripeID: 4, Present: true})
+	aggregate, err := inventory.GetDistributionAggregate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if aggregate.Cache.ObjectIndexEntries != 1 || aggregate.Cache.StripeIndexEntries != 2 {
+		t.Fatalf("cache index counts after additions = %+v", aggregate.Cache)
+	}
+	applyInventoryEventForTest(t, inventory, "stripe-index-remove-a", 4, DistributionCurrentStripeChanged{ObjectID: objectID, StripeID: 3, Present: false})
+	applyInventoryEventForTest(t, inventory, "stripe-index-remove-b", 5, DistributionCurrentStripeChanged{ObjectID: objectID, StripeID: 4, Present: false})
+	applyInventoryEventForTest(t, inventory, "object-index-remove", 6, DistributionObjectIndexChanged{ObjectID: objectID, Present: false})
+	aggregate, err = inventory.GetDistributionAggregate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if aggregate.Cache.ObjectIndexEntries != 0 || aggregate.Cache.StripeIndexEntries != 0 {
+		t.Fatalf("cache index counts after removals = %+v", aggregate.Cache)
+	}
+}
+
+func TestDistributionObjectAndStripeCountsUseUnionOfAllSources(t *testing.T) {
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	objectID, err := shared.ParseObjectID("12345678-9abc-4def-8abc-1234567890ab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fileKey := storage.FileKey{ObjectID: objectID, StripeID: 5, StripeVersion: 2}
+	applyInventoryEventForTest(t, inventory, "union-current-object-add", 1, DistributionObjectIndexChanged{ObjectID: objectID, Present: true})
+	applyInventoryEventForTest(t, inventory, "union-current-stripe-add", 2, DistributionCurrentStripeChanged{ObjectID: objectID, StripeID: 5, Present: true})
+	applyInventoryEventForTest(t, inventory, "union-version-add", 3, DistributionVersionMembershipChanged{ObjectID: objectID, StripeID: 5, Version: 2, Present: true})
+	applyInventoryEventForTest(t, inventory, "union-orphan-add", 4, DistributionOrphanChanged{FileKey: fileKey, DriveIndex: 1, Present: true})
+	assertUnion := func(wantObjects, wantStripes uint64) {
+		t.Helper()
+		aggregate, err := inventory.GetDistributionAggregate()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if aggregate.Stripes.ObjectCount != wantObjects || aggregate.Stripes.StripeCount != wantStripes {
+			t.Fatalf("Object/Stripe union = %d/%d, want %d/%d", aggregate.Stripes.ObjectCount, aggregate.Stripes.StripeCount, wantObjects, wantStripes)
+		}
+	}
+	assertUnion(1, 1)
+	applyInventoryEventForTest(t, inventory, "union-current-object-remove", 5, DistributionObjectIndexChanged{ObjectID: objectID, Present: false})
+	applyInventoryEventForTest(t, inventory, "union-current-stripe-remove", 6, DistributionCurrentStripeChanged{ObjectID: objectID, StripeID: 5, Present: false})
+	assertUnion(1, 1)
+	applyInventoryEventForTest(t, inventory, "union-version-remove", 7, DistributionVersionMembershipChanged{ObjectID: objectID, StripeID: 5, Version: 2, Present: false})
+	assertUnion(1, 1)
+	applyInventoryEventForTest(t, inventory, "union-orphan-remove", 8, DistributionOrphanChanged{FileKey: fileKey, DriveIndex: 1, Present: false})
+	assertUnion(0, 0)
+}
+
+func TestDistributionOrphanEventRetainsMalformedFileKey(t *testing.T) {
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	malformed := storage.FileKey{ObjectID: inventoryObjectID(1), StripeID: 9, StripeVersion: 4}
+	applyInventoryEventForTest(t, inventory, "malformed-orphan", 1, DistributionOrphanChanged{FileKey: malformed, DriveIndex: 0, Present: true})
+	details, err := inventory.GetDistributionOrphans()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(details) != 1 || details[0].Key != malformed {
+		t.Fatalf("malformed orphan was not retained: %+v", details)
+	}
+}
+
+// MetricsEventContractTest: distribution-version-state-changed
+// MetricsEventContractTest: distribution-version-chunk-changed
+// MetricsEventContractTest: distribution-version-missing-changed
+// MetricsEventContractTest: distribution-version-classification-changed
+// MetricsEventContractTest: distribution-stripe-classification-changed
+func TestDistributionVersionAndStripeFactsUpdateSummaryByDelta(t *testing.T) {
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	objectID, err := shared.NewObjectID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := DistributionVersionStateChanged{ObjectID: objectID, StripeID: 5, Version: 2, LayoutType: "M", NumChunks: 3, ExpectedChunkCount: 3, Recoverable: true, Present: true}
+	applyInventoryEventForTest(t, inventory, "version-state", 1, base)
+	fileKey := storage.FileKey{ObjectID: objectID, StripeID: 5, StripeVersion: 2, LayoutID: storage.LayoutID{Type: storage.LayoutType('M'), DriveCount: 3, Role: storage.ChunkRoleData, Index: 1}}
+	applyInventoryEventForTest(t, inventory, "chunk-a", 2, DistributionVersionChunkChanged{ObjectID: objectID, StripeID: 5, Version: 2, ChunkIndex: 0, FileKey: fileKey, Present: true, SizeBytes: 128})
+	fileKey.LayoutID.Index = 2
+	applyInventoryEventForTest(t, inventory, "chunk-b", 3, DistributionVersionChunkChanged{ObjectID: objectID, StripeID: 5, Version: 2, ChunkIndex: 1, FileKey: fileKey, Present: true, SizeBytes: 128})
+	applyInventoryEventForTest(t, inventory, "missing-b", 4, DistributionVersionMissingChanged{ObjectID: objectID, StripeID: 5, Version: 2, ChunkIndex: 1, Missing: true})
+	applyInventoryEventForTest(t, inventory, "version-classification", 5, DistributionVersionClassificationChanged{ObjectID: objectID, StripeID: 5, Version: 2, Invalid: true, Recoverable: false})
+	applyInventoryEventForTest(t, inventory, "stripe-classification", 6, DistributionStripeClassificationChanged{ObjectID: objectID, StripeID: 5, Version: 2, Present: true, Recoverable: false, Corrupted: true})
+	aggregate, err := inventory.GetDistributionAggregate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := DistributionStripeAggregate{UnrecoverableStripeCount: 1, CorruptedStripeCount: 1, UnrecoverableVersionCount: 1, IncompleteVersionCount: 1, MissingChunkCount: 2}
+	if aggregate.Stripes != want {
+		t.Fatalf("delta summary mismatch: got %+v want %+v", aggregate.Stripes, want)
+	}
+	details, err := inventory.GetDistributionDetails()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(details.Objects) != 1 || len(details.Objects[0].Stripes) != 1 {
+		t.Fatalf("reducer detail membership mismatch: %+v", details.Objects)
+	}
+	stripeDetail := details.Objects[0].Stripes[0]
+	if stripeDetail.PresentChunkCount != 2 || len(stripeDetail.RegisteredFileKeys) != 2 || len(stripeDetail.MissingChunkIndexes) != 1 || !stripeDetail.Current || !stripeDetail.Corrupted {
+		t.Fatalf("reducer detail facts mismatch: %+v", stripeDetail)
+	}
+	applyInventoryEventForTest(t, inventory, "version-remove", 7, DistributionVersionStateChanged{ObjectID: objectID, StripeID: 5, Version: 2, LayoutType: "M", NumChunks: 3, ExpectedChunkCount: 3, Present: false})
+	applyInventoryEventForTest(t, inventory, "stripe-remove", 8, DistributionStripeClassificationChanged{ObjectID: objectID, StripeID: 5, Present: false})
+	aggregate, err = inventory.GetDistributionAggregate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if aggregate.Stripes != (DistributionStripeAggregate{}) {
+		t.Fatalf("removal left stale summary: %+v", aggregate.Stripes)
 	}
 }
 

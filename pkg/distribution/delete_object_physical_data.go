@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/shared"
 )
 
@@ -48,15 +49,34 @@ func (d *Distribution) deleteObjectPhysicalData(ctx context.Context, objectID sh
 	}
 
 	d.mapMu.Lock()
+	if _, exists := d.objects[objectID]; exists {
+		d.enqueueMetricsEvents(metrics.DistributionObjectIndexChanged{ObjectID: objectID, Present: false})
+	}
+	for stripeID, stripe := range d.objects[objectID] {
+		for chunk, location := range stripe.chunks {
+			d.enqueueChunkCacheResidency(objectID, stripeID, stripe.version, chunk, metrics.DistributionChunkCacheCurrent, location, false)
+		}
+		d.enqueueMetricsEvents(metrics.DistributionCurrentStripeChanged{ObjectID: objectID, StripeID: stripeID, Present: false})
+		d.enqueueStripeClassification(objectID, stripeID, stripe, false)
+	}
 	delete(d.objects, objectID)
 	delete(d.watermarks, objectID)
 	delete(d.failedObjects, objectID)
 	for key := range d.versionKeysByObject[objectID] {
+		for versionID, version := range d.versions[key] {
+			for chunk, location := range version.chunks {
+				d.enqueueChunkCacheResidency(objectID, key.stripeID, versionID, chunk, metrics.DistributionChunkCacheVersion, location, false)
+			}
+			d.enqueueVersionState(objectID, key.stripeID, versionID, version, false)
+			d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: objectID, StripeID: key.stripeID, Version: versionID, Present: false})
+		}
 		delete(d.versions, key)
 	}
 	delete(d.versionKeysByObject, objectID)
+	for _, location := range d.orphans[objectID] {
+		d.enqueueMetricsEvents(metrics.DistributionOrphanChanged{FileKey: location.key, DriveIndex: location.ioIndex, Present: false})
+	}
 	delete(d.orphans, objectID)
-	d.captureObjectMetricsLocked(objectID)
 	d.mapMu.Unlock()
 	return deletedFiles, nil
 }

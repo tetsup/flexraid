@@ -124,7 +124,7 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 			d.recordRecovery(false)
 			d.mapMu.Lock()
 			info.corrupted = true
-			d.captureObjectMetricsLocked(request.ObjectID)
+			d.enqueueStripeClassification(request.ObjectID, request.StripeID, info, true)
 			d.mapMu.Unlock()
 			markUnrecoverableAfterUnlock = true
 			return response, ErrDataCorrupted
@@ -134,7 +134,7 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 			d.recordRecovery(false)
 			d.mapMu.Lock()
 			info.corrupted = true
-			d.captureObjectMetricsLocked(request.ObjectID)
+			d.enqueueStripeClassification(request.ObjectID, request.StripeID, info, true)
 			d.mapMu.Unlock()
 			markUnrecoverableAfterUnlock = true
 			return response, ErrDataCorrupted
@@ -146,7 +146,7 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 	if restoreErr != nil {
 		d.mapMu.Lock()
 		info.corrupted = true
-		d.captureObjectMetricsLocked(request.ObjectID)
+		d.enqueueStripeClassification(request.ObjectID, request.StripeID, info, true)
 		d.mapMu.Unlock()
 		d.recordIntegrityError()
 		d.recordRecovery(false)
@@ -160,7 +160,7 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 		d.recordRecovery(true)
 		d.mapMu.Lock()
 		info.corrupted = true
-		d.captureObjectMetricsLocked(request.ObjectID)
+		d.enqueueStripeClassification(request.ObjectID, request.StripeID, info, true)
 		d.mapMu.Unlock()
 		d.logger.Warn("stripe recovered from missing chunks", "object_id", request.ObjectID.String(), "stripe_id", request.StripeID, "missing_chunks", len(missing))
 		d.repairStripe(request, info, missing, restored)
@@ -171,9 +171,9 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 		if versions := d.versions[key]; versions != nil {
 			if version := versions[info.version]; version != nil {
 				version.recoverable = true
+				d.enqueueVersionClassification(request.ObjectID, request.StripeID, info.version, version)
 			}
 		}
-		d.captureObjectMetricsLocked(request.ObjectID)
 		d.mapMu.Unlock()
 	}
 	return response, nil
@@ -186,10 +186,22 @@ func (d *Distribution) markChunkMissing(key stripeIDKey, version storage.StripeV
 			if selected.missing == nil {
 				selected.missing = make(map[chunkNo]struct{})
 			}
-			selected.missing[no] = struct{}{}
+			if _, exists := selected.missing[no]; !exists {
+				selected.missing[no] = struct{}{}
+				if location, exists := selected.chunks[no]; exists {
+					location.missing = true
+					selected.chunks[no] = location
+				}
+				if stripe := d.objects[key.objectID][key.stripeID]; stripe != nil && stripe.version == version {
+					if location, exists := stripe.chunks[no]; exists {
+						location.missing = true
+						stripe.chunks[no] = location
+					}
+				}
+				d.enqueueVersionMissing(key.objectID, key.stripeID, version, no, true)
+			}
 		}
 	}
-	d.captureObjectMetricsLocked(key.objectID)
 	d.mapMu.Unlock()
 }
 
@@ -197,10 +209,22 @@ func (d *Distribution) markChunkPresent(key stripeIDKey, version storage.StripeV
 	d.mapMu.Lock()
 	if versions := d.versions[key]; versions != nil {
 		if selected := versions[version]; selected != nil {
-			delete(selected.missing, no)
+			if _, exists := selected.missing[no]; exists {
+				delete(selected.missing, no)
+				if location, exists := selected.chunks[no]; exists {
+					location.missing = false
+					selected.chunks[no] = location
+				}
+				if stripe := d.objects[key.objectID][key.stripeID]; stripe != nil && stripe.version == version {
+					if location, exists := stripe.chunks[no]; exists {
+						location.missing = false
+						stripe.chunks[no] = location
+					}
+				}
+				d.enqueueVersionMissing(key.objectID, key.stripeID, version, no, false)
+			}
 		}
 	}
-	d.captureObjectMetricsLocked(key.objectID)
 	d.mapMu.Unlock()
 }
 
@@ -211,6 +235,7 @@ func (d *Distribution) markStripeUnrecoverableLocked(key stripeIDKey, versionNo 
 	if versions := d.versions[key]; versions != nil {
 		if version := versions[versionNo]; version != nil {
 			version.recoverable = false
+			d.enqueueVersionClassification(key.objectID, key.stripeID, versionNo, version)
 		}
 	}
 	if key.stripeID == 0 {
@@ -218,7 +243,9 @@ func (d *Distribution) markStripeUnrecoverableLocked(key stripeIDKey, versionNo 
 		// ordinary reads must not silently select an older watermark.
 		d.failedObjects[key.objectID] = struct{}{}
 	}
-	d.captureObjectMetricsLocked(key.objectID)
+	if stripe := d.objects[key.objectID][key.stripeID]; stripe != nil && stripe.version == versionNo {
+		d.enqueueMetricsEvents(metrics.DistributionStripeClassificationChanged{ObjectID: key.objectID, StripeID: key.stripeID, Version: versionNo, Present: true, Recoverable: false, Corrupted: true})
+	}
 	d.mapMu.Unlock()
 }
 
@@ -287,10 +314,13 @@ func (d *Distribution) repairStripe(request ReadStripeRequest, info *stripeInfo,
 				if versions := d.versions[stripeKey]; versions != nil {
 					if version := versions[info.version]; version != nil {
 						version.chunks[no] = location
-						delete(version.missing, no)
+						d.enqueueVersionChunk(request.ObjectID, request.StripeID, info.version, no, location, true)
+						if _, wasMissingNow := version.missing[no]; wasMissingNow {
+							delete(version.missing, no)
+							d.enqueueVersionMissing(request.ObjectID, request.StripeID, info.version, no, false)
+						}
 					}
 				}
-				d.captureObjectMetricsLocked(request.ObjectID)
 				d.mapMu.Unlock()
 				if wasMissing {
 					d.enqueueMetricsEvents(metrics.PhysicalFileRestored{FileKey: fileKey})
@@ -307,7 +337,7 @@ func (d *Distribution) repairStripe(request ReadStripeRequest, info *stripeInfo,
 	}
 	d.mapMu.Lock()
 	info.corrupted = false
-	d.captureObjectMetricsLocked(request.ObjectID)
+	d.enqueueStripeClassification(request.ObjectID, request.StripeID, info, true)
 	d.mapMu.Unlock()
 }
 func containsChunk(chunks []chunkNo, target chunkNo) bool {

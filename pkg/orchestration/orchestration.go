@@ -181,6 +181,26 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 		initial := make([]metrics.RuntimeContribution, 0, len(sourceIDs))
 		for _, sourceID := range sourceIDs {
 			contribution := metrics.RuntimeContribution{SourceID: sourceID, Values: runtimeValuesFromMemory(contributions[sourceID])}
+			if sourceID == "namespace" {
+				contribution.NamespaceIdentitySnapshotComplete = true
+				objects := layer.snapshotObjects()
+				contribution.NamespaceObjectIDs = make([]shared.ObjectID, 0, len(objects))
+				for objectID := range objects {
+					contribution.NamespaceObjectIDs = append(contribution.NamespaceObjectIDs, objectID)
+				}
+				sort.Slice(contribution.NamespaceObjectIDs, func(i, j int) bool {
+					return contribution.NamespaceObjectIDs[i].String() < contribution.NamespaceObjectIDs[j].String()
+				})
+				layer.headerMapMu.RLock()
+				contribution.HeaderIndexObjectIDs = make([]shared.ObjectID, 0, len(layer.headers))
+				for objectID := range layer.headers {
+					contribution.HeaderIndexObjectIDs = append(contribution.HeaderIndexObjectIDs, objectID)
+				}
+				layer.headerMapMu.RUnlock()
+				sort.Slice(contribution.HeaderIndexObjectIDs, func(i, j int) bool {
+					return contribution.HeaderIndexObjectIDs[i].String() < contribution.HeaderIndexObjectIDs[j].String()
+				})
+			}
 			if sourceID == "cleanup-candidates" {
 				contribution.CleanupCandidates = make([]metrics.CleanupCandidate, 0, len(cleanupCandidateSnapshot))
 				for _, candidate := range cleanupCandidateSnapshot {
@@ -210,7 +230,7 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 			mutations := []metrics.MutationID{}
 			switch {
 			case sourceID == "namespace":
-				mutations = []metrics.MutationID{metrics.MutationNamespaceObjectCreatedRemoved, metrics.MutationDirectoryEntryAddedRemoved, metrics.MutationSymlinkTargetChanged}
+				mutations = []metrics.MutationID{metrics.MutationDirectoryEntryAddedRemoved, metrics.MutationSymlinkTargetChanged}
 			case sourceID == "deletion-queue":
 				mutations = []metrics.MutationID{metrics.MutationDeletionQueueChanged}
 			case sourceID == "cleanup-candidates":

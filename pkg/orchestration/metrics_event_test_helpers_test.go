@@ -4,22 +4,14 @@ import (
 	"context"
 	"testing"
 
-	"github.com/tetsup/flexraid/pkg/distribution"
 	"github.com/tetsup/flexraid/pkg/metrics"
-	"github.com/tetsup/flexraid/pkg/storage"
 )
 
 func attachMetricsEventReducerForTest(t *testing.T, layer *Orchestration) {
 	t.Helper()
-	view, err := layer.distribution.GetMetrics(distribution.GetMetricsRequest{Context: context.Background(), IncludeDetails: true})
+	fileKeys, err := layer.distribution.GetMetricsBootstrapFileKeys(context.Background())
 	if err != nil {
 		t.Fatal(err)
-	}
-	fileKeys := make([]storage.FileKey, 0)
-	for _, object := range view.Objects {
-		for _, stripe := range object.Stripes {
-			fileKeys = append(fileKeys, stripe.RegisteredFileKeys...)
-		}
 	}
 	inventory := metrics.NewInventory()
 	if err := inventory.Initialize(fileKeys); err != nil {

@@ -6,7 +6,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/tetsup/flexraid/pkg/shared"
+	"github.com/tetsup/flexraid/pkg/metrics"
 )
 
 type EvictChunkPayloadCacheRequest struct {
@@ -95,41 +95,33 @@ func (d *Distribution) EvictChunkPayloadCache(request EvictChunkPayloadCacheRequ
 	}
 
 	d.mapMu.Lock()
-	for _, stripes := range d.objects {
-		for _, stripe := range stripes {
+	for objectID, stripes := range d.objects {
+		for stripeID, stripe := range stripes {
 			for no, location := range stripe.chunks {
 				if location.data == nil {
 					continue
 				}
 				response.EvictedEntries++
 				response.EvictedBytes += uint64(len(location.data))
+				d.enqueueChunkCacheResidency(objectID, stripeID, stripe.version, no, metrics.DistributionChunkCacheCurrent, location, false)
 				location.data = nil
 				stripe.chunks[no] = location
 			}
 		}
 	}
-	for _, versions := range d.versions {
-		for _, version := range versions {
+	for key, versions := range d.versions {
+		for versionID, version := range versions {
 			for no, location := range version.chunks {
 				if location.data == nil {
 					continue
 				}
 				response.EvictedEntries++
 				response.EvictedBytes += uint64(len(location.data))
+				d.enqueueChunkCacheResidency(key.objectID, key.stripeID, versionID, no, metrics.DistributionChunkCacheVersion, location, false)
 				location.data = nil
 				version.chunks[no] = location
 			}
 		}
-	}
-	objectIDs := make(map[shared.ObjectID]struct{})
-	for objectID := range d.objects {
-		objectIDs[objectID] = struct{}{}
-	}
-	for objectID := range d.versionKeysByObject {
-		objectIDs[objectID] = struct{}{}
-	}
-	for objectID := range objectIDs {
-		d.captureObjectMetricsLocked(objectID)
 	}
 	d.mapMu.Unlock()
 	return response, nil

@@ -109,20 +109,104 @@ import "list"
 	_recentOutcomesMatch: true & (recentSuccessCount+recentFailureCount == recentProcessedCount)
 })
 
-#MetricsDistributionCacheContributionEvent: close({
-	eventKind:    "distribution-cache-contribution-replaced"
-	sourceID:     string & !=""
-	contribution: #MetricsDistributionCacheState
-})
-#MetricsDistributionStripeContributionEvent: close({
-	eventKind:    "distribution-stripe-summary-contribution-replaced"
-	sourceID:     string & !=""
-	contribution: #MetricsDistributionStripeState
-})
 #MetricsDistributionStripeLockCountEvent: close({
 	eventKind: "distribution-stripe-lock-count-changed"
 	objectID:  string & !=""
 	count:     int & >=0
+})
+#MetricsDistributionOrphanEvent: close({
+	eventKind:  "distribution-orphan-changed"
+	fileKey:    string & !=""
+	driveIndex: int & >=0
+	present:    bool
+})
+#MetricsDistributionCurrentStripeEvent: close({
+	eventKind: "distribution-current-stripe-changed"
+	objectID:  string & !=""
+	stripeID:  int & >=0
+	present:   bool
+})
+#MetricsDistributionObjectIndexEvent: close({
+	eventKind: "distribution-object-index-changed"
+	objectID:  string & !=""
+	present:  bool
+})
+#MetricsOrchestrationObjectMembershipEvent: close({
+	eventKind: "orchestration-object-membership-changed"
+	objectID:  string & != ""
+	present:   bool
+})
+#MetricsOrchestrationHeaderMembershipEvent: close({
+	eventKind: "orchestration-header-membership-changed"
+	objectID:  string & != ""
+	present:   bool
+})
+#MetricsDistributionVersionMembershipEvent: close({
+	eventKind: "distribution-version-membership-changed"
+	objectID:  string & !=""
+	stripeID:  int & >=0
+	version:  int & >=0
+	present:  bool
+})
+#MetricsDistributionVersionStateEvent: close({
+	eventKind:           "distribution-version-state-changed"
+	objectID:            string & != ""
+	stripeID:            int & >=0
+	version:             int & >=0
+	layoutType:          "M" | "P"
+	numChunks:           int & >=1 & <=9
+	chunkSize:           int & >=0
+	totalLength:         int & >=0
+	expectedChunkCount:  int & >=1 & <=9
+	invalid:             bool
+	recoverable:         bool
+	present:             bool
+})
+#MetricsDistributionVersionChunkEvent: close({
+	eventKind:  "distribution-version-chunk-changed"
+	objectID:   string & != ""
+	stripeID:   int & >=0
+	version:    int & >=0
+	chunkIndex: int & >=0 & <=255
+	fileKey:    string & != ""
+	present:    bool
+	sizeBytes:  int & >=0
+})
+#MetricsDistributionVersionMissingEvent: close({
+	eventKind:  "distribution-version-missing-changed"
+	objectID:   string & != ""
+	stripeID:   int & >=0
+	version:    int & >=0
+	chunkIndex: int & >=0 & <=255
+	missing:    bool
+})
+#MetricsDistributionVersionClassificationEvent: close({
+	eventKind:  "distribution-version-classification-changed"
+	objectID:   string & != ""
+	stripeID:   int & >=0
+	version:    int & >=0
+	invalid:    bool
+	recoverable: bool
+})
+#MetricsDistributionStripeClassificationEvent: close({
+	eventKind:  "distribution-stripe-classification-changed"
+	objectID:   string & != ""
+	stripeID:   int & >=0
+	present:    bool
+	version:    int & >=0
+	recoverable: bool
+	corrupted:  bool
+})
+
+#MetricsDistributionChunkCacheResidencyEvent: close({
+	eventKind:  "distribution-chunk-cache-residency-changed"
+	objectID:   string & !=""
+	stripeID:   int & >=0
+	version:    int & >=0
+	chunkIndex: int & >=0 & <=255
+	source:     "current" | "version"
+	byteLength: int & >=0
+	present:    bool
 })
 
 #MetricsDistributionIntegrityEvent: close({
@@ -160,32 +244,14 @@ import "list"
 })
 
 #MetricsDistributionCacheAggregate: close({
-	contributions: [...close({
-		sourceID: string & !=""
-		values:   #MetricsDistributionCacheState & {stripeLockEntries: 0}
-	})]
 	aggregate: #MetricsDistributionCacheState
-	let sourceIDs = {for _, item in contributions {(item.sourceID): true}}
-	_uniqueSources: true & (len(sourceIDs) == len(contributions))
-	for field in ["objectIndexEntries", "stripeIndexEntries", "versionIndexEntries", "orphanChunkEntries", "cachedChunkCount", "cachedChunkBytes"] {
-		aggregate: "\(field)": list.Sum([for _, item in contributions {item.values["\(field)"]}])
-	}
 })
 #MetricsDistributionStripeLockCountState: close({
 	objectID: string & !=""
 	count:    int & >0
 })
 #MetricsDistributionStripeAggregate: close({
-	contributions: [...close({
-		sourceID: string & !=""
-		values:   #MetricsDistributionStripeState
-	})]
 	aggregate: #MetricsDistributionStripeState
-	let sourceIDs = {for _, item in contributions {(item.sourceID): true}}
-	_uniqueSources: true & (len(sourceIDs) == len(contributions))
-	for field in ["objectCount", "stripeCount", "recoverableStripeCount", "unrecoverableStripeCount", "corruptedStripeCount", "recoverableVersionCount", "unrecoverableVersionCount", "incompleteVersionCount", "missingChunkCount", "orphanChunkCount"] {
-		aggregate: "\(field)": list.Sum([for _, item in contributions {item.values["\(field)"]}])
-	}
 })
 
 // IO reports per-operation physical I/O metrics. A file key is retained as a
@@ -227,7 +293,7 @@ import "list"
 	backgroundWorkerControlStateInDiagnosticAggregate: bool & false
 })
 
-#MetricsDomainEvent: #MetricsDomainOperationEvent | #MetricsDistributionChunkEvent | #MetricsDistributionCacheContributionEvent | #MetricsDistributionStripeContributionEvent | #MetricsDistributionStripeLockCountEvent | #MetricsDistributionIntegrityEvent | #MetricsDistributionRecoveryEvent | #MetricsIOReadErrorFileEvent
+#MetricsDomainEvent: #MetricsDomainOperationEvent | #MetricsDistributionChunkEvent | #MetricsDistributionStripeLockCountEvent | #MetricsDistributionOrphanEvent | #MetricsDistributionCurrentStripeEvent | #MetricsDistributionObjectIndexEvent | #MetricsDistributionVersionMembershipEvent | #MetricsDistributionVersionStateEvent | #MetricsDistributionVersionChunkEvent | #MetricsDistributionVersionMissingEvent | #MetricsDistributionVersionClassificationEvent | #MetricsDistributionStripeClassificationEvent | #MetricsDistributionChunkCacheResidencyEvent | #MetricsDistributionIntegrityEvent | #MetricsDistributionRecoveryEvent | #MetricsIOReadErrorFileEvent
 
 #MetricsDomainReducerState: close({
 	operations: close({
@@ -243,6 +309,67 @@ import "list"
 	distributionCache:                #MetricsDistributionCacheAggregate
 	distributionStripes:              #MetricsDistributionStripeAggregate
 	distributionStripeLockCounts: [...#MetricsDistributionStripeLockCountState]
+	distributionObjectIndexes: [...string & !=""]
+	distributionCurrentStripes: [...close({objectID: string & !="", stripeID: int & >=0})]
+	distributionVersionIndexes: [...close({objectID: string & !="", stripeID: int & >=0, version: int & >=0})]
+	distributionCachedChunks: [...close({objectID: string & !="", stripeID: int & >=0, version: int & >=0, chunkIndex: int & >=0 & <=255, source: "current" | "version", byteLength: int & >=0})]
+	distributionOrphans: [...close({fileKey: string & !="", driveIndex: int & >=0, objectID: string & !="", stripeID: int & >=0})]
+	distributionVersionDetails: [...close({
+		objectID: string & !=""
+		stripeID: int & >=0
+		version: int & >=0
+		layoutType: "M" | "P"
+		numChunks: int & >=1 & <=9
+		chunkSize: int & >=0
+		totalLength: int & >=0
+		expectedChunkCount: int & >=1 & <=9
+		registeredFileKeys: [...string & !=""]
+		missingChunkIndexes: [...int & >=0 & <=255]
+		invalid: bool
+		recoverable: bool
+	})]
+	distributionCurrentStripeDetails: [...close({
+		objectID: string & !=""
+		stripeID: int & >=0
+		version: int & >=0
+		layoutType: "M" | "P"
+		numChunks: int & >=1 & <=9
+		chunkSize: int & >=0
+		corrupted: bool
+	})]
+	distributionOrphanCountsByDrive: [...close({driveIndex: int & >=0, count: int & >0})]
+	let distributionOrphanIDs = {for _, item in distributionOrphans {"\(item.driveIndex):\(item.fileKey)": true}}
+	_uniqueDistributionOrphans: true & (len(distributionOrphanIDs) == len(distributionOrphans))
+	let distributionOrphanDriveIDs = {for _, item in distributionOrphanCountsByDrive {("\(item.driveIndex)"): true}}
+	_uniqueDistributionOrphanDrives: true & (len(distributionOrphanDriveIDs) == len(distributionOrphanCountsByDrive))
+	_distributionOrphanCountTotal: true & (len(distributionOrphans) == list.Sum([for _, item in distributionOrphanCountsByDrive {item.count}]))
+	_distributionOrphanCacheTotal: true & (distributionCache.aggregate.orphanChunkEntries == len(distributionOrphans))
+	_distributionOrphanStripeTotal: true & (distributionStripes.aggregate.orphanChunkCount == len(distributionOrphans))
+	_distributionObjectIDs: {for _, objectID in distributionObjectIndexes { (objectID): true }}
+	_uniqueDistributionObjectIDs: true & (len(_distributionObjectIDs) == len(distributionObjectIndexes))
+	_distributionCurrentStripeIDs: {for _, item in distributionCurrentStripes {"\(item.objectID):\(item.stripeID)": true}}
+	_uniqueDistributionCurrentStripes: true & (len(_distributionCurrentStripeIDs) == len(distributionCurrentStripes))
+	_distributionObjectIndexTotal: true & (distributionCache.aggregate.objectIndexEntries == len(distributionObjectIndexes))
+	_distributionVersionIDs: {for _, item in distributionVersionIndexes {"\(item.objectID):\(item.stripeID):\(item.version)": true}}
+	_uniqueDistributionVersions: true & (len(_distributionVersionIDs) == len(distributionVersionIndexes))
+	_distributionVersionIndexTotal: true & (distributionCache.aggregate.versionIndexEntries == len(distributionVersionIndexes))
+	_distributionCachedChunkIDs: {for _, item in distributionCachedChunks {"\(item.objectID):\(item.stripeID):\(item.version):\(item.chunkIndex):\(item.source)": true}}
+	_uniqueDistributionCachedChunks: true & (len(_distributionCachedChunkIDs) == len(distributionCachedChunks))
+	_distributionCachedChunkCount: true & (distributionCache.aggregate.cachedChunkCount == len(distributionCachedChunks))
+	_distributionCachedChunkBytes: true & (distributionCache.aggregate.cachedChunkBytes == list.Sum([for _, item in distributionCachedChunks {item.byteLength}]))
+	_distributionStripeIndexTotal: true & (distributionCache.aggregate.stripeIndexEntries == len(distributionCurrentStripes))
+	let distributionObjectIDs = {
+		for _, objectID in distributionObjectIndexes {(objectID): true}
+		for _, item in distributionVersionIndexes {(item.objectID): true}
+		for _, item in distributionOrphans {(item.objectID): true}
+	}
+	_distributionObjectReferenceTotal: true & (distributionStripes.aggregate.objectCount == len(distributionObjectIDs))
+	let distributionStripeIDs = {
+		for _, item in distributionCurrentStripes {"\(item.objectID):\(item.stripeID)": true}
+		for _, item in distributionVersionIndexes {"\(item.objectID):\(item.stripeID)": true}
+		for _, item in distributionOrphans {"\(item.objectID):\(item.stripeID)": true}
+	}
+	_distributionStripeReferenceTotal: true & (distributionStripes.aggregate.stripeCount == len(distributionStripeIDs))
 	_distributionStripeLockIDs: {for _, item in distributionStripeLockCounts {(item.objectID): true}}
 	_uniqueDistributionStripeLockIDs: true & (len(_distributionStripeLockIDs) == len(distributionStripeLockCounts))
 	_distributionStripeLockTotal: true & (distributionCache.aggregate.stripeLockEntries == list.Sum([for _, item in distributionStripeLockCounts {item.count}]))
@@ -250,7 +377,7 @@ import "list"
 
 #MetricsAllLayersContract: close({
 	domains: ["Orchestration", "Distribution", "IO", "Management"]
-	domainEventKinds: ["domain-operation-completed", "distribution-chunk-operation-completed", "distribution-cache-contribution-replaced", "distribution-stripe-summary-contribution-replaced", "distribution-stripe-lock-count-changed", "distribution-integrity-error-observed", "distribution-recovery-completed", "io-read-error-file-observed"]
+	domainEventKinds: ["domain-operation-completed", "distribution-chunk-operation-completed", "distribution-stripe-lock-count-changed", "distribution-orphan-changed", "distribution-current-stripe-changed", "distribution-object-index-changed", "orchestration-object-membership-changed", "orchestration-header-membership-changed", "distribution-version-membership-changed", "distribution-version-state-changed", "distribution-version-chunk-changed", "distribution-version-missing-changed", "distribution-version-classification-changed", "distribution-stripe-classification-changed", "distribution-chunk-cache-residency-changed", "distribution-integrity-error-observed", "distribution-recovery-completed", "io-read-error-file-observed"]
 	queuedEventUnion:                              "ExistingRuntimeInventoryOperationEventsPlusAllDomainEvents"
 	singleQueueOwner:                              "Metrics.EventQueue"
 	singleReducerOwner:                            "Metrics.EventReducer"
@@ -307,17 +434,36 @@ import "list"
 			detectionPoint: "Chunk operation completion"
 			sourceIdentity: "Distribution.ChunkOperationKind"
 		}
-		"distribution-cache-contribution-replaced": #MetricsDomainMutation & {
-			eventKind:      "distribution-cache-contribution-replaced"
-			publisher:      "Distribution cache/index mutation paths"
-			detectionPoint: "Committed object, stripe, version, orphan, lock, or cached-chunk index mutation"
-			sourceIdentity: "Distribution.CacheContributionSourceID"
+
+		"distribution-version-state-changed": #MetricsDomainMutation & {
+			eventKind:      "distribution-version-state-changed"
+			publisher:      "Distribution Version creation, replacement, removal, and startup seed boundaries"
+			detectionPoint: "One Version record becomes present, changes retained metadata, or is removed"
+			sourceIdentity: "Distribution.ObjectID+StripeID+Version"
 		}
-		"distribution-stripe-summary-contribution-replaced": #MetricsDomainMutation & {
-			eventKind:      "distribution-stripe-summary-contribution-replaced"
-			publisher:      "Distribution stripe/version state mutation paths"
-			detectionPoint: "Committed stripe/version availability, corruption, recoverability, or missing-chunk transition"
-			sourceIdentity: "Distribution.ObjectID"
+		"distribution-version-chunk-changed": #MetricsDomainMutation & {
+			eventKind:      "distribution-version-chunk-changed"
+			publisher:      "Distribution Version chunk insertion and removal paths"
+			detectionPoint: "One Version chunk FileKey membership changes"
+			sourceIdentity: "Distribution.ObjectID+StripeID+Version+ChunkIndex"
+		}
+		"distribution-version-missing-changed": #MetricsDomainMutation & {
+			eventKind:      "distribution-version-missing-changed"
+			publisher:      "Distribution read, repair, cleanup, and physical removal paths"
+			detectionPoint: "One Version missing-chunk membership is added or removed"
+			sourceIdentity: "Distribution.ObjectID+StripeID+Version+ChunkIndex"
+		}
+		"distribution-version-classification-changed": #MetricsDomainMutation & {
+			eventKind:      "distribution-version-classification-changed"
+			publisher:      "Distribution metadata validation, read failure, repair, and write-admission paths"
+			detectionPoint: "One Version invalid/recoverable classification changes"
+			sourceIdentity: "Distribution.ObjectID+StripeID+Version"
+		}
+		"distribution-stripe-classification-changed": #MetricsDomainMutation & {
+			eventKind:      "distribution-stripe-classification-changed"
+			publisher:      "Distribution current Stripe selection, read corruption, and repair paths"
+			detectionPoint: "One current Stripe selection or classification changes"
+			sourceIdentity: "Distribution.ObjectID+StripeID"
 		}
 		"distribution-integrity-error-observed": #MetricsDomainMutation & {
 			eventKind:      "distribution-integrity-error-observed"

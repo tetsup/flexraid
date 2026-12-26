@@ -30,20 +30,13 @@ func (layer *Management) initializeMetricsQueue(distributed *distribution.Distri
 		return nil
 	}
 
-	view, err := distributed.GetMetrics(distribution.GetMetricsRequest{Context: context.Background(), IncludeDetails: true})
+	initialFileKeys, err := distributed.GetMetricsBootstrapFileKeys(context.Background())
 	if err != nil {
-		return fmt.Errorf("read Distribution detail inventory: %w", err)
+		return fmt.Errorf("read Distribution bootstrap FileKeys: %w", err)
 	}
-	fileKeys := make(map[storage.FileKey]struct{})
-	for _, object := range view.Objects {
-		for _, stripe := range object.Stripes {
-			if uint64(len(stripe.RegisteredFileKeys)) != stripe.PresentChunkCount {
-				return fmt.Errorf("Distribution detail inventory has incomplete FileKey list")
-			}
-			for _, key := range stripe.RegisteredFileKeys {
-				fileKeys[key] = struct{}{}
-			}
-		}
+	fileKeys := make(map[storage.FileKey]struct{}, len(initialFileKeys))
+	for _, key := range initialFileKeys {
+		fileKeys[key] = struct{}{}
 	}
 	for key := range fileKeys {
 		if err := layer.metricsQueue.Publish(context.Background(), metrics.PhysicalFileCreated{FileKey: key}); err != nil {

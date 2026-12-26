@@ -2228,42 +2228,107 @@ run_case \
   "spec/metrics.cue"
 
 run_case \
-  "metrics-distribution-cache-contribution-event-valid" \
-  "spec/metrics_domains.cue" \
-  "spec/testdata/metrics_domains_distribution_cache_valid.json" \
-  $'event: #MetricsDistributionCacheContributionEvent' \
-  "pass" \
-  "spec/metrics.cue"
-
-run_case \
-  "metrics-distribution-stripe-summary-contribution-event-valid" \
-  "spec/metrics_domains.cue" \
-  "spec/testdata/metrics_domains_distribution_stripe_summary_valid.json" \
-  $'event: #MetricsDistributionStripeContributionEvent' \
-  "pass" \
-  "spec/metrics.cue"
-
-run_case \
   "metrics-distribution-stripe-lock-count-event-valid" \
   "spec/metrics_domains.cue" \
   "spec/testdata/metrics_domains_distribution_stripe_lock_count_valid.json" \
   "event: #MetricsDistributionStripeLockCountEvent" \
-  "pass"
-
-run_case \
-  "metrics-distribution-cache-aggregate-valid" \
-  "spec/metrics_domains.cue" \
-  "spec/testdata/metrics_domains_distribution_cache_aggregate_valid.json" \
-  $'aggregate: #MetricsDistributionCacheAggregate' \
   "pass" \
   "spec/metrics.cue"
 
 run_case \
-  "metrics-distribution-cache-aggregate-mismatch-invalid" \
+  "metrics-distribution-orphan-event-invalid-drive" \
   "spec/metrics_domains.cue" \
-  "spec/testdata/metrics_domains_distribution_cache_aggregate_invalid.json" \
-  $'aggregate: #MetricsDistributionCacheAggregate' \
+  "spec/testdata/metrics_domains_distribution_orphan_invalid.json" \
+  $'event: #MetricsDistributionOrphanEvent' \
   "reject" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-reducer-state-union-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_reducer_state_valid.json" \
+  $'state: #MetricsDomainReducerState' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-current-stripe-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_current_stripe_valid.json" \
+  $'event: #MetricsDistributionCurrentStripeEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-chunk-cache-residency-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_chunk_cache_residency_valid.json" \
+  $'event: #MetricsDistributionChunkCacheResidencyEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-version-membership-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_version_membership_valid.json" \
+  $'event: #MetricsDistributionVersionMembershipEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-object-index-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_object_index_valid.json" \
+  $'event: #MetricsDistributionObjectIndexEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-orphan-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_orphan_valid.json" \
+  $'event: #MetricsDistributionOrphanEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-version-state-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_version_state_valid.json" \
+  $'event: #MetricsDistributionVersionStateEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-version-chunk-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_version_chunk_valid.json" \
+  $'event: #MetricsDistributionVersionChunkEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-version-missing-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_version_missing_valid.json" \
+  $'event: #MetricsDistributionVersionMissingEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-version-classification-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_version_classification_valid.json" \
+  $'event: #MetricsDistributionVersionClassificationEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-stripe-classification-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_stripe_classification_valid.json" \
+  $'event: #MetricsDistributionStripeClassificationEvent' \
+  "pass" \
   "spec/metrics.cue"
 
 run_case \
@@ -2282,6 +2347,23 @@ run_case \
   "reject" \
   "spec/metrics.cue"
 
+
+
+run_case \
+  "metrics-orchestration-object-membership-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_orchestration_object_membership_valid.json" \
+  $'event: #MetricsOrchestrationObjectMembershipEvent' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-orchestration-header-membership-event-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_orchestration_header_membership_valid.json" \
+  $'event: #MetricsOrchestrationHeaderMembershipEvent' \
+  "pass" \
+  "spec/metrics.cue"
 
 echo "CUE validation: ${passed} passed, ${failed} failed"
 if (( failed > 0 )); then

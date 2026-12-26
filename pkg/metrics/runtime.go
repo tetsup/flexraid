@@ -1,5 +1,7 @@
 package metrics
 
+import "github.com/tetsup/flexraid/pkg/shared"
+
 // RuntimeValues is the complete source contribution for Orchestration-owned
 // runtime gauges. Missing-file classifications are owned by Inventory.
 type RuntimeValues struct {
@@ -32,9 +34,12 @@ type RuntimeAggregate struct {
 // RuntimeContribution is one source's complete retained runtime contribution.
 // Runtime event payloads patch only the fields owned by their MutationID.
 type RuntimeContribution struct {
-	SourceID          string
-	Values            RuntimeValues
-	CleanupCandidates []CleanupCandidate
+	SourceID                          string
+	Values                            RuntimeValues
+	CleanupCandidates                 []CleanupCandidate
+	NamespaceObjectIDs                []shared.ObjectID
+	HeaderIndexObjectIDs              []shared.ObjectID
+	NamespaceIdentitySnapshotComplete bool
 }
 
 // RuntimeInitialState is the runtime half of the single-revision initial state.

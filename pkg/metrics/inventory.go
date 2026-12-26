@@ -39,6 +39,47 @@ type versionIdentity struct {
 	version storage.StripeVersion
 }
 
+type distributionOrphanIdentity struct {
+	driveIndex int
+	fileKey    storage.FileKey
+}
+
+type distributionVersionIdentity struct {
+	objectID shared.ObjectID
+	stripeID storage.StripeID
+	version  storage.StripeVersion
+}
+
+type distributionVersionState struct {
+	objectID    shared.ObjectID
+	stripeID    storage.StripeID
+	version     storage.StripeVersion
+	layoutType  string
+	numChunks   uint8
+	chunkSize   uint32
+	totalLength uint64
+	expected    uint64
+	registered  uint64
+	missing     uint64
+	invalid     bool
+	recoverable bool
+	present     bool
+}
+
+type distributionStripeClassification struct {
+	version     storage.StripeVersion
+	recoverable bool
+	corrupted   bool
+}
+
+type distributionChunkCacheIdentity struct {
+	objectID shared.ObjectID
+	stripeID storage.StripeID
+	version  storage.StripeVersion
+	chunk    uint8
+	source   DistributionChunkCacheSource
+}
+
 type versionInventory struct {
 	layout        storage.LayoutID
 	files         map[storage.FileKey]struct{}
@@ -99,6 +140,8 @@ type Inventory struct {
 	objects                           map[shared.ObjectID]*objectInventory
 	metrics                           InventoryMetrics
 	runtimeContributions              map[string]RuntimeValues
+	orchestrationObjectIDs            map[shared.ObjectID]struct{}
+	orchestrationHeaderIDs            map[shared.ObjectID]struct{}
 	runtimeAggregate                  RuntimeAggregate
 	cleanupCandidates                 []CleanupCandidate
 	operations                        map[OperationName]*operationState
@@ -118,11 +161,25 @@ type Inventory struct {
 	distributionIntegrityErrors       uint64
 	distributionRecoveries            uint64
 	distributionRecoveryFailures      uint64
-	distributionCacheContributions    map[string]DistributionCacheContribution
 	distributionCacheAggregate        DistributionCacheContribution
 	distributionStripeLockCounts      map[shared.ObjectID]uint64
-	distributionStripeContributions   map[string]DistributionStripeContribution
-	distributionStripeAggregate       DistributionStripeContribution
+	distributionOrphans               map[distributionOrphanIdentity]struct{}
+	distributionOrphanCountsByDrive   map[int]uint64
+	distributionCurrentStripes        map[stripeIdentity]struct{}
+	distributionObjectIndexes         map[shared.ObjectID]struct{}
+	distributionObjectReferenceCounts map[shared.ObjectID]uint64
+	distributionStripeReferenceCounts map[stripeIdentity]uint64
+	distributionVersionIndexes        map[distributionVersionIdentity]struct{}
+	distributionVersionCountsByObject map[shared.ObjectID]uint64
+	distributionVersionCountsByStripe map[stripeIdentity]uint64
+	distributionOrphanCountsByObject  map[shared.ObjectID]uint64
+	distributionOrphanCountsByStripe  map[stripeIdentity]uint64
+	distributionCachedChunks          map[distributionChunkCacheIdentity]uint64
+	distributionVersionStates         map[distributionVersionIdentity]*distributionVersionState
+	distributionVersionChunks         map[distributionVersionIdentity]map[uint8]storage.FileKey
+	distributionVersionMissing        map[distributionVersionIdentity]map[uint8]struct{}
+	distributionStripeClassifications map[stripeIdentity]distributionStripeClassification
+	distributionStripeAggregate       DistributionStripeAggregate
 }
 
 func NewInventory() *Inventory {
@@ -130,6 +187,8 @@ func NewInventory() *Inventory {
 		stripes:                           make(map[stripeIdentity]*stripeInventory),
 		objects:                           make(map[shared.ObjectID]*objectInventory),
 		runtimeContributions:              make(map[string]RuntimeValues),
+		orchestrationObjectIDs:            make(map[shared.ObjectID]struct{}),
+		orchestrationHeaderIDs:            make(map[shared.ObjectID]struct{}),
 		operations:                        make(map[OperationName]*operationState),
 		readErrorObjects:                  make(map[shared.ObjectID]uint64),
 		recentReadErrorObjects:            make(map[shared.ObjectID]uint64),
@@ -139,9 +198,23 @@ func NewInventory() *Inventory {
 		ioReadErrorOccurrences:            make(map[string]uint64),
 		ioReadErrorUniqueByDriveOperation: make(map[string]uint64),
 		distributionChunks:                make(map[DistributionChunkOperation]*DistributionChunkMetrics),
-		distributionCacheContributions:    make(map[string]DistributionCacheContribution),
 		distributionStripeLockCounts:      make(map[shared.ObjectID]uint64),
-		distributionStripeContributions:   make(map[string]DistributionStripeContribution),
+		distributionOrphans:               make(map[distributionOrphanIdentity]struct{}),
+		distributionOrphanCountsByDrive:   make(map[int]uint64),
+		distributionCurrentStripes:        make(map[stripeIdentity]struct{}),
+		distributionObjectIndexes:         make(map[shared.ObjectID]struct{}),
+		distributionObjectReferenceCounts: make(map[shared.ObjectID]uint64),
+		distributionStripeReferenceCounts: make(map[stripeIdentity]uint64),
+		distributionVersionIndexes:        make(map[distributionVersionIdentity]struct{}),
+		distributionVersionCountsByObject: make(map[shared.ObjectID]uint64),
+		distributionVersionCountsByStripe: make(map[stripeIdentity]uint64),
+		distributionOrphanCountsByObject:  make(map[shared.ObjectID]uint64),
+		distributionOrphanCountsByStripe:  make(map[stripeIdentity]uint64),
+		distributionCachedChunks:          make(map[distributionChunkCacheIdentity]uint64),
+		distributionVersionStates:         make(map[distributionVersionIdentity]*distributionVersionState),
+		distributionVersionChunks:         make(map[distributionVersionIdentity]map[uint8]storage.FileKey),
+		distributionVersionMissing:        make(map[distributionVersionIdentity]map[uint8]struct{}),
+		distributionStripeClassifications: make(map[stripeIdentity]distributionStripeClassification),
 	}
 	for _, name := range allOperationNames() {
 		inventory.operations[name] = &operationState{recent: RecentOperationMetrics{ErrorTypes: make(map[string]uint64)}}
@@ -242,10 +315,47 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 		return fmt.Errorf("%w: source and inventory revisions do not match", ErrRuntimeInitialStateInvalid)
 	}
 	retained := make(map[string]RuntimeValues, len(initial.Contributions))
+	objectIDs := make(map[shared.ObjectID]struct{})
+	headerIDs := make(map[shared.ObjectID]struct{})
 	for _, contribution := range initial.Contributions {
 		retained[contribution.SourceID] = contribution.Values
+		if contribution.NamespaceIdentitySnapshotComplete && contribution.SourceID != "namespace" {
+			return fmt.Errorf("%w: namespace identity snapshot on non-namespace source %q", ErrRuntimeInitialStateInvalid, contribution.SourceID)
+		}
+		if contribution.NamespaceIdentitySnapshotComplete && (uint64(len(contribution.NamespaceObjectIDs)) != contribution.Values.NamespaceObjectCount || uint64(len(contribution.HeaderIndexObjectIDs)) != contribution.Values.HeaderIndexEntries) {
+			return fmt.Errorf("%w: namespace identity snapshot does not match source counts", ErrRuntimeInitialStateInvalid)
+		}
+		if contribution.SourceID != "namespace" && (len(contribution.NamespaceObjectIDs) != 0 || len(contribution.HeaderIndexObjectIDs) != 0) {
+			return fmt.Errorf("%w: namespace identities on non-namespace source %q", ErrRuntimeInitialStateInvalid, contribution.SourceID)
+		}
+		if len(contribution.NamespaceObjectIDs) != 0 && uint64(len(contribution.NamespaceObjectIDs)) != contribution.Values.NamespaceObjectCount {
+			return fmt.Errorf("%w: namespace identity count does not match aggregate", ErrRuntimeInitialStateInvalid)
+		}
+		if len(contribution.HeaderIndexObjectIDs) != 0 && uint64(len(contribution.HeaderIndexObjectIDs)) != contribution.Values.HeaderIndexEntries {
+			return fmt.Errorf("%w: Header identity count does not match aggregate", ErrRuntimeInitialStateInvalid)
+		}
+		for _, objectID := range contribution.NamespaceObjectIDs {
+			if err := validateObjectID(objectID); err != nil {
+				return fmt.Errorf("%w: invalid initial namespace ObjectID", ErrRuntimeInitialStateInvalid)
+			}
+			if _, exists := objectIDs[objectID]; exists {
+				return fmt.Errorf("%w: duplicate initial namespace ObjectID", ErrRuntimeInitialStateInvalid)
+			}
+			objectIDs[objectID] = struct{}{}
+		}
+		for _, objectID := range contribution.HeaderIndexObjectIDs {
+			if err := validateObjectID(objectID); err != nil {
+				return fmt.Errorf("%w: invalid initial Header ObjectID", ErrRuntimeInitialStateInvalid)
+			}
+			if _, exists := headerIDs[objectID]; exists {
+				return fmt.Errorf("%w: duplicate initial Header ObjectID", ErrRuntimeInitialStateInvalid)
+			}
+			headerIDs[objectID] = struct{}{}
+		}
 	}
 	i.runtimeContributions = retained
+	i.orchestrationObjectIDs = objectIDs
+	i.orchestrationHeaderIDs = headerIDs
 	for _, contribution := range initial.Contributions {
 		if contribution.SourceID == "cleanup-candidates" {
 			i.cleanupCandidates = append([]CleanupCandidate(nil), contribution.CleanupCandidates...)
@@ -372,6 +482,40 @@ func (i *Inventory) Apply(envelope EventEnvelope) (ApplyResult, error) {
 	}
 
 	switch event := envelope.Event.(type) {
+	case OrchestrationObjectMembershipChanged:
+		changed, err := i.applyOrchestrationObjectMembershipLocked(event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case *OrchestrationObjectMembershipChanged:
+		if event == nil {
+			return ApplyResult{}, ErrInvalidInventoryEvent
+		}
+		changed, err := i.applyOrchestrationObjectMembershipLocked(*event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case OrchestrationHeaderMembershipChanged:
+		changed, err := i.applyOrchestrationHeaderMembershipLocked(event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case *OrchestrationHeaderMembershipChanged:
+		if event == nil {
+			return ApplyResult{}, ErrInvalidInventoryEvent
+		}
+		changed, err := i.applyOrchestrationHeaderMembershipLocked(*event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
 	case RuntimeContributionEvent:
 		changed, err := i.applyRuntimeContributionLocked(event)
 		if err != nil {
@@ -523,36 +667,176 @@ func (i *Inventory) Apply(envelope EventEnvelope) (ApplyResult, error) {
 		}
 		i.commitRevision(envelope)
 		return ApplyResult{Applied: true, Changed: true}, nil
-	case DistributionCacheContributionChanged:
-		if err := i.replaceDistributionCacheContributionLocked(event); err != nil {
+	case DistributionChunkCacheResidencyChanged:
+		changed, err := i.applyDistributionChunkCacheResidencyLocked(event)
+		if err != nil {
 			return ApplyResult{}, err
 		}
 		i.commitRevision(envelope)
-		return ApplyResult{Applied: true, Changed: true}, nil
-	case *DistributionCacheContributionChanged:
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case *DistributionChunkCacheResidencyChanged:
 		if event == nil {
 			return ApplyResult{}, ErrInvalidInventoryEvent
 		}
-		if err := i.replaceDistributionCacheContributionLocked(*event); err != nil {
+		changed, err := i.applyDistributionChunkCacheResidencyLocked(*event)
+		if err != nil {
 			return ApplyResult{}, err
 		}
 		i.commitRevision(envelope)
-		return ApplyResult{Applied: true, Changed: true}, nil
-	case DistributionStripeContributionChanged:
-		if err := i.replaceDistributionStripeContributionLocked(event); err != nil {
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case DistributionVersionMembershipChanged:
+		changed, err := i.applyDistributionVersionMembershipLocked(event)
+		if err != nil {
 			return ApplyResult{}, err
 		}
 		i.commitRevision(envelope)
-		return ApplyResult{Applied: true, Changed: true}, nil
-	case *DistributionStripeContributionChanged:
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case *DistributionVersionMembershipChanged:
 		if event == nil {
 			return ApplyResult{}, ErrInvalidInventoryEvent
 		}
-		if err := i.replaceDistributionStripeContributionLocked(*event); err != nil {
+		changed, err := i.applyDistributionVersionMembershipLocked(*event)
+		if err != nil {
 			return ApplyResult{}, err
 		}
 		i.commitRevision(envelope)
-		return ApplyResult{Applied: true, Changed: true}, nil
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case DistributionObjectIndexChanged:
+		changed, err := i.applyDistributionObjectIndexLocked(event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case *DistributionObjectIndexChanged:
+		if event == nil {
+			return ApplyResult{}, ErrInvalidInventoryEvent
+		}
+		changed, err := i.applyDistributionObjectIndexLocked(*event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case DistributionCurrentStripeChanged:
+		changed, err := i.applyDistributionCurrentStripeLocked(event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case *DistributionCurrentStripeChanged:
+		if event == nil {
+			return ApplyResult{}, ErrInvalidInventoryEvent
+		}
+		changed, err := i.applyDistributionCurrentStripeLocked(*event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case DistributionOrphanChanged:
+		changed, err := i.applyDistributionOrphanLocked(event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case *DistributionOrphanChanged:
+		if event == nil {
+			return ApplyResult{}, ErrInvalidInventoryEvent
+		}
+		changed, err := i.applyDistributionOrphanLocked(*event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case DistributionVersionStateChanged:
+		changed, err := i.applyDistributionVersionStateLocked(event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case *DistributionVersionStateChanged:
+		if event == nil {
+			return ApplyResult{}, ErrInvalidInventoryEvent
+		}
+		changed, err := i.applyDistributionVersionStateLocked(*event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case DistributionVersionChunkChanged:
+		changed, err := i.applyDistributionVersionChunkLocked(event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case *DistributionVersionChunkChanged:
+		if event == nil {
+			return ApplyResult{}, ErrInvalidInventoryEvent
+		}
+		changed, err := i.applyDistributionVersionChunkLocked(*event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case DistributionVersionMissingChanged:
+		changed, err := i.applyDistributionVersionMissingLocked(event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case *DistributionVersionMissingChanged:
+		if event == nil {
+			return ApplyResult{}, ErrInvalidInventoryEvent
+		}
+		changed, err := i.applyDistributionVersionMissingLocked(*event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case DistributionVersionClassificationChanged:
+		changed, err := i.applyDistributionVersionClassificationLocked(event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case *DistributionVersionClassificationChanged:
+		if event == nil {
+			return ApplyResult{}, ErrInvalidInventoryEvent
+		}
+		changed, err := i.applyDistributionVersionClassificationLocked(*event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case DistributionStripeClassificationChanged:
+		changed, err := i.applyDistributionStripeClassificationLocked(event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case *DistributionStripeClassificationChanged:
+		if event == nil {
+			return ApplyResult{}, ErrInvalidInventoryEvent
+		}
+		changed, err := i.applyDistributionStripeClassificationLocked(*event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
 	case NamespaceUnlinked:
 		i.commitRevision(envelope)
 		return ApplyResult{Applied: true}, nil
@@ -752,6 +1036,19 @@ type ReadErrorMetrics struct {
 	Recent            RecentReadErrorMetrics
 }
 
+type DistributionStripeAggregate struct {
+	ObjectCount               uint64
+	StripeCount               uint64
+	RecoverableStripeCount    uint64
+	UnrecoverableStripeCount  uint64
+	CorruptedStripeCount      uint64
+	RecoverableVersionCount   uint64
+	UnrecoverableVersionCount uint64
+	IncompleteVersionCount    uint64
+	MissingChunkCount         uint64
+	OrphanChunkCount          uint64
+}
+
 type MetricsSnapshot struct {
 	Inventory                    InventoryMetrics
 	Runtime                      RuntimeAggregate
@@ -765,7 +1062,7 @@ type MetricsSnapshot struct {
 	DistributionRecoveries       uint64
 	DistributionRecoveryFailures uint64
 	DistributionCache            DistributionCacheContribution
-	DistributionStripes          DistributionStripeContribution
+	DistributionStripes          DistributionStripeAggregate
 }
 
 func allOperationNames() []OperationName {
@@ -784,6 +1081,56 @@ func (i *Inventory) commitRevision(envelope EventEnvelope) {
 	i.lastRevision = envelope.TargetRevision
 	i.lastEventID = envelope.ID
 	i.metrics.Revision = envelope.TargetRevision
+}
+
+func (i *Inventory) applyOrchestrationObjectMembershipLocked(event OrchestrationObjectMembershipChanged) (bool, error) {
+	if err := event.Validate(); err != nil {
+		return false, err
+	}
+	_, exists := i.orchestrationObjectIDs[event.ObjectID]
+	if exists == event.Present {
+		return false, nil
+	}
+	if event.Present {
+		next, ok := addMetricCount(i.runtimeAggregate.NamespaceObjectCount, 1)
+		if !ok {
+			return false, ErrInvalidInventoryEvent
+		}
+		i.orchestrationObjectIDs[event.ObjectID] = struct{}{}
+		i.runtimeAggregate.NamespaceObjectCount = next
+		return true, nil
+	}
+	if i.runtimeAggregate.NamespaceObjectCount == 0 {
+		return false, ErrInvalidInventoryEvent
+	}
+	delete(i.orchestrationObjectIDs, event.ObjectID)
+	i.runtimeAggregate.NamespaceObjectCount--
+	return true, nil
+}
+
+func (i *Inventory) applyOrchestrationHeaderMembershipLocked(event OrchestrationHeaderMembershipChanged) (bool, error) {
+	if err := event.Validate(); err != nil {
+		return false, err
+	}
+	_, exists := i.orchestrationHeaderIDs[event.ObjectID]
+	if exists == event.Present {
+		return false, nil
+	}
+	if event.Present {
+		next, ok := addMetricCount(i.runtimeAggregate.HeaderIndexEntries, 1)
+		if !ok {
+			return false, ErrInvalidInventoryEvent
+		}
+		i.orchestrationHeaderIDs[event.ObjectID] = struct{}{}
+		i.runtimeAggregate.HeaderIndexEntries = next
+		return true, nil
+	}
+	if i.runtimeAggregate.HeaderIndexEntries == 0 {
+		return false, ErrInvalidInventoryEvent
+	}
+	delete(i.orchestrationHeaderIDs, event.ObjectID)
+	i.runtimeAggregate.HeaderIndexEntries--
+	return true, nil
 }
 
 func (i *Inventory) applyRuntimeContributionLocked(event RuntimeContributionEvent) (bool, error) {
@@ -1364,61 +1711,585 @@ func (i *Inventory) replaceDistributionStripeLockCountLocked(event DistributionS
 	return nil
 }
 
-func (i *Inventory) replaceDistributionCacheContributionLocked(event DistributionCacheContributionChanged) error {
-	if err := event.Validate(); err != nil {
-		return err
+func distributionVersionMetricValues(state *distributionVersionState) DistributionStripeAggregate {
+	if state == nil || !state.present {
+		return DistributionStripeAggregate{}
 	}
-	before := i.distributionCacheContributions[event.SourceID]
-	after := event.Contribution
-	next := i.distributionCacheAggregate
+	value := DistributionStripeAggregate{}
+	if state.recoverable {
+		value.RecoverableVersionCount = 1
+	} else {
+		value.UnrecoverableVersionCount = 1
+	}
+	missing := uint64(0)
+	if state.expected > state.registered {
+		missing = state.expected - state.registered
+	}
+	missing += state.missing
+	if missing > 0 {
+		value.IncompleteVersionCount = 1
+		value.MissingChunkCount = missing
+	}
+	return value
+}
+
+func adjustDistributionStripeAggregate(target *DistributionStripeAggregate, before, after DistributionStripeAggregate) error {
 	fields := []struct {
-		total    *uint64
-		old, new uint64
+		value     *uint64
+		old, next uint64
 	}{
-		{&next.ObjectIndexEntries, before.ObjectIndexEntries, after.ObjectIndexEntries}, {&next.StripeIndexEntries, before.StripeIndexEntries, after.StripeIndexEntries}, {&next.VersionIndexEntries, before.VersionIndexEntries, after.VersionIndexEntries}, {&next.OrphanChunkEntries, before.OrphanChunkEntries, after.OrphanChunkEntries}, {&next.CachedChunkCount, before.CachedChunkCount, after.CachedChunkCount}, {&next.CachedChunkBytes, before.CachedChunkBytes, after.CachedChunkBytes},
+		{&target.RecoverableVersionCount, before.RecoverableVersionCount, after.RecoverableVersionCount},
+		{&target.UnrecoverableVersionCount, before.UnrecoverableVersionCount, after.UnrecoverableVersionCount},
+		{&target.IncompleteVersionCount, before.IncompleteVersionCount, after.IncompleteVersionCount},
+		{&target.MissingChunkCount, before.MissingChunkCount, after.MissingChunkCount},
+		{&target.RecoverableStripeCount, before.RecoverableStripeCount, after.RecoverableStripeCount},
+		{&target.UnrecoverableStripeCount, before.UnrecoverableStripeCount, after.UnrecoverableStripeCount},
+		{&target.CorruptedStripeCount, before.CorruptedStripeCount, after.CorruptedStripeCount},
 	}
 	for _, field := range fields {
-		value, err := applyDistributionContributionDelta(*field.total, field.old, field.new)
+		next, err := applyDistributionContributionDelta(*field.value, field.old, field.next)
 		if err != nil {
 			return err
 		}
-		*field.total = value
+		*field.value = next
 	}
-	if after == (DistributionCacheContribution{}) {
-		delete(i.distributionCacheContributions, event.SourceID)
-	} else {
-		i.distributionCacheContributions[event.SourceID] = after
-	}
-	i.distributionCacheAggregate = next
 	return nil
 }
-func (i *Inventory) replaceDistributionStripeContributionLocked(event DistributionStripeContributionChanged) error {
+
+func (i *Inventory) applyDistributionVersionStateLocked(event DistributionVersionStateChanged) (bool, error) {
 	if err := event.Validate(); err != nil {
-		return err
+		return false, err
 	}
-	before := i.distributionStripeContributions[event.SourceID]
-	after := event.Contribution
-	next := i.distributionStripeAggregate
-	fields := []struct {
-		total    *uint64
-		old, new uint64
-	}{
-		{&next.ObjectCount, before.ObjectCount, after.ObjectCount}, {&next.StripeCount, before.StripeCount, after.StripeCount}, {&next.RecoverableStripeCount, before.RecoverableStripeCount, after.RecoverableStripeCount}, {&next.UnrecoverableStripeCount, before.UnrecoverableStripeCount, after.UnrecoverableStripeCount}, {&next.CorruptedStripeCount, before.CorruptedStripeCount, after.CorruptedStripeCount}, {&next.RecoverableVersionCount, before.RecoverableVersionCount, after.RecoverableVersionCount}, {&next.UnrecoverableVersionCount, before.UnrecoverableVersionCount, after.UnrecoverableVersionCount}, {&next.IncompleteVersionCount, before.IncompleteVersionCount, after.IncompleteVersionCount}, {&next.MissingChunkCount, before.MissingChunkCount, after.MissingChunkCount}, {&next.OrphanChunkCount, before.OrphanChunkCount, after.OrphanChunkCount},
-	}
-	for _, field := range fields {
-		value, err := applyDistributionContributionDelta(*field.total, field.old, field.new)
-		if err != nil {
-			return err
+	identity := distributionVersionIdentity{objectID: event.ObjectID, stripeID: event.StripeID, version: event.Version}
+	before := distributionVersionMetricValues(i.distributionVersionStates[identity])
+	if !event.Present {
+		if i.distributionVersionStates[identity] == nil {
+			return false, nil
 		}
-		*field.total = value
+		if err := adjustDistributionStripeAggregate(&i.distributionStripeAggregate, before, DistributionStripeAggregate{}); err != nil {
+			return false, err
+		}
+		delete(i.distributionVersionStates, identity)
+		delete(i.distributionVersionChunks, identity)
+		delete(i.distributionVersionMissing, identity)
+		return true, nil
 	}
-	if after == (DistributionStripeContribution{}) {
-		delete(i.distributionStripeContributions, event.SourceID)
+	state := i.distributionVersionStates[identity]
+	if state == nil {
+		state = &distributionVersionState{}
+		i.distributionVersionStates[identity] = state
+	}
+	state.objectID = event.ObjectID
+	state.stripeID = event.StripeID
+	state.version = event.Version
+	state.layoutType = event.LayoutType
+	state.numChunks = event.NumChunks
+	state.chunkSize = event.ChunkSize
+	state.totalLength = event.TotalLength
+	state.expected = uint64(event.ExpectedChunkCount)
+	state.invalid = event.Invalid
+	state.recoverable = event.Recoverable && !event.Invalid
+	state.present = true
+	after := distributionVersionMetricValues(state)
+	if err := adjustDistributionStripeAggregate(&i.distributionStripeAggregate, before, after); err != nil {
+		return false, err
+	}
+	return before != after || state.present, nil
+}
+
+func (i *Inventory) applyDistributionVersionChunkLocked(event DistributionVersionChunkChanged) (bool, error) {
+	if err := event.Validate(); err != nil {
+		return false, err
+	}
+	identity := distributionVersionIdentity{objectID: event.ObjectID, stripeID: event.StripeID, version: event.Version}
+	state := i.distributionVersionStates[identity]
+	if state == nil {
+		return false, ErrInvalidInventoryEvent
+	}
+	chunks := i.distributionVersionChunks[identity]
+	if chunks == nil {
+		chunks = make(map[uint8]storage.FileKey)
+		i.distributionVersionChunks[identity] = chunks
+	}
+	previous, exists := chunks[event.ChunkIndex]
+	if event.Present && exists && previous == event.FileKey {
+		return false, nil
+	}
+	if !event.Present && !exists {
+		return false, nil
+	}
+	if !event.Present && previous != event.FileKey {
+		return false, ErrInvalidInventoryEvent
+	}
+	before := distributionVersionMetricValues(state)
+	if event.Present {
+		chunks[event.ChunkIndex] = event.FileKey
+		if !exists {
+			state.registered++
+		}
 	} else {
-		i.distributionStripeContributions[event.SourceID] = after
+		delete(chunks, event.ChunkIndex)
+		if state.registered == 0 {
+			return false, ErrInvalidInventoryEvent
+		}
+		state.registered--
 	}
-	i.distributionStripeAggregate = next
+	after := distributionVersionMetricValues(state)
+	if err := adjustDistributionStripeAggregate(&i.distributionStripeAggregate, before, after); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (i *Inventory) applyDistributionVersionMissingLocked(event DistributionVersionMissingChanged) (bool, error) {
+	if err := event.Validate(); err != nil {
+		return false, err
+	}
+	identity := distributionVersionIdentity{objectID: event.ObjectID, stripeID: event.StripeID, version: event.Version}
+	state := i.distributionVersionStates[identity]
+	if state == nil {
+		return false, ErrInvalidInventoryEvent
+	}
+	missing := i.distributionVersionMissing[identity]
+	if missing == nil {
+		missing = make(map[uint8]struct{})
+		i.distributionVersionMissing[identity] = missing
+	}
+	_, exists := missing[event.ChunkIndex]
+	if event.Missing == exists {
+		return false, nil
+	}
+	before := distributionVersionMetricValues(state)
+	if event.Missing {
+		missing[event.ChunkIndex] = struct{}{}
+		state.missing++
+	} else {
+		delete(missing, event.ChunkIndex)
+		if state.missing == 0 {
+			return false, ErrInvalidInventoryEvent
+		}
+		state.missing--
+	}
+	after := distributionVersionMetricValues(state)
+	if err := adjustDistributionStripeAggregate(&i.distributionStripeAggregate, before, after); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (i *Inventory) applyDistributionVersionClassificationLocked(event DistributionVersionClassificationChanged) (bool, error) {
+	if err := event.Validate(); err != nil {
+		return false, err
+	}
+	identity := distributionVersionIdentity{objectID: event.ObjectID, stripeID: event.StripeID, version: event.Version}
+	state := i.distributionVersionStates[identity]
+	if state == nil {
+		return false, ErrInvalidInventoryEvent
+	}
+	before := distributionVersionMetricValues(state)
+	if state.invalid == event.Invalid && state.recoverable == (event.Recoverable && !event.Invalid) {
+		return false, nil
+	}
+	state.invalid = event.Invalid
+	state.recoverable = event.Recoverable && !event.Invalid
+	after := distributionVersionMetricValues(state)
+	if err := adjustDistributionStripeAggregate(&i.distributionStripeAggregate, before, after); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (i *Inventory) applyDistributionStripeClassificationLocked(event DistributionStripeClassificationChanged) (bool, error) {
+	if err := event.Validate(); err != nil {
+		return false, err
+	}
+	identity := stripeIdentity{objectID: event.ObjectID, stripeID: event.StripeID}
+	if event.Present {
+		versionIdentity := distributionVersionIdentity{objectID: event.ObjectID, stripeID: event.StripeID, version: event.Version}
+		if state := i.distributionVersionStates[versionIdentity]; state == nil || !state.present {
+			return false, ErrInvalidInventoryEvent
+		}
+	}
+	beforeState, exists := i.distributionStripeClassifications[identity]
+	before := DistributionStripeAggregate{}
+	if exists {
+		if beforeState.recoverable {
+			before.RecoverableStripeCount = 1
+		} else {
+			before.UnrecoverableStripeCount = 1
+		}
+		if beforeState.corrupted {
+			before.CorruptedStripeCount = 1
+		}
+	}
+	if !event.Present {
+		if !exists {
+			return false, nil
+		}
+		if err := adjustDistributionStripeAggregate(&i.distributionStripeAggregate, before, DistributionStripeAggregate{}); err != nil {
+			return false, err
+		}
+		delete(i.distributionStripeClassifications, identity)
+		return true, nil
+	}
+	afterState := distributionStripeClassification{version: event.Version, recoverable: event.Recoverable, corrupted: event.Corrupted}
+	after := DistributionStripeAggregate{}
+	if afterState.recoverable {
+		after.RecoverableStripeCount = 1
+	} else {
+		after.UnrecoverableStripeCount = 1
+	}
+	if afterState.corrupted {
+		after.CorruptedStripeCount = 1
+	}
+	if exists && beforeState == afterState {
+		return false, nil
+	}
+	if err := adjustDistributionStripeAggregate(&i.distributionStripeAggregate, before, after); err != nil {
+		return false, err
+	}
+	i.distributionStripeClassifications[identity] = afterState
+	return true, nil
+}
+
+func (i *Inventory) applyDistributionChunkCacheResidencyLocked(event DistributionChunkCacheResidencyChanged) (bool, error) {
+	if err := event.Validate(); err != nil {
+		return false, err
+	}
+	identity := distributionChunkCacheIdentity{objectID: event.ObjectID, stripeID: event.StripeID, version: event.Version, chunk: event.ChunkIndex, source: event.Source}
+	oldBytes, exists := i.distributionCachedChunks[identity]
+	if event.Present {
+		if exists && oldBytes == event.ByteLength {
+			return false, nil
+		}
+		count := i.distributionCacheAggregate.CachedChunkCount
+		bytes := i.distributionCacheAggregate.CachedChunkBytes
+		if !exists && count == ^uint64(0) {
+			return false, ErrInvalidInventoryEvent
+		}
+		if exists {
+			if bytes < oldBytes {
+				return false, ErrInvalidInventoryEvent
+			}
+			bytes -= oldBytes
+		} else {
+			count++
+		}
+		if ^uint64(0)-bytes < event.ByteLength {
+			return false, ErrInvalidInventoryEvent
+		}
+		i.distributionCachedChunks[identity] = event.ByteLength
+		i.distributionCacheAggregate.CachedChunkCount = count
+		i.distributionCacheAggregate.CachedChunkBytes = bytes + event.ByteLength
+		return true, nil
+	}
+	if !exists {
+		return false, nil
+	}
+	if i.distributionCacheAggregate.CachedChunkCount == 0 || i.distributionCacheAggregate.CachedChunkBytes < oldBytes {
+		return false, ErrInvalidInventoryEvent
+	}
+	delete(i.distributionCachedChunks, identity)
+	i.distributionCacheAggregate.CachedChunkCount--
+	i.distributionCacheAggregate.CachedChunkBytes -= oldBytes
+	return true, nil
+}
+
+func (i *Inventory) applyDistributionVersionMembershipLocked(event DistributionVersionMembershipChanged) (bool, error) {
+	if err := event.Validate(); err != nil {
+		return false, err
+	}
+	identity := distributionVersionIdentity{objectID: event.ObjectID, stripeID: event.StripeID, version: event.Version}
+	_, exists := i.distributionVersionIndexes[identity]
+	if event.Present {
+		if exists {
+			return false, nil
+		}
+		if i.distributionCacheAggregate.VersionIndexEntries == ^uint64(0) {
+			return false, ErrInvalidInventoryEvent
+		}
+		objectVersionCount := i.distributionVersionCountsByObject[event.ObjectID]
+		stripeIdentity := stripeIdentity{objectID: event.ObjectID, stripeID: event.StripeID}
+		stripeVersionCount := i.distributionVersionCountsByStripe[stripeIdentity]
+		if objectVersionCount == ^uint64(0) || stripeVersionCount == ^uint64(0) {
+			return false, ErrInvalidInventoryEvent
+		}
+		if objectVersionCount == 0 {
+			if err := i.addDistributionObjectReferenceLocked(event.ObjectID); err != nil {
+				return false, err
+			}
+		}
+		if stripeVersionCount == 0 {
+			if err := i.addDistributionStripeReferenceLocked(stripeIdentity); err != nil {
+				if objectVersionCount == 0 {
+					_ = i.removeDistributionObjectReferenceLocked(event.ObjectID)
+				}
+				return false, err
+			}
+		}
+		i.distributionVersionCountsByObject[event.ObjectID] = objectVersionCount + 1
+		i.distributionVersionCountsByStripe[stripeIdentity] = stripeVersionCount + 1
+		i.distributionVersionIndexes[identity] = struct{}{}
+		i.distributionCacheAggregate.VersionIndexEntries++
+		return true, nil
+	}
+	if !exists {
+		return false, nil
+	}
+	if i.distributionCacheAggregate.VersionIndexEntries == 0 {
+		return false, ErrInvalidInventoryEvent
+	}
+	stripeIdentity := stripeIdentity{objectID: event.ObjectID, stripeID: event.StripeID}
+	objectVersionCount := i.distributionVersionCountsByObject[event.ObjectID]
+	stripeVersionCount := i.distributionVersionCountsByStripe[stripeIdentity]
+	if objectVersionCount == 0 || stripeVersionCount == 0 {
+		return false, ErrInvalidInventoryEvent
+	}
+	if objectVersionCount == 1 {
+		if i.distributionObjectReferenceCounts[event.ObjectID] == 0 {
+			return false, ErrInvalidInventoryEvent
+		}
+	}
+	if stripeVersionCount == 1 {
+		if i.distributionStripeReferenceCounts[stripeIdentity] == 0 {
+			return false, ErrInvalidInventoryEvent
+		}
+	}
+	if objectVersionCount == 1 {
+		if err := i.removeDistributionObjectReferenceLocked(event.ObjectID); err != nil {
+			return false, err
+		}
+		delete(i.distributionVersionCountsByObject, event.ObjectID)
+	} else {
+		i.distributionVersionCountsByObject[event.ObjectID] = objectVersionCount - 1
+	}
+	if stripeVersionCount == 1 {
+		if err := i.removeDistributionStripeReferenceLocked(stripeIdentity); err != nil {
+			return false, err
+		}
+		delete(i.distributionVersionCountsByStripe, stripeIdentity)
+	} else {
+		i.distributionVersionCountsByStripe[stripeIdentity] = stripeVersionCount - 1
+	}
+	delete(i.distributionVersionIndexes, identity)
+	i.distributionCacheAggregate.VersionIndexEntries--
+	return true, nil
+}
+
+func (i *Inventory) addDistributionObjectReferenceLocked(objectID shared.ObjectID) error {
+	count := i.distributionObjectReferenceCounts[objectID]
+	if count == ^uint64(0) || (count == 0 && i.distributionStripeAggregate.ObjectCount == ^uint64(0)) {
+		return ErrInvalidInventoryEvent
+	}
+	i.distributionObjectReferenceCounts[objectID] = count + 1
+	if count == 0 {
+		i.distributionStripeAggregate.ObjectCount++
+	}
 	return nil
+}
+
+func (i *Inventory) removeDistributionObjectReferenceLocked(objectID shared.ObjectID) error {
+	count := i.distributionObjectReferenceCounts[objectID]
+	if count == 0 {
+		return ErrInvalidInventoryEvent
+	}
+	if count == 1 {
+		if i.distributionStripeAggregate.ObjectCount == 0 {
+			return ErrInvalidInventoryEvent
+		}
+		delete(i.distributionObjectReferenceCounts, objectID)
+		i.distributionStripeAggregate.ObjectCount--
+	} else {
+		i.distributionObjectReferenceCounts[objectID] = count - 1
+	}
+	return nil
+}
+
+func (i *Inventory) addDistributionStripeReferenceLocked(identity stripeIdentity) error {
+	count := i.distributionStripeReferenceCounts[identity]
+	if count == ^uint64(0) || (count == 0 && i.distributionStripeAggregate.StripeCount == ^uint64(0)) {
+		return ErrInvalidInventoryEvent
+	}
+	i.distributionStripeReferenceCounts[identity] = count + 1
+	if count == 0 {
+		i.distributionStripeAggregate.StripeCount++
+	}
+	return nil
+}
+
+func (i *Inventory) removeDistributionStripeReferenceLocked(identity stripeIdentity) error {
+	count := i.distributionStripeReferenceCounts[identity]
+	if count == 0 {
+		return ErrInvalidInventoryEvent
+	}
+	if count == 1 {
+		if i.distributionStripeAggregate.StripeCount == 0 {
+			return ErrInvalidInventoryEvent
+		}
+		delete(i.distributionStripeReferenceCounts, identity)
+		i.distributionStripeAggregate.StripeCount--
+	} else {
+		i.distributionStripeReferenceCounts[identity] = count - 1
+	}
+	return nil
+}
+
+func (i *Inventory) applyDistributionObjectIndexLocked(event DistributionObjectIndexChanged) (bool, error) {
+	if err := event.Validate(); err != nil {
+		return false, err
+	}
+	_, exists := i.distributionObjectIndexes[event.ObjectID]
+	if event.Present {
+		if exists {
+			return false, nil
+		}
+		if i.distributionCacheAggregate.ObjectIndexEntries == ^uint64(0) {
+			return false, ErrInvalidInventoryEvent
+		}
+		if err := i.addDistributionObjectReferenceLocked(event.ObjectID); err != nil {
+			return false, err
+		}
+		i.distributionObjectIndexes[event.ObjectID] = struct{}{}
+		i.distributionCacheAggregate.ObjectIndexEntries++
+		return true, nil
+	}
+	if !exists {
+		return false, nil
+	}
+	if i.distributionCacheAggregate.ObjectIndexEntries == 0 {
+		return false, ErrInvalidInventoryEvent
+	}
+	if err := i.removeDistributionObjectReferenceLocked(event.ObjectID); err != nil {
+		return false, err
+	}
+	delete(i.distributionObjectIndexes, event.ObjectID)
+	i.distributionCacheAggregate.ObjectIndexEntries--
+	return true, nil
+}
+
+func (i *Inventory) applyDistributionCurrentStripeLocked(event DistributionCurrentStripeChanged) (bool, error) {
+	if err := event.Validate(); err != nil {
+		return false, err
+	}
+	identity := stripeIdentity{objectID: event.ObjectID, stripeID: event.StripeID}
+	_, exists := i.distributionCurrentStripes[identity]
+	if event.Present {
+		if exists {
+			return false, nil
+		}
+		if i.distributionCacheAggregate.StripeIndexEntries == ^uint64(0) {
+			return false, ErrInvalidInventoryEvent
+		}
+		if err := i.addDistributionStripeReferenceLocked(identity); err != nil {
+			return false, err
+		}
+		i.distributionCurrentStripes[identity] = struct{}{}
+		i.distributionCacheAggregate.StripeIndexEntries++
+		return true, nil
+	}
+	if !exists {
+		return false, nil
+	}
+	if i.distributionCacheAggregate.StripeIndexEntries == 0 {
+		return false, ErrInvalidInventoryEvent
+	}
+	if err := i.removeDistributionStripeReferenceLocked(identity); err != nil {
+		return false, err
+	}
+	delete(i.distributionCurrentStripes, identity)
+	i.distributionCacheAggregate.StripeIndexEntries--
+	return true, nil
+}
+
+func (i *Inventory) applyDistributionOrphanLocked(event DistributionOrphanChanged) (bool, error) {
+	if err := event.Validate(); err != nil {
+		return false, err
+	}
+	identity := distributionOrphanIdentity{driveIndex: event.DriveIndex, fileKey: event.FileKey}
+	_, exists := i.distributionOrphans[identity]
+	if event.Present {
+		if exists {
+			return false, nil
+		}
+		if i.distributionOrphanCountsByDrive[event.DriveIndex] == ^uint64(0) || i.distributionCacheAggregate.OrphanChunkEntries == ^uint64(0) || i.distributionStripeAggregate.OrphanChunkCount == ^uint64(0) {
+			return false, ErrInvalidInventoryEvent
+		}
+		objectOrphanCount := i.distributionOrphanCountsByObject[event.FileKey.ObjectID]
+		stripeID := stripeIdentity{objectID: event.FileKey.ObjectID, stripeID: event.FileKey.StripeID}
+		stripeOrphanCount := i.distributionOrphanCountsByStripe[stripeID]
+		if objectOrphanCount == ^uint64(0) || stripeOrphanCount == ^uint64(0) {
+			return false, ErrInvalidInventoryEvent
+		}
+		if objectOrphanCount == 0 {
+			if err := i.addDistributionObjectReferenceLocked(event.FileKey.ObjectID); err != nil {
+				return false, err
+			}
+		}
+		if stripeOrphanCount == 0 {
+			if err := i.addDistributionStripeReferenceLocked(stripeID); err != nil {
+				if objectOrphanCount == 0 {
+					_ = i.removeDistributionObjectReferenceLocked(event.FileKey.ObjectID)
+				}
+				return false, err
+			}
+		}
+		i.distributionOrphanCountsByObject[event.FileKey.ObjectID] = objectOrphanCount + 1
+		i.distributionOrphanCountsByStripe[stripeID] = stripeOrphanCount + 1
+		i.distributionOrphans[identity] = struct{}{}
+		i.distributionOrphanCountsByDrive[event.DriveIndex]++
+		i.distributionCacheAggregate.OrphanChunkEntries++
+		i.distributionStripeAggregate.OrphanChunkCount++
+		return true, nil
+	}
+	if !exists {
+		return false, nil
+	}
+	count := i.distributionOrphanCountsByDrive[event.DriveIndex]
+	if count == 0 || i.distributionCacheAggregate.OrphanChunkEntries == 0 || i.distributionStripeAggregate.OrphanChunkCount == 0 {
+		return false, ErrInvalidInventoryEvent
+	}
+	objectID := event.FileKey.ObjectID
+	stripeID := stripeIdentity{objectID: objectID, stripeID: event.FileKey.StripeID}
+	objectOrphanCount := i.distributionOrphanCountsByObject[objectID]
+	stripeOrphanCount := i.distributionOrphanCountsByStripe[stripeID]
+	if objectOrphanCount == 0 || stripeOrphanCount == 0 {
+		return false, ErrInvalidInventoryEvent
+	}
+	if objectOrphanCount == 1 {
+		if i.distributionObjectReferenceCounts[objectID] == 0 {
+			return false, ErrInvalidInventoryEvent
+		}
+	}
+	if stripeOrphanCount == 1 {
+		if i.distributionStripeReferenceCounts[stripeID] == 0 {
+			return false, ErrInvalidInventoryEvent
+		}
+	}
+	if objectOrphanCount == 1 {
+		if err := i.removeDistributionObjectReferenceLocked(objectID); err != nil {
+			return false, err
+		}
+		delete(i.distributionOrphanCountsByObject, objectID)
+	} else {
+		i.distributionOrphanCountsByObject[objectID] = objectOrphanCount - 1
+	}
+	if stripeOrphanCount == 1 {
+		if err := i.removeDistributionStripeReferenceLocked(stripeID); err != nil {
+			return false, err
+		}
+		delete(i.distributionOrphanCountsByStripe, stripeID)
+	} else {
+		i.distributionOrphanCountsByStripe[stripeID] = stripeOrphanCount - 1
+	}
+	delete(i.distributionOrphans, identity)
+	i.distributionCacheAggregate.OrphanChunkEntries--
+	i.distributionStripeAggregate.OrphanChunkCount--
+	if count == 1 {
+		delete(i.distributionOrphanCountsByDrive, event.DriveIndex)
+	} else {
+		i.distributionOrphanCountsByDrive[event.DriveIndex] = count - 1
+	}
+	return true, nil
 }
 
 // GetDomainOperations returns only the selected diagnostic domain's retained operation states.
@@ -1463,6 +2334,51 @@ func (i *Inventory) GetDistributionMetrics() (DistributionDomainMetrics, error) 
 	for operation, state := range i.distributionChunks {
 		result.Chunks[operation] = *state
 	}
+	for driveIndex, count := range i.distributionOrphanCountsByDrive {
+		result.OrphanChunksByDrive = append(result.OrphanChunksByDrive, DistributionDriveOrphanMetrics{DriveIndex: driveIndex, OrphanChunkCount: count})
+	}
+	sort.Slice(result.OrphanChunksByDrive, func(a, b int) bool {
+		return result.OrphanChunksByDrive[a].DriveIndex < result.OrphanChunksByDrive[b].DriveIndex
+	})
+	return result, nil
+}
+
+// GetDistributionOrphans returns retained orphan identities; its copy cost is proportional to the requested detail output.
+func (i *Inventory) GetDistributionOrphans() ([]DistributionOrphanMetrics, error) {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	if !i.ready {
+		return nil, ErrInventoryNotInitialized
+	}
+	result := make([]DistributionOrphanMetrics, 0, len(i.distributionOrphans))
+	for identity := range i.distributionOrphans {
+		result = append(result, DistributionOrphanMetrics{DriveIndex: identity.driveIndex, Key: identity.fileKey})
+	}
+	sort.Slice(result, func(a, b int) bool {
+		left, right := result[a], result[b]
+		if left.DriveIndex != right.DriveIndex {
+			return left.DriveIndex < right.DriveIndex
+		}
+		if left.Key.ObjectID != right.Key.ObjectID {
+			return left.Key.ObjectID.String() < right.Key.ObjectID.String()
+		}
+		if left.Key.StripeID != right.Key.StripeID {
+			return left.Key.StripeID < right.Key.StripeID
+		}
+		if left.Key.StripeVersion != right.Key.StripeVersion {
+			return left.Key.StripeVersion < right.Key.StripeVersion
+		}
+		if left.Key.LayoutID.Type != right.Key.LayoutID.Type {
+			return left.Key.LayoutID.Type < right.Key.LayoutID.Type
+		}
+		if left.Key.LayoutID.DriveCount != right.Key.LayoutID.DriveCount {
+			return left.Key.LayoutID.DriveCount < right.Key.LayoutID.DriveCount
+		}
+		if left.Key.LayoutID.Role != right.Key.LayoutID.Role {
+			return left.Key.LayoutID.Role < right.Key.LayoutID.Role
+		}
+		return left.Key.LayoutID.Index < right.Key.LayoutID.Index
+	})
 	return result, nil
 }
 
@@ -1478,16 +2394,51 @@ func (i *Inventory) GetDistributionAggregate() (DistributionAggregate, error) {
 
 type DistributionAggregate struct {
 	Cache   DistributionCacheContribution
-	Stripes DistributionStripeContribution
+	Stripes DistributionStripeAggregate
+}
+type DistributionOrphanMetrics struct {
+	DriveIndex int
+	Key        storage.FileKey
+}
+type DistributionDetails struct {
+	Objects []DistributionObjectMetrics
+	Orphans []DistributionOrphanMetrics
+}
+type DistributionObjectMetrics struct {
+	ObjectID         shared.ObjectID
+	StripeCount      uint64
+	OrphanChunkCount uint64
+	Stripes          []DistributionVersionMetrics
+}
+type DistributionVersionMetrics struct {
+	StripeID            storage.StripeID
+	Version             storage.StripeVersion
+	LayoutType          string
+	NumChunks           uint8
+	ChunkSize           uint32
+	TotalLength         uint64
+	ExpectedChunkCount  uint64
+	PresentChunkCount   uint64
+	RegisteredFileKeys  []storage.FileKey
+	MissingChunkIndexes []uint8
+	Invalid             bool
+	Recoverable         bool
+	Current             bool
+	Corrupted           bool
+}
+type DistributionDriveOrphanMetrics struct {
+	DriveIndex       int
+	OrphanChunkCount uint64
 }
 type DistributionDomainMetrics struct {
-	Cache            DistributionCacheContribution
-	Stripes          DistributionStripeContribution
-	Operations       map[string]DomainOperationMetrics
-	Chunks           map[DistributionChunkOperation]DistributionChunkMetrics
-	IntegrityErrors  uint64
-	Recoveries       uint64
-	RecoveryFailures uint64
+	Cache               DistributionCacheContribution
+	Stripes             DistributionStripeAggregate
+	OrphanChunksByDrive []DistributionDriveOrphanMetrics
+	Operations          map[string]DomainOperationMetrics
+	Chunks              map[DistributionChunkOperation]DistributionChunkMetrics
+	IntegrityErrors     uint64
+	Recoveries          uint64
+	RecoveryFailures    uint64
 }
 
 // GetRuntimeAggregate returns the retained runtime+inventory gauge aggregate in O(1).
@@ -1870,4 +2821,99 @@ func (i *Inventory) GetMetrics() (InventoryMetrics, error) {
 		return InventoryMetrics{}, ErrInventoryNotInitialized
 	}
 	return i.metrics, nil
+}
+
+// GetDistributionDetails returns reducer-retained detail records. Copy and sort cost is proportional to returned detail size.
+func (i *Inventory) GetDistributionDetails() (DistributionDetails, error) {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	if !i.ready {
+		return DistributionDetails{}, ErrInventoryNotInitialized
+	}
+
+	objects := make(map[shared.ObjectID]*DistributionObjectMetrics)
+	stripeIDs := make(map[shared.ObjectID]map[storage.StripeID]struct{})
+	ensureObject := func(objectID shared.ObjectID) *DistributionObjectMetrics {
+		object := objects[objectID]
+		if object == nil {
+			object = &DistributionObjectMetrics{ObjectID: objectID}
+			objects[objectID] = object
+			stripeIDs[objectID] = make(map[storage.StripeID]struct{})
+		}
+		return object
+	}
+	for identity, state := range i.distributionVersionStates {
+		if state == nil || !state.present {
+			continue
+		}
+		object := ensureObject(identity.objectID)
+		stripeIDs[identity.objectID][identity.stripeID] = struct{}{}
+		entry := DistributionVersionMetrics{
+			StripeID: identity.stripeID, Version: identity.version, LayoutType: state.layoutType,
+			NumChunks: state.numChunks, ChunkSize: state.chunkSize, TotalLength: state.totalLength,
+			ExpectedChunkCount: state.expected, PresentChunkCount: state.registered,
+			Invalid: state.invalid, Recoverable: state.recoverable,
+		}
+		for _, fileKey := range i.distributionVersionChunks[identity] {
+			entry.RegisteredFileKeys = append(entry.RegisteredFileKeys, fileKey)
+		}
+		sort.Slice(entry.RegisteredFileKeys, func(a, b int) bool {
+			left, _ := entry.RegisteredFileKeys[a].Path()
+			right, _ := entry.RegisteredFileKeys[b].Path()
+			return left < right
+		})
+		for chunk := range i.distributionVersionMissing[identity] {
+			entry.MissingChunkIndexes = append(entry.MissingChunkIndexes, chunk)
+		}
+		sort.Slice(entry.MissingChunkIndexes, func(a, b int) bool { return entry.MissingChunkIndexes[a] < entry.MissingChunkIndexes[b] })
+		if current, exists := i.distributionStripeClassifications[stripeIdentity{objectID: identity.objectID, stripeID: identity.stripeID}]; exists && current.version == identity.version {
+			entry.Current = true
+			entry.Corrupted = current.corrupted
+		}
+		entry.Corrupted = entry.Corrupted || state.invalid || !state.recoverable
+		object.Stripes = append(object.Stripes, entry)
+	}
+	for objectID := range i.distributionObjectIndexes {
+		ensureObject(objectID)
+	}
+	for identity := range i.distributionCurrentStripes {
+		ensureObject(identity.objectID)
+		stripeIDs[identity.objectID][identity.stripeID] = struct{}{}
+	}
+	orphans := make([]DistributionOrphanMetrics, 0, len(i.distributionOrphans))
+	for identity := range i.distributionOrphans {
+		object := ensureObject(identity.fileKey.ObjectID)
+		object.OrphanChunkCount++
+		stripeIDs[identity.fileKey.ObjectID][identity.fileKey.StripeID] = struct{}{}
+		orphans = append(orphans, DistributionOrphanMetrics{DriveIndex: identity.driveIndex, Key: identity.fileKey})
+	}
+	result := DistributionDetails{Objects: make([]DistributionObjectMetrics, 0, len(objects)), Orphans: orphans}
+	for objectID, object := range objects {
+		object.StripeCount = uint64(len(stripeIDs[objectID]))
+		sort.Slice(object.Stripes, func(a, b int) bool {
+			if object.Stripes[a].StripeID != object.Stripes[b].StripeID {
+				return object.Stripes[a].StripeID < object.Stripes[b].StripeID
+			}
+			return object.Stripes[a].Version < object.Stripes[b].Version
+		})
+		result.Objects = append(result.Objects, *object)
+	}
+	sort.Slice(result.Objects, func(a, b int) bool { return result.Objects[a].ObjectID.String() < result.Objects[b].ObjectID.String() })
+	sort.Slice(result.Orphans, func(a, b int) bool {
+		left, right := result.Orphans[a], result.Orphans[b]
+		if left.DriveIndex != right.DriveIndex {
+			return left.DriveIndex < right.DriveIndex
+		}
+		if left.Key.ObjectID != right.Key.ObjectID {
+			return left.Key.ObjectID.String() < right.Key.ObjectID.String()
+		}
+		if left.Key.StripeID != right.Key.StripeID {
+			return left.Key.StripeID < right.Key.StripeID
+		}
+		if left.Key.StripeVersion != right.Key.StripeVersion {
+			return left.Key.StripeVersion < right.Key.StripeVersion
+		}
+		return left.Key.LayoutID.Index < right.Key.LayoutID.Index
+	})
+	return result, nil
 }

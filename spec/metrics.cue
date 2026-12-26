@@ -54,6 +54,10 @@ import "list"
 	sourceID: string & !=""
 	values:   #MetricsRuntimeValues
 	cleanupCandidates?: [...#MetricsCleanupCandidate]
+	// Namespace bootstrap retains independent Object map and Header index identities.
+	namespaceObjectIDs?: [...string]
+	headerIndexObjectIDs?: [...string]
+	namespaceIdentitySnapshotComplete?: bool
 })
 
 // Aggregate values must equal the sum of all source contributions.

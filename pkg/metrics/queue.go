@@ -116,11 +116,12 @@ func (q *EventQueue) Run(ctx context.Context) {
 			})
 		}
 		if err != nil {
+			err = fmt.Errorf("apply %s (%s): %w", next.id, next.event.Kind(), err)
 			q.mu.Lock()
 			q.lastError = err
 			q.mu.Unlock()
 			if q.onError != nil {
-				q.onError(fmt.Errorf("apply %s (%s): %w", next.id, next.event.Kind(), err))
+				q.onError(err)
 			}
 		}
 		q.mu.Lock()
@@ -216,4 +217,10 @@ func (q *EventQueue) GetDomainOperations(domain DiagnosticDomain, driveID string
 }
 func (q *EventQueue) GetDistributionMetrics() (DistributionDomainMetrics, error) {
 	return q.inventory.GetDistributionMetrics()
+}
+func (q *EventQueue) GetDistributionOrphans() ([]DistributionOrphanMetrics, error) {
+	return q.inventory.GetDistributionOrphans()
+}
+func (q *EventQueue) GetDistributionDetails() (DistributionDetails, error) {
+	return q.inventory.GetDistributionDetails()
 }

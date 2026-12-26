@@ -16,6 +16,62 @@ func (p *recordingMetricsPublisher) Publish(_ context.Context, event metrics.Eve
 	return nil
 }
 
+func TestDistributionOrphanMetricsAreSeededAndRemovedByEvents(t *testing.T) {
+	created, err := New(NewRequest{IOs: makeIOs(t, 2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	objectID := testObjectID()
+	location := chunkLocation{
+		ioIndex: 1,
+		key:     storage.FileKey{ObjectID: objectID, StripeID: 7, StripeVersion: 3, LayoutID: storage.LayoutID{Type: 'M', DriveCount: 2, Role: storage.ChunkRoleData, Index: 1}},
+	}
+	created.Layer.mapMu.Lock()
+	created.Layer.orphans[objectID] = []chunkLocation{location}
+	created.Layer.mapMu.Unlock()
+	queue := attachDistributionMetricsReducer(t, created.Layer)
+	if err := queue.Publish(context.Background(), metrics.PhysicalFileCreated{FileKey: location.key}); err != nil {
+		t.Fatal(err)
+	}
+	waitDistributionMetricsReducer(t, queue)
+	details, err := queue.GetDistributionOrphans()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(details) != 1 || details[0].DriveIndex != location.ioIndex || details[0].Key != location.key {
+		t.Fatalf("seeded orphan details = %+v", details)
+	}
+	detailedMetrics, err := created.Layer.GetMetrics(GetMetricsRequest{Context: context.Background(), IncludeDetails: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detailedMetrics.CacheMemory.OrphanChunkEntries != 1 || detailedMetrics.Stripes.OrphanChunkCount != 1 || detailedMetrics.Stripes.ObjectCount != 1 || detailedMetrics.Stripes.StripeCount != 1 || len(detailedMetrics.OrphanChunks) != 1 || len(detailedMetrics.OrphanChunksByDrive) != 1 || detailedMetrics.OrphanChunksByDrive[0].OrphanChunkCount != 1 || len(detailedMetrics.Objects) != 1 || detailedMetrics.Objects[0].OrphanChunkCount != 1 {
+		t.Fatalf("GetMetrics orphan projection = %+v", detailedMetrics)
+	}
+	unlockVersion := created.Layer.lockVersion(stripeIDKey{objectID: objectID, stripeID: location.key.StripeID}, location.key.StripeVersion, true)
+	if _, err := created.Layer.deletePhysicalLocation(context.Background(), objectID, location); err != nil {
+		unlockVersion()
+		t.Fatal(err)
+	}
+	unlockVersion()
+	created.Layer.publishObjectMetrics()
+	waitDistributionMetricsReducer(t, queue)
+	details, err = queue.GetDistributionOrphans()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(details) != 0 {
+		t.Fatalf("orphan details after removal = %+v", details)
+	}
+	detailedMetrics, err = created.Layer.GetMetrics(GetMetricsRequest{Context: context.Background(), IncludeDetails: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detailedMetrics.CacheMemory.OrphanChunkEntries != 0 || detailedMetrics.Stripes.OrphanChunkCount != 0 || detailedMetrics.Stripes.ObjectCount != 0 || detailedMetrics.Stripes.StripeCount != 0 || len(detailedMetrics.OrphanChunks) != 0 || len(detailedMetrics.OrphanChunksByDrive) != 0 || len(detailedMetrics.Objects) != 0 {
+		t.Fatalf("GetMetrics orphan projection after removal = %+v", detailedMetrics)
+	}
+}
+
 func TestWriteStripePublishesCreatedPhysicalFiles(t *testing.T) {
 	created, err := New(NewRequest{IOs: makeIOs(t, 2)})
 	if err != nil {

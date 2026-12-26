@@ -15,8 +15,13 @@ const recentOperationLimit = 1000
 
 func attachDistributionMetricsReducer(t *testing.T, layer *Distribution) *metrics.EventQueue {
 	t.Helper()
+	return attachDistributionMetricsReducerWithInitialFiles(t, layer, nil)
+}
+
+func attachDistributionMetricsReducerWithInitialFiles(t *testing.T, layer *Distribution, initialFiles []storage.FileKey) *metrics.EventQueue {
+	t.Helper()
 	inventory := metrics.NewInventory()
-	if err := inventory.Initialize(nil); err != nil {
+	if err := inventory.Initialize(initialFiles); err != nil {
 		t.Fatal(err)
 	}
 	queue, err := metrics.NewEventQueue(inventory, nil)
@@ -41,6 +46,23 @@ func waitDistributionMetricsReducer(t *testing.T, queue *metrics.EventQueue) {
 	defer cancel()
 	if err := queue.WaitIdle(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestIntegrityErrorsBeforePublisherAreSeeded(t *testing.T) {
+	created, err := New(NewRequest{IOs: makeIOs(t, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created.Layer.recordIntegrityError()
+	queue := attachDistributionMetricsReducer(t, created.Layer)
+	waitDistributionMetricsReducer(t, queue)
+	got, err := created.Layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.IntegrityErrorCount != 1 {
+		t.Fatalf("integrity error count = %d, want 1", got.IntegrityErrorCount)
 	}
 }
 
@@ -82,6 +104,9 @@ func TestGetMetricsTracksOperationsAndState(t *testing.T) {
 	if got.Stripes.ObjectCount != 1 || got.Stripes.StripeCount != 1 || got.Stripes.RecoverableStripeCount != 1 {
 		t.Fatalf("stripe metrics: %+v", got.Stripes)
 	}
+	if got.CacheMemory.ObjectIndexEntries != 1 || got.CacheMemory.StripeIndexEntries != 1 || got.CacheMemory.VersionIndexEntries != 1 {
+		t.Fatalf("current index metrics: %+v", got.CacheMemory)
+	}
 	if _, ok := got.Operations["GetMetrics"]; ok {
 		t.Fatal("GetMetrics must not count itself")
 	}
@@ -100,6 +125,92 @@ func TestGetMetricsTracksOperationsAndState(t *testing.T) {
 		if key.ObjectID != id || key.StripeID != 3 {
 			t.Fatalf("unexpected registered FileKey: %+v", key)
 		}
+	}
+}
+
+func TestGetMetricsTracksCurrentObjectAndStripeIndexMembership(t *testing.T) {
+	ctx := context.Background()
+	created, err := New(NewRequest{IOs: makeIOs(t, 2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	objectID := testObjectID()
+	_, err = created.Layer.WriteStripeSet(WriteStripeSetRequest{
+		Context: ctx, ObjectID: objectID, Version: 1, StripeIDs: []storage.StripeID{0, 1},
+		LoadStripe: func(_ context.Context, stripeID storage.StripeID) (WriteStripeRequest, error) {
+			return WriteStripeRequest{StripeID: stripeID, ChunkSize: 16, Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte("index metrics")}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created.Layer.mapMu.RLock()
+	initialFiles := make([]storage.FileKey, 0)
+	for _, versions := range created.Layer.versions {
+		for _, version := range versions {
+			for _, location := range version.chunks {
+				initialFiles = append(initialFiles, location.key)
+			}
+		}
+	}
+	created.Layer.mapMu.RUnlock()
+	queue := attachDistributionMetricsReducerWithInitialFiles(t, created.Layer, initialFiles)
+	waitDistributionMetricsReducer(t, queue)
+	got, err := created.Layer.GetMetrics(GetMetricsRequest{Context: ctx, SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CacheMemory.ObjectIndexEntries != 1 || got.CacheMemory.StripeIndexEntries != 2 || got.CacheMemory.VersionIndexEntries != 2 {
+		t.Fatalf("cache index counts after Stripe-set bootstrap = %+v", got.CacheMemory)
+	}
+	if got.Stripes.ObjectCount != 1 || got.Stripes.StripeCount != 2 {
+		t.Fatalf("Object/Stripe union after bootstrap = %+v", got.Stripes)
+	}
+	created.Layer.mapMu.Lock()
+	var cachedEntries, cachedBytes uint64
+	for stripeID, stripe := range created.Layer.objects[objectID] {
+		for chunk, location := range stripe.chunks {
+			location.data = []byte("resident")
+			stripe.chunks[chunk] = location
+			created.Layer.enqueueChunkCacheResidency(objectID, stripeID, stripe.version, chunk, metrics.DistributionChunkCacheCurrent, location, true)
+			cachedEntries++
+			cachedBytes += uint64(len(location.data))
+		}
+	}
+	for key, versions := range created.Layer.versions {
+		for versionID, version := range versions {
+			for chunk, location := range version.chunks {
+				location.data = []byte("resident")
+				version.chunks[chunk] = location
+				created.Layer.enqueueChunkCacheResidency(key.objectID, key.stripeID, versionID, chunk, metrics.DistributionChunkCacheVersion, location, true)
+				cachedEntries++
+				cachedBytes += uint64(len(location.data))
+			}
+		}
+	}
+	created.Layer.mapMu.Unlock()
+	created.Layer.publishObjectMetrics()
+	waitDistributionMetricsReducer(t, queue)
+	got, err = created.Layer.GetMetrics(GetMetricsRequest{Context: ctx, SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CacheMemory.CachedChunkCount != cachedEntries || got.CacheMemory.CachedChunkBytes != cachedBytes {
+		t.Fatalf("cached payload metrics before Object deletion = %+v, want entries=%d bytes=%d", got.CacheMemory, cachedEntries, cachedBytes)
+	}
+	if _, err := created.Layer.DeleteObject(DeleteObjectRequest{Context: ctx, ObjectID: objectID}); err != nil {
+		t.Fatal(err)
+	}
+	waitDistributionMetricsReducer(t, queue)
+	got, err = created.Layer.GetMetrics(GetMetricsRequest{Context: ctx, SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CacheMemory.ObjectIndexEntries != 0 || got.CacheMemory.StripeIndexEntries != 0 || got.CacheMemory.VersionIndexEntries != 0 || got.CacheMemory.CachedChunkCount != 0 || got.CacheMemory.CachedChunkBytes != 0 {
+		t.Fatalf("cache index/residency counts after Object deletion = %+v", got.CacheMemory)
+	}
+	if got.Stripes.ObjectCount != 0 || got.Stripes.StripeCount != 0 {
+		t.Fatalf("Object/Stripe union after deletion = %+v", got.Stripes)
 	}
 }
 

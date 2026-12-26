@@ -1,0 +1,1 @@
+{"event":{"eventKind":"distribution-chunk-cache-residency-changed","objectID":"11111111-1111-4111-8111-111111111111","stripeID":3,"version":2,"chunkIndex":1,"source":"version","byteLength":8192,"present":true}}

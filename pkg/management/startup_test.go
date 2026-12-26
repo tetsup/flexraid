@@ -467,10 +467,14 @@ func TestSetDistributionStartsMetricsEventQueueBeforeOperations(t *testing.T) {
 	if layer.metricsQueue == nil || layer.metricsInventory == nil {
 		t.Fatal("SetDistribution did not initialize Metrics queue and inventory")
 	}
+	objectID, err := shared.NewObjectID()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := distributed.Layer.WriteStripeSet(distribution.WriteStripeSetRequest{
-		Context: context.Background(), ObjectID: shared.ObjectID{1}, Version: 1, StripeIDs: []storage.StripeID{0},
+		Context: context.Background(), ObjectID: objectID, Version: 1, StripeIDs: []storage.StripeID{0},
 		LoadStripe: func(context.Context, storage.StripeID) (distribution.WriteStripeRequest, error) {
-			return distribution.WriteStripeRequest{Context: context.Background(), ObjectID: shared.ObjectID{1}, StripeID: 0, ChunkSize: 8, Layout: distribution.Layout{Type: distribution.LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte("queued")}, nil
+			return distribution.WriteStripeRequest{Context: context.Background(), ObjectID: objectID, StripeID: 0, ChunkSize: 8, Layout: distribution.Layout{Type: distribution.LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte("queued")}, nil
 		},
 	}); err != nil {
 		t.Fatal(err)

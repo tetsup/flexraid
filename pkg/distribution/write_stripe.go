@@ -134,7 +134,8 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 				d.mapMu.Unlock()
 				return response, ErrVersionAlreadyExists
 			}
-			for _, location := range existing.chunks {
+			for number, location := range existing.chunks {
+				_, location.missing = existing.missing[number]
 				partial = append(partial, location)
 			}
 		}
@@ -143,12 +144,22 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 			if _, deleteErr := d.ios[location.ioIndex].Delete(physicalio.DeleteRequest{Context: request.Context, Key: location.key}); deleteErr != nil && !errors.Is(deleteErr, os.ErrNotExist) {
 				return response, fmt.Errorf("remove incomplete Version %d chunk: %w", version, deleteErr)
 			}
-			d.publishPhysicalFileRemoved(request.Context, location)
+			d.publishPhysicalFileRemoved(location)
 		}
 		if len(partial) > 0 {
 			d.mapMu.Lock()
+			if existing := d.versions[key][version]; existing != nil {
+				for chunk, location := range existing.chunks {
+					d.enqueueChunkCacheResidency(request.ObjectID, request.StripeID, version, chunk, metrics.DistributionChunkCacheVersion, location, false)
+					d.enqueueVersionChunk(request.ObjectID, request.StripeID, version, chunk, location, false)
+				}
+				for chunk := range existing.missing {
+					d.enqueueVersionMissing(request.ObjectID, request.StripeID, version, chunk, false)
+				}
+				d.enqueueVersionState(request.ObjectID, request.StripeID, version, existing, false)
+				d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: request.ObjectID, StripeID: request.StripeID, Version: version, Present: false})
+			}
 			delete(d.versions[key], version)
-			d.captureObjectMetricsLocked(request.ObjectID)
 			d.mapMu.Unlock()
 		}
 	}
@@ -177,8 +188,23 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 				d.versions[key] = versions
 				d.addVersionKeyLocked(key)
 			}
-			versions[version] = &versionInfo{method: method, chunkSize: request.ChunkSize, totalLength: uint64(len(request.Data)), hasTotalLength: true, chunks: cloneChunks(written), recoverable: false}
-			d.captureObjectMetricsLocked(request.ObjectID)
+			if existing := versions[version]; existing != nil {
+				for chunk, location := range existing.chunks {
+					d.enqueueChunkCacheResidency(request.ObjectID, request.StripeID, version, chunk, metrics.DistributionChunkCacheVersion, location, false)
+					d.enqueueVersionChunk(request.ObjectID, request.StripeID, version, chunk, location, false)
+				}
+				for chunk := range existing.missing {
+					d.enqueueVersionMissing(request.ObjectID, request.StripeID, version, chunk, false)
+				}
+			} else {
+				d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: request.ObjectID, StripeID: request.StripeID, Version: version, Present: true})
+			}
+			partial := &versionInfo{method: method, chunkSize: request.ChunkSize, totalLength: uint64(len(request.Data)), hasTotalLength: true, chunks: cloneChunks(written), recoverable: false}
+			versions[version] = partial
+			d.enqueueVersionState(request.ObjectID, request.StripeID, version, partial, true)
+			for chunk, location := range written {
+				d.enqueueVersionChunk(request.ObjectID, request.StripeID, version, chunk, location, true)
+			}
 			d.mapMu.Unlock()
 		}
 	}
@@ -245,15 +271,29 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 		d.versions[key] = versions
 		d.addVersionKeyLocked(key)
 	}
-	versions[version] = &versionInfo{method: method, chunkSize: request.ChunkSize, totalLength: uint64(len(request.Data)), hasTotalLength: true, chunks: cloneChunks(written), recoverable: true}
+	if existing := versions[version]; existing != nil {
+		for chunk, location := range existing.chunks {
+			d.enqueueChunkCacheResidency(request.ObjectID, request.StripeID, version, chunk, metrics.DistributionChunkCacheVersion, location, false)
+			d.enqueueVersionChunk(request.ObjectID, request.StripeID, version, chunk, location, false)
+		}
+		for chunk := range existing.missing {
+			d.enqueueVersionMissing(request.ObjectID, request.StripeID, version, chunk, false)
+		}
+	} else {
+		d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: request.ObjectID, StripeID: request.StripeID, Version: version, Present: true})
+	}
+	committedVersion := &versionInfo{method: method, chunkSize: request.ChunkSize, totalLength: uint64(len(request.Data)), hasTotalLength: true, chunks: cloneChunks(written), recoverable: true}
+	versions[version] = committedVersion
+	d.enqueueVersionState(request.ObjectID, request.StripeID, version, committedVersion, true)
+	for chunk, location := range written {
+		d.enqueueVersionChunk(request.ObjectID, request.StripeID, version, chunk, location, true)
+	}
 	if request.StripeID == 0 && len(commitStripeIDs) > 0 {
 		if err = d.commitStripeSetSelectionLocked(request.ObjectID, version, commitStripeIDs); err != nil {
-			d.captureObjectMetricsLocked(request.ObjectID)
 			d.mapMu.Unlock()
 			return response, err
 		}
 	}
-	d.captureObjectMetricsLocked(request.ObjectID)
 	d.mapMu.Unlock()
 	response.Version = version
 	return response, nil

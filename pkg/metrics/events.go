@@ -41,12 +41,32 @@ const (
 	EventDistributionIntegrityError EventKind = "distribution-integrity-error-observed"
 	// MetricsEventKind: distribution-recovery-completed
 	EventDistributionRecoveryCompleted EventKind = "distribution-recovery-completed"
-	// MetricsEventKind: distribution-cache-contribution-replaced
-	EventDistributionCacheContributionReplaced EventKind = "distribution-cache-contribution-replaced"
-	// MetricsEventKind: distribution-stripe-summary-contribution-replaced
-	EventDistributionStripeContributionReplaced EventKind = "distribution-stripe-summary-contribution-replaced"
 	// MetricsEventKind: distribution-stripe-lock-count-changed
 	EventDistributionStripeLockCountChanged EventKind = "distribution-stripe-lock-count-changed"
+	// MetricsEventKind: distribution-orphan-changed
+	EventDistributionOrphanChanged EventKind = "distribution-orphan-changed"
+	// MetricsEventKind: distribution-current-stripe-changed
+	EventDistributionCurrentStripeChanged EventKind = "distribution-current-stripe-changed"
+	// MetricsEventKind: distribution-object-index-changed
+	EventDistributionObjectIndexChanged EventKind = "distribution-object-index-changed"
+	// MetricsEventKind: orchestration-object-membership-changed
+	EventOrchestrationObjectMembershipChanged EventKind = "orchestration-object-membership-changed"
+	// MetricsEventKind: orchestration-header-membership-changed
+	EventOrchestrationHeaderMembershipChanged EventKind = "orchestration-header-membership-changed"
+	// MetricsEventKind: distribution-version-membership-changed
+	EventDistributionVersionMembershipChanged EventKind = "distribution-version-membership-changed"
+	// MetricsEventKind: distribution-chunk-cache-residency-changed
+	EventDistributionChunkCacheResidencyChanged EventKind = "distribution-chunk-cache-residency-changed"
+	// MetricsEventKind: distribution-version-state-changed
+	EventDistributionVersionStateChanged EventKind = "distribution-version-state-changed"
+	// MetricsEventKind: distribution-version-chunk-changed
+	EventDistributionVersionChunkChanged EventKind = "distribution-version-chunk-changed"
+	// MetricsEventKind: distribution-version-missing-changed
+	EventDistributionVersionMissingChanged EventKind = "distribution-version-missing-changed"
+	// MetricsEventKind: distribution-version-classification-changed
+	EventDistributionVersionClassificationChanged EventKind = "distribution-version-classification-changed"
+	// MetricsEventKind: distribution-stripe-classification-changed
+	EventDistributionStripeClassificationChanged EventKind = "distribution-stripe-classification-changed"
 )
 
 type DiagnosticDomain string
@@ -153,55 +173,235 @@ type DistributionCacheContribution struct {
 	CachedChunkCount    uint64
 	CachedChunkBytes    uint64
 }
-type DistributionStripeContribution struct {
-	ObjectCount               uint64
-	StripeCount               uint64
-	RecoverableStripeCount    uint64
-	UnrecoverableStripeCount  uint64
-	CorruptedStripeCount      uint64
-	RecoverableVersionCount   uint64
-	UnrecoverableVersionCount uint64
-	IncompleteVersionCount    uint64
-	MissingChunkCount         uint64
-	OrphanChunkCount          uint64
-}
-type DistributionCacheContributionChanged struct {
-	SourceID     string
-	Contribution DistributionCacheContribution
-}
-
-func (DistributionCacheContributionChanged) Kind() EventKind {
-	return EventDistributionCacheContributionReplaced
-}
-func (DistributionCacheContributionChanged) metricsEvent() {}
-func (event DistributionCacheContributionChanged) Validate() error {
-	if event.SourceID == "" {
-		return errors.New("Distribution cache contribution source is required")
-	}
-	return nil
-}
-
-type DistributionStripeContributionChanged struct {
-	SourceID     string
-	Contribution DistributionStripeContribution
-}
-
-func (DistributionStripeContributionChanged) Kind() EventKind {
-	return EventDistributionStripeContributionReplaced
-}
-func (DistributionStripeContributionChanged) metricsEvent() {}
-func (event DistributionStripeContributionChanged) Validate() error {
-	if event.SourceID == "" {
-		return errors.New("Distribution stripe contribution source is required")
-	}
-	return nil
-}
 
 // DistributionStripeLockCountChanged replaces one Object's active Stripe lock count.
 // The source emits it on first acquisition / final release, without scanning Object state.
 type DistributionStripeLockCountChanged struct {
 	ObjectID shared.ObjectID
 	Count    uint64
+}
+
+// DistributionOrphanChanged records one orphan FileKey membership transition.
+type DistributionOrphanChanged struct {
+	FileKey    storage.FileKey
+	DriveIndex int
+	Present    bool
+}
+
+// DistributionCurrentStripeChanged records membership in d.objects.
+type DistributionCurrentStripeChanged struct {
+	ObjectID shared.ObjectID
+	StripeID storage.StripeID
+	Present  bool
+}
+
+// DistributionObjectIndexChanged records membership in d.objects.
+type DistributionObjectIndexChanged struct {
+	ObjectID shared.ObjectID
+	Present  bool
+}
+
+// OrchestrationObjectMembershipChanged records one Object map membership fact.
+type OrchestrationObjectMembershipChanged struct {
+	ObjectID shared.ObjectID
+	Present  bool
+}
+
+func (OrchestrationObjectMembershipChanged) Kind() EventKind {
+	return EventOrchestrationObjectMembershipChanged
+}
+func (OrchestrationObjectMembershipChanged) metricsEvent() {}
+func (event OrchestrationObjectMembershipChanged) Validate() error {
+	return validateObjectID(event.ObjectID)
+}
+
+// OrchestrationHeaderMembershipChanged records one Header index membership fact.
+type OrchestrationHeaderMembershipChanged struct {
+	ObjectID shared.ObjectID
+	Present  bool
+}
+
+func (OrchestrationHeaderMembershipChanged) Kind() EventKind {
+	return EventOrchestrationHeaderMembershipChanged
+}
+func (OrchestrationHeaderMembershipChanged) metricsEvent() {}
+func (event OrchestrationHeaderMembershipChanged) Validate() error {
+	return validateObjectID(event.ObjectID)
+}
+
+// DistributionVersionMembershipChanged records one d.versions Version entry.
+type DistributionVersionMembershipChanged struct {
+	ObjectID shared.ObjectID
+	StripeID storage.StripeID
+	Version  storage.StripeVersion
+	Present  bool
+}
+
+type DistributionChunkCacheSource string
+
+const (
+	DistributionChunkCacheCurrent DistributionChunkCacheSource = "current"
+	DistributionChunkCacheVersion DistributionChunkCacheSource = "version"
+)
+
+// DistributionVersionStateChanged replaces one Version's source metadata.
+type DistributionVersionStateChanged struct {
+	ObjectID           shared.ObjectID
+	StripeID           storage.StripeID
+	Version            storage.StripeVersion
+	LayoutType         string
+	NumChunks          uint8
+	ChunkSize          uint32
+	TotalLength        uint64
+	ExpectedChunkCount uint8
+	Invalid            bool
+	Recoverable        bool
+	Present            bool
+}
+
+func (DistributionVersionStateChanged) Kind() EventKind { return EventDistributionVersionStateChanged }
+func (DistributionVersionStateChanged) metricsEvent()   {}
+func (event DistributionVersionStateChanged) Validate() error {
+	if err := validateObjectID(event.ObjectID); err != nil {
+		return err
+	}
+	if (event.LayoutType != "M" && event.LayoutType != "P") || event.NumChunks == 0 || event.ExpectedChunkCount == 0 || event.ExpectedChunkCount > 9 || event.NumChunks > event.ExpectedChunkCount {
+		return ErrInvalidInventoryEvent
+	}
+	return nil
+}
+
+// DistributionVersionChunkChanged records one registered chunk identity.
+type DistributionVersionChunkChanged struct {
+	ObjectID   shared.ObjectID
+	StripeID   storage.StripeID
+	Version    storage.StripeVersion
+	ChunkIndex uint8
+	FileKey    storage.FileKey
+	Present    bool
+	SizeBytes  uint64
+}
+
+func (DistributionVersionChunkChanged) Kind() EventKind { return EventDistributionVersionChunkChanged }
+func (DistributionVersionChunkChanged) metricsEvent()   {}
+func (event DistributionVersionChunkChanged) Validate() error {
+	if err := validateObjectID(event.ObjectID); err != nil {
+		return err
+	}
+	if event.FileKey.ObjectID != event.ObjectID || event.FileKey.StripeID != event.StripeID || event.FileKey.StripeVersion != event.Version {
+		return ErrInvalidInventoryEvent
+	}
+	return nil
+}
+
+// DistributionVersionMissingChanged records a confirmed missing chunk index.
+type DistributionVersionMissingChanged struct {
+	ObjectID   shared.ObjectID
+	StripeID   storage.StripeID
+	Version    storage.StripeVersion
+	ChunkIndex uint8
+	Missing    bool
+}
+
+func (DistributionVersionMissingChanged) Kind() EventKind {
+	return EventDistributionVersionMissingChanged
+}
+func (DistributionVersionMissingChanged) metricsEvent() {}
+func (event DistributionVersionMissingChanged) Validate() error {
+	return validateObjectID(event.ObjectID)
+}
+
+// DistributionVersionClassificationChanged replaces a Version's source classification.
+type DistributionVersionClassificationChanged struct {
+	ObjectID    shared.ObjectID
+	StripeID    storage.StripeID
+	Version     storage.StripeVersion
+	Invalid     bool
+	Recoverable bool
+}
+
+func (DistributionVersionClassificationChanged) Kind() EventKind {
+	return EventDistributionVersionClassificationChanged
+}
+func (DistributionVersionClassificationChanged) metricsEvent() {}
+func (event DistributionVersionClassificationChanged) Validate() error {
+	return validateObjectID(event.ObjectID)
+}
+
+// DistributionStripeClassificationChanged replaces the selected Stripe classification.
+type DistributionStripeClassificationChanged struct {
+	ObjectID    shared.ObjectID
+	StripeID    storage.StripeID
+	Version     storage.StripeVersion
+	Present     bool
+	Recoverable bool
+	Corrupted   bool
+}
+
+func (DistributionStripeClassificationChanged) Kind() EventKind {
+	return EventDistributionStripeClassificationChanged
+}
+func (DistributionStripeClassificationChanged) metricsEvent() {}
+func (event DistributionStripeClassificationChanged) Validate() error {
+	return validateObjectID(event.ObjectID)
+}
+
+// DistributionChunkCacheResidencyChanged records one cached payload slot.
+type DistributionChunkCacheResidencyChanged struct {
+	ObjectID   shared.ObjectID
+	StripeID   storage.StripeID
+	Version    storage.StripeVersion
+	ChunkIndex uint8
+	Source     DistributionChunkCacheSource
+	ByteLength uint64
+	Present    bool
+}
+
+func (DistributionChunkCacheResidencyChanged) Kind() EventKind {
+	return EventDistributionChunkCacheResidencyChanged
+}
+func (DistributionChunkCacheResidencyChanged) metricsEvent() {}
+func (event DistributionChunkCacheResidencyChanged) Validate() error {
+	if err := validateObjectID(event.ObjectID); err != nil {
+		return err
+	}
+	if event.Source != DistributionChunkCacheCurrent && event.Source != DistributionChunkCacheVersion {
+		return ErrInvalidInventoryEvent
+	}
+	return nil
+}
+
+func (DistributionVersionMembershipChanged) Kind() EventKind {
+	return EventDistributionVersionMembershipChanged
+}
+func (DistributionVersionMembershipChanged) metricsEvent() {}
+func (event DistributionVersionMembershipChanged) Validate() error {
+	return validateObjectID(event.ObjectID)
+}
+
+func (DistributionObjectIndexChanged) Kind() EventKind { return EventDistributionObjectIndexChanged }
+func (DistributionObjectIndexChanged) metricsEvent()   {}
+func (event DistributionObjectIndexChanged) Validate() error {
+	return validateObjectID(event.ObjectID)
+}
+
+func (DistributionCurrentStripeChanged) Kind() EventKind {
+	return EventDistributionCurrentStripeChanged
+}
+func (DistributionCurrentStripeChanged) metricsEvent() {}
+func (event DistributionCurrentStripeChanged) Validate() error {
+	return validateObjectID(event.ObjectID)
+}
+
+func (DistributionOrphanChanged) Kind() EventKind { return EventDistributionOrphanChanged }
+func (DistributionOrphanChanged) metricsEvent()   {}
+func (event DistributionOrphanChanged) Validate() error {
+	if event.DriveIndex < 0 {
+		return errors.New("invalid Distribution orphan drive index")
+	}
+	// Orphans include FileKeys rejected for malformed Object/Layout metadata.
+	// Preserve those identities so diagnostics can report the invalid entry.
+	return nil
 }
 
 func (DistributionStripeLockCountChanged) Kind() EventKind {
@@ -327,6 +527,12 @@ type DomainMetricsProvider interface {
 }
 type DistributionMetricsProvider interface {
 	GetDistributionMetrics() (DistributionDomainMetrics, error)
+}
+type DistributionOrphanDetailsProvider interface {
+	GetDistributionOrphans() ([]DistributionOrphanMetrics, error)
+}
+type DistributionDetailsProvider interface {
+	GetDistributionDetails() (DistributionDetails, error)
 }
 
 type NamespaceObjectContribution struct {

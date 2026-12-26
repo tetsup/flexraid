@@ -153,6 +153,25 @@ func (layer *Orchestration) updateRuntimeSource(sourceID string, mutationID metr
 	}
 }
 
+// enqueueRuntimeFactEventLocked appends an immutable identity fact while the
+// mutation owner's map lock is still held. The caller drains only after release.
+func (layer *Orchestration) enqueueRuntimeFactEventLocked(event metrics.Event) bool {
+	if layer.metrics == nil || event == nil {
+		return false
+	}
+	layer.metrics.mu.Lock()
+	defer layer.metrics.mu.Unlock()
+	if layer.metricsPublisher == nil && !layer.metrics.bootstrapping {
+		return false
+	}
+	layer.metrics.pendingEvents = append(layer.metrics.pendingEvents, event)
+	if layer.metricsPublisher != nil && !layer.metrics.dispatching {
+		layer.metrics.dispatching = true
+		return true
+	}
+	return false
+}
+
 func (layer *Orchestration) drainRuntimeMetricsEvents() {
 	for {
 		layer.metrics.mu.Lock()
@@ -191,8 +210,6 @@ func metricsCleanupMethod(method distribution.CleanupMethod) (metrics.CleanupMet
 // so event construction never reacquires the source lock.
 func runtimeContributionEvent(sourceID string, mutationID metrics.MutationID, value RuntimeMemoryMetrics, candidates []CleanupCandidateMetrics) (metrics.Event, error) {
 	switch mutationID {
-	case metrics.MutationNamespaceObjectCreatedRemoved:
-		return metrics.NamespaceObjectContributionChanged{Contribution: metrics.NamespaceObjectContribution{NamespaceObjectCount: value.NamespaceObjectCount, HeaderIndexEntries: value.HeaderIndexEntries}}, nil
 	case metrics.MutationDirectoryEntryAddedRemoved:
 		return metrics.DirectoryEntryContributionChanged{Contribution: metrics.DirectoryEntryContribution{DirectoryEntryCount: value.DirectoryEntryCount}}, nil
 	case metrics.MutationSymlinkTargetChanged:

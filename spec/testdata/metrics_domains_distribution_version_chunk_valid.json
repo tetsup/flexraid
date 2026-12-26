@@ -1,0 +1,12 @@
+{
+  "event": {
+    "eventKind": "distribution-version-chunk-changed",
+    "objectID": "00000000-0000-4000-8000-000000000001",
+    "stripeID": 2,
+    "version": 3,
+    "chunkIndex": 0,
+    "fileKey": "00000000-0000-4000-8000-000000000001:3:M2D1:2",
+    "present": true,
+    "sizeBytes": 4104
+  }
+}

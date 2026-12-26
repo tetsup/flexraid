@@ -508,9 +508,13 @@ func (layer *Orchestration) putObject(id shared.ObjectID, object *runtimeObject)
 		layer.objects = make(map[shared.ObjectID]*runtimeObject)
 	}
 	layer.objects[id] = object
+	startDispatch := false
+	if !existed {
+		startDispatch = layer.enqueueRuntimeFactEventLocked(metrics.OrchestrationObjectMembershipChanged{ObjectID: id, Present: true})
+	}
 	layer.objectMapMu.Unlock()
-	if !existed && layer.metrics != nil {
-		layer.updateRuntimeSource("namespace", metrics.MutationNamespaceObjectCreatedRemoved, func(memory *RuntimeMemoryMetrics) { memory.NamespaceObjectCount++ })
+	if startDispatch {
+		layer.drainRuntimeMetricsEvents()
 	}
 	if object != nil && object.header.Kind == objectKindFile && object.file != nil && layer.metrics != nil {
 		layer.updateFileRuntimeMetrics(object.file.objectID)
@@ -522,16 +526,16 @@ func (layer *Orchestration) deleteObject(id shared.ObjectID) {
 	layer.objectMapMu.Lock()
 	object, existed := layer.objects[id]
 	delete(layer.objects, id)
+	startDispatch := false
+	if existed {
+		startDispatch = layer.enqueueRuntimeFactEventLocked(metrics.OrchestrationObjectMembershipChanged{ObjectID: id, Present: false})
+	}
 	layer.objectMapMu.Unlock()
+	if startDispatch {
+		layer.drainRuntimeMetricsEvents()
+	}
 	if existed && object != nil && object.header.Kind == objectKindFile && object.file != nil && layer.metrics != nil {
 		layer.removeFileRuntimeMetrics(object.file.objectID)
-	}
-	if existed && layer.metrics != nil {
-		layer.updateRuntimeSource("namespace", metrics.MutationNamespaceObjectCreatedRemoved, func(memory *RuntimeMemoryMetrics) {
-			if memory.NamespaceObjectCount > 0 {
-				memory.NamespaceObjectCount--
-			}
-		})
 	}
 }
 
@@ -569,9 +573,13 @@ func (layer *Orchestration) putHeader(id shared.ObjectID, value header) {
 		layer.headers = make(map[shared.ObjectID]header)
 	}
 	layer.headers[id] = value
+	startDispatch := false
+	if !existed {
+		startDispatch = layer.enqueueRuntimeFactEventLocked(metrics.OrchestrationHeaderMembershipChanged{ObjectID: id, Present: true})
+	}
 	layer.headerMapMu.Unlock()
-	if !existed && layer.metrics != nil {
-		layer.updateRuntimeSource("namespace", metrics.MutationNamespaceObjectCreatedRemoved, func(memory *RuntimeMemoryMetrics) { memory.HeaderIndexEntries++ })
+	if startDispatch {
+		layer.drainRuntimeMetricsEvents()
 	}
 }
 func (layer *Orchestration) headerCount() int {
@@ -583,13 +591,13 @@ func (layer *Orchestration) deleteHeader(id shared.ObjectID) {
 	layer.headerMapMu.Lock()
 	_, existed := layer.headers[id]
 	delete(layer.headers, id)
+	startDispatch := false
+	if existed {
+		startDispatch = layer.enqueueRuntimeFactEventLocked(metrics.OrchestrationHeaderMembershipChanged{ObjectID: id, Present: false})
+	}
 	layer.headerMapMu.Unlock()
-	if existed && layer.metrics != nil {
-		layer.updateRuntimeSource("namespace", metrics.MutationNamespaceObjectCreatedRemoved, func(memory *RuntimeMemoryMetrics) {
-			if memory.HeaderIndexEntries > 0 {
-				memory.HeaderIndexEntries--
-			}
-		})
+	if startDispatch {
+		layer.drainRuntimeMetricsEvents()
 	}
 }
 func (layer *Orchestration) isProtected(id shared.ObjectID) bool {
