@@ -5,6 +5,7 @@ import (
 	"sync"
 )
 
+// MetricsMutation: cache-lock-changed
 type stripeCacheLockEntry struct {
 	mu   sync.RWMutex
 	refs uint64 // Holders and waiters; keeps the Mutex identity stable.
@@ -21,6 +22,7 @@ type stripeCacheLockHandle struct {
 	set      *stripeCacheLockSet
 	stripeID uint64
 	entry    *stripeCacheLockEntry
+	file     *runtimeFile
 }
 
 func stripeCacheLockSetFor(file *runtimeFile) *stripeCacheLockSet {
@@ -33,20 +35,28 @@ func stripeCacheLockSetFor(file *runtimeFile) *stripeCacheLockSet {
 }
 
 func stripeCacheLock(file *runtimeFile, stripeID uint64) *stripeCacheLockHandle {
-	return &stripeCacheLockHandle{set: stripeCacheLockSetFor(file), stripeID: stripeID}
+	return &stripeCacheLockHandle{set: stripeCacheLockSetFor(file), stripeID: stripeID, file: file}
 }
 
 func (handle *stripeCacheLockHandle) acquire(exclusive bool) {
 	set := handle.set
 	set.mu.Lock()
 	entry := set.locks[handle.stripeID]
-	if entry == nil {
+	created := entry == nil
+	if created {
 		entry = &stripeCacheLockEntry{}
 		set.locks[handle.stripeID] = entry
 	}
 	entry.refs++
 	handle.entry = entry
+	count := uint64(len(set.locks))
+	if created && handle.file != nil && handle.file.metricsLockCountChanged != nil {
+		handle.file.metricsLockCountChanged(count)
+	}
 	set.mu.Unlock()
+	if created && handle.file != nil && handle.file.metricsLockCountChanged != nil {
+		handle.file.dispatchMetricsEvents()
+	}
 	if exclusive {
 		entry.mu.Lock()
 	} else {
@@ -72,10 +82,18 @@ func (handle *stripeCacheLockHandle) release(exclusive bool) {
 	set := handle.set
 	set.mu.Lock()
 	entry.refs--
-	if entry.refs == 0 && set.locks[handle.stripeID] == entry {
+	removed := entry.refs == 0 && set.locks[handle.stripeID] == entry
+	if removed {
 		delete(set.locks, handle.stripeID)
 	}
+	count := uint64(len(set.locks))
+	if removed && handle.file != nil && handle.file.metricsLockCountChanged != nil {
+		handle.file.metricsLockCountChanged(count)
+	}
 	set.mu.Unlock()
+	if removed && handle.file != nil && handle.file.metricsLockCountChanged != nil {
+		handle.file.dispatchMetricsEvents()
+	}
 	handle.entry = nil
 }
 

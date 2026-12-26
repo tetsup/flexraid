@@ -3,8 +3,8 @@ package metrics
 import "github.com/tetsup/flexraid/pkg/shared"
 
 // RuntimeValues is the flattened public aggregate of Orchestration-owned runtime gauges.
-// Namespace membership, Directory entries, Symlink targets, Protected Objects and
-// InitializationWarnings are identity-derived; their numeric fields are projections
+// Namespace membership, Directory entries, Symlink targets, Deletion Queue entries,
+// Writeback Queue entries, Protected Objects and InitializationWarnings are identity-derived; their numeric fields are projections
 // only and must remain zero in RuntimeContribution.Values. Missing-file classifications
 // are owned by Inventory.
 type RuntimeValues struct {
@@ -40,6 +40,12 @@ type SymlinkTargetIdentity struct {
 	TargetBytes uint64
 }
 
+// WritebackQueueEntryIdentity is one FIFO notification occurrence.
+type WritebackQueueEntryIdentity struct {
+	QueueEntryID uint64
+	ObjectID     shared.ObjectID
+}
+
 // InitializationWarningIdentity is one distinct diagnostic warning attached to an Object.
 type InitializationWarningIdentity struct {
 	ObjectID shared.ObjectID
@@ -59,6 +65,8 @@ type RuntimeContribution struct {
 	SymlinkTargets                    []SymlinkTargetIdentity
 	ProtectedObjectIDs                []shared.ObjectID
 	InitializationWarnings            []InitializationWarningIdentity
+	DeletionQueueObjectIDs            []shared.ObjectID
+	WritebackQueueEntries             []WritebackQueueEntryIdentity
 	NamespaceIdentitySnapshotComplete bool
 }
 

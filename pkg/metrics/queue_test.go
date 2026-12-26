@@ -92,6 +92,9 @@ func TestEventQueueReportsInvalidTransitionAndContinues(t *testing.T) {
 	if err := <-reported; err == nil {
 		t.Fatal("missing invalid transition report")
 	}
+	if got := queue.InvalidEventCount(); got != 1 {
+		t.Fatalf("invalid event count = %d, want 1", got)
+	}
 	got, err := inventory.GetMetrics()
 	if err != nil {
 		t.Fatal(err)
@@ -105,7 +108,7 @@ func TestEventQueueReportsInvalidTransitionAndContinues(t *testing.T) {
 	}
 }
 
-func TestEventQueueRejectsInvalidPayloadBeforeAcceptance(t *testing.T) {
+func TestEventQueueCountsInvalidPayloadAndContinues(t *testing.T) {
 	objectID, err := shared.ParseObjectID("123e4567-e89b-42d3-a456-426614174000")
 	if err != nil {
 		t.Fatalf("parse ObjectID: %v", err)
@@ -139,11 +142,28 @@ func TestEventQueueRejectsInvalidPayloadBeforeAcceptance(t *testing.T) {
 	err = queue.Publish(context.Background(), OperationCompleted{
 		Name: OperationRead, Success: false,
 	})
-	if err == nil {
-		t.Fatal("expected invalid operation event to be rejected")
+	if err != nil {
+		t.Fatalf("Publish must accept facts for reducer-side validation: %v", err)
 	}
-	if err := queue.WaitIdle(context.Background()); err != nil {
-		t.Fatalf("invalid event should not reach the reducer: %v", err)
+	if err := queue.Publish(context.Background(), OperationCompleted{
+		Name: OperationRead, Success: true, Duration: time.Millisecond,
+	}); err != nil {
+		t.Fatalf("Publish valid event after invalid event: %v", err)
+	}
+	waitCtx, waitCancel := context.WithTimeout(context.Background(), time.Second)
+	defer waitCancel()
+	if err := queue.WaitIdle(waitCtx); err == nil {
+		t.Fatal("WaitIdle must report the invalid event")
+	}
+	if got := queue.InvalidEventCount(); got != 1 {
+		t.Fatalf("invalid event count = %d, want 1", got)
+	}
+	got, err := inventory.GetMetrics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Revision != 1 {
+		t.Fatalf("revision = %d, want valid event after invalid event to apply at revision 1", got.Revision)
 	}
 }
 

@@ -120,6 +120,104 @@ func TestProtectedObjectAndInitializationWarningFactsPublishAfterOwnerUnlock(t *
 	}
 }
 
+// MetricsContractTest: deletion-queue-entry-changed
+func TestDeletionQueueIdentityFactsPublishAfterOwnerUnlockAndDeduplicate(t *testing.T) {
+	objectID := testID("42345678-9abc-4def-8abc-1234567890ab")
+	layer := &Orchestration{metrics: newRuntimeMetricsSources(), deletionQueue: make(map[shared.ObjectID]struct{})}
+	publisher := &lockCheckingMetricsPublisher{}
+	publisher.check = func() error {
+		if !layer.deletionQueueMu.TryRLock() {
+			return fmt.Errorf("DeletionQueue owner lock held during Publish")
+		}
+		layer.deletionQueueMu.RUnlock()
+		return nil
+	}
+	layer.metricsPublisher = publisher
+	layer.enqueueDeletion(objectID)
+	layer.enqueueDeletion(objectID)
+	layer.removeDeletion(testID("52345678-9abc-4def-8abc-1234567890ab"))
+	layer.removeDeletion(objectID)
+	layer.removeDeletion(objectID)
+	events := publisher.snapshot()
+	if len(events) != 2 {
+		t.Fatalf("published %d events, want one add and one remove", len(events))
+	}
+	added, ok := events[0].(metrics.OrchestrationDeletionQueueEntryChanged)
+	if !ok || added.ObjectID != objectID || !added.Present {
+		t.Fatalf("add fact = %#v", events[0])
+	}
+	removed, ok := events[1].(metrics.OrchestrationDeletionQueueEntryChanged)
+	if !ok || removed.ObjectID != objectID || removed.Present {
+		t.Fatalf("remove fact = %#v", events[1])
+	}
+}
+
+// MetricsContractTest: writeback-queue-entry-changed
+func TestWritebackQueueEntryFactsPreserveOccurrencesAndPublishOutsideOwnerLocks(t *testing.T) {
+	objectID := testID("82345678-9abc-4def-8abc-1234567890ab")
+	file := &runtimeFile{objectID: objectID, stripeCache: map[uint64]*stripeCacheEntry{0: {state: stripeCacheDirty}}}
+	object := &runtimeObject{header: header{ObjectID: objectID, Kind: objectKindFile}, file: file}
+	layer := &Orchestration{metrics: newRuntimeMetricsSources(), objects: map[shared.ObjectID]*runtimeObject{objectID: object}}
+	publisher := &lockCheckingMetricsPublisher{}
+	publisher.check = func() error {
+		if !layer.writebackQueueMu.TryLock() {
+			return fmt.Errorf("Writeback Queue owner lock held during Publish")
+		}
+		layer.writebackQueueMu.Unlock()
+		if !file.mu.TryLock() {
+			return fmt.Errorf("RuntimeFile owner lock held during Publish")
+		}
+		file.mu.Unlock()
+		return nil
+	}
+	layer.metricsPublisher = publisher
+	group := newObjectLockGroup(layer)
+	if err := group.Add(objectID, objectLockExclusive); err != nil {
+		t.Fatal(err)
+	}
+	if err := group.Lock(); err != nil {
+		t.Fatal(err)
+	}
+	file.mu.Lock()
+	layer.enqueueDirtyWritebackLocked(file)
+	layer.enqueueDirtyWritebackLocked(file)
+	file.mu.Unlock()
+	if got := len(publisher.snapshot()); got != 0 {
+		t.Fatalf("published %d events before Object lock group unlock", got)
+	}
+	group.Unlock()
+	events := publisher.snapshot()
+	if len(events) != 2 {
+		t.Fatalf("published %d enqueue events, want 2 duplicate ObjectID occurrences", len(events))
+	}
+	for index, event := range events {
+		fact, ok := event.(metrics.OrchestrationWritebackQueueEntryChanged)
+		if !ok || fact.QueueEntryID != uint64(index+1) || fact.ObjectID != objectID || !fact.Present {
+			t.Fatalf("enqueue event %d = %#v", index, event)
+		}
+	}
+	if got, ok := layer.dequeueWriteback(); !ok || got != objectID {
+		t.Fatalf("first dequeue = %s, %v", got, ok)
+	}
+	layer.requeueWriteback(objectID)
+	events = publisher.snapshot()
+	if len(events) != 4 {
+		t.Fatalf("published %d total events, want 4", len(events))
+	}
+	dequeued := events[2].(metrics.OrchestrationWritebackQueueEntryChanged)
+	retried := events[3].(metrics.OrchestrationWritebackQueueEntryChanged)
+	if dequeued.QueueEntryID != 1 || dequeued.ObjectID != objectID || dequeued.Present {
+		t.Fatalf("dequeue event = %+v", dequeued)
+	}
+	if retried.QueueEntryID != 3 || retried.ObjectID != objectID || !retried.Present {
+		t.Fatalf("retry event = %+v", retried)
+	}
+	entries := layer.snapshotWritebackQueue()
+	if len(entries) != 2 || entries[0].id != 2 || entries[1].id != 3 {
+		t.Fatalf("FIFO queue after retry = %+v, want IDs [2 3]", entries)
+	}
+}
+
 func TestDirectoryEntryFactPublishesAfterParentObjectUnlock(t *testing.T) {
 	parentID, err := shared.NewObjectID()
 	if err != nil {
@@ -165,13 +263,19 @@ func TestMetricsFallbackPublisherSeedsProtectedAndWarningIdentityFacts(t *testin
 	}
 	fixture.layer.addProtected(fixture.rootID)
 	fixture.layer.addInitializationWarning(fixture.rootID, "fallback bootstrap warning")
+	fixture.layer.enqueueDeletion(fixture.rootID)
+	fixture.layer.enqueueWritebackEntry(fixture.rootID)
 	publisher := &recordingMetricsPublisher{}
 	if err := fixture.layer.SetMetricsPublisher(publisher); err != nil {
 		t.Fatal(err)
 	}
-	var protectedFound, warningFound bool
+	var protectedFound, warningFound, deletionFound, writebackFound bool
 	for _, event := range publisher.snapshot() {
 		switch fact := event.(type) {
+		case metrics.OrchestrationWritebackQueueEntryChanged:
+			writebackFound = writebackFound || (fact.QueueEntryID == 1 && fact.ObjectID == fixture.rootID && fact.Present)
+		case metrics.OrchestrationDeletionQueueEntryChanged:
+			deletionFound = deletionFound || (fact.ObjectID == fixture.rootID && fact.Present)
 		case metrics.OrchestrationProtectedObjectChanged:
 			protectedFound = protectedFound || (fact.ObjectID == fixture.rootID && fact.Present)
 		case metrics.OrchestrationInitializationWarningChanged:

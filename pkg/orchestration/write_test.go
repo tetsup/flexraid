@@ -115,16 +115,69 @@ func openWriteHandle(t *testing.T, layer *Orchestration, id shared.ObjectID, fla
 	return opened.Handle
 }
 
+func syncFixtureStripeCacheMetrics(t *testing.T, fixture writeFixture) {
+	t.Helper()
+	file := fixture.layer.objects[fixture.fileID].file
+	file.stripeCacheMu.Lock()
+	file.stripeCacheEntries = uint64(len(file.stripeCache))
+	file.stripeCacheDataBytes = 0
+	for _, entry := range file.stripeCache {
+		if entry != nil {
+			file.stripeCacheDataBytes += uint64(len(entry.data))
+		}
+	}
+	file.stripeCacheRevision++
+	event := metrics.StripeCacheContributionChanged{ObjectID: file.objectID, Revision: file.stripeCacheRevision, Contribution: metrics.StripeCacheContribution{StripeCacheEntries: file.stripeCacheEntries, StripeCacheDataBytes: file.stripeCacheDataBytes}}
+	file.stripeCacheMu.Unlock()
+	queue, ok := fixture.layer.metricsPublisher.(*metrics.EventQueue)
+	if !ok {
+		t.Fatal("metrics event queue is not attached")
+	}
+	if err := queue.Publish(context.Background(), event); err != nil {
+		t.Fatalf("publish fixture cache seed: %v", err)
+	}
+	waitForMetricsEvents(t, fixture.layer)
+}
+
+// MetricsContractTest: stripe-cache-entry-changed
+func TestReadThroughPublishesStripeCacheAbsoluteContribution(t *testing.T) {
+	fixture, _ := newMultiStripeWriteFixture(t, 16*1024, 3, 777)
+	syncFixtureStripeCacheMetrics(t, fixture)
+	handle := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDONLY))
+	before, err := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.RuntimeMemory.StripeCacheEntries != 1 {
+		t.Fatalf("initial StripeCacheEntries = %d, want 1", before.RuntimeMemory.StripeCacheEntries)
+	}
+	if _, err := fixture.layer.Read(ReadRequest{Context: context.Background(), Handle: handle, ObjectID: fixture.fileID, Offset: uint64(cfg.MinimumChunkSize)*3 - cfg.HeaderReservedSize + 1, Size: 1}); err != nil {
+		t.Fatalf("Read: %v", err)
+	}
+	waitForMetricsEvents(t, fixture.layer)
+	after, err := fixture.layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.RuntimeMemory.StripeCacheEntries != 2 {
+		t.Fatalf("StripeCacheEntries after Read-through = %d, want 2; file totals=(%d,%d) revision=%d map=%d", after.RuntimeMemory.StripeCacheEntries, fixture.layer.objects[fixture.fileID].file.stripeCacheEntries, fixture.layer.objects[fixture.fileID].file.stripeCacheDataBytes, fixture.layer.objects[fixture.fileID].file.stripeCacheRevision, len(fixture.layer.objects[fixture.fileID].file.stripeCache))
+	}
+	if after.RuntimeMemory.StripeCacheDataBytes <= before.RuntimeMemory.StripeCacheDataBytes {
+		t.Fatalf("StripeCacheDataBytes did not increase: before=%d after=%d", before.RuntimeMemory.StripeCacheDataBytes, after.RuntimeMemory.StripeCacheDataBytes)
+	}
+}
+
 // [ObjectWriteStripeCache]
 // MetricsContractTest: stripe-cache-entry-changed
 // MetricsContractTest: zero-range-changed
 // MetricsContractTest: cache-lock-changed
-// MetricsContractTest: writeback-queue-changed
+// MetricsContractTest: writeback-queue-entry-changed
 func TestRepeatedWriteReadsDirtyStripeCacheWithoutDistributionReload(t *testing.T) {
-	fixture := newWriteFixture(t)
+	fixture, _ := newMultiStripeWriteFixture(t, 16*1024, 3, 777)
+	syncFixtureStripeCacheMetrics(t, fixture)
 	handle := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
 	ctx := context.Background()
-	if _, err := fixture.layer.Write(WriteRequest{Context: ctx, Handle: handle, ObjectID: fixture.fileID, Offset: 10, Data: []byte("first")}); err != nil {
+	if _, err := fixture.layer.Write(WriteRequest{Context: ctx, Handle: handle, ObjectID: fixture.fileID, Offset: uint64(cfg.MinimumChunkSize)*3 - cfg.HeaderReservedSize + 10, Data: []byte("first")}); err != nil {
 		t.Fatalf("first Write: %v", err)
 	}
 	waitForMetricsEvents(t, fixture.layer)
@@ -133,12 +186,19 @@ func TestRepeatedWriteReadsDirtyStripeCacheWithoutDistributionReload(t *testing.
 		t.Fatal(err)
 	}
 	readCount := metricsAfterFirstWrite.Operations["ReadStripe"].SuccessCount
+	runtimeAfterFirstWrite, metricsErr := fixture.layer.GetMetrics(GetMetricsRequest{Context: ctx, SummaryOnly: true})
+	if metricsErr != nil {
+		t.Fatal(metricsErr)
+	}
+	if runtimeAfterFirstWrite.RuntimeMemory.StripeCacheEntries != 2 {
+		t.Fatalf("StripeCacheEntries after first partial Write = %d, want 2; file totals=(%d,%d) revision=%d map=%d", runtimeAfterFirstWrite.RuntimeMemory.StripeCacheEntries, fixture.layer.objects[fixture.fileID].file.stripeCacheEntries, fixture.layer.objects[fixture.fileID].file.stripeCacheDataBytes, fixture.layer.objects[fixture.fileID].file.stripeCacheRevision, len(fixture.layer.objects[fixture.fileID].file.stripeCache))
+	}
 	if readCount == 0 {
 		snapshot := metricsInventorySnapshotForTest(t, fixture.layer)
 		t.Fatalf("initial partial write did not load the existing Stripe: Distribution operations=%+v", snapshot.DomainOperations)
 	}
 
-	if _, err := fixture.layer.Write(WriteRequest{Context: ctx, Handle: handle, ObjectID: fixture.fileID, Offset: 11, Data: []byte("second")}); err != nil {
+	if _, err := fixture.layer.Write(WriteRequest{Context: ctx, Handle: handle, ObjectID: fixture.fileID, Offset: uint64(cfg.MinimumChunkSize)*3 - cfg.HeaderReservedSize + 11, Data: []byte("second")}); err != nil {
 		t.Fatalf("second Write: %v", err)
 	}
 	waitForMetricsEvents(t, fixture.layer)

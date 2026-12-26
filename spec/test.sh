@@ -1690,6 +1690,13 @@ run_case \
   "reject"
 
 run_case \
+  "metrics-aggregate-duplicate-writeback-entry-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_aggregate_duplicate_writeback_entry_invalid.json" \
+  "aggregate: #MetricsAggregate" \
+  "reject"
+
+run_case \
   "metrics-aggregate-duplicate-warning-invalid" \
   "spec/metrics.cue" \
   "spec/testdata/metrics_aggregate_duplicate_warning_invalid.json" \
@@ -1781,6 +1788,13 @@ run_case \
   "pass"
 
 run_case \
+  "metrics-runtime-stripe-cache-entry-revision-zero-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_runtime_stripe_cache_entry_revision_zero_invalid.json" \
+  "event: #MetricsRuntimeContributionEvent" \
+  "reject"
+
+run_case \
   "metrics-runtime-zero-range-event-valid" \
   "spec/metrics.cue" \
   "spec/testdata/metrics_runtime_zero_range_event_valid.json" \
@@ -1798,15 +1812,29 @@ run_case \
   "metrics-runtime-deletion-queue-event-valid" \
   "spec/metrics.cue" \
   "spec/testdata/metrics_runtime_deletion_queue_event_valid.json" \
-  "event: #MetricsRuntimeContributionEvent" \
+  "event: #MetricsDeletionQueueEntryEvent" \
   "pass"
 
 run_case \
-  "metrics-runtime-writeback-queue-event-valid" \
+  "metrics-runtime-deletion-queue-entry-empty-id-invalid" \
   "spec/metrics.cue" \
-  "spec/testdata/metrics_runtime_writeback_queue_event_valid.json" \
-  "event: #MetricsRuntimeContributionEvent" \
+  "spec/testdata/metrics_runtime_deletion_queue_entry_empty_id_invalid.json" \
+  "event: #MetricsDeletionQueueEntryEvent" \
+  "reject"
+
+run_case \
+  "metrics-runtime-writeback-queue-entry-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_runtime_writeback_queue_entry_valid.json" \
+  "event: #MetricsWritebackQueueEntryEvent" \
   "pass"
+
+run_case \
+  "metrics-runtime-writeback-queue-entry-zero-id-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_runtime_writeback_queue_entry_zero_id_invalid.json" \
+  "event: #MetricsWritebackQueueEntryEvent" \
+  "reject"
 
 run_case \
   "metrics-runtime-protected-object-event-valid" \

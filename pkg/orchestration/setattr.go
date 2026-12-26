@@ -36,17 +36,17 @@ type SetAttrResponse struct{}
 // setattr for path-based operations without an open file description.
 func (layer *Orchestration) SetAttr(request SetAttrRequest) (response SetAttrResponse, err error) {
 	started := time.Now()
-	defer layer.updateFileRuntimeMetrics(request.ObjectID)
+	defer layer.updateFileZeroRangeMetrics(request.ObjectID)
 	group, lockErr := layer.lockFileObjectsWithModes(request.ObjectID, objectLockShared, objectLockExclusive)
 	if lockErr != nil {
 		return response, lockErr
 	}
 	defer group.Unlock()
 	defer func() { layer.recordOperation("SetAttr", started, err) }()
-	return layer.setAttrLocked(request)
+	return layer.setAttrLocked(request, group)
 }
 
-func (layer *Orchestration) setAttrLocked(request SetAttrRequest) (response SetAttrResponse, err error) {
+func (layer *Orchestration) setAttrLocked(request SetAttrRequest, group *objectLockGroup) (response SetAttrResponse, err error) {
 	ctx := request.Context
 	if ctx == nil {
 		ctx = context.Background()
@@ -109,6 +109,7 @@ func (layer *Orchestration) setAttrLocked(request SetAttrRequest) (response SetA
 		// Apply changes to a private snapshot. A failed synchronous persistence
 		// must not leak the requested attributes or partially rebuilt cache into
 		// the live Runtime file.
+		changedStripeIDs := []uint64{0}
 		staged := &runtimeFile{
 			objectID: file.objectID, header: file.header, openCount: file.openCount,
 			stripeCache: make(map[uint64]*stripeCacheEntry),
@@ -126,6 +127,10 @@ func (layer *Orchestration) setAttrLocked(request SetAttrRequest) (response SetA
 			if planErr != nil {
 				return response, planErr
 			}
+			changedStripeIDs = make([]uint64, 0, len(plan))
+			for _, placement := range plan {
+				changedStripeIDs = append(changedStripeIDs, placement.StripeID)
+			}
 			if len(plan) > 1 {
 				next.Layout.ChunkSize = plan[1].ChunkSize
 			} else {
@@ -135,7 +140,7 @@ func (layer *Orchestration) setAttrLocked(request SetAttrRequest) (response SetA
 				return response, err
 			}
 			staged.stripeCache = file.stripeCache
-			if err = layer.rebuildFileCacheFromStripes(ctx, staged, file.header, next, plan, ^uint64(0), nil); err != nil {
+			if err = layer.rebuildFileCacheFromStripes(ctx, staged, file, file.header, next, plan, ^uint64(0), nil, group); err != nil {
 				return response, err
 			}
 		} else {
@@ -157,8 +162,12 @@ func (layer *Orchestration) setAttrLocked(request SetAttrRequest) (response SetA
 				return response, err
 			}
 		}
+		if request.Size != nil && *request.Size != file.header.Size {
+			replaceStripeCacheEntries(file, staged.stripeCache, nil, group)
+		} else {
+			replaceStripeCacheEntries(file, staged.stripeCache, changedStripeIDs, group)
+		}
 		file.header = staged.header
-		file.stripeCache = staged.stripeCache
 		file.zeroStripeRanges = staged.zeroStripeRanges
 		layer.enqueueDirtyWritebackLocked(file)
 		layer.putHeader(file.objectID, staged.header)

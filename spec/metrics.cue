@@ -62,6 +62,11 @@ import "list"
 	targetBytes: int & >0
 })
 
+#MetricsWritebackQueueEntryIdentity: close({
+	queueEntryID: int & >0
+	objectID: string & !=""
+})
+
 #MetricsInitializationWarningIdentity: close({
 	objectID: string & !=""
 	reason: string & !="" & =~"^[^\\x00]+$"
@@ -79,6 +84,8 @@ import "list"
 	symlinkTargets: [...#MetricsSymlinkTargetIdentity]
 	protectedObjectIDs: [...string]
 	initializationWarnings: [...#MetricsInitializationWarningIdentity]
+	deletionQueueObjectIDs: [...string]
+	writebackQueueEntries: [...#MetricsWritebackQueueEntryIdentity]
 	namespaceIdentitySnapshotComplete?: bool
 })
 
@@ -99,16 +106,40 @@ import "list"
 	contributions: [...#MetricsContribution]
 	inventory: #MetricsInventoryAggregate
 	aggregate: #MetricsValues
+	let namespaceObjectIDs = [for _, item in contributions if item.sourceID == "namespace" {item.namespaceObjectIDs}][0]
+	for _, item in contributions {
+		_writebackQueueEntryIDsUnique: true & list.UniqueItems([for _, entry in item.writebackQueueEntries {entry.queueEntryID}])
+		if item.sourceID != "writeback-queue" {
+			_writebackQueueIdentitySource: true & (len(item.writebackQueueEntries) == 0)
+			_writebackQueueNumericSourceZero: true & (item.values.writebackQueueEntries == 0)
+		}
+		if item.sourceID == "writeback-queue" {
+			_writebackQueueNumericSourceZero: true & (item.values.writebackQueueEntries == 0)
+		}
+
+		_deletionQueueIdentitiesUnique: true & list.UniqueItems(item.deletionQueueObjectIDs)
+		for _, objectID in item.deletionQueueObjectIDs {
+			_deletionQueueObjectRegistered: true & list.Contains(namespaceObjectIDs, objectID)
+		}
+		if item.sourceID != "deletion-queue" {
+			_deletionQueueIdentitySource: true & (len(item.deletionQueueObjectIDs) == 0)
+			_deletionQueueNumericSourceZero: true & (item.values.deletionQueueEntries == 0)
+		}
+		if item.sourceID == "deletion-queue" {
+			_deletionQueueNumericSourceZero: true & (item.values.deletionQueueEntries == 0)
+		}
+	}
 	let runtimeFields = [
 		"stripeCacheEntries", "stripeCacheDataBytes", "zeroStripeRangeCount",
-		"stripeCacheLockEntries", "deletionQueueEntries", "cleanupCandidateCount",
+		"stripeCacheLockEntries", "cleanupCandidateCount",
 		"cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes",
-		"writebackQueueEntries",
 	]
 	aggregate: {
 		for field in runtimeFields {
 			"\(field)": list.Sum([for _, item in contributions {item.values["\(field)"]}])
 		}
+		deletionQueueEntries: list.Sum([for _, item in contributions {len(item.deletionQueueObjectIDs)}])
+		writebackQueueEntries: list.Sum([for _, item in contributions {len(item.writebackQueueEntries)}])
 		namespaceObjectCount:      list.Sum([for _, item in contributions {len(item.namespaceObjectIDs)}])
 		headerIndexEntries:        list.Sum([for _, item in contributions {len(item.headerIndexObjectIDs)}])
 		directoryEntryCount:       list.Sum([for _, item in contributions {len(item.directoryEntries)}])
@@ -160,14 +191,15 @@ import "list"
 	_sameRevision:      true & (appliedRevision == sourceRevision && inventoryAggregate.revision == sourceRevision)
 	let runtimeFields = [
 		"stripeCacheEntries", "stripeCacheDataBytes", "zeroStripeRangeCount",
-		"stripeCacheLockEntries", "deletionQueueEntries", "cleanupCandidateCount",
+		"stripeCacheLockEntries", "cleanupCandidateCount",
 		"cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes",
-		"writebackQueueEntries",
 	]
 	aggregate: {
 		for field in runtimeFields {
 			"\(field)": list.Sum([for _, item in contributions {item.values["\(field)"]}])
 		}
+		deletionQueueEntries: list.Sum([for _, item in contributions {len(item.deletionQueueObjectIDs)}])
+		writebackQueueEntries: list.Sum([for _, item in contributions {len(item.writebackQueueEntries)}])
 		namespaceObjectCount:      list.Sum([for _, item in contributions {len(item.namespaceObjectIDs)}])
 		headerIndexEntries:        list.Sum([for _, item in contributions {len(item.headerIndexObjectIDs)}])
 		directoryEntryCount:       list.Sum([for _, item in contributions {len(item.directoryEntries)}])
@@ -178,8 +210,32 @@ import "list"
 		unrecoverableMissingFiles: inventoryAggregate.unrecoverableMissingFiles
 	}
 	let sourceIDs = {for _, item in contributions {(item.sourceID): true}}
+	let initialNamespaceObjectIDs = [for _, item in contributions if item.sourceID == "namespace" {item.namespaceObjectIDs}][0]
+	for _, item in contributions {
+		_deletionQueueIdentitiesUnique: true & list.UniqueItems(item.deletionQueueObjectIDs)
+		if item.sourceID != "deletion-queue" {
+			_deletionQueueIdentitySource: true & (len(item.deletionQueueObjectIDs) == 0)
+			_deletionQueueNumericSourceZero: true & (item.values.deletionQueueEntries == 0)
+		}
+		if item.sourceID == "deletion-queue" {
+			_deletionQueueNumericSourceZero: true & (item.values.deletionQueueEntries == 0)
+		}
+		for _, objectID in item.deletionQueueObjectIDs {
+			_deletionQueueObjectRegistered: true & list.Contains(initialNamespaceObjectIDs, objectID)
+		}
+	}
+
 	_uniqueContributionSources: true & (len(sourceIDs) == len(contributions))
 	for _, item in contributions {
+		_writebackQueueEntryIDsUnique: true & list.UniqueItems([for _, entry in item.writebackQueueEntries {entry.queueEntryID}])
+		if item.sourceID != "writeback-queue" {
+			_writebackQueueIdentitySource: true & (len(item.writebackQueueEntries) == 0)
+			_writebackQueueNumericSourceZero: true & (item.values.writebackQueueEntries == 0)
+		}
+		if item.sourceID == "writeback-queue" {
+			_writebackQueueNumericSourceZero: true & (item.values.writebackQueueEntries == 0)
+		}
+
 		if item.sourceID == "namespace" {
 			_namespaceSnapshotComplete: true & (item.namespaceIdentitySnapshotComplete == true)
 			_namespaceAggregateValuesZero: true & (item.values.namespaceObjectCount == 0 && item.values.headerIndexEntries == 0 && item.values.directoryEntryCount == 0 && item.values.symlinkTargetBytes == 0 && item.values.protectedObjectEntries == 0 && item.values.initializationWarnings == 0)
@@ -228,15 +284,15 @@ import "list"
 #MetricsRuntimeEventKind: "runtime-contribution-replaced"
 #MetricsMutationID:       "namespace-object-created-removed" | "symlink-target-changed" |
 	"stripe-cache-entry-changed" | "zero-range-changed" | "cache-lock-changed" |
-	"deletion-queue-changed" | "cleanup-candidate-changed" | "writeback-queue-changed" |
-	"protected-object-changed" | "initialization-warning-changed"
+	"deletion-queue-entry-changed" | "cleanup-candidate-changed" | "writeback-queue-entry-changed" |
+	"protected-object-changed" | "initialization-warning-changed" | "writeback-queue-entry-changed"
 
 #MetricsMutation: close({
-	eventKind:      #MetricsRuntimeEventKind | "orchestration-symlink-target-changed" | "orchestration-protected-object-changed" | "orchestration-initialization-warning-changed"
+	eventKind:      #MetricsRuntimeEventKind | "orchestration-symlink-target-changed" | "orchestration-protected-object-changed" | "orchestration-initialization-warning-changed" | "orchestration-deletion-queue-entry-changed" | "orchestration-writeback-queue-entry-changed"
 	detectionPoint: string & !=""
 	eventSource:    string & !=""
 	sourceIdentity: string & !=""
-	payloadKind:    "AffectedFieldContribution" | "AffectedFieldContributionAndCandidateList" | "ObjectIdentityAndTargetLength" | "ObjectIdentityMembership" | "ObjectIdentityAndReasonMembership"
+	payloadKind:    "AffectedFieldContribution" | "AffectedFieldContributionAndCandidateList" | "ObjectIdentityAndTargetLength" | "ObjectIdentityMembership" | "ObjectIdentityAndReasonMembership" | "QueueEntryAndObjectIdentityMembership" | "AbsoluteSourceCount"
 	updateOwner:    "Metrics.EventReducer"
 	affectedFields: [...#MetricsField]
 	updatedFields: [...#MetricsField]
@@ -292,19 +348,20 @@ import "list"
 			detectionPoint: "Stripe Cache lock set changed"
 			eventSource:    "Orchestration Stripe Cache lock-set mutation commit boundaries"
 			sourceIdentity: "file-cache-locks:<ObjectID>"
-			payloadKind:    "AffectedFieldContribution"
+			payloadKind:    "AbsoluteSourceCount"
 			affectedFields: ["stripeCacheLockEntries"]
 			updatedFields: ["stripeCacheLockEntries"]
 		}
-		"deletion-queue-changed": #MetricsMutation & {
-			eventKind:      #MetricsRuntimeEventKind
-			detectionPoint: "Deletion queue entry inserted or removed"
+		"deletion-queue-entry-changed": #MetricsMutation & {
+			eventKind:      "orchestration-deletion-queue-entry-changed"
+			detectionPoint: "DeletionQueue ObjectID membership inserted or removed"
 			eventSource:    "Orchestration enqueueDeletion and removeDeletion commit boundaries"
-			sourceIdentity: "deletion-queue"
-			payloadKind:    "AffectedFieldContribution"
+			sourceIdentity: "DeletionQueueMap:<ObjectID>"
+			payloadKind:    "ObjectIdentityMembership"
 			affectedFields: ["deletionQueueEntries"]
 			updatedFields: ["deletionQueueEntries"]
 		}
+
 		"cleanup-candidate-changed": #MetricsMutation & {
 			eventKind:      #MetricsRuntimeEventKind
 			detectionPoint: "Cleanup candidate set and its file/reclaimable totals replaced"
@@ -314,15 +371,16 @@ import "list"
 			affectedFields: ["cleanupCandidateCount", "cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes"]
 			updatedFields: ["cleanupCandidateCount", "cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes"]
 		}
-		"writeback-queue-changed": #MetricsMutation & {
-			eventKind:      #MetricsRuntimeEventKind
-			detectionPoint: "Dirty writeback queue entry inserted, dequeued or requeued"
+		"writeback-queue-entry-changed": #MetricsMutation & {
+			eventKind:      "orchestration-writeback-queue-entry-changed"
+			detectionPoint: "A FIFO Writeback notification occurrence is enqueued, dequeued or retried"
 			eventSource:    "Orchestration enqueueDirtyWritebackLocked, dequeueWriteback and requeueWriteback commit boundaries"
-			sourceIdentity: "writeback-queue"
-			payloadKind:    "AffectedFieldContribution"
+			sourceIdentity: "WritebackQueue:<QueueEntryID>"
+			payloadKind:    "QueueEntryAndObjectIdentityMembership"
 			affectedFields: ["writebackQueueEntries"]
 			updatedFields: ["writebackQueueEntries"]
 		}
+
 		"protected-object-changed": #MetricsMutation & {
 			eventKind:      "orchestration-protected-object-changed"
 			detectionPoint: "ObjectID inserted into protected-object set"
@@ -389,6 +447,7 @@ import "list"
 	eventKind:    #MetricsRuntimeEventKind
 	mutationID:   "stripe-cache-entry-changed"
 	sourceID:     string & =~"^file-cache:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+	revision:     int & >0
 	contribution: #MetricsStripeCacheEntryContribution
 })
 
@@ -402,24 +461,18 @@ import "list"
 	contribution: #MetricsZeroRangeContribution
 })
 
-#MetricsCacheLockContribution: close({
-	stripeCacheLockEntries: int & >=0
-})
 #MetricsCacheLockEvent: close({
-	eventKind:    #MetricsRuntimeEventKind
-	mutationID:   "cache-lock-changed"
-	sourceID:     string & =~"^file-cache-locks:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-	contribution: #MetricsCacheLockContribution
+	eventKind:  #MetricsRuntimeEventKind
+	mutationID: "cache-lock-changed"
+	sourceID:   string & =~"^file-cache-locks:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+	count:      int & >=0
 })
 
-#MetricsDeletionQueueContribution: close({
-	deletionQueueEntries: int & >=0
-})
-#MetricsDeletionQueueEvent: close({
-	eventKind:    #MetricsRuntimeEventKind
-	mutationID:   "deletion-queue-changed"
-	sourceID:     "deletion-queue"
-	contribution: #MetricsDeletionQueueContribution
+#MetricsDeletionQueueEntryEvent: close({
+	eventKind: "orchestration-deletion-queue-entry-changed"
+	mutationID: "deletion-queue-entry-changed"
+	objectID: string & !=""
+	present: bool
 })
 
 #MetricsCleanupCandidateContribution: close({
@@ -440,14 +493,12 @@ import "list"
 	_candidateReclaimableBytesMatch: true & (contribution.cleanupCandidateReclaimableBytes == list.Sum([for _, candidate in cleanupCandidates {candidate.reclaimableBytes}]))
 })
 
-#MetricsWritebackQueueContribution: close({
-	writebackQueueEntries: int & >=0
-})
-#MetricsWritebackQueueEvent: close({
-	eventKind:    #MetricsRuntimeEventKind
-	mutationID:   "writeback-queue-changed"
-	sourceID:     "writeback-queue"
-	contribution: #MetricsWritebackQueueContribution
+#MetricsWritebackQueueEntryEvent: close({
+	eventKind: "orchestration-writeback-queue-entry-changed"
+	mutationID: "writeback-queue-entry-changed"
+	queueEntryID: int & >0
+	objectID: string & !=""
+	present: bool
 })
 
 #MetricsProtectedObjectEvent: close({
@@ -465,7 +516,7 @@ import "list"
 	present: bool
 })
 
-#MetricsRuntimeContributionEvent: #MetricsNamespaceObjectEvent | #MetricsStripeCacheEntryEvent | #MetricsZeroRangeEvent | #MetricsCacheLockEvent | #MetricsDeletionQueueEvent | #MetricsCleanupCandidateEvent | #MetricsWritebackQueueEvent
+#MetricsRuntimeContributionEvent: #MetricsNamespaceObjectEvent | #MetricsStripeCacheEntryEvent | #MetricsZeroRangeEvent | #MetricsCacheLockEvent | #MetricsCleanupCandidateEvent
 
 // Reducer application record: the old contribution is read from reducer-owned
 // state and paired with the event's new contribution. Delivery may be repeated,
@@ -485,9 +536,8 @@ import "list"
 	let allFields = [
 		"namespaceObjectCount", "headerIndexEntries", "directoryEntryCount", "symlinkTargetBytes",
 		"stripeCacheEntries", "stripeCacheDataBytes", "zeroStripeRangeCount",
-		"stripeCacheLockEntries", "deletionQueueEntries", "cleanupCandidateCount",
+		"stripeCacheLockEntries", "cleanupCandidateCount",
 		"cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes",
-		"writebackQueueEntries",
 	]
 	for _, field in allFields {
 		if !list.Contains(affectedFields, field) {
@@ -529,14 +579,7 @@ import "list"
 	mutationID: event.mutationID
 	sourceID:   event.sourceID
 	affectedFields: ["stripeCacheLockEntries"]
-	after: {stripeCacheLockEntries: event.contribution.stripeCacheLockEntries}
-}
-#MetricsDeletionQueueDelta: #MetricsDeltaBase & {
-	event:      #MetricsDeletionQueueEvent
-	mutationID: event.mutationID
-	sourceID:   event.sourceID
-	affectedFields: ["deletionQueueEntries"]
-	after: {deletionQueueEntries: event.contribution.deletionQueueEntries}
+	after: {stripeCacheLockEntries: event.count}
 }
 #MetricsCleanupCandidateDelta: #MetricsDeltaBase & {
 	event:      #MetricsCleanupCandidateEvent
@@ -550,14 +593,7 @@ import "list"
 		cleanupCandidateReclaimableBytes: event.contribution.cleanupCandidateReclaimableBytes
 	}
 }
-#MetricsWritebackQueueDelta: #MetricsDeltaBase & {
-	event:      #MetricsWritebackQueueEvent
-	mutationID: event.mutationID
-	sourceID:   event.sourceID
-	affectedFields: ["writebackQueueEntries"]
-	after: {writebackQueueEntries: event.contribution.writebackQueueEntries}
-}
-#MetricsDeltaEvent: #MetricsNamespaceObjectDelta | #MetricsStripeCacheEntryDelta | #MetricsZeroRangeDelta | #MetricsCacheLockDelta | #MetricsDeletionQueueDelta | #MetricsCleanupCandidateDelta | #MetricsWritebackQueueDelta
+#MetricsDeltaEvent: #MetricsNamespaceObjectDelta | #MetricsStripeCacheEntryDelta | #MetricsZeroRangeDelta | #MetricsCacheLockDelta | #MetricsCleanupCandidateDelta
 
 // Reducer eagerly updates the retained final aggregate on every accepted event.
 // GetMetrics only reads that aggregate; it never evaluates pending deltas.
@@ -581,9 +617,8 @@ import "list"
 	let fields = [
 		"namespaceObjectCount", "headerIndexEntries", "directoryEntryCount", "symlinkTargetBytes",
 		"stripeCacheEntries", "stripeCacheDataBytes", "zeroStripeRangeCount",
-		"stripeCacheLockEntries", "deletionQueueEntries", "cleanupCandidateCount",
-		"cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes",
-		"writebackQueueEntries", "protectedObjectEntries", "initializationWarnings",
+		"stripeCacheLockEntries", "cleanupCandidateCount",
+		"cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes", "protectedObjectEntries", "initializationWarnings",
 	]
 	for _, event in events {
 		let mutation = mutations.mutations[event.mutationID]
@@ -991,7 +1026,7 @@ import "list"
 	}
 }
 
-#MetricsQueuedEvent: #MetricsRuntimeContributionEvent | #MetricsProtectedObjectEvent | #MetricsInitializationWarningEvent | #MetricsInventoryEvent | #MetricsNamespaceUnlinkedEvent | #MetricsOperationEvent | #MetricsReadErrorEvent
+#MetricsQueuedEvent: #MetricsRuntimeContributionEvent | #MetricsDeletionQueueEntryEvent | #MetricsWritebackQueueEntryEvent | #MetricsProtectedObjectEvent | #MetricsInitializationWarningEvent | #MetricsInventoryEvent | #MetricsNamespaceUnlinkedEvent | #MetricsOperationEvent | #MetricsReadErrorEvent
 
 // This is the queue/reducer envelope in pkg/metrics/inventory.go.
 #MetricsQueuedEventEnvelope: close({
@@ -1079,7 +1114,7 @@ import "list"
 	missingContributionSourceID: "Metrics.InventoryAggregate"
 	runtimeMutationCount:        len(#MetricsMutationCoverage.mutations)
 	inventoryMutationCount:      len(#MetricsInventoryMutationCoverage.mutations)
-	queuedEventKinds: ["runtime-contribution-replaced", "orchestration-protected-object-changed", "orchestration-initialization-warning-changed", "physical-file-created", "physical-file-removed-present", "physical-file-removed-missing", "physical-file-read-failed", "physical-file-restored", "namespace-unlinked", "operation-completed", "read-error-observed"]
+	queuedEventKinds: ["runtime-contribution-replaced", "orchestration-deletion-queue-entry-changed", "orchestration-writeback-queue-entry-changed", "orchestration-protected-object-changed", "orchestration-initialization-warning-changed", "physical-file-created", "physical-file-removed-present", "physical-file-removed-missing", "physical-file-read-failed", "physical-file-restored", "namespace-unlinked", "operation-completed", "read-error-observed"]
 	runtimeEventPayload:         "TypedAffectedFieldContributionAndIdentityFacts"
 	cleanupCandidatePayload:     "SameEventAsCandidateAggregateReplacement"
 	inventoryEventPayload:       "PhysicalFileKey"

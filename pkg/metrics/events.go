@@ -64,6 +64,10 @@ const (
 	EventOrchestrationProtectedObjectChanged EventKind = "orchestration-protected-object-changed"
 	// MetricsEventKind: orchestration-initialization-warning-changed
 	EventOrchestrationInitializationWarningChanged EventKind = "orchestration-initialization-warning-changed"
+	// MetricsEventKind: orchestration-deletion-queue-entry-changed
+	EventOrchestrationDeletionQueueEntryChanged EventKind = "orchestration-deletion-queue-entry-changed"
+	// MetricsEventKind: orchestration-writeback-queue-entry-changed
+	EventOrchestrationWritebackQueueEntryChanged EventKind = "orchestration-writeback-queue-entry-changed"
 	// MetricsEventKind: distribution-version-membership-changed
 	EventDistributionVersionMembershipChanged EventKind = "distribution-version-membership-changed"
 	// MetricsEventKind: distribution-chunk-cache-residency-changed
@@ -584,9 +588,9 @@ const (
 	MutationStripeCacheEntryChanged       MutationID = "stripe-cache-entry-changed"
 	MutationZeroRangeChanged              MutationID = "zero-range-changed"
 	MutationCacheLockChanged              MutationID = "cache-lock-changed"
-	MutationDeletionQueueChanged          MutationID = "deletion-queue-changed"
+	MutationDeletionQueueEntryChanged     MutationID = "deletion-queue-entry-changed"
 	MutationCleanupCandidateChanged       MutationID = "cleanup-candidate-changed"
-	MutationWritebackQueueChanged         MutationID = "writeback-queue-changed"
+	MutationWritebackQueueEntryChanged    MutationID = "writeback-queue-entry-changed"
 	MutationProtectedObjectChanged        MutationID = "protected-object-changed"
 	MutationInitializationWarningChanged  MutationID = "initialization-warning-changed"
 	MutationPhysicalFileCreated           MutationID = "physical-file-created"
@@ -605,7 +609,7 @@ type Event interface {
 	metricsEvent()
 }
 
-// ValidatableEvent exposes payload validation before queue acceptance.
+// ValidatableEvent exposes payload validation at the reducer boundary after queue acceptance.
 type ValidatableEvent interface {
 	Event
 	Validate() error
@@ -681,6 +685,7 @@ type StripeCacheContribution struct {
 // MetricsMutation: stripe-cache-entry-changed
 type StripeCacheContributionChanged struct {
 	ObjectID     shared.ObjectID
+	Revision     uint64
 	Contribution StripeCacheContribution
 }
 
@@ -691,8 +696,16 @@ func (StripeCacheContributionChanged) MutationID() MutationID {
 func (event StripeCacheContributionChanged) SourceID() string {
 	return "file-cache:" + event.ObjectID.String()
 }
-func (StripeCacheContributionChanged) metricsEvent()         {}
-func (event StripeCacheContributionChanged) Validate() error { return validateObjectID(event.ObjectID) }
+func (StripeCacheContributionChanged) metricsEvent() {}
+func (event StripeCacheContributionChanged) Validate() error {
+	if err := validateObjectID(event.ObjectID); err != nil {
+		return err
+	}
+	if event.Revision == 0 {
+		return errors.New("Stripe Cache contribution revision must be positive")
+	}
+	return nil
+}
 
 type ZeroRangeContribution struct {
 	ZeroStripeRangeCount uint64
@@ -712,38 +725,39 @@ func (event ZeroRangeContributionChanged) SourceID() string {
 func (ZeroRangeContributionChanged) metricsEvent()         {}
 func (event ZeroRangeContributionChanged) Validate() error { return validateObjectID(event.ObjectID) }
 
-type CacheLockContribution struct {
-	StripeCacheLockEntries uint64
+// StripeCacheLockCountChanged reports the owner-maintained number of live
+// Stripe Cache lock identities for one File. The Producer captures this count
+// at the lock-set membership transition; it does not scan the lock set later.
+type StripeCacheLockCountChanged struct {
+	ObjectID shared.ObjectID
+	Count    uint64
 }
 
-// MetricsMutation: cache-lock-changed
-type CacheLockContributionChanged struct {
-	ObjectID     shared.ObjectID
-	Contribution CacheLockContribution
-}
-
-func (CacheLockContributionChanged) Kind() EventKind        { return EventRuntimeContributionChanged }
-func (CacheLockContributionChanged) MutationID() MutationID { return MutationCacheLockChanged }
-func (event CacheLockContributionChanged) SourceID() string {
+func (StripeCacheLockCountChanged) Kind() EventKind        { return EventRuntimeContributionChanged }
+func (StripeCacheLockCountChanged) MutationID() MutationID { return MutationCacheLockChanged }
+func (event StripeCacheLockCountChanged) SourceID() string {
 	return "file-cache-locks:" + event.ObjectID.String()
 }
-func (CacheLockContributionChanged) metricsEvent()         {}
-func (event CacheLockContributionChanged) Validate() error { return validateObjectID(event.ObjectID) }
+func (StripeCacheLockCountChanged) metricsEvent()         {}
+func (event StripeCacheLockCountChanged) Validate() error { return validateObjectID(event.ObjectID) }
 
-type DeletionQueueContribution struct {
-	DeletionQueueEntries uint64
+// OrchestrationDeletionQueueEntryChanged records one ObjectID membership fact.
+// DeletionQueue is a set: duplicate enqueue and absent removal are no-ops.
+type OrchestrationDeletionQueueEntryChanged struct {
+	ObjectID shared.ObjectID
+	Present  bool
 }
 
-// MetricsMutation: deletion-queue-changed
-type DeletionQueueContributionChanged struct {
-	Contribution DeletionQueueContribution
+func (OrchestrationDeletionQueueEntryChanged) Kind() EventKind {
+	return EventOrchestrationDeletionQueueEntryChanged
 }
-
-func (DeletionQueueContributionChanged) Kind() EventKind        { return EventRuntimeContributionChanged }
-func (DeletionQueueContributionChanged) MutationID() MutationID { return MutationDeletionQueueChanged }
-func (DeletionQueueContributionChanged) SourceID() string       { return "deletion-queue" }
-func (DeletionQueueContributionChanged) metricsEvent()          {}
-func (DeletionQueueContributionChanged) Validate() error        { return nil }
+func (OrchestrationDeletionQueueEntryChanged) MutationID() MutationID {
+	return MutationDeletionQueueEntryChanged
+}
+func (OrchestrationDeletionQueueEntryChanged) metricsEvent() {}
+func (event OrchestrationDeletionQueueEntryChanged) Validate() error {
+	return validateObjectID(event.ObjectID)
+}
 
 type CleanupCandidateContribution struct {
 	CleanupCandidateCount            uint64
@@ -781,22 +795,28 @@ func (CleanupCandidateContributionChanged) MutationID() MutationID {
 func (CleanupCandidateContributionChanged) SourceID() string { return "cleanup-candidates" }
 func (CleanupCandidateContributionChanged) metricsEvent()    {}
 
-type WritebackQueueContribution struct {
-	WritebackQueueEntries uint64
+// OrchestrationWritebackQueueEntryChanged records one FIFO notification occurrence.
+// QueueEntryID distinguishes repeated notifications for the same ObjectID; retry
+// removes the old entry and appends a new identity at the tail.
+type OrchestrationWritebackQueueEntryChanged struct {
+	QueueEntryID uint64
+	ObjectID     shared.ObjectID
+	Present      bool
 }
 
-// MetricsMutation: writeback-queue-changed
-type WritebackQueueContributionChanged struct {
-	Contribution WritebackQueueContribution
+func (OrchestrationWritebackQueueEntryChanged) Kind() EventKind {
+	return EventOrchestrationWritebackQueueEntryChanged
 }
-
-func (WritebackQueueContributionChanged) Kind() EventKind { return EventRuntimeContributionChanged }
-func (WritebackQueueContributionChanged) MutationID() MutationID {
-	return MutationWritebackQueueChanged
+func (OrchestrationWritebackQueueEntryChanged) MutationID() MutationID {
+	return MutationWritebackQueueEntryChanged
 }
-func (WritebackQueueContributionChanged) SourceID() string { return "writeback-queue" }
-func (WritebackQueueContributionChanged) metricsEvent()    {}
-func (WritebackQueueContributionChanged) Validate() error  { return nil }
+func (OrchestrationWritebackQueueEntryChanged) metricsEvent() {}
+func (event OrchestrationWritebackQueueEntryChanged) Validate() error {
+	if event.QueueEntryID == 0 {
+		return errors.New("Writeback QueueEntryID must be positive")
+	}
+	return validateObjectID(event.ObjectID)
+}
 
 // MetricsInventoryMutation: physical-file-created
 // PhysicalFileCreated reports a newly committed physical chunk file.

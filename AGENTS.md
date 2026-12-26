@@ -739,6 +739,7 @@ frcon
 - [MetricsInventoryMutationCoverage] 物理ファイル作成・Present / Missing に応じた削除・Read で確認した欠損・修復・Namespace Unlink の各イベントについて、型付き payload、発生元、Stripe inventory / FileKey 単位の変更項目を定義する。物理イベントは FileKey を、Unlink は ObjectID を運ぶ。物理イベントは Object 単位の Recoverable / Unrecoverable Missing 件数も更新対象とし、その唯一の所有者は Metrics Reducer とする。発生元は CUE の eventSource を正とし、変更確定境界で Metrics Publisher に登録する。イベント発生元は Inventory を直接変更せず、Inventory.Apply を呼ぶのは Metrics の単一 Reducer だけとする。Unlink は Namespace 到達可能性だけを変更し、登録物理ファイル件数・Missing 状態を変更しない。
 - [MetricsStripeDelta] Stripe inventory の差分は同一 Stripe の旧寄与を新寄与へ一度だけ置換し、該当 Object の集計だけを更新する。他 Object の Stripe / Object inventory を走査しない。
 - [MetricsIndependentProcessing] Metrics EventQueue は unbounded FIFO とし、Publish はイベントのキュー登録までで戻る。単一 Reducer が登録順に revision を割り当てて適用し、Reducer ロックと Queue ロックを独立させる。Close は受理済みイベントを drain して終了し、適用エラーは記録・通知する。
+- [MetricsInvalidEventHandling] EventQueue が受理したイベントは共通 Reducer 境界で payload validation と状態遷移を検証する。Conflict / invalid payload / invalid transition は当該イベントだけ適用拒否し、invalid event log と単調増加カウンターへ記録する。Producer へ Reducer エラーを返さず、FIFO の後続イベント処理を継続する。Publish は nil event・context cancellation・queue closed など受付自体が成立しない場合だけ同期エラーを返す。
 - [MetricsPublishOutsideSourceLock] 各発行元は状態変更の確定境界で immutable な差分 payload を確定し、状態所有ロックを解放してから Publish する。Publish 中に状態所有ロックや発行順序制御ロックを保持しない。発行順序が必要な source は、変更順と同じ順序でローカル FIFO に payload を積み、FIFO の drain と EventQueue への Publish は source lock の外で行う。Publisher の同期区間は EventQueue への enqueue に限定し、Reducer の処理完了を待たない。
 - [MetricsEagerAggregateRead] SummaryOnly の GetMetrics は Reducer が保持する集計値を RLock で O(1) 取得する。詳細 GetMetrics は一度の Snapshot 取得で同一 revision の各領域を読み取る。いずれも遅延評価や Distribution / Namespace / Stripe Cache / Cleanup inventory の再走査、全 Object Lock の取得を行わない。診断情報は保持済みリングバッファ・Map・リストから応答分だけをコピーし、そのコピー量は返却データ量に比例する。
 - [MetricsRuntimeEventContract] Namespace / queue / protected-object / warning / file-cache の Runtime state 変更は、変更成立境界で identity と変更された source facts を持つ型付き event として Publish する。Producer は Metrics contribution / aggregate / old-new delta を計算しない。Reducer が source identity ごとの prior facts を保持し、event payload を適用して集計値を差分更新する。Cleanup candidate も候補単位の source facts を event 化し、集計値や全候補一覧を Producer に作らせない。Orchestration の現行 RuntimeContribution patch 経路はこの契約への移行対象であり、完了扱いしない。
@@ -777,7 +778,7 @@ frcon
 - [x] Distribution の Object / Stripe reference union、detail projection、bootstrap seed、publisher 接続前 IntegrityError 保留を Reducer 経路へ接続。
 - [x] Physical file removal の状態を mutation boundary で capture。Publish helper 内の sibling Version chunk scan を削除。
 - [x] Distribution の集計・detail テスト、全 Go test、CUE suite、metrics traceability check を実行。
-- [ ] Orchestration の DeletionQueue / WritebackQueue は現状 `RuntimeContributionEvent` + `updateRuntimeSource` 経路。Queue entry identity の enqueue / dequeue / retry fact へ移行が必要。
+- [x] Orchestration WritebackQueue を QueueEntryID identity event へ移行。各 enqueue occurrence は ObjectID が重複しても独立 ID を持ち、dequeue はその ID を除去、retry は新しい ID で FIFO tail に追加。
 - [x] Orchestration `putObject` / `deleteObject` / `putHeader` / `deleteHeader` を ObjectID membership fact event に移行。Object map と Header map は独立した Reducer identity set を持ち、追加・削除・置換・重複・未登録削除を区別する。
 - [x] Orchestration bootstrap で Object map / Header map の ObjectID 集合を別々に seed し、snapshot 完全性と identity uniqueness を検証し、件数は Reducer が identity から導出。mutation owner map lock 下で event を FIFO queue に enqueue し、Publish / reducer 処理は map lock 解放後に実行。
 - [x] Object / Header の重複追加・置換・重複削除・相互独立性、および Producer が membership transition のみ発行することをテスト。旧 namespace aggregate producer を撤去。
@@ -794,12 +795,22 @@ frcon
 - [x] InitializationWarning を `OrchestrationInitializationWarningChanged{ObjectID, Reason, Present}` に移行。identity は ObjectID + reason。完全一致の重複のみ no-op、同一 Object の別 reason は別 warning。現行 Orchestration には稼働中の解消 producer がないことを確認。
 - [x] Bootstrap は ProtectedObjectsMap と warnings slice を各 owner lock 下で snapshot し、Namespace identity facts として seed。Reducer は Object map / Header index 所属、duplicate identity、warning reason、Producer numeric count のゼロを検証し、件数を identity から導出。
 - [x] ProtectedObject / InitializationWarning の duplicate / distinct reason / reducer removal / unknown Object conflict / bootstrap seed / Publish outside owner lock テスト、CUE の duplicate ProtectedObject / duplicate warning / missing Header / numeric contribution / empty reason rejection を追加。旧 numeric contribution event / reducer patch を削除。Traceability: 16 mutations / 31 event kinds; CUE 297 fixtures。
-- [ ] Orchestration の Stripe cache / zero range / cache lock は `replaceFileRuntimeMetrics` が Stripe cache 等を再走査する。個別 mutation site から entry / payload / lock / range fact を発行する必要がある。
+- [x] DeletionQueue を `OrchestrationDeletionQueueEntryChanged{ObjectID, Present}` に移行。DeletionQueue は ObjectID set であり、重複 enqueue / 未登録 remove は no-op。Reducer が ObjectID membership から件数を差分導出し、Namespace に存在しない Object の enqueue は conflict。
+- [x] Bootstrap は DeletionQueueMap を専用 lock 下で snapshot し、`deletion-queue` source の `DeletionQueueObjectIDs` として seed。Fallback publisher も同じ identity facts を seed。Producer numeric count と旧 `DeletionQueueContributionChanged` / MutationID patch は削除。
+- [x] DeletionQueue duplicate add / absent remove / bootstrap seed / unknown Object / duplicate or wrong-source bootstrap identity / numeric contribution rejection / Publish outside owner lock を検証。CUE は identity event payload と空 ObjectID rejection、aggregate source ownership / membership を定義。Traceability: 16 mutations / 32 event kinds; CUE 298 fixtures。
+- [x] WritebackQueue を `OrchestrationWritebackQueueEntryChanged{QueueEntryID, ObjectID, Present}` に移行。QueueEntryID は Orchestration layer 内の単調増加 ID。重複 ObjectID は別 occurrence として保持し、dequeue は exact ID を削除、retry は新 ID で FIFO tail に enqueue。
+- [x] Reducer は QueueEntryID -> ObjectID を保持。duplicate add / absent remove は no-op、同一 QueueEntryID の異なる ObjectID は conflict。stale Object の通知は Queue の実際の lifecycle に合わせて許容し、Namespace membership へ誤って結合しない。
+- [x] Bootstrap は writebackQueueMu 下で FIFO entry identities を snapshot し、`writeback-queue` source と fallback publisher の両方から seed。Producer numeric count / 旧 WritebackQueueContributionChanged を削除。
+- [x] FIFO duplicate ObjectID / monotonic QueueEntryID / dequeue / retry new ID / stale notification / duplicate bootstrap ID / zero ID / wrong source / numeric contribution / Publish outside queue・file・Object locks を検証。CUE で QueueEntryID > 0、identity-derived aggregate、duplicate bootstrap ID rejection を追加。Traceability: 16 mutations / 33 event kinds; CUE 300 fixtures。
+- [x] EventQueue 共通 invalid-event handling を実装。payload validation / reducer conflict は Publish で Producer に返さず、Reducer worker で log・InvalidEventCount 加算・当該イベント拒否を行い、後続 FIFO event を継続する。invalid payload と状態 Conflict の後に正常イベントが適用されることをテスト。
+- [x] `StripeCacheEntries` / `StripeCacheDataBytes` は `runtimeFile` の共通 map mutation 境界で変更対象だけを更新し、absolute total と単調増加 source revision を同時に event payload へ記録する。Read-through / Write / Truncate / SetAttr / Evict の map mutation を同じ関数へ集約し、Object lock 解放後に Publish する。Reducer は source revision の古い event を無視する。bootstrap の初期値取得だけは map snapshot を許可。検証: Read-through / Write の実経路、追加・置換・削除の連続 absolute payload、Publish 時の map / File / Object lock 解放、source revision 逆順適用をテスト。CUE revision contract と全 mutation traceability を検証。
+- [ ] `ZeroStripeRangeCount` は各 range identity の追加・削除 event へ移行し、bootstrap 以外の再走査を撤去する。
+- [x] `StripeCacheLockEntries` は Stripe lock-set の entry 生成・最終解放境界で owner-maintained absolute count fact を発行する。複数 holder / waiter による同一 Stripe lock identity の共有中は count を重複加算せず、lock-set mutex 解放後に dispatch する。初期値の取得だけは bootstrap snapshot に残す。
 - [ ] Cleanup candidate は `rebuildCleanupCandidateQueue` が候補を再構築して group contribution を発行する。候補 FileKey ごとの source fact と Reducer 側の group/index を実装する必要がある。
 - [x] ProtectedObject / InitializationWarning の全 mutation site を repo 全体で突合。ProtectedObject は初期 state 構築時の追加と `addProtected`、InitializationWarning は `addInitializationWarning` の append のみ。稼働中の解除・解消 producer は存在しないことを確認し、架空の解除 branch は追加しない。
 - [ ] IO / Management / Orchestration の全 public operation wrapper と ReadError producer の success/error/early-return exactly-once 監査。
 
-このチェックポイントは Distribution と Orchestration の完了範囲および残件を分離する。全レイヤーの Producer 網羅性を PASS とするものではない。次の作業単位は DeletionQueue / WritebackQueue の identity event 移行。
+このチェックポイントは Distribution と Orchestration の完了範囲および残件を分離する。全レイヤーの Producer 網羅性を PASS とするものではない。次の作業単位は Stripe cache / ZeroStripeRange / StripeCacheLock の mutation owner audit と fact event 移行。
 
 
 この一覧は `GetMetrics` が公開する全診断メトリクスを、Reducer が保持・更新するために必要なイベントへ完全対応付けるための開発ゲートである。依存関係の正本グラフは `spec/metrics-dependency-graph.md` とし、各 API leaf field から Reducer state / Apply handler / Event kind・payload / 全 mutation producer / bootstrap seed / API projection / semantic test までを辿れる状態にする。イベント発行実装・Reducer実装・GetMetrics接続の各工程は、このグラフの未接続 edge を順に閉じる。
@@ -822,12 +833,11 @@ frcon
 | `RuntimeMemory.NamespaceObjectCount` | `NamespaceObjectMembershipChanged` | `ObjectID`, `present` | Namespace Object が追加・除去されたとき |
 | `RuntimeMemory.HeaderIndexEntries` | `HeaderIndexEntryChanged` | `ObjectID`, `present` | Header index entry が追加・除去されたとき |
 | `RuntimeMemory.DirectoryEntryCount` | `DirectoryEntryChanged` | `ParentObjectID`, `EntryObjectID`, `present` | Directory entry が追加・除去されたとき。Rename は移動元削除と移動先追加を表す |
-| `RuntimeMemory.StripeCacheEntries` | `StripeCacheEntryChanged` | `ObjectID`, `StripeID`, `present` | Orchestration の Stripe cache entry が追加・除去されたとき |
-| `RuntimeMemory.StripeCacheDataBytes` | `StripeCachePayloadChanged` | `ObjectID`, `StripeID`, `oldBytes`, `newBytes` (または `ObjectID`, `StripeID`, `byteDelta`) | キャッシュデータの追加・置換・解放時 |
+| `RuntimeMemory.StripeCacheEntries` / `StripeCacheDataBytes` | `StripeCacheContributionChanged` | `ObjectID`, source `Revision`, map 変更完了時点の absolute `StripeCacheEntries` / `StripeCacheDataBytes` | 共通 map mutation 関数が追加・削除・置換を成立させた時点。Producer は変更対象の差分だけで合計と Revision を更新し、所有ロック解放後に Publish。Reducer は Object ごとの最新 Revision のみ適用 |
 | `RuntimeMemory.StripeCacheLockEntries` | `StripeCacheLockCountChanged` | `ObjectID`, absolute `count` | 対象 Object の Stripe cache lock count が変わったとき |
 | `RuntimeMemory.ZeroStripeRangeCount` | `ZeroStripeRangeChanged` | `ObjectID`, `StripeID`, range identity, `present` | zero range が追加・除去されたとき |
 | `RuntimeMemory.SymlinkTargetBytes` | `OrchestrationSymlinkTargetChanged` | `ObjectID`, `TargetBytes` (Present=true のとき), `Present` | Symlink target の作成・削除時。Reducer が prior length から差分を導出し、Producer は削除時に旧 byte 数を送らない |
-| `RuntimeMemory.DeletionQueueEntries` | `DeletionQueueEntryChanged` | `ObjectID` または queue entry identity, `present` | deletion queue entry の追加・除去時 |
+| `RuntimeMemory.DeletionQueueEntries` | `OrchestrationDeletionQueueEntryChanged` | `ObjectID`, `Present` | `enqueueDeletion` / `removeDeletion` の membership transition 時。重複 enqueue / absent remove は no-op |
 | `RuntimeMemory.CleanupCandidateCount` | `CleanupCandidateGroupChanged` | `DriveIndex`, `Method`, `FileCount`, `FileBytes`, `ReclaimableBytes` | 一つの (DriveIndex, Method) group が変わったとき |
 | `RuntimeMemory.CleanupCandidateFileCount` | `CleanupCandidateGroupChanged` | 同上 | 同上 |
 | `RuntimeMemory.CleanupCandidateFileBytes` | `CleanupCandidateGroupChanged` | 同上 | 同上 |
@@ -837,7 +847,7 @@ frcon
 | `CleanupCandidates[].FileCount` | `CleanupCandidateGroupChanged` | 同上 | 同上 |
 | `CleanupCandidates[].FileBytes` | `CleanupCandidateGroupChanged` | 同上 | 同上 |
 | `CleanupCandidates[].ReclaimableBytes` | `CleanupCandidateGroupChanged` | 同上 | 同上 |
-| `RuntimeMemory.WritebackQueueEntries` | `WritebackQueueEntryChanged` | queue entry identity, `present` | writeback queue entry の追加・除去時 |
+| `RuntimeMemory.WritebackQueueEntries` | `OrchestrationWritebackQueueEntryChanged` | `QueueEntryID`, `ObjectID`, `Present` | enqueue occurrence ごとに追加、dequeue で exact ID を除去、retry は新 ID で追加 |
 | `RuntimeMemory.ProtectedObjectEntries` | `OrchestrationProtectedObjectChanged` | `ObjectID`, `Present` | `addProtected` の新規追加時。現行 runtime lifecycle に解除 producer はない |
 | `RuntimeMemory.InitializationWarnings` | `OrchestrationInitializationWarningChanged` | `ObjectID`, `Reason`, `Present` | `addInitializationWarning` の新規 identity 追加時。現行 runtime lifecycle に解消 producer はない |
 | `RuntimeMemory.RecoverableMissingFiles` | `PhysicalFileMissingClassificationChanged` | `FileKey`, `DriveID`/`DriveIndex`, old/new classification (`unknown`, `recoverable`, `unrecoverable`, `present`, `removed`) | 物理 FileKey の欠損・復旧・削除、または recoverability の変化時 |

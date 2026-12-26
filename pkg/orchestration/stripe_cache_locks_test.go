@@ -313,3 +313,40 @@ func TestStripeCacheLockEntryCount(t *testing.T) {
 		t.Fatalf("released lock set count = %d, want 0", got)
 	}
 }
+
+// MetricsContractTest: cache-lock-changed
+func TestStripeCacheLockCountFactsTrackIdentityMembership(t *testing.T) {
+	file := &runtimeFile{}
+	var counts []uint64
+	var dispatches int
+	file.metricsLockCountChanged = func(count uint64) { counts = append(counts, count) }
+	file.metricsDispatch = func() {
+		set := stripeCacheLockSetFor(file)
+		set.mu.Lock()
+		set.mu.Unlock()
+		dispatches++
+	}
+
+	first := stripeCacheLock(file, 4)
+	first.RLock()
+	second := stripeCacheLock(file, 4)
+	second.RLock()
+	third := stripeCacheLock(file, 9)
+	third.Lock()
+	second.RUnlock()
+	first.RUnlock()
+	third.Unlock()
+
+	want := []uint64{1, 2, 1, 0}
+	if len(counts) != len(want) {
+		t.Fatalf("lock count facts = %v, want %v", counts, want)
+	}
+	for index := range want {
+		if counts[index] != want[index] {
+			t.Fatalf("lock count facts = %v, want %v", counts, want)
+		}
+	}
+	if dispatches != len(want) {
+		t.Fatalf("dispatches = %d, want %d", dispatches, len(want))
+	}
+}

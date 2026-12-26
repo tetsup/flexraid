@@ -551,10 +551,9 @@ func TestRuntimeContributionEventsReduceEveryOwnedMetric(t *testing.T) {
 
 	events := []Event{
 		NamespaceObjectContributionChanged{Contribution: NamespaceObjectContribution{NamespaceObjectCount: 2, HeaderIndexEntries: 3}},
-		StripeCacheContributionChanged{ObjectID: objectID, Contribution: StripeCacheContribution{StripeCacheEntries: 2, StripeCacheDataBytes: 8192}},
+		StripeCacheContributionChanged{ObjectID: objectID, Revision: 1, Contribution: StripeCacheContribution{StripeCacheEntries: 2, StripeCacheDataBytes: 8192}},
 		ZeroRangeContributionChanged{ObjectID: objectID, Contribution: ZeroRangeContribution{ZeroStripeRangeCount: 3}},
-		CacheLockContributionChanged{ObjectID: objectID, Contribution: CacheLockContribution{StripeCacheLockEntries: 1}},
-		DeletionQueueContributionChanged{Contribution: DeletionQueueContribution{DeletionQueueEntries: 2}},
+		StripeCacheLockCountChanged{ObjectID: objectID, Count: 1},
 		CleanupCandidateContributionChanged{
 			Contribution: CleanupCandidateContribution{
 				CleanupCandidateCount: 1, CleanupCandidateFileCount: 2,
@@ -565,7 +564,6 @@ func TestRuntimeContributionEventsReduceEveryOwnedMetric(t *testing.T) {
 				FileCount: 2, FileBytes: 8192, ReclaimableBytes: 4096,
 			}},
 		},
-		WritebackQueueContributionChanged{Contribution: WritebackQueueContribution{WritebackQueueEntries: 4}},
 	}
 
 	for index, event := range events {
@@ -589,9 +587,9 @@ func TestRuntimeContributionEventsReduceEveryOwnedMetric(t *testing.T) {
 		RuntimeValues: RuntimeValues{
 			NamespaceObjectCount: 2, HeaderIndexEntries: 3, DirectoryEntryCount: 0,
 			SymlinkTargetBytes: 0, StripeCacheEntries: 2, StripeCacheDataBytes: 8192,
-			ZeroStripeRangeCount: 3, StripeCacheLockEntries: 1, DeletionQueueEntries: 2,
+			ZeroStripeRangeCount: 3, StripeCacheLockEntries: 1, DeletionQueueEntries: 0,
 			CleanupCandidateCount: 1, CleanupCandidateFileCount: 2, CleanupCandidateFileBytes: 8192,
-			CleanupCandidateReclaimableBytes: 4096, WritebackQueueEntries: 4,
+			CleanupCandidateReclaimableBytes: 4096, WritebackQueueEntries: 0,
 			ProtectedObjectEntries: 0, InitializationWarnings: 0,
 		},
 	}
@@ -603,6 +601,154 @@ func TestRuntimeContributionEventsReduceEveryOwnedMetric(t *testing.T) {
 	}
 	if snapshot.Inventory.Revision != uint64(len(events)) {
 		t.Fatalf("inventory revision = %d, want %d", snapshot.Inventory.Revision, len(events))
+	}
+}
+
+func TestInitializeRuntimeStateSeedsDeletionQueueIdentityAndDerivesCount(t *testing.T) {
+	objectID := mustMetricsUUID(t, "d23e4567-e89b-42d3-a456-426614174000")
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	contributions := []RuntimeContribution{
+		{SourceID: "namespace", NamespaceIdentitySnapshotComplete: true, NamespaceObjectIDs: []shared.ObjectID{objectID}, HeaderIndexObjectIDs: []shared.ObjectID{objectID}},
+		{SourceID: "deletion-queue", DeletionQueueObjectIDs: []shared.ObjectID{objectID}},
+	}
+	if err := inventory.InitializeRuntimeState(contributions); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := inventory.GetSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Runtime.DeletionQueueEntries != 1 {
+		t.Fatalf("DeletionQueueEntries = %d, want 1", snapshot.Runtime.DeletionQueueEntries)
+	}
+	if result := applyInventoryEventForTest(t, inventory, "duplicate-enqueue", 1, OrchestrationDeletionQueueEntryChanged{ObjectID: objectID, Present: true}); result.Changed {
+		t.Fatal("duplicate enqueue changed the set")
+	}
+	if result := applyInventoryEventForTest(t, inventory, "dequeue", 2, OrchestrationDeletionQueueEntryChanged{ObjectID: objectID, Present: false}); !result.Changed {
+		t.Fatal("dequeue did not remove seeded identity")
+	}
+	if result := applyInventoryEventForTest(t, inventory, "absent-dequeue", 3, OrchestrationDeletionQueueEntryChanged{ObjectID: objectID, Present: false}); result.Changed {
+		t.Fatal("absent dequeue changed the set")
+	}
+	snapshot, err = inventory.GetSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Runtime.DeletionQueueEntries != 0 {
+		t.Fatalf("DeletionQueueEntries after removal = %d, want 0", snapshot.Runtime.DeletionQueueEntries)
+	}
+}
+
+func TestInitializeRuntimeStateRejectsInvalidDeletionQueueIdentities(t *testing.T) {
+	objectID := mustMetricsUUID(t, "e23e4567-e89b-42d3-a456-426614174000")
+	tests := []struct {
+		name          string
+		contributions []RuntimeContribution
+	}{
+		{name: "unknown object", contributions: []RuntimeContribution{{SourceID: "namespace", NamespaceIdentitySnapshotComplete: true}, {SourceID: "deletion-queue", DeletionQueueObjectIDs: []shared.ObjectID{objectID}}}},
+		{name: "duplicate identity", contributions: []RuntimeContribution{{SourceID: "namespace", NamespaceIdentitySnapshotComplete: true, NamespaceObjectIDs: []shared.ObjectID{objectID}}, {SourceID: "deletion-queue", DeletionQueueObjectIDs: []shared.ObjectID{objectID, objectID}}}},
+		{name: "numeric contribution", contributions: []RuntimeContribution{{SourceID: "namespace", NamespaceIdentitySnapshotComplete: true}, {SourceID: "deletion-queue", Values: RuntimeValues{DeletionQueueEntries: 1}}}},
+		{name: "wrong source", contributions: []RuntimeContribution{{SourceID: "namespace", NamespaceIdentitySnapshotComplete: true, DeletionQueueObjectIDs: []shared.ObjectID{objectID}}}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			inventory := NewInventory()
+			if err := inventory.Initialize(nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := inventory.InitializeRuntimeState(test.contributions); !errors.Is(err, ErrRuntimeInitialStateInvalid) {
+				t.Fatalf("InitializeRuntimeState error = %v", err)
+			}
+		})
+	}
+}
+
+func TestOrchestrationDeletionQueueReducerRejectsUnknownObjectAndHandlesNoOps(t *testing.T) {
+	objectID := mustMetricsUUID(t, "f23e4567-e89b-42d3-a456-426614174000")
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := inventory.InitializeRuntimeState([]RuntimeContribution{{SourceID: "namespace", NamespaceIdentitySnapshotComplete: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inventory.Apply(EventEnvelope{ID: "unknown", BaseRevision: 0, TargetRevision: 1, Event: OrchestrationDeletionQueueEntryChanged{ObjectID: objectID, Present: true}}); !errors.Is(err, ErrInventoryEventConflict) {
+		t.Fatalf("unknown Object enqueue error = %v", err)
+	}
+}
+
+func TestInitializeRuntimeStateSeedsWritebackQueueOccurrencesAndReducesByEntryID(t *testing.T) {
+	objectA := mustMetricsUUID(t, "a23e4567-e89b-42d3-a456-426614174000")
+	objectB := mustMetricsUUID(t, "b23e4567-e89b-42d3-a456-426614174000")
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	contributions := []RuntimeContribution{
+		{SourceID: "namespace", NamespaceIdentitySnapshotComplete: true},
+		{SourceID: "writeback-queue", WritebackQueueEntries: []WritebackQueueEntryIdentity{{QueueEntryID: 1, ObjectID: objectA}, {QueueEntryID: 2, ObjectID: objectA}}},
+	}
+	if err := inventory.InitializeRuntimeState(contributions); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := inventory.GetSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Runtime.WritebackQueueEntries != 2 {
+		t.Fatalf("WritebackQueueEntries = %d, want 2 duplicate ObjectID occurrences", snapshot.Runtime.WritebackQueueEntries)
+	}
+	if result := applyInventoryEventForTest(t, inventory, "duplicate-enqueue", 1, OrchestrationWritebackQueueEntryChanged{QueueEntryID: 1, ObjectID: objectA, Present: true}); result.Changed {
+		t.Fatal("duplicate QueueEntryID add changed the retained set")
+	}
+	if result := applyInventoryEventForTest(t, inventory, "dequeue-first", 2, OrchestrationWritebackQueueEntryChanged{QueueEntryID: 1, ObjectID: objectA, Present: false}); !result.Changed {
+		t.Fatal("dequeue did not remove the exact occurrence")
+	}
+	if result := applyInventoryEventForTest(t, inventory, "duplicate-dequeue", 3, OrchestrationWritebackQueueEntryChanged{QueueEntryID: 1, ObjectID: objectA, Present: false}); result.Changed {
+		t.Fatal("absent QueueEntryID removal changed the retained set")
+	}
+	if _, err := inventory.Apply(EventEnvelope{ID: "entry-id-object-conflict", BaseRevision: 3, TargetRevision: 4, Event: OrchestrationWritebackQueueEntryChanged{QueueEntryID: 2, ObjectID: objectB, Present: false}}); !errors.Is(err, ErrInventoryEventConflict) {
+		t.Fatalf("QueueEntryID/ObjectID mismatch error = %v", err)
+	}
+	if result := applyInventoryEventForTest(t, inventory, "retry-new-entry", 4, OrchestrationWritebackQueueEntryChanged{QueueEntryID: 3, ObjectID: objectA, Present: true}); !result.Changed {
+		t.Fatal("retry with a new QueueEntryID was not added")
+	}
+	if result := applyInventoryEventForTest(t, inventory, "stale-object-entry", 5, OrchestrationWritebackQueueEntryChanged{QueueEntryID: 4, ObjectID: objectB, Present: true}); !result.Changed {
+		t.Fatal("stale notification for an Object no longer in Namespace was rejected")
+	}
+	snapshot, err = inventory.GetSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Runtime.WritebackQueueEntries != 3 {
+		t.Fatalf("WritebackQueueEntries after dequeue/retry/stale add = %d, want 3", snapshot.Runtime.WritebackQueueEntries)
+	}
+}
+
+func TestInitializeRuntimeStateRejectsInvalidWritebackQueueIdentities(t *testing.T) {
+	objectID := mustMetricsUUID(t, "c23e4567-e89b-42d3-a456-426614174000")
+	tests := []struct {
+		name          string
+		contributions []RuntimeContribution
+	}{
+		{name: "duplicate QueueEntryID", contributions: []RuntimeContribution{{SourceID: "namespace", NamespaceIdentitySnapshotComplete: true}, {SourceID: "writeback-queue", WritebackQueueEntries: []WritebackQueueEntryIdentity{{QueueEntryID: 7, ObjectID: objectID}, {QueueEntryID: 7, ObjectID: objectID}}}}},
+		{name: "zero QueueEntryID", contributions: []RuntimeContribution{{SourceID: "namespace", NamespaceIdentitySnapshotComplete: true}, {SourceID: "writeback-queue", WritebackQueueEntries: []WritebackQueueEntryIdentity{{ObjectID: objectID}}}}},
+		{name: "numeric contribution", contributions: []RuntimeContribution{{SourceID: "namespace", NamespaceIdentitySnapshotComplete: true}, {SourceID: "writeback-queue", Values: RuntimeValues{WritebackQueueEntries: 1}}}},
+		{name: "wrong source", contributions: []RuntimeContribution{{SourceID: "namespace", NamespaceIdentitySnapshotComplete: true, WritebackQueueEntries: []WritebackQueueEntryIdentity{{QueueEntryID: 1, ObjectID: objectID}}}}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			inventory := NewInventory()
+			if err := inventory.Initialize(nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := inventory.InitializeRuntimeState(test.contributions); !errors.Is(err, ErrRuntimeInitialStateInvalid) {
+				t.Fatalf("InitializeRuntimeState error = %v", err)
+			}
+		})
 	}
 }
 
@@ -800,7 +946,7 @@ func TestRuntimeContributionPatchPreservesOtherSourceFieldsAndIsIdempotent(t *te
 	}
 	second := EventEnvelope{
 		ID: "cache-1", BaseRevision: 1, TargetRevision: 2,
-		Event: StripeCacheContributionChanged{ObjectID: objectID, Contribution: StripeCacheContribution{StripeCacheEntries: 1}},
+		Event: StripeCacheContributionChanged{ObjectID: objectID, Revision: 1, Contribution: StripeCacheContribution{StripeCacheEntries: 1}},
 	}
 	if _, err := inventory.Apply(second); err != nil {
 		t.Fatal(err)
@@ -1544,5 +1690,33 @@ func TestDistributionStripeLockCountDeltaReplacesOneObjectInConstantWork(t *test
 	}
 	if snapshot.Cache.StripeLockEntries != 0 {
 		t.Fatalf("StripeLockEntries after release = %d, want 0", snapshot.Cache.StripeLockEntries)
+	}
+}
+
+func TestStripeCacheContributionIgnoresOutOfOrderSourceRevision(t *testing.T) {
+	objectID := validInventoryObjectID(t)
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	initializeRuntimeStateForTest(t, inventory)
+	newer := StripeCacheContributionChanged{ObjectID: objectID, Revision: 2, Contribution: StripeCacheContribution{StripeCacheEntries: 2, StripeCacheDataBytes: 20}}
+	older := StripeCacheContributionChanged{ObjectID: objectID, Revision: 1, Contribution: StripeCacheContribution{StripeCacheEntries: 1, StripeCacheDataBytes: 10}}
+	if _, err := inventory.Apply(EventEnvelope{ID: "cache-rev-2", BaseRevision: 0, TargetRevision: 1, Event: newer}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := inventory.Apply(EventEnvelope{ID: "cache-rev-1", BaseRevision: 1, TargetRevision: 2, Event: older})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Changed {
+		t.Fatalf("stale source revision changed inventory: %+v", result)
+	}
+	got, err := inventory.GetRuntimeAggregate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.StripeCacheEntries != 2 || got.StripeCacheDataBytes != 20 {
+		t.Fatalf("aggregate = (%d entries, %d bytes), want (2, 20)", got.StripeCacheEntries, got.StripeCacheDataBytes)
 	}
 }

@@ -20,17 +20,17 @@ type TruncateResponse struct{}
 
 func (layer *Orchestration) Truncate(request TruncateRequest) (response TruncateResponse, err error) {
 	started := time.Now()
-	defer layer.updateFileRuntimeMetrics(request.ObjectID)
+	defer layer.updateFileZeroRangeMetrics(request.ObjectID)
 	group, lockErr := layer.lockFileObjectsWithModes(request.ObjectID, objectLockShared, objectLockExclusive)
 	if lockErr != nil {
 		return response, lockErr
 	}
 	defer group.Unlock()
 	defer func() { layer.recordOperation("Truncate", started, err) }()
-	return layer.truncateLocked(request)
+	return layer.truncateLocked(request, group)
 }
 
-func (layer *Orchestration) truncateLocked(request TruncateRequest) (TruncateResponse, error) {
+func (layer *Orchestration) truncateLocked(request TruncateRequest, group *objectLockGroup) (TruncateResponse, error) {
 	ctx := request.Context
 	if ctx == nil {
 		ctx = context.Background()
@@ -90,11 +90,11 @@ func (layer *Orchestration) truncateLocked(request TruncateRequest) (TruncateRes
 		next.Layout.ChunkSize = cfg.MinimumChunkSize
 	}
 	staged := &runtimeFile{objectID: file.objectID, header: file.header, openCount: file.openCount, stripeCache: file.stripeCache, zeroStripeRanges: file.zeroStripeRanges}
-	if err := layer.rebuildFileCacheFromStripes(ctx, staged, file.header, next, plan, ^uint64(0), nil); err != nil {
+	if err := layer.rebuildFileCacheFromStripes(ctx, staged, file, file.header, next, plan, ^uint64(0), nil, group); err != nil {
 		return TruncateResponse{}, err
 	}
+	replaceStripeCacheEntries(file, staged.stripeCache, nil, group)
 	file.header = next
-	file.stripeCache = staged.stripeCache
 	file.zeroStripeRanges = staged.zeroStripeRanges
 	layer.enqueueDirtyWritebackLocked(file)
 	return TruncateResponse{}, nil

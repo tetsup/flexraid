@@ -37,7 +37,7 @@ func TestRuntimeContributionEventContract(t *testing.T) {
 		},
 		{
 			name:       "stripe cache",
-			event:      StripeCacheContributionChanged{ObjectID: objectID, Contribution: StripeCacheContribution{StripeCacheEntries: 1, StripeCacheDataBytes: 4096}},
+			event:      StripeCacheContributionChanged{ObjectID: objectID, Revision: 1, Contribution: StripeCacheContribution{StripeCacheEntries: 1, StripeCacheDataBytes: 4096}},
 			mutationID: MutationStripeCacheEntryChanged,
 			sourceID:   "file-cache:" + objectID.String(),
 		},
@@ -49,15 +49,9 @@ func TestRuntimeContributionEventContract(t *testing.T) {
 		},
 		{
 			name:       "cache lock",
-			event:      CacheLockContributionChanged{ObjectID: objectID, Contribution: CacheLockContribution{StripeCacheLockEntries: 1}},
+			event:      StripeCacheLockCountChanged{ObjectID: objectID, Count: 1},
 			mutationID: MutationCacheLockChanged,
 			sourceID:   "file-cache-locks:" + objectID.String(),
-		},
-		{
-			name:       "deletion queue",
-			event:      DeletionQueueContributionChanged{Contribution: DeletionQueueContribution{DeletionQueueEntries: 1}},
-			mutationID: MutationDeletionQueueChanged,
-			sourceID:   "deletion-queue",
 		},
 		{
 			name: "cleanup candidates",
@@ -73,12 +67,6 @@ func TestRuntimeContributionEventContract(t *testing.T) {
 			},
 			mutationID: MutationCleanupCandidateChanged,
 			sourceID:   "cleanup-candidates",
-		},
-		{
-			name:       "writeback queue",
-			event:      WritebackQueueContributionChanged{Contribution: WritebackQueueContribution{WritebackQueueEntries: 1}},
-			mutationID: MutationWritebackQueueChanged,
-			sourceID:   "writeback-queue",
 		},
 	}
 
@@ -256,6 +244,28 @@ func TestOrchestrationSymlinkTargetEventValidatesCreateAndRemovalPayloads(t *tes
 
 // MetricsEventContractTest: orchestration-protected-object-changed
 // MetricsEventContractTest: orchestration-initialization-warning-changed
+// MetricsEventContractTest: orchestration-deletion-queue-entry-changed
+// MetricsEventContractTest: orchestration-writeback-queue-entry-changed
+func TestOrchestrationWritebackQueueEventValidatesOccurrenceIdentity(t *testing.T) {
+	objectID := mustMetricsObjectID(t)
+	for _, event := range []OrchestrationWritebackQueueEntryChanged{
+		{QueueEntryID: 1, ObjectID: objectID, Present: true},
+		{QueueEntryID: 1, ObjectID: objectID, Present: false},
+	} {
+		if err := event.Validate(); err != nil {
+			t.Fatalf("valid Writeback event rejected: %+v: %v", event, err)
+		}
+	}
+	for _, event := range []OrchestrationWritebackQueueEntryChanged{
+		{ObjectID: objectID, Present: true},
+		{QueueEntryID: 1, Present: true},
+	} {
+		if err := event.Validate(); err == nil {
+			t.Fatalf("invalid Writeback event accepted: %+v", event)
+		}
+	}
+}
+
 func TestOrchestrationProtectionAndWarningEventsValidateIdentityFacts(t *testing.T) {
 	objectID := mustMetricsObjectID(t)
 	valid := []ValidatableEvent{
@@ -292,12 +302,12 @@ func TestTypedEventPayloadFieldCoverage(t *testing.T) {
 		{"NamespaceObjectEvent", reflect.TypeOf(NamespaceObjectContributionChanged{}), []string{"contribution"}},
 		{"DirectoryEntryEvent", reflect.TypeOf(OrchestrationDirectoryEntryChanged{}), []string{"directoryEntryIdentity", "present"}},
 		{"SymlinkTargetEvent", reflect.TypeOf(OrchestrationSymlinkTargetChanged{}), []string{"objectID", "targetBytes", "present"}},
-		{"StripeCacheEntryEvent", reflect.TypeOf(StripeCacheContributionChanged{}), []string{"objectID", "contribution"}},
+		{"StripeCacheEntryEvent", reflect.TypeOf(StripeCacheContributionChanged{}), []string{"objectID", "revision", "contribution"}},
 		{"ZeroRangeEvent", reflect.TypeOf(ZeroRangeContributionChanged{}), []string{"objectID", "contribution"}},
-		{"CacheLockEvent", reflect.TypeOf(CacheLockContributionChanged{}), []string{"objectID", "contribution"}},
-		{"DeletionQueueEvent", reflect.TypeOf(DeletionQueueContributionChanged{}), []string{"contribution"}},
+		{"CacheLockCountEvent", reflect.TypeOf(StripeCacheLockCountChanged{}), []string{"objectID", "count"}},
+		{"DeletionQueueEntryEvent", reflect.TypeOf(OrchestrationDeletionQueueEntryChanged{}), []string{"objectID", "present"}},
 		{"CleanupCandidateEvent", reflect.TypeOf(CleanupCandidateContributionChanged{}), []string{"contribution", "cleanupCandidates"}},
-		{"WritebackQueueEvent", reflect.TypeOf(WritebackQueueContributionChanged{}), []string{"contribution"}},
+		{"WritebackQueueEntryEvent", reflect.TypeOf(OrchestrationWritebackQueueEntryChanged{}), []string{"queueEntryID", "objectID", "present"}},
 		{"ProtectedObjectEvent", reflect.TypeOf(OrchestrationProtectedObjectChanged{}), []string{"objectID", "present"}},
 		{"InitializationWarningEvent", reflect.TypeOf(OrchestrationInitializationWarningChanged{}), []string{"objectID", "reason", "present"}},
 		{"PhysicalFileCreatedEvent", reflect.TypeOf(PhysicalFileCreated{}), []string{"fileKey"}},
@@ -353,7 +363,7 @@ func TestRuntimeValueAndReducerRecordFieldCoverage(t *testing.T) {
 		{
 			name:   "RuntimeContribution",
 			typeOf: reflect.TypeOf(RuntimeContribution{}),
-			want:   []string{"sourceID", "values", "cleanupCandidates", "namespaceObjectIDs", "headerIndexObjectIDs", "directoryEntries", "symlinkTargets", "protectedObjectIDs", "initializationWarnings", "namespaceIdentitySnapshotComplete"},
+			want:   []string{"sourceID", "values", "cleanupCandidates", "namespaceObjectIDs", "headerIndexObjectIDs", "directoryEntries", "symlinkTargets", "protectedObjectIDs", "initializationWarnings", "deletionQueueObjectIDs", "writebackQueueEntries", "namespaceIdentitySnapshotComplete"},
 		},
 		{
 			name:   "NamespaceObjectContribution",
@@ -377,25 +387,11 @@ func TestRuntimeValueAndReducerRecordFieldCoverage(t *testing.T) {
 			want:   []string{"zeroStripeRangeCount"},
 		},
 		{
-			name:   "CacheLockContribution",
-			typeOf: reflect.TypeOf(CacheLockContribution{}),
-			want:   []string{"stripeCacheLockEntries"},
-		},
-		{
-			name:   "DeletionQueueContribution",
-			typeOf: reflect.TypeOf(DeletionQueueContribution{}),
-			want:   []string{"deletionQueueEntries"},
-		},
-		{
 			name:   "CleanupCandidateContribution",
 			typeOf: reflect.TypeOf(CleanupCandidateContribution{}),
 			want:   []string{"cleanupCandidateCount", "cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes"},
 		},
-		{
-			name:   "WritebackQueueContribution",
-			typeOf: reflect.TypeOf(WritebackQueueContribution{}),
-			want:   []string{"writebackQueueEntries"},
-		},
+
 		{
 			name:   "RuntimeAggregate",
 			typeOf: reflect.TypeOf(RuntimeAggregate{}),

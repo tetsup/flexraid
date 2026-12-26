@@ -78,7 +78,7 @@
           "sourceIdentity": "file-cache-locks:<ObjectID>",
           "payloadKind": "AffectedFieldContribution"
         },
-        "deletion-queue-changed": {
+        "deletion-queue-entry-changed": {
           "detectionPoint": "Deletion queue entry inserted or removed",
           "updateOwner": "Metrics.EventReducer",
           "affectedFields": [
@@ -112,7 +112,7 @@
           "sourceIdentity": "cleanup-candidates",
           "payloadKind": "AffectedFieldContributionAndCandidateList"
         },
-        "writeback-queue-changed": {
+        "writeback-queue-entry-changed": {
           "detectionPoint": "Dirty writeback queue entry inserted, dequeued or requeued",
           "updateOwner": "Metrics.EventReducer",
           "affectedFields": [

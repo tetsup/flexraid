@@ -60,7 +60,8 @@ type Orchestration struct {
 	cleanupCandidates           map[cleanupCandidateKey]struct{}
 	cleanupWorkerMu             sync.Mutex
 	writebackQueueMu            sync.Mutex
-	writebackQueue              []shared.ObjectID
+	writebackQueue              []writebackQueueEntry
+	nextWritebackQueueEntryID   uint64
 	cleanupSkipCandidateRebuild bool
 	cleanupSkipProbeOnce        bool
 	warnings                    []initializationWarning
@@ -191,6 +192,9 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 		protectedObjectIDs = append(protectedObjectIDs, objectID)
 	}
 	sort.Slice(protectedObjectIDs, func(i, j int) bool { return protectedObjectIDs[i].String() < protectedObjectIDs[j].String() })
+	deletionQueueObjectIDs := layer.snapshotDeletionQueue()
+	sort.Slice(deletionQueueObjectIDs, func(i, j int) bool { return deletionQueueObjectIDs[i].String() < deletionQueueObjectIDs[j].String() })
+	writebackQueueEntries := layer.snapshotWritebackQueue()
 	warningSnapshot := layer.snapshotInitializationWarnings()
 	initializationWarnings := make([]metrics.InitializationWarningIdentity, 0, len(warningSnapshot))
 	for _, warning := range warningSnapshot {
@@ -258,6 +262,17 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 				contribution.ProtectedObjectIDs = append([]shared.ObjectID(nil), protectedObjectIDs...)
 				contribution.InitializationWarnings = append([]metrics.InitializationWarningIdentity(nil), initializationWarnings...)
 			}
+			if sourceID == "deletion-queue" {
+				contribution.Values.DeletionQueueEntries = 0
+				contribution.DeletionQueueObjectIDs = append([]shared.ObjectID(nil), deletionQueueObjectIDs...)
+			}
+			if sourceID == "writeback-queue" {
+				contribution.Values.WritebackQueueEntries = 0
+				contribution.WritebackQueueEntries = make([]metrics.WritebackQueueEntryIdentity, 0, len(writebackQueueEntries))
+				for _, entry := range writebackQueueEntries {
+					contribution.WritebackQueueEntries = append(contribution.WritebackQueueEntries, metrics.WritebackQueueEntryIdentity{QueueEntryID: entry.id, ObjectID: entry.objectID})
+				}
+			}
 			if sourceID == "cleanup-candidates" {
 				contribution.CleanupCandidates = make([]metrics.CleanupCandidate, 0, len(cleanupCandidateSnapshot))
 				for _, candidate := range cleanupCandidateSnapshot {
@@ -295,6 +310,12 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 		for _, entry := range directoryEntries {
 			initialEvents = append(initialEvents, metrics.OrchestrationDirectoryEntryChanged{DirectoryEntryIdentity: entry, Present: true})
 		}
+		for _, objectID := range deletionQueueObjectIDs {
+			initialEvents = append(initialEvents, metrics.OrchestrationDeletionQueueEntryChanged{ObjectID: objectID, Present: true})
+		}
+		for _, entry := range writebackQueueEntries {
+			initialEvents = append(initialEvents, metrics.OrchestrationWritebackQueueEntryChanged{QueueEntryID: entry.id, ObjectID: entry.objectID, Present: true})
+		}
 		for _, objectID := range protectedObjectIDs {
 			initialEvents = append(initialEvents, metrics.OrchestrationProtectedObjectChanged{ObjectID: objectID, Present: true})
 		}
@@ -306,12 +327,8 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 			switch {
 			case sourceID == "namespace":
 				// Namespace identity facts are emitted from the frozen bootstrap snapshot above.
-			case sourceID == "deletion-queue":
-				mutations = []metrics.MutationID{metrics.MutationDeletionQueueChanged}
 			case sourceID == "cleanup-candidates":
 				mutations = []metrics.MutationID{metrics.MutationCleanupCandidateChanged}
-			case sourceID == "writeback-queue":
-				mutations = []metrics.MutationID{metrics.MutationWritebackQueueChanged}
 			case strings.HasPrefix(sourceID, "file-cache:"):
 				mutations = []metrics.MutationID{metrics.MutationStripeCacheEntryChanged}
 			case strings.HasPrefix(sourceID, "file-zero-ranges:"):

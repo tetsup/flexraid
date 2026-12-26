@@ -54,7 +54,7 @@
           "stripeCacheLockEntries"
         ]
       },
-      "deletion-queue-changed": {
+      "deletion-queue-entry-changed": {
         "detectionPoint": "enqueueDeletion/removeDeletion",
         "updateOwner": "LegacyMetricsOwner",
         "affectedFields": [
@@ -80,7 +80,7 @@
           "cleanupCandidateReclaimableBytes"
         ]
       },
-      "writeback-queue-changed": {
+      "writeback-queue-entry-changed": {
         "detectionPoint": "enqueueDirtyWritebackLocked/dequeueWriteback/requeueWriteback",
         "updateOwner": "LegacyMetricsOwner",
         "affectedFields": [

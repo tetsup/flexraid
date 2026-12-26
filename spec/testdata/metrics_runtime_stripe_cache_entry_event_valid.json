@@ -6,6 +6,7 @@
     "contribution": {
       "stripeCacheEntries": 1,
       "stripeCacheDataBytes": 0
-    }
+    },
+    "revision": 1
   }
 }

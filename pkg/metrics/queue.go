@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"sync"
 	"time"
@@ -20,17 +21,18 @@ type queuedEvent struct {
 // them serially in acceptance order. Its pending slice is unbounded so Publish
 // never waits for aggregation or a bounded channel to become writable.
 type EventQueue struct {
-	inventory *Inventory
-	onError   func(error)
-	mu        sync.Mutex
-	cond      *sync.Cond
-	pending   []queuedEvent
-	nextID    uint64
-	closed    bool
-	running   bool
-	active    bool
-	done      chan struct{}
-	lastError error
+	inventory     *Inventory
+	onError       func(error)
+	mu            sync.Mutex
+	cond          *sync.Cond
+	pending       []queuedEvent
+	nextID        uint64
+	closed        bool
+	running       bool
+	active        bool
+	done          chan struct{}
+	lastError     error
+	invalidEvents uint64
 }
 
 func NewEventQueue(inventory *Inventory, onError func(error)) (*EventQueue, error) {
@@ -54,11 +56,6 @@ func (q *EventQueue) Publish(ctx context.Context, event Event) error {
 	value := reflect.ValueOf(event)
 	if value.Kind() == reflect.Pointer && value.IsNil() {
 		return fmt.Errorf("metrics event is required")
-	}
-	if validatable, ok := event.(ValidatableEvent); ok {
-		if err := validatable.Validate(); err != nil {
-			return fmt.Errorf("invalid metrics event: %w", err)
-		}
 	}
 	if ctx != nil {
 		if err := ctx.Err(); err != nil {
@@ -108,26 +105,60 @@ func (q *EventQueue) Run(ctx context.Context) {
 		q.pending = q.pending[1:]
 		q.mu.Unlock()
 
-		current, err := q.inventory.GetMetrics()
-		if err == nil {
-			_, err = q.inventory.Apply(EventEnvelope{
-				ID: next.id, BaseRevision: current.Revision,
-				TargetRevision: current.Revision + 1, Event: next.event,
-			})
-		}
-		if err != nil {
-			err = fmt.Errorf("apply %s (%s): %w", next.id, next.event.Kind(), err)
-			q.mu.Lock()
-			q.lastError = err
-			q.mu.Unlock()
-			if q.onError != nil {
-				q.onError(err)
-			}
-		}
+		q.reduceAcceptedEvent(next)
 		q.mu.Lock()
 		q.active = false
 		q.cond.Broadcast()
 		q.mu.Unlock()
+	}
+}
+
+// reduceAcceptedEvent is the single validation and application boundary for
+// every event accepted by Publish. Invalid facts are isolated here so they
+// cannot interrupt the FIFO or escape back to the producer.
+func (q *EventQueue) reduceAcceptedEvent(next queuedEvent) {
+	current, err := q.inventory.GetMetrics()
+	if err != nil {
+		q.reportReducerError(fmt.Errorf("read metrics state before event %s: %w", next.id, err))
+		return
+	}
+	if validatable, ok := next.event.(ValidatableEvent); ok {
+		if err := validatable.Validate(); err != nil {
+			q.rejectInvalidEvent(next, err)
+			return
+		}
+	}
+	_, err = q.inventory.Apply(EventEnvelope{
+		ID: next.id, BaseRevision: current.Revision,
+		TargetRevision: current.Revision + 1, Event: next.event,
+	})
+	if err != nil {
+		q.rejectInvalidEvent(next, err)
+	}
+}
+
+// rejectInvalidEvent is the only path that records a rejected accepted event.
+func (q *EventQueue) rejectInvalidEvent(next queuedEvent, cause error) {
+	err := fmt.Errorf("invalid metrics event %s (%s): %w", next.id, next.event.Kind(), cause)
+	q.mu.Lock()
+	q.lastError = err
+	q.invalidEvents++
+	q.mu.Unlock()
+	slog.Error("metrics reducer rejected invalid event", "event_id", next.id, "event_kind", next.event.Kind(), "error", err)
+	if q.onError != nil {
+		q.onError(err)
+	}
+}
+
+// reportReducerError reports an internal reducer failure without classifying
+// the accepted event as invalid.
+func (q *EventQueue) reportReducerError(err error) {
+	q.mu.Lock()
+	q.lastError = err
+	q.mu.Unlock()
+	slog.Error("metrics reducer failed to read state", "error", err)
+	if q.onError != nil {
+		q.onError(err)
 	}
 }
 
@@ -154,6 +185,13 @@ func (q *EventQueue) LastError() error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	return q.lastError
+}
+
+// InvalidEventCount returns the number of accepted events rejected by the reducer.
+func (q *EventQueue) InvalidEventCount() uint64 {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.invalidEvents
 }
 
 // WaitIdle waits until all accepted events have been reduced.

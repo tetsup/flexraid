@@ -52,7 +52,9 @@
         "namespaceIdentitySnapshotComplete": true,
         "symlinkTargets": [],
         "protectedObjectIDs": [],
-        "initializationWarnings": []
+        "initializationWarnings": [],
+        "deletionQueueObjectIDs": [],
+        "writebackQueueEntries": []
       },
       {
         "sourceID": "file-a",
@@ -79,7 +81,9 @@
         "namespaceObjectIDs": [],
         "headerIndexObjectIDs": [],
         "protectedObjectIDs": [],
-        "initializationWarnings": []
+        "initializationWarnings": [],
+        "deletionQueueObjectIDs": [],
+        "writebackQueueEntries": []
       }
     ],
     "aggregate": {

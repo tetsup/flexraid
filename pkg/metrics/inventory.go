@@ -152,12 +152,15 @@ type Inventory struct {
 	objects                             map[shared.ObjectID]*objectInventory
 	metrics                             InventoryMetrics
 	runtimeContributions                map[string]RuntimeValues
+	runtimeContributionRevisions        map[string]uint64
 	orchestrationObjectIDs              map[shared.ObjectID]struct{}
 	orchestrationHeaderIDs              map[shared.ObjectID]struct{}
 	directoryEntriesByParent            map[shared.ObjectID]map[string]directoryEntryIdentity
 	symlinkTargetBytesByObject          map[shared.ObjectID]uint64
 	orchestrationProtectedObjectIDs     map[shared.ObjectID]struct{}
 	orchestrationInitializationWarnings map[initializationWarningIdentity]struct{}
+	orchestrationDeletionQueueIDs       map[shared.ObjectID]struct{}
+	orchestrationWritebackQueueEntries  map[uint64]shared.ObjectID
 	runtimeAggregate                    RuntimeAggregate
 	cleanupCandidates                   []CleanupCandidate
 	operations                          map[OperationName]*operationState
@@ -203,12 +206,15 @@ func NewInventory() *Inventory {
 		stripes:                             make(map[stripeIdentity]*stripeInventory),
 		objects:                             make(map[shared.ObjectID]*objectInventory),
 		runtimeContributions:                make(map[string]RuntimeValues),
+		runtimeContributionRevisions:        make(map[string]uint64),
 		orchestrationObjectIDs:              make(map[shared.ObjectID]struct{}),
 		orchestrationHeaderIDs:              make(map[shared.ObjectID]struct{}),
 		directoryEntriesByParent:            make(map[shared.ObjectID]map[string]directoryEntryIdentity),
 		symlinkTargetBytesByObject:          make(map[shared.ObjectID]uint64),
 		orchestrationProtectedObjectIDs:     make(map[shared.ObjectID]struct{}),
 		orchestrationInitializationWarnings: make(map[initializationWarningIdentity]struct{}),
+		orchestrationDeletionQueueIDs:       make(map[shared.ObjectID]struct{}),
+		orchestrationWritebackQueueEntries:  make(map[uint64]shared.ObjectID),
 		operations:                          make(map[OperationName]*operationState),
 		readErrorObjects:                    make(map[shared.ObjectID]uint64),
 		recentReadErrorObjects:              make(map[shared.ObjectID]uint64),
@@ -341,6 +347,8 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 	symlinkTargets := make(map[shared.ObjectID]uint64)
 	protectedObjectIDs := make(map[shared.ObjectID]struct{})
 	initializationWarnings := make(map[initializationWarningIdentity]struct{})
+	deletionQueueIDs := make(map[shared.ObjectID]struct{})
+	writebackQueueEntries := make(map[uint64]shared.ObjectID)
 	var symlinkTargetBytes uint64
 	for _, contribution := range initial.Contributions {
 		retained[contribution.SourceID] = contribution.Values
@@ -420,6 +428,37 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 			}
 			protectedObjectIDs[objectID] = struct{}{}
 		}
+		if contribution.SourceID != "deletion-queue" && (len(contribution.DeletionQueueObjectIDs) != 0 || contribution.Values.DeletionQueueEntries != 0) {
+			return fmt.Errorf("%w: DeletionQueue identities and counts must belong to deletion-queue source", ErrRuntimeInitialStateInvalid)
+		}
+		if contribution.SourceID == "deletion-queue" && contribution.Values.DeletionQueueEntries != 0 {
+			return fmt.Errorf("%w: DeletionQueue count must be derived from identities", ErrRuntimeInitialStateInvalid)
+		}
+		for _, objectID := range contribution.DeletionQueueObjectIDs {
+			if err := validateObjectID(objectID); err != nil {
+				return fmt.Errorf("%w: invalid initial DeletionQueue ObjectID", ErrRuntimeInitialStateInvalid)
+			}
+			if _, exists := deletionQueueIDs[objectID]; exists {
+				return fmt.Errorf("%w: duplicate initial DeletionQueue ObjectID", ErrRuntimeInitialStateInvalid)
+			}
+			deletionQueueIDs[objectID] = struct{}{}
+		}
+		if contribution.SourceID != "writeback-queue" && (len(contribution.WritebackQueueEntries) != 0 || contribution.Values.WritebackQueueEntries != 0) {
+			return fmt.Errorf("%w: WritebackQueue identities and counts must belong to writeback-queue source", ErrRuntimeInitialStateInvalid)
+		}
+		if contribution.SourceID == "writeback-queue" && contribution.Values.WritebackQueueEntries != 0 {
+			return fmt.Errorf("%w: WritebackQueue count must be derived from entry identities", ErrRuntimeInitialStateInvalid)
+		}
+		for _, entry := range contribution.WritebackQueueEntries {
+			event := OrchestrationWritebackQueueEntryChanged{QueueEntryID: entry.QueueEntryID, ObjectID: entry.ObjectID, Present: true}
+			if err := event.Validate(); err != nil {
+				return fmt.Errorf("%w: invalid initial WritebackQueue entry: %v", ErrRuntimeInitialStateInvalid, err)
+			}
+			if _, exists := writebackQueueEntries[entry.QueueEntryID]; exists {
+				return fmt.Errorf("%w: duplicate initial WritebackQueue entry identity", ErrRuntimeInitialStateInvalid)
+			}
+			writebackQueueEntries[entry.QueueEntryID] = entry.ObjectID
+		}
 		for _, warning := range contribution.InitializationWarnings {
 			event := OrchestrationInitializationWarningChanged{ObjectID: warning.ObjectID, Reason: warning.Reason, Present: true}
 			if err := event.Validate(); err != nil {
@@ -430,6 +469,11 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 				return fmt.Errorf("%w: duplicate initial InitializationWarning", ErrRuntimeInitialStateInvalid)
 			}
 			initializationWarnings[identity] = struct{}{}
+		}
+	}
+	for objectID := range deletionQueueIDs {
+		if _, exists := objectIDs[objectID]; !exists {
+			return fmt.Errorf("%w: DeletionQueue Object is not registered in Namespace", ErrRuntimeInitialStateInvalid)
 		}
 	}
 	for objectID := range protectedObjectIDs {
@@ -454,12 +498,17 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 		}
 	}
 	i.runtimeContributions = retained
+	i.runtimeContributionRevisions = make(map[string]uint64)
 	i.orchestrationObjectIDs = objectIDs
 	i.orchestrationHeaderIDs = headerIDs
 	i.directoryEntriesByParent = directoryEntries
 	i.symlinkTargetBytesByObject = symlinkTargets
 	i.orchestrationProtectedObjectIDs = protectedObjectIDs
 	i.orchestrationInitializationWarnings = initializationWarnings
+	i.orchestrationDeletionQueueIDs = deletionQueueIDs
+	i.orchestrationWritebackQueueEntries = writebackQueueEntries
+	initial.Aggregate.WritebackQueueEntries = uint64(len(writebackQueueEntries))
+	initial.Aggregate.DeletionQueueEntries = uint64(len(deletionQueueIDs))
 	initial.Aggregate.SymlinkTargetBytes = symlinkTargetBytes
 	initial.Aggregate.ProtectedObjectEntries = uint64(len(protectedObjectIDs))
 	initial.Aggregate.InitializationWarnings = uint64(len(initializationWarnings))
@@ -505,6 +554,23 @@ func buildRuntimeInitialState(revision uint64, inventory InventoryMetrics, contr
 		} else if len(contribution.NamespaceObjectIDs) != 0 || len(contribution.HeaderIndexObjectIDs) != 0 || len(contribution.DirectoryEntries) != 0 || len(contribution.SymlinkTargets) != 0 || len(contribution.ProtectedObjectIDs) != 0 || len(contribution.InitializationWarnings) != 0 || contribution.Values.NamespaceObjectCount != 0 || contribution.Values.HeaderIndexEntries != 0 || contribution.Values.DirectoryEntryCount != 0 || contribution.Values.SymlinkTargetBytes != 0 || contribution.Values.ProtectedObjectEntries != 0 || contribution.Values.InitializationWarnings != 0 {
 			return RuntimeInitialState{}, fmt.Errorf("%w: Symlink target facts must belong to namespace source", ErrRuntimeInitialStateInvalid)
 		}
+		if contribution.SourceID != "deletion-queue" && (len(contribution.DeletionQueueObjectIDs) != 0 || contribution.Values.DeletionQueueEntries != 0) {
+			return RuntimeInitialState{}, fmt.Errorf("%w: DeletionQueue identities and counts must belong to deletion-queue source", ErrRuntimeInitialStateInvalid)
+		}
+		if contribution.SourceID == "deletion-queue" && contribution.Values.DeletionQueueEntries != 0 {
+			return RuntimeInitialState{}, fmt.Errorf("%w: DeletionQueue count must be derived from identities", ErrRuntimeInitialStateInvalid)
+		}
+		if contribution.SourceID != "writeback-queue" && (len(contribution.WritebackQueueEntries) != 0 || contribution.Values.WritebackQueueEntries != 0) {
+			return RuntimeInitialState{}, fmt.Errorf("%w: WritebackQueue identities and counts must belong to writeback-queue source", ErrRuntimeInitialStateInvalid)
+		}
+		if contribution.SourceID == "writeback-queue" && contribution.Values.WritebackQueueEntries != 0 {
+			return RuntimeInitialState{}, fmt.Errorf("%w: WritebackQueue count must be derived from entry identities", ErrRuntimeInitialStateInvalid)
+		}
+		for _, entry := range contribution.WritebackQueueEntries {
+			if err := (OrchestrationWritebackQueueEntryChanged{QueueEntryID: entry.QueueEntryID, ObjectID: entry.ObjectID, Present: true}).Validate(); err != nil {
+				return RuntimeInitialState{}, fmt.Errorf("%w: invalid initial WritebackQueue entry: %v", ErrRuntimeInitialStateInvalid, err)
+			}
+		}
 		if contribution.SourceID == "" {
 			return RuntimeInitialState{}, fmt.Errorf("%w: source ID is required", ErrRuntimeInitialStateInvalid)
 		}
@@ -539,6 +605,12 @@ func buildRuntimeInitialState(revision uint64, inventory InventoryMetrics, contr
 		return RuntimeInitialState{}, fmt.Errorf("%w: cleanup aggregate has no cleanup-candidates source", ErrRuntimeInitialStateInvalid)
 	}
 	for _, contribution := range retained {
+		if contribution.SourceID == "writeback-queue" {
+			aggregate.WritebackQueueEntries = uint64(len(contribution.WritebackQueueEntries))
+		}
+		if contribution.SourceID == "deletion-queue" {
+			aggregate.DeletionQueueEntries = uint64(len(contribution.DeletionQueueObjectIDs))
+		}
 		if contribution.SourceID == "namespace" {
 			aggregate.NamespaceObjectCount = uint64(len(contribution.NamespaceObjectIDs))
 			aggregate.HeaderIndexEntries = uint64(len(contribution.HeaderIndexObjectIDs))
@@ -683,6 +755,40 @@ func (i *Inventory) Apply(envelope EventEnvelope) (ApplyResult, error) {
 			return ApplyResult{}, ErrInvalidInventoryEvent
 		}
 		changed, err := i.applyOrchestrationSymlinkTargetLocked(*event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case OrchestrationWritebackQueueEntryChanged:
+		changed, err := i.applyOrchestrationWritebackQueueEntryLocked(event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case *OrchestrationWritebackQueueEntryChanged:
+		if event == nil {
+			return ApplyResult{}, ErrInvalidInventoryEvent
+		}
+		changed, err := i.applyOrchestrationWritebackQueueEntryLocked(*event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case OrchestrationDeletionQueueEntryChanged:
+		changed, err := i.applyOrchestrationDeletionQueueEntryLocked(event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case *OrchestrationDeletionQueueEntryChanged:
+		if event == nil {
+			return ApplyResult{}, ErrInvalidInventoryEvent
+		}
+		changed, err := i.applyOrchestrationDeletionQueueEntryLocked(*event)
 		if err != nil {
 			return ApplyResult{}, err
 		}
@@ -1289,6 +1395,71 @@ func (i *Inventory) commitRevision(envelope EventEnvelope) {
 	i.metrics.Revision = envelope.TargetRevision
 }
 
+func (i *Inventory) applyOrchestrationWritebackQueueEntryLocked(event OrchestrationWritebackQueueEntryChanged) (bool, error) {
+	if !i.runtimeInitialized {
+		return false, ErrRuntimeInitialStateInvalid
+	}
+	if err := event.Validate(); err != nil {
+		return false, err
+	}
+	objectID, exists := i.orchestrationWritebackQueueEntries[event.QueueEntryID]
+	if exists {
+		if objectID != event.ObjectID {
+			return false, fmt.Errorf("%w: Writeback QueueEntryID is bound to another Object", ErrInventoryEventConflict)
+		}
+		if event.Present {
+			return false, nil
+		}
+		if i.runtimeAggregate.WritebackQueueEntries == 0 {
+			return false, ErrInvalidInventoryEvent
+		}
+		delete(i.orchestrationWritebackQueueEntries, event.QueueEntryID)
+		i.runtimeAggregate.WritebackQueueEntries--
+		return true, nil
+	}
+	if !event.Present {
+		return false, nil
+	}
+	next, ok := addMetricCount(i.runtimeAggregate.WritebackQueueEntries, 1)
+	if !ok {
+		return false, ErrInvalidInventoryEvent
+	}
+	i.orchestrationWritebackQueueEntries[event.QueueEntryID] = event.ObjectID
+	i.runtimeAggregate.WritebackQueueEntries = next
+	return true, nil
+}
+
+func (i *Inventory) applyOrchestrationDeletionQueueEntryLocked(event OrchestrationDeletionQueueEntryChanged) (bool, error) {
+	if !i.runtimeInitialized {
+		return false, ErrRuntimeInitialStateInvalid
+	}
+	if err := event.Validate(); err != nil {
+		return false, err
+	}
+	_, exists := i.orchestrationDeletionQueueIDs[event.ObjectID]
+	if exists == event.Present {
+		return false, nil
+	}
+	if event.Present {
+		if _, objectExists := i.orchestrationObjectIDs[event.ObjectID]; !objectExists {
+			return false, fmt.Errorf("%w: DeletionQueue Object is not registered", ErrInventoryEventConflict)
+		}
+		next, ok := addMetricCount(i.runtimeAggregate.DeletionQueueEntries, 1)
+		if !ok {
+			return false, ErrInvalidInventoryEvent
+		}
+		i.orchestrationDeletionQueueIDs[event.ObjectID] = struct{}{}
+		i.runtimeAggregate.DeletionQueueEntries = next
+		return true, nil
+	}
+	if i.runtimeAggregate.DeletionQueueEntries == 0 {
+		return false, ErrInvalidInventoryEvent
+	}
+	delete(i.orchestrationDeletionQueueIDs, event.ObjectID)
+	i.runtimeAggregate.DeletionQueueEntries--
+	return true, nil
+}
+
 func (i *Inventory) applyOrchestrationProtectedObjectLocked(event OrchestrationProtectedObjectChanged) (bool, error) {
 	if !i.runtimeInitialized {
 		return false, ErrRuntimeInitialStateInvalid
@@ -1509,19 +1680,7 @@ func (i *Inventory) applyRuntimeContributionLocked(event RuntimeContributionEven
 		if value == nil {
 			return false, ErrInvalidInventoryEvent
 		}
-	case *CacheLockContributionChanged:
-		if value == nil {
-			return false, ErrInvalidInventoryEvent
-		}
-	case *DeletionQueueContributionChanged:
-		if value == nil {
-			return false, ErrInvalidInventoryEvent
-		}
 	case *CleanupCandidateContributionChanged:
-		if value == nil {
-			return false, ErrInvalidInventoryEvent
-		}
-	case *WritebackQueueContributionChanged:
 		if value == nil {
 			return false, ErrInvalidInventoryEvent
 		}
@@ -1529,6 +1688,16 @@ func (i *Inventory) applyRuntimeContributionLocked(event RuntimeContributionEven
 	sourceID := event.SourceID()
 	if sourceID == "" {
 		return false, fmt.Errorf("%w: runtime source identity is required", ErrInvalidInventoryEvent)
+	}
+	var stripeCacheRevision uint64
+	switch value := event.(type) {
+	case StripeCacheContributionChanged:
+		stripeCacheRevision = value.Revision
+	case *StripeCacheContributionChanged:
+		stripeCacheRevision = value.Revision
+	}
+	if stripeCacheRevision > 0 && stripeCacheRevision <= i.runtimeContributionRevisions[sourceID] {
+		return false, nil
 	}
 	before := i.runtimeContributions[sourceID]
 	after := before
@@ -1572,26 +1741,11 @@ func (i *Inventory) applyRuntimeContributionLocked(event RuntimeContributionEven
 			return false, err
 		}
 		after.ZeroStripeRangeCount = value.Contribution.ZeroStripeRangeCount
-	case CacheLockContributionChanged:
-		if err := validateObjectID(value.ObjectID); err != nil {
+	case StripeCacheLockCountChanged:
+		if err := value.Validate(); err != nil {
 			return false, err
 		}
-		after.StripeCacheLockEntries = value.Contribution.StripeCacheLockEntries
-	case *CacheLockContributionChanged:
-		if value == nil {
-			return false, ErrInvalidInventoryEvent
-		}
-		if err := validateObjectID(value.ObjectID); err != nil {
-			return false, err
-		}
-		after.StripeCacheLockEntries = value.Contribution.StripeCacheLockEntries
-	case DeletionQueueContributionChanged:
-		after.DeletionQueueEntries = value.Contribution.DeletionQueueEntries
-	case *DeletionQueueContributionChanged:
-		if value == nil {
-			return false, ErrInvalidInventoryEvent
-		}
-		after.DeletionQueueEntries = value.Contribution.DeletionQueueEntries
+		after.StripeCacheLockEntries = value.Count
 	case CleanupCandidateContributionChanged:
 		if err := value.Validate(); err != nil {
 			return false, err
@@ -1615,15 +1769,11 @@ func (i *Inventory) applyRuntimeContributionLocked(event RuntimeContributionEven
 		after.CleanupCandidateReclaimableBytes = value.Contribution.CleanupCandidateReclaimableBytes
 		nextCandidates = append([]CleanupCandidate(nil), value.CleanupCandidates...)
 		candidatesChanged = true
-	case WritebackQueueContributionChanged:
-		after.WritebackQueueEntries = value.Contribution.WritebackQueueEntries
-	case *WritebackQueueContributionChanged:
-		if value == nil {
-			return false, ErrInvalidInventoryEvent
-		}
-		after.WritebackQueueEntries = value.Contribution.WritebackQueueEntries
 	default:
 		return false, fmt.Errorf("%w: unsupported runtime event %T", ErrInvalidInventoryEvent, event)
+	}
+	if before.DeletionQueueEntries != 0 || after.DeletionQueueEntries != 0 || before.WritebackQueueEntries != 0 || after.WritebackQueueEntries != 0 {
+		return false, fmt.Errorf("%w: Queue entry counts must be derived from retained identities", ErrInvalidInventoryEvent)
 	}
 	if before != after {
 		updated := i.runtimeAggregate
@@ -1632,6 +1782,12 @@ func (i *Inventory) applyRuntimeContributionLocked(event RuntimeContributionEven
 		}
 		i.runtimeAggregate = updated
 		i.runtimeContributions[sourceID] = after
+	} else if stripeCacheRevision > 0 {
+		// Retain the newest source revision even when aggregate values are unchanged.
+		i.runtimeContributions[sourceID] = after
+	}
+	if stripeCacheRevision > 0 {
+		i.runtimeContributionRevisions[sourceID] = stripeCacheRevision
 	}
 	if candidatesChanged {
 		candidatesChanged = !equalCleanupCandidates(i.cleanupCandidates, nextCandidates)

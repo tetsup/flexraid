@@ -4,6 +4,8 @@
     "inventoryMutationCount": 6,
     "queuedEventKinds": [
       "runtime-contribution-replaced",
+      "orchestration-deletion-queue-entry-changed",
+      "orchestration-writeback-queue-entry-changed",
       "orchestration-protected-object-changed",
       "orchestration-initialization-warning-changed",
       "physical-file-created",

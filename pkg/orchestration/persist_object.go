@@ -63,6 +63,8 @@ func (layer *Orchestration) persistNewObject(ctx context.Context, objectHeader h
 		}
 		contentOffset = end
 		file.stripeCache[placement.StripeID] = &stripeCacheEntry{data: data, state: stripeCacheDirty}
+		file.stripeCacheEntries++
+		file.stripeCacheDataBytes += uint64(len(data))
 	}
 	if contentOffset != objectHeader.Size {
 		return header{}, nil, fmt.Errorf("placement plan covers %d bytes, want %d", contentOffset, objectHeader.Size)

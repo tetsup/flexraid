@@ -19,6 +19,8 @@
       "orchestration-symlink-target-changed",
       "orchestration-protected-object-changed",
       "orchestration-initialization-warning-changed",
+      "orchestration-deletion-queue-entry-changed",
+      "orchestration-writeback-queue-entry-changed",
       "distribution-version-membership-changed",
       "distribution-version-state-changed",
       "distribution-version-chunk-changed",

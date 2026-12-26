@@ -73,10 +73,10 @@
         "eventKind": "runtime-contribution-replaced",
         "eventSource": "Orchestration Stripe Cache lock-set mutation commit boundaries",
         "sourceIdentity": "file-cache-locks:<ObjectID>",
-        "payloadKind": "AffectedFieldContribution"
+        "payloadKind": "AbsoluteSourceCount"
       },
-      "deletion-queue-changed": {
-        "detectionPoint": "Deletion queue entry inserted or removed",
+      "deletion-queue-entry-changed": {
+        "detectionPoint": "DeletionQueue ObjectID membership inserted or removed",
         "updateOwner": "Metrics.EventReducer",
         "affectedFields": [
           "deletionQueueEntries"
@@ -84,10 +84,10 @@
         "updatedFields": [
           "deletionQueueEntries"
         ],
-        "eventKind": "runtime-contribution-replaced",
+        "eventKind": "orchestration-deletion-queue-entry-changed",
         "eventSource": "Orchestration enqueueDeletion and removeDeletion commit boundaries",
-        "sourceIdentity": "deletion-queue",
-        "payloadKind": "AffectedFieldContribution"
+        "sourceIdentity": "DeletionQueueMap:<ObjectID>",
+        "payloadKind": "ObjectIdentityMembership"
       },
       "cleanup-candidate-changed": {
         "detectionPoint": "Cleanup candidate set and its file/reclaimable totals replaced",
@@ -109,8 +109,8 @@
         "sourceIdentity": "cleanup-candidates",
         "payloadKind": "AffectedFieldContributionAndCandidateList"
       },
-      "writeback-queue-changed": {
-        "detectionPoint": "Dirty writeback queue entry inserted, dequeued or requeued",
+      "writeback-queue-entry-changed": {
+        "detectionPoint": "A FIFO Writeback notification occurrence is enqueued, dequeued or retried",
         "updateOwner": "Metrics.EventReducer",
         "affectedFields": [
           "writebackQueueEntries"
@@ -118,10 +118,10 @@
         "updatedFields": [
           "writebackQueueEntries"
         ],
-        "eventKind": "runtime-contribution-replaced",
+        "eventKind": "orchestration-writeback-queue-entry-changed",
         "eventSource": "Orchestration enqueueDirtyWritebackLocked, dequeueWriteback and requeueWriteback commit boundaries",
-        "sourceIdentity": "writeback-queue",
-        "payloadKind": "AffectedFieldContribution"
+        "sourceIdentity": "WritebackQueue:<QueueEntryID>",
+        "payloadKind": "QueueEntryAndObjectIdentityMembership"
       },
       "protected-object-changed": {
         "detectionPoint": "ObjectID inserted into protected-object set",

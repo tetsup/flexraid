@@ -148,7 +148,7 @@ Object map / Header map / Directory entry / Symlink target / ProtectedObject / I
 | 呼び出し元 | 関数 | 現行更新 | 判定 |
 |---|---|---|---|
 | `pkg/orchestration/cleanup.go` | `rebuildCleanupCandidateQueue` | Cleanup candidate 集合・集計 contribution の置換 | 未移行。FileKey ごとの add/remove facts と Reducer index が必要 |
-| `pkg/orchestration/metrics.go` | `replaceFileRuntimeMetrics` | File cache / zero-range / cache-lock の各 source contribution を再走査・置換 | 未移行。個別 mutation owner から entry / payload / lock / range facts が必要 |
+| `pkg/orchestration/metrics.go` | `replaceFileRuntimeMetrics` | Object 削除時の cache / zero-range contribution をゼロ化 | Stripe Cache 通常 mutation の更新経路としては廃止。Object 削除の最終ゼロ化だけ残存。zero-range は独立した更新経路 |
 | `pkg/orchestration/object_lock_group.go` | `enqueueDeletion` / `removeDeletion` | Deletion queue count の加算・置換 | 未移行。queue identity の enqueue / dequeue fact が必要 |
 | `pkg/orchestration/writeback.go` | `enqueueDirtyWritebackLocked` / `dequeueWriteback` / `requeueWriteback` | Writeback queue count の加算・置換 | 未移行。queue identity と retry / duplicate semantics が必要 |
 
@@ -449,7 +449,7 @@ Sections 8–14 の呼び出し元一覧を、Metrics event の意味と payload
 
 ## 24. Orchestration mutation / Producer 突合チェックポイント (2026-12-26)
 
-この節は `updateRuntimeSource` の呼び出しだけでなく、現時点で検索・確認した mutation owner と未解消の Producer 違反を分類する。下表の「発行あり」は fact event が完成した意味ではない。現行 `RuntimeContributionEvent` は移行前の経路として残っている。
+この節は `updateRuntimeSource` の呼び出しだけでなく、現時点で検索・確認した mutation owner と未解消の Producer 違反を分類する。下表の「発行あり」は fact event が完成した意味ではない。
 
 | Metrics leaf / state | 現行の Producer / mutation owner | 現行実装 | 判定 / 次の作業 |
 |---|---|---|---|
@@ -457,12 +457,12 @@ Sections 8–14 の呼び出し元一覧を、Metrics event の意味と payload
 | HeaderIndexEntries | `putHeader` / `deleteHeader` (`object_lock_group.go`) | `OrchestrationHeaderMembershipChanged{ObjectID, Present}` | 完了。Reducer `orchestrationHeaderIDs` が Object map と独立して identity を保持 |
 | DirectoryEntryCount | `directoryEntriesByParent[ParentID][Name]`; `applyOrchestrationDirectoryEntryLocked` | `OrchestrationDirectoryEntryChanged{ParentID, Name, ObjectID, ObjectKind, Present}` | 完了: Create / Mkdir / Symlink / Link / Unlink / Rmdir / Rename / replacement の全 children mutation site。bootstrap: all-Object shared-lock snapshot |
 | ProtectedObjectEntries | `orchestrationProtectedObjectIDs`; `applyOrchestrationProtectedObjectLocked` | `OrchestrationProtectedObjectChanged{ObjectID, Present}` | 完了。`addProtected` は新規 ObjectID のみ追加 fact。現行 lifecycle に稼働中の解除経路はなく、Present=false は reducer の no-op / 将来解除用。Bootstrap は ProtectedObjectsMap を seed |
-| DeletionQueueEntries | `enqueueDeletion` / `removeDeletion` (`object_lock_group.go`) | source contribution count patch | 未移行。ObjectID queue membership fact と no-op / duplicate semantics を定義 |
-| WritebackQueueEntries | `enqueueDirtyWritebackLocked`, `dequeueWriteback`, `requeueWriteback` (`writeback.go`) | source contribution count patch | 未移行。Queue identity の enqueue / dequeue / retry を区別 |
+| DeletionQueueEntries | `orchestrationDeletionQueueIDs`; `applyOrchestrationDeletionQueueEntryLocked` | `OrchestrationDeletionQueueEntryChanged{ObjectID, Present}` | 完了。DeletionQueue は ObjectID set。重複 enqueue / absent remove は no-op。Bootstrap は `deletion-queue` source の identity snapshot |
+| WritebackQueueEntries | `writebackQueue` FIFO; `applyOrchestrationWritebackQueueEntryLocked` | `OrchestrationWritebackQueueEntryChanged{QueueEntryID, ObjectID, Present}` | 完了。各 enqueue occurrence に単調増加 QueueEntryID。dequeue は exact ID を除去、retry は新 ID で FIFO tail に追加。重複 ObjectID は独立 entry |
 | InitializationWarnings | `orchestrationInitializationWarnings`; `applyOrchestrationInitializationWarningLocked` | `OrchestrationInitializationWarningChanged{ObjectID, Reason, Present}` | 完了。identity は ObjectID + reason。完全一致の重複は no-op、同一 Object の別 reason は別 warning。現行 lifecycle に稼働中の解消経路はなく、Present=false は reducer の no-op / 将来解消用。Bootstrap は Warnings slice を seed |
 | SymlinkTargetBytes | `symlinkLocked`, `unlinkNamedObject` (`symlink.go`, `unlink.go`) | `OrchestrationSymlinkTargetChanged{ObjectID, TargetBytes, Present}` | 完了。Reducer `symlinkTargetBytesByObject` が prior target length を保持し、追加・置換・削除の合計差分を導出。Producer は削除時に旧 byte 数を渡さない |
-| StripeCacheEntries / StripeCacheDataBytes | `replaceFileRuntimeMetrics` と呼び出し元 | `updateFileRuntimeMetrics` / `captureFileRuntimeMetrics` で File の cache state を再走査して置換 | 明確な違反。cache entry / payload mutation owner から identity + byte length event を直接発行 |
-| StripeCacheLockEntries | `replaceFileRuntimeMetrics` と呼び出し元 | File ごとに lock count を再取得して置換 | 明確な違反。lock acquire/release の identity event に変更 |
+| StripeCacheEntries / StripeCacheDataBytes | `runtimeFile` の共通 map mutation 関数（Read-through / Write / Truncate / SetAttr / Evict） | `StripeCacheContributionChanged{ObjectID, Revision, Contribution}`。map 操作成立時に変更対象だけで running total と単調増加 Revision を更新し、absolute 合計値を operation-local event batch に記録。Object lock 解放後に Publish。bootstrap は `captureFileRuntimeMetrics` で初期値を seed | 実装済み。Read-through / Write の cache populate・replacement、resize・Truncate・SetAttr の map reconcile、Evict の delete を共通 mutation 境界へ集約。Reducer は Object ごとの最新 Revision より古い event を無視し、共有 Read lock の Publish 順逆転を防ぐ。単体・結合・race、CUE payload、全 producer traceability を検証 |
+| StripeCacheLockEntries | Stripe lock-set acquire / final release owner | `StripeCacheLockCountChanged{ObjectID, Count}` | lock acquire/release の identity transition で absolute count を発行。bootstrap のみ snapshot |
 | ZeroStripeRangeCount | `replaceFileRuntimeMetrics` と呼び出し元 | File ごとの zero range 数を再走査して置換 | 明確な違反。range identity add/remove event に変更 |
 | CleanupCandidate* / CleanupCandidates[] | `rebuildCleanupCandidateQueue` (`cleanup.go`) | 候補集合を再構築し、group 集計 contribution を置換 | 明確な違反。候補 FileKey ごとの追加・削除・source facts を出し、Reducer が group index / totals を更新 |
 
@@ -509,11 +509,25 @@ Bootstrap は全 Object の shared lock を取得して snapshot cut を確定�
 - Duplicate add / duplicate warning / same Object different reason / reducer removal no-op / unknown Object conflict / bootstrap seed（InitializeRuntimeState / fallback publisher）/ Publish 時に owner lock が解放済みであることをテスト。旧 `ProtectedObjectContributionChanged` / `InitializationWarningContributionChanged` と numeric contribution patch を削除し、旧 MutationID による `updateRuntimeSource` 呼び出しも拒否。
 - CUE は identity arrays から aggregate counts を導出し、duplicate ProtectedObject / duplicate warning、Header のない warning、numeric Producer count、空 warning reason を拒否する。
 
+### 24.4 WritebackQueue の実装結果
+
+| Mutation owner | 状態遷移 | Fact event | 判定 |
+|---|---|---|---|
+| `enqueueDirtyWritebackLocked` | Dirty RuntimeFile の通知 occurrence を FIFO tail に追加。ObjectID 重複は許可 | `OrchestrationWritebackQueueEntryChanged{QueueEntryID, ObjectID, Present=true}` | 完了。`nextWritebackQueueEntryID` を queue lock 下で採番 |
+| `dequeueWriteback` | FIFO head の exact entry を除去 | 同じ QueueEntryID / ObjectID で `Present=false` | 完了。Queue lock 解放後に dispatch |
+| `requeueWriteback` | 失敗・retry 対象を FIFO tail に再追加 | 新しい QueueEntryID で `Present=true` | 完了。過去の entry identity を再利用しない |
+| `snapshotWritebackQueue` | FIFO entry identities の detached copy | event なし | Bootstrap seed 専用 |
+
+- Reducer は QueueEntryID -> ObjectID map を保持。異なる QueueEntryID なら同じ ObjectID を複数保持できる。重複 add / absent remove は no-op、同じ QueueEntryID に異なる ObjectID を結びつける event は conflict。
+- Queue entry は Namespace unlink 後も stale notification として残り得るため、ObjectID が現在 Namespace に存在することを reducer の追加条件にしない。Worker が後続 dequeue で stale entry を処理する。
+- Bootstrap は writebackQueueMu 下の FIFO snapshot を `writeback-queue` source の `WritebackQueueEntries` として seed。fallback publisher は同じ順序で identity events を送る。Producer numeric count は常にゼロ。
+- `enqueueDirtyWritebackLocked` は file lock と Object lock group の内側で immutable fact を enqueue。Publish は group unlock まで defer。dequeue / retry は queue lock を解放してから dispatch。
+- FIFO duplicate ObjectID / monotonic ID / dequeue / retry / stale entry / bootstrap / duplicate ID / invalid ID / wrong source / numeric count / Publish outside locks を Go tests で検証し、CUE の event・aggregate 契約にも反映。
+
 ### 次回の実装順序
 
-1. DeletionQueue / WritebackQueue を identity-based enqueue / dequeue / retry facts に移行する。
-2. Stripe cache / zero range / cache lock の mutation owner から fact event を発行し、再走査経路を撤去する。
-3. Cleanup candidate の FileKey identity reducer を作り、候補集合の全再構築・集計置換を撤去する。
-4. 各段階で bootstrap seed、Publish outside owner lock、no-op / retry / idempotency、GetMetrics projection、意味テストを同時に確認する。
+1. Stripe cache / zero range / cache lock の mutation owner から fact event を発行し、再走査経路を撤去する。
+2. Cleanup candidate の FileKey identity reducer を作り、候補集合の全再構築・集計置換を撤去する。
+3. 各段階で bootstrap seed、Publish outside owner lock、no-op / retry / idempotency、GetMetrics projection、意味テストを同時に確認する。
 
 Directory entry は fact event 経路へ移行済み。残る Orchestration producer は下記チェックリストと依存グラフで未接続扱いとし、Distribution / Directory entry の完了をもって全レイヤー完了とはしない。

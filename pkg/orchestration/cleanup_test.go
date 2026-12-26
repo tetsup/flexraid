@@ -78,7 +78,7 @@ func assertPhysicalFileCounts(t *testing.T, ios []*physicalio.IO, want []int) {
 }
 
 // MetricsContractTest: cleanup-candidate-changed
-// MetricsContractTest: deletion-queue-changed
+// MetricsContractTest: deletion-queue-entry-changed
 func TestStartupRebuildsDeletionQueueAndCleanupDeletesObject(t *testing.T) {
 	ctx := context.Background()
 	ios := []*physicalio.IO{

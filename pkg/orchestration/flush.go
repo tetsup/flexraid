@@ -27,7 +27,7 @@ func (o *Orchestration) Flush(r FlushRequest) (response FlushResponse, err error
 			objectID = r.Handle.runtimeFile.objectID
 		}
 		r.Handle.mu.RUnlock()
-		o.updateFileRuntimeMetrics(objectID)
+		o.updateFileZeroRangeMetrics(objectID)
 	}()
 	defer func() { o.recordOperation("Flush", started, err) }()
 

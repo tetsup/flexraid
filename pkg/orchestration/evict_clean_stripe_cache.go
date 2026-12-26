@@ -71,11 +71,6 @@ func (layer *Orchestration) EvictCleanStripeCache(request EvictCleanStripeCacheR
 		fileIDs = append(fileIDs, id)
 	}
 	sort.Slice(fileIDs, func(i, j int) bool { return string(fileIDs[i][:]) < string(fileIDs[j][:]) })
-	defer func() {
-		for _, id := range fileIDs {
-			layer.updateFileRuntimeMetrics(id)
-		}
-	}()
 	for _, id := range fileIDs {
 		files[id].mu.Lock()
 	}
@@ -115,7 +110,7 @@ func (layer *Orchestration) EvictCleanStripeCache(request EvictCleanStripeCacheR
 			if entry != nil {
 				response.EvictedBytes += uint64(len(entry.data))
 			}
-			delete(file.stripeCache, stripeID)
+			recordStripeCacheMapMutationLocked(file, stripeID, nil, group)
 		}
 		file.stripeCacheMu.Unlock()
 	}
