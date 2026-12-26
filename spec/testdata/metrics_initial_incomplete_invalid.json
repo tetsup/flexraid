@@ -50,7 +50,9 @@
           }
         ],
         "namespaceIdentitySnapshotComplete": true,
-        "symlinkTargets": []
+        "symlinkTargets": [],
+        "protectedObjectIDs": [],
+        "initializationWarnings": []
       },
       {
         "sourceID": "file-a",
@@ -75,7 +77,9 @@
         "directoryEntries": [],
         "symlinkTargets": [],
         "namespaceObjectIDs": [],
-        "headerIndexObjectIDs": []
+        "headerIndexObjectIDs": [],
+        "protectedObjectIDs": [],
+        "initializationWarnings": []
       }
     ],
     "aggregate": {

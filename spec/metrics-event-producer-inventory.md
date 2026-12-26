@@ -143,14 +143,12 @@
 
 ## 8. Orchestration: 残存 updateRuntimeSource 呼び出し元
 
-Object map / Header map / Directory entry / Symlink target は fact event 経路へ移行済み。以下はまだ `RuntimeContributionEvent` を使う実際の `updateRuntimeSource` 呼び出しのみを列挙する。
+Object map / Header map / Directory entry / Symlink target / ProtectedObject / InitializationWarning は identity fact event 経路へ移行済み。以下はまだ `RuntimeContributionEvent` を使う実際の `updateRuntimeSource` 呼び出しのみを列挙する。
 
 | 呼び出し元 | 関数 | 現行更新 | 判定 |
 |---|---|---|---|
 | `pkg/orchestration/cleanup.go` | `rebuildCleanupCandidateQueue` | Cleanup candidate 集合・集計 contribution の置換 | 未移行。FileKey ごとの add/remove facts と Reducer index が必要 |
-| `pkg/orchestration/inspect.go` | `addInitializationWarning` | warning count の加算 | 未移行。warning identity / kind / resolution fact が必要 |
 | `pkg/orchestration/metrics.go` | `replaceFileRuntimeMetrics` | File cache / zero-range / cache-lock の各 source contribution を再走査・置換 | 未移行。個別 mutation owner から entry / payload / lock / range facts が必要 |
-| `pkg/orchestration/object_lock_group.go` | `addProtected` | ProtectedObject count の加算 | 未移行。ObjectID membership と全解除経路が必要 |
 | `pkg/orchestration/object_lock_group.go` | `enqueueDeletion` / `removeDeletion` | Deletion queue count の加算・置換 | 未移行。queue identity の enqueue / dequeue fact が必要 |
 | `pkg/orchestration/writeback.go` | `enqueueDirtyWritebackLocked` / `dequeueWriteback` / `requeueWriteback` | Writeback queue count の加算・置換 | 未移行。queue identity と retry / duplicate semantics が必要 |
 
@@ -458,10 +456,10 @@ Sections 8–14 の呼び出し元一覧を、Metrics event の意味と payload
 | NamespaceObjectCount | `putObject` / `deleteObject` (`object_lock_group.go`) | `OrchestrationObjectMembershipChanged{ObjectID, Present}` | 完了。Reducer `orchestrationObjectIDs` が identity を保持し、重複・no-op を判定して件数を差分更新 |
 | HeaderIndexEntries | `putHeader` / `deleteHeader` (`object_lock_group.go`) | `OrchestrationHeaderMembershipChanged{ObjectID, Present}` | 完了。Reducer `orchestrationHeaderIDs` が Object map と独立して identity を保持 |
 | DirectoryEntryCount | `directoryEntriesByParent[ParentID][Name]`; `applyOrchestrationDirectoryEntryLocked` | `OrchestrationDirectoryEntryChanged{ParentID, Name, ObjectID, ObjectKind, Present}` | 完了: Create / Mkdir / Symlink / Link / Unlink / Rmdir / Rename / replacement の全 children mutation site。bootstrap: all-Object shared-lock snapshot |
-| ProtectedObjectEntries | `addProtected` と解除経路 (`object_lock_group.go`) | source contribution count patch | 未移行。ObjectID membership の追加・解除を全解除経路まで追跡 |
+| ProtectedObjectEntries | `orchestrationProtectedObjectIDs`; `applyOrchestrationProtectedObjectLocked` | `OrchestrationProtectedObjectChanged{ObjectID, Present}` | 完了。`addProtected` は新規 ObjectID のみ追加 fact。現行 lifecycle に稼働中の解除経路はなく、Present=false は reducer の no-op / 将来解除用。Bootstrap は ProtectedObjectsMap を seed |
 | DeletionQueueEntries | `enqueueDeletion` / `removeDeletion` (`object_lock_group.go`) | source contribution count patch | 未移行。ObjectID queue membership fact と no-op / duplicate semantics を定義 |
 | WritebackQueueEntries | `enqueueDirtyWritebackLocked`, `dequeueWriteback`, `requeueWriteback` (`writeback.go`) | source contribution count patch | 未移行。Queue identity の enqueue / dequeue / retry を区別 |
-| InitializationWarnings | `addInitializationWarning` (`inspect.go`) | warning count の追加 patch | 未移行。Warning identity / kind と resolution branch の両方が必要 |
+| InitializationWarnings | `orchestrationInitializationWarnings`; `applyOrchestrationInitializationWarningLocked` | `OrchestrationInitializationWarningChanged{ObjectID, Reason, Present}` | 完了。identity は ObjectID + reason。完全一致の重複は no-op、同一 Object の別 reason は別 warning。現行 lifecycle に稼働中の解消経路はなく、Present=false は reducer の no-op / 将来解消用。Bootstrap は Warnings slice を seed |
 | SymlinkTargetBytes | `symlinkLocked`, `unlinkNamedObject` (`symlink.go`, `unlink.go`) | `OrchestrationSymlinkTargetChanged{ObjectID, TargetBytes, Present}` | 完了。Reducer `symlinkTargetBytesByObject` が prior target length を保持し、追加・置換・削除の合計差分を導出。Producer は削除時に旧 byte 数を渡さない |
 | StripeCacheEntries / StripeCacheDataBytes | `replaceFileRuntimeMetrics` と呼び出し元 | `updateFileRuntimeMetrics` / `captureFileRuntimeMetrics` で File の cache state を再走査して置換 | 明確な違反。cache entry / payload mutation owner から identity + byte length event を直接発行 |
 | StripeCacheLockEntries | `replaceFileRuntimeMetrics` と呼び出し元 | File ごとに lock count を再取得して置換 | 明確な違反。lock acquire/release の identity event に変更 |
@@ -492,12 +490,30 @@ Bootstrap は全 Object の shared lock を取得して snapshot cut を確定�
 - Duplicate add / 同一長再通知 / absent remove / target length replacement / bootstrap seed / seed 後の unlink をテストし、CUE は create / remove payload と不正な payload 組合せを検証する。
 - `SymlinkTargetContributionChanged` とその RuntimeContribution reducer patch、および `captureInitialRuntimeMetricsLocked` の target byte 合計走査を削除。SymlinkTargetBytes は identity facts からのみ導出する。
 
+### 24.3 ProtectedObject / InitializationWarning の実装結果
+
+| Mutation owner / path | 実際の状態遷移 | Metrics fact | 判定 |
+|---|---|---|---|
+| `initialize.go` の `state.protectedObjects` への追加 | 起動時 Header / Name / Symlink / Namespace 検証で保護対象 ObjectID を一時 state に追加 | runtime event は出さず、後続 bootstrap snapshot が identity を seed | 完了。初期化途中の一時 state から event queue へ漏らさない |
+| `object_lock_group.go` の `addProtected`（`inspect.go` から呼び出し） | ProtectedObjectsMap に ObjectID を追加。既存 ID の再追加は no-op | `OrchestrationProtectedObjectChanged{ObjectID, Present=true}` | 完了。map lock 内で enqueue、lock 解放後に dispatch |
+| `create_root.go` | 新規 Orchestration state に空 ProtectedObjectsMap を構築 | 新 layer の bootstrap snapshot は空集合 | 解除イベントではない。既存 layer の map を稼働中に clear する経路ではない |
+| `initialize.go` / `inspect.go` の `addInitializationWarning` | (ObjectID, reason) を warnings slice に追加。完全一致のみ重複抑止 | `OrchestrationInitializationWarningChanged{ObjectID, Reason, Present=true}` | 完了。別 reason は別 identity。warningsMu 内で enqueue、lock 解放後に dispatch |
+| `hasInitializationWarning` / `snapshotInitializationWarnings` | query / detached copy のみ | event なし | mutation owner ではない |
+| `initialize.go` の `layer.warnings = state.warnings` | 初期化完了時に新 layer state へ一括移譲 | SetMetricsPublisher の bootstrap snapshot が identity を seed | 完了 |
+
+全 repo の参照を突合した結果、稼働中に ProtectedObjectsMap から ObjectID を削除する producer、warnings slice から warning を解消する producer、warning を一括 clear する producer は存在しない。削除・解消 event を実際に発行するかのような説明はしない。新しい Orchestration layer の構築による状態初期化は、その layer の初期 snapshot で表現する。
+
+- Reducer は ProtectedObject を ObjectID set、InitializationWarning を (ObjectID, reason) set として保持し、件数を identity 数から差分更新する。
+- Bootstrap は Namespace all-Object lock cut の後、ProtectedObjectsMap と warnings slice をそれぞれの専用 lock 下で snapshot。namespace RuntimeContribution の identity arrays に載せ、Object map / Header index との所属整合性、重複 identity、Producer numeric count がゼロであることを検証する。
+- Fallback publisher も bootstrap identity events を FIFO の先頭へ追加し、source snapshot と同じ初期状態を再現する。
+- Duplicate add / duplicate warning / same Object different reason / reducer removal no-op / unknown Object conflict / bootstrap seed（InitializeRuntimeState / fallback publisher）/ Publish 時に owner lock が解放済みであることをテスト。旧 `ProtectedObjectContributionChanged` / `InitializationWarningContributionChanged` と numeric contribution patch を削除し、旧 MutationID による `updateRuntimeSource` 呼び出しも拒否。
+- CUE は identity arrays から aggregate counts を導出し、duplicate ProtectedObject / duplicate warning、Header のない warning、numeric Producer count、空 warning reason を拒否する。
+
 ### 次回の実装順序
 
-1. ProtectedObject と InitializationWarning の identity / resolution event を全 branch で突き合わせる。
-2. DeletionQueue / WritebackQueue を identity-based enqueue / dequeue / retry facts に移行する。
-3. Stripe cache / zero range / cache lock の mutation owner から fact event を発行し、再走査経路を撤去する。
-4. Cleanup candidate の FileKey identity reducer を作り、候補集合の全再構築・集計置換を撤去する。
-5. 各段階で bootstrap seed、Publish outside owner lock、no-op / retry / idempotency、GetMetrics projection、意味テストを同時に確認する。
+1. DeletionQueue / WritebackQueue を identity-based enqueue / dequeue / retry facts に移行する。
+2. Stripe cache / zero range / cache lock の mutation owner から fact event を発行し、再走査経路を撤去する。
+3. Cleanup candidate の FileKey identity reducer を作り、候補集合の全再構築・集計置換を撤去する。
+4. 各段階で bootstrap seed、Publish outside owner lock、no-op / retry / idempotency、GetMetrics projection、意味テストを同時に確認する。
 
 Directory entry は fact event 経路へ移行済み。残る Orchestration producer は下記チェックリストと依存グラフで未接続扱いとし、Distribution / Directory entry の完了をもって全レイヤー完了とはしない。

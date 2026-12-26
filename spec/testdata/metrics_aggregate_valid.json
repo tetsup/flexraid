@@ -11,11 +11,11 @@
       "deletionQueueEntries": 0,
       "cleanupCandidateCount": 0,
       "writebackQueueEntries": 0,
-      "protectedObjectEntries": 0,
-      "initializationWarnings": 0,
+      "protectedObjectEntries": 1,
+      "initializationWarnings": 1,
       "recoverableMissingFiles": 0,
       "unrecoverableMissingFiles": 0,
-      "headerIndexEntries": 1,
+      "headerIndexEntries": 2,
       "cleanupCandidateFileCount": 0,
       "cleanupCandidateFileBytes": 0,
       "cleanupCandidateReclaimableBytes": 0
@@ -46,7 +46,8 @@
           "123e4567-e89b-42d3-a456-426614174011"
         ],
         "headerIndexObjectIDs": [
-          "123e4567-e89b-42d3-a456-426614174010"
+          "123e4567-e89b-42d3-a456-426614174010",
+          "123e4567-e89b-42d3-a456-426614174011"
         ],
         "directoryEntries": [
           {
@@ -74,6 +75,15 @@
             "objectID": "123e4567-e89b-42d3-a456-426614174010",
             "targetBytes": 4
           }
+        ],
+        "protectedObjectIDs": [
+          "123e4567-e89b-42d3-a456-426614174011"
+        ],
+        "initializationWarnings": [
+          {
+            "objectID": "123e4567-e89b-42d3-a456-426614174011",
+            "reason": "invalid namespace entry"
+          }
         ]
       },
       {
@@ -99,7 +109,9 @@
         "directoryEntries": [],
         "symlinkTargets": [],
         "namespaceObjectIDs": [],
-        "headerIndexObjectIDs": []
+        "headerIndexObjectIDs": [],
+        "protectedObjectIDs": [],
+        "initializationWarnings": []
       }
     ],
     "inventory": {

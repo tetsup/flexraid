@@ -46,6 +46,11 @@ type directoryEntryIdentity struct {
 	kind     shared.ObjectKind
 }
 
+type initializationWarningIdentity struct {
+	objectID shared.ObjectID
+	reason   string
+}
+
 type distributionOrphanIdentity struct {
 	driveIndex int
 	fileKey    storage.FileKey
@@ -138,94 +143,98 @@ type ApplyResult struct {
 }
 
 type Inventory struct {
-	mu                                sync.RWMutex
-	ready                             bool
-	runtimeInitialized                bool
-	lastRevision                      uint64
-	lastEventID                       string
-	stripes                           map[stripeIdentity]*stripeInventory
-	objects                           map[shared.ObjectID]*objectInventory
-	metrics                           InventoryMetrics
-	runtimeContributions              map[string]RuntimeValues
-	orchestrationObjectIDs            map[shared.ObjectID]struct{}
-	orchestrationHeaderIDs            map[shared.ObjectID]struct{}
-	directoryEntriesByParent          map[shared.ObjectID]map[string]directoryEntryIdentity
-	symlinkTargetBytesByObject        map[shared.ObjectID]uint64
-	runtimeAggregate                  RuntimeAggregate
-	cleanupCandidates                 []CleanupCandidate
-	operations                        map[OperationName]*operationState
-	readErrorOccurrences              uint64
-	readErrorObjects                  map[shared.ObjectID]uint64
-	readErrorSamples                  [recentMetricsLimit]readErrorSample
-	readErrorNext                     int
-	readErrorCount                    int
-	recentReadErrorObjects            map[shared.ObjectID]uint64
-	recentReadErrorTypes              map[string]uint64
-	domainOperations                  map[DiagnosticDomain]map[string]*domainOperationState
-	ioReadErrorFiles                  map[ioReadErrorIdentity]struct{}
-	ioReadErrorOccurrences            map[string]uint64
-	ioReadErrorUniqueByDriveOperation map[string]uint64
-	ioReadErrorUniqueCount            uint64
-	distributionChunks                map[DistributionChunkOperation]*DistributionChunkMetrics
-	distributionIntegrityErrors       uint64
-	distributionRecoveries            uint64
-	distributionRecoveryFailures      uint64
-	distributionCacheAggregate        DistributionCacheContribution
-	distributionStripeLockCounts      map[shared.ObjectID]uint64
-	distributionOrphans               map[distributionOrphanIdentity]struct{}
-	distributionOrphanCountsByDrive   map[int]uint64
-	distributionCurrentStripes        map[stripeIdentity]struct{}
-	distributionObjectIndexes         map[shared.ObjectID]struct{}
-	distributionObjectReferenceCounts map[shared.ObjectID]uint64
-	distributionStripeReferenceCounts map[stripeIdentity]uint64
-	distributionVersionIndexes        map[distributionVersionIdentity]struct{}
-	distributionVersionCountsByObject map[shared.ObjectID]uint64
-	distributionVersionCountsByStripe map[stripeIdentity]uint64
-	distributionOrphanCountsByObject  map[shared.ObjectID]uint64
-	distributionOrphanCountsByStripe  map[stripeIdentity]uint64
-	distributionCachedChunks          map[distributionChunkCacheIdentity]uint64
-	distributionVersionStates         map[distributionVersionIdentity]*distributionVersionState
-	distributionVersionChunks         map[distributionVersionIdentity]map[uint8]storage.FileKey
-	distributionVersionMissing        map[distributionVersionIdentity]map[uint8]struct{}
-	distributionStripeClassifications map[stripeIdentity]distributionStripeClassification
-	distributionStripeAggregate       DistributionStripeAggregate
+	mu                                  sync.RWMutex
+	ready                               bool
+	runtimeInitialized                  bool
+	lastRevision                        uint64
+	lastEventID                         string
+	stripes                             map[stripeIdentity]*stripeInventory
+	objects                             map[shared.ObjectID]*objectInventory
+	metrics                             InventoryMetrics
+	runtimeContributions                map[string]RuntimeValues
+	orchestrationObjectIDs              map[shared.ObjectID]struct{}
+	orchestrationHeaderIDs              map[shared.ObjectID]struct{}
+	directoryEntriesByParent            map[shared.ObjectID]map[string]directoryEntryIdentity
+	symlinkTargetBytesByObject          map[shared.ObjectID]uint64
+	orchestrationProtectedObjectIDs     map[shared.ObjectID]struct{}
+	orchestrationInitializationWarnings map[initializationWarningIdentity]struct{}
+	runtimeAggregate                    RuntimeAggregate
+	cleanupCandidates                   []CleanupCandidate
+	operations                          map[OperationName]*operationState
+	readErrorOccurrences                uint64
+	readErrorObjects                    map[shared.ObjectID]uint64
+	readErrorSamples                    [recentMetricsLimit]readErrorSample
+	readErrorNext                       int
+	readErrorCount                      int
+	recentReadErrorObjects              map[shared.ObjectID]uint64
+	recentReadErrorTypes                map[string]uint64
+	domainOperations                    map[DiagnosticDomain]map[string]*domainOperationState
+	ioReadErrorFiles                    map[ioReadErrorIdentity]struct{}
+	ioReadErrorOccurrences              map[string]uint64
+	ioReadErrorUniqueByDriveOperation   map[string]uint64
+	ioReadErrorUniqueCount              uint64
+	distributionChunks                  map[DistributionChunkOperation]*DistributionChunkMetrics
+	distributionIntegrityErrors         uint64
+	distributionRecoveries              uint64
+	distributionRecoveryFailures        uint64
+	distributionCacheAggregate          DistributionCacheContribution
+	distributionStripeLockCounts        map[shared.ObjectID]uint64
+	distributionOrphans                 map[distributionOrphanIdentity]struct{}
+	distributionOrphanCountsByDrive     map[int]uint64
+	distributionCurrentStripes          map[stripeIdentity]struct{}
+	distributionObjectIndexes           map[shared.ObjectID]struct{}
+	distributionObjectReferenceCounts   map[shared.ObjectID]uint64
+	distributionStripeReferenceCounts   map[stripeIdentity]uint64
+	distributionVersionIndexes          map[distributionVersionIdentity]struct{}
+	distributionVersionCountsByObject   map[shared.ObjectID]uint64
+	distributionVersionCountsByStripe   map[stripeIdentity]uint64
+	distributionOrphanCountsByObject    map[shared.ObjectID]uint64
+	distributionOrphanCountsByStripe    map[stripeIdentity]uint64
+	distributionCachedChunks            map[distributionChunkCacheIdentity]uint64
+	distributionVersionStates           map[distributionVersionIdentity]*distributionVersionState
+	distributionVersionChunks           map[distributionVersionIdentity]map[uint8]storage.FileKey
+	distributionVersionMissing          map[distributionVersionIdentity]map[uint8]struct{}
+	distributionStripeClassifications   map[stripeIdentity]distributionStripeClassification
+	distributionStripeAggregate         DistributionStripeAggregate
 }
 
 func NewInventory() *Inventory {
 	inventory := &Inventory{
-		stripes:                           make(map[stripeIdentity]*stripeInventory),
-		objects:                           make(map[shared.ObjectID]*objectInventory),
-		runtimeContributions:              make(map[string]RuntimeValues),
-		orchestrationObjectIDs:            make(map[shared.ObjectID]struct{}),
-		orchestrationHeaderIDs:            make(map[shared.ObjectID]struct{}),
-		directoryEntriesByParent:          make(map[shared.ObjectID]map[string]directoryEntryIdentity),
-		symlinkTargetBytesByObject:        make(map[shared.ObjectID]uint64),
-		operations:                        make(map[OperationName]*operationState),
-		readErrorObjects:                  make(map[shared.ObjectID]uint64),
-		recentReadErrorObjects:            make(map[shared.ObjectID]uint64),
-		recentReadErrorTypes:              make(map[string]uint64),
-		domainOperations:                  make(map[DiagnosticDomain]map[string]*domainOperationState),
-		ioReadErrorFiles:                  make(map[ioReadErrorIdentity]struct{}),
-		ioReadErrorOccurrences:            make(map[string]uint64),
-		ioReadErrorUniqueByDriveOperation: make(map[string]uint64),
-		distributionChunks:                make(map[DistributionChunkOperation]*DistributionChunkMetrics),
-		distributionStripeLockCounts:      make(map[shared.ObjectID]uint64),
-		distributionOrphans:               make(map[distributionOrphanIdentity]struct{}),
-		distributionOrphanCountsByDrive:   make(map[int]uint64),
-		distributionCurrentStripes:        make(map[stripeIdentity]struct{}),
-		distributionObjectIndexes:         make(map[shared.ObjectID]struct{}),
-		distributionObjectReferenceCounts: make(map[shared.ObjectID]uint64),
-		distributionStripeReferenceCounts: make(map[stripeIdentity]uint64),
-		distributionVersionIndexes:        make(map[distributionVersionIdentity]struct{}),
-		distributionVersionCountsByObject: make(map[shared.ObjectID]uint64),
-		distributionVersionCountsByStripe: make(map[stripeIdentity]uint64),
-		distributionOrphanCountsByObject:  make(map[shared.ObjectID]uint64),
-		distributionOrphanCountsByStripe:  make(map[stripeIdentity]uint64),
-		distributionCachedChunks:          make(map[distributionChunkCacheIdentity]uint64),
-		distributionVersionStates:         make(map[distributionVersionIdentity]*distributionVersionState),
-		distributionVersionChunks:         make(map[distributionVersionIdentity]map[uint8]storage.FileKey),
-		distributionVersionMissing:        make(map[distributionVersionIdentity]map[uint8]struct{}),
-		distributionStripeClassifications: make(map[stripeIdentity]distributionStripeClassification),
+		stripes:                             make(map[stripeIdentity]*stripeInventory),
+		objects:                             make(map[shared.ObjectID]*objectInventory),
+		runtimeContributions:                make(map[string]RuntimeValues),
+		orchestrationObjectIDs:              make(map[shared.ObjectID]struct{}),
+		orchestrationHeaderIDs:              make(map[shared.ObjectID]struct{}),
+		directoryEntriesByParent:            make(map[shared.ObjectID]map[string]directoryEntryIdentity),
+		symlinkTargetBytesByObject:          make(map[shared.ObjectID]uint64),
+		orchestrationProtectedObjectIDs:     make(map[shared.ObjectID]struct{}),
+		orchestrationInitializationWarnings: make(map[initializationWarningIdentity]struct{}),
+		operations:                          make(map[OperationName]*operationState),
+		readErrorObjects:                    make(map[shared.ObjectID]uint64),
+		recentReadErrorObjects:              make(map[shared.ObjectID]uint64),
+		recentReadErrorTypes:                make(map[string]uint64),
+		domainOperations:                    make(map[DiagnosticDomain]map[string]*domainOperationState),
+		ioReadErrorFiles:                    make(map[ioReadErrorIdentity]struct{}),
+		ioReadErrorOccurrences:              make(map[string]uint64),
+		ioReadErrorUniqueByDriveOperation:   make(map[string]uint64),
+		distributionChunks:                  make(map[DistributionChunkOperation]*DistributionChunkMetrics),
+		distributionStripeLockCounts:        make(map[shared.ObjectID]uint64),
+		distributionOrphans:                 make(map[distributionOrphanIdentity]struct{}),
+		distributionOrphanCountsByDrive:     make(map[int]uint64),
+		distributionCurrentStripes:          make(map[stripeIdentity]struct{}),
+		distributionObjectIndexes:           make(map[shared.ObjectID]struct{}),
+		distributionObjectReferenceCounts:   make(map[shared.ObjectID]uint64),
+		distributionStripeReferenceCounts:   make(map[stripeIdentity]uint64),
+		distributionVersionIndexes:          make(map[distributionVersionIdentity]struct{}),
+		distributionVersionCountsByObject:   make(map[shared.ObjectID]uint64),
+		distributionVersionCountsByStripe:   make(map[stripeIdentity]uint64),
+		distributionOrphanCountsByObject:    make(map[shared.ObjectID]uint64),
+		distributionOrphanCountsByStripe:    make(map[stripeIdentity]uint64),
+		distributionCachedChunks:            make(map[distributionChunkCacheIdentity]uint64),
+		distributionVersionStates:           make(map[distributionVersionIdentity]*distributionVersionState),
+		distributionVersionChunks:           make(map[distributionVersionIdentity]map[uint8]storage.FileKey),
+		distributionVersionMissing:          make(map[distributionVersionIdentity]map[uint8]struct{}),
+		distributionStripeClassifications:   make(map[stripeIdentity]distributionStripeClassification),
 	}
 	for _, name := range allOperationNames() {
 		inventory.operations[name] = &operationState{recent: RecentOperationMetrics{ErrorTypes: make(map[string]uint64)}}
@@ -330,6 +339,8 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 	headerIDs := make(map[shared.ObjectID]struct{})
 	directoryEntries := make(map[shared.ObjectID]map[string]directoryEntryIdentity)
 	symlinkTargets := make(map[shared.ObjectID]uint64)
+	protectedObjectIDs := make(map[shared.ObjectID]struct{})
+	initializationWarnings := make(map[initializationWarningIdentity]struct{})
 	var symlinkTargetBytes uint64
 	for _, contribution := range initial.Contributions {
 		retained[contribution.SourceID] = contribution.Values
@@ -339,13 +350,13 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 		if contribution.SourceID == "namespace" && !contribution.NamespaceIdentitySnapshotComplete {
 			return fmt.Errorf("%w: namespace source requires a complete identity snapshot", ErrRuntimeInitialStateInvalid)
 		}
-		if !contribution.NamespaceIdentitySnapshotComplete && (len(contribution.NamespaceObjectIDs) != 0 || len(contribution.HeaderIndexObjectIDs) != 0 || len(contribution.DirectoryEntries) != 0 || len(contribution.SymlinkTargets) != 0) {
+		if !contribution.NamespaceIdentitySnapshotComplete && (len(contribution.NamespaceObjectIDs) != 0 || len(contribution.HeaderIndexObjectIDs) != 0 || len(contribution.DirectoryEntries) != 0 || len(contribution.SymlinkTargets) != 0 || len(contribution.ProtectedObjectIDs) != 0 || len(contribution.InitializationWarnings) != 0) {
 			return fmt.Errorf("%w: incomplete namespace identity snapshot contains identities", ErrRuntimeInitialStateInvalid)
 		}
-		if contribution.NamespaceIdentitySnapshotComplete && (contribution.Values.NamespaceObjectCount != 0 || contribution.Values.HeaderIndexEntries != 0 || contribution.Values.DirectoryEntryCount != 0 || contribution.Values.SymlinkTargetBytes != 0) {
+		if contribution.NamespaceIdentitySnapshotComplete && (contribution.Values.NamespaceObjectCount != 0 || contribution.Values.HeaderIndexEntries != 0 || contribution.Values.DirectoryEntryCount != 0 || contribution.Values.SymlinkTargetBytes != 0 || contribution.Values.ProtectedObjectEntries != 0 || contribution.Values.InitializationWarnings != 0) {
 			return fmt.Errorf("%w: Namespace aggregate values must be derived from identity facts", ErrRuntimeInitialStateInvalid)
 		}
-		if contribution.SourceID != "namespace" && (len(contribution.NamespaceObjectIDs) != 0 || len(contribution.HeaderIndexObjectIDs) != 0 || len(contribution.DirectoryEntries) != 0 || len(contribution.SymlinkTargets) != 0) {
+		if contribution.SourceID != "namespace" && (len(contribution.NamespaceObjectIDs) != 0 || len(contribution.HeaderIndexObjectIDs) != 0 || len(contribution.DirectoryEntries) != 0 || len(contribution.SymlinkTargets) != 0 || len(contribution.ProtectedObjectIDs) != 0 || len(contribution.InitializationWarnings) != 0) {
 			return fmt.Errorf("%w: namespace identities on non-namespace source %q", ErrRuntimeInitialStateInvalid, contribution.SourceID)
 		}
 		for _, entry := range contribution.DirectoryEntries {
@@ -400,6 +411,39 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 			}
 			headerIDs[objectID] = struct{}{}
 		}
+		for _, objectID := range contribution.ProtectedObjectIDs {
+			if err := validateObjectID(objectID); err != nil {
+				return fmt.Errorf("%w: invalid initial Protected ObjectID", ErrRuntimeInitialStateInvalid)
+			}
+			if _, exists := protectedObjectIDs[objectID]; exists {
+				return fmt.Errorf("%w: duplicate initial Protected ObjectID", ErrRuntimeInitialStateInvalid)
+			}
+			protectedObjectIDs[objectID] = struct{}{}
+		}
+		for _, warning := range contribution.InitializationWarnings {
+			event := OrchestrationInitializationWarningChanged{ObjectID: warning.ObjectID, Reason: warning.Reason, Present: true}
+			if err := event.Validate(); err != nil {
+				return fmt.Errorf("%w: invalid initial InitializationWarning: %v", ErrRuntimeInitialStateInvalid, err)
+			}
+			identity := initializationWarningIdentity{objectID: warning.ObjectID, reason: warning.Reason}
+			if _, exists := initializationWarnings[identity]; exists {
+				return fmt.Errorf("%w: duplicate initial InitializationWarning", ErrRuntimeInitialStateInvalid)
+			}
+			initializationWarnings[identity] = struct{}{}
+		}
+	}
+	for objectID := range protectedObjectIDs {
+		if _, exists := objectIDs[objectID]; !exists {
+			return fmt.Errorf("%w: protected Object is not registered in Namespace", ErrRuntimeInitialStateInvalid)
+		}
+	}
+	for warning := range initializationWarnings {
+		if _, exists := objectIDs[warning.objectID]; !exists {
+			return fmt.Errorf("%w: InitializationWarning Object is not registered in Namespace", ErrRuntimeInitialStateInvalid)
+		}
+		if _, exists := headerIDs[warning.objectID]; !exists {
+			return fmt.Errorf("%w: InitializationWarning Object has no Header index entry", ErrRuntimeInitialStateInvalid)
+		}
 	}
 	for objectID := range symlinkTargets {
 		if _, exists := objectIDs[objectID]; !exists {
@@ -414,7 +458,11 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 	i.orchestrationHeaderIDs = headerIDs
 	i.directoryEntriesByParent = directoryEntries
 	i.symlinkTargetBytesByObject = symlinkTargets
+	i.orchestrationProtectedObjectIDs = protectedObjectIDs
+	i.orchestrationInitializationWarnings = initializationWarnings
 	initial.Aggregate.SymlinkTargetBytes = symlinkTargetBytes
+	initial.Aggregate.ProtectedObjectEntries = uint64(len(protectedObjectIDs))
+	initial.Aggregate.InitializationWarnings = uint64(len(initializationWarnings))
 	for _, contribution := range initial.Contributions {
 		if contribution.SourceID == "cleanup-candidates" {
 			i.cleanupCandidates = append([]CleanupCandidate(nil), contribution.CleanupCandidates...)
@@ -441,7 +489,7 @@ func buildRuntimeInitialState(revision uint64, inventory InventoryMetrics, contr
 			if !contribution.NamespaceIdentitySnapshotComplete {
 				return RuntimeInitialState{}, fmt.Errorf("%w: complete namespace identity snapshot is required", ErrRuntimeInitialStateInvalid)
 			}
-			if contribution.Values.NamespaceObjectCount != 0 || contribution.Values.HeaderIndexEntries != 0 || contribution.Values.DirectoryEntryCount != 0 || contribution.Values.SymlinkTargetBytes != 0 {
+			if contribution.Values.NamespaceObjectCount != 0 || contribution.Values.HeaderIndexEntries != 0 || contribution.Values.DirectoryEntryCount != 0 || contribution.Values.SymlinkTargetBytes != 0 || contribution.Values.ProtectedObjectEntries != 0 || contribution.Values.InitializationWarnings != 0 {
 				return RuntimeInitialState{}, fmt.Errorf("%w: Namespace aggregate values must be derived from identity facts", ErrRuntimeInitialStateInvalid)
 			}
 			for _, target := range contribution.SymlinkTargets {
@@ -454,7 +502,7 @@ func buildRuntimeInitialState(revision uint64, inventory InventoryMetrics, contr
 				}
 				symlinkTargetBytes = next
 			}
-		} else if len(contribution.NamespaceObjectIDs) != 0 || len(contribution.HeaderIndexObjectIDs) != 0 || len(contribution.DirectoryEntries) != 0 || len(contribution.SymlinkTargets) != 0 || contribution.Values.NamespaceObjectCount != 0 || contribution.Values.HeaderIndexEntries != 0 || contribution.Values.DirectoryEntryCount != 0 || contribution.Values.SymlinkTargetBytes != 0 {
+		} else if len(contribution.NamespaceObjectIDs) != 0 || len(contribution.HeaderIndexObjectIDs) != 0 || len(contribution.DirectoryEntries) != 0 || len(contribution.SymlinkTargets) != 0 || len(contribution.ProtectedObjectIDs) != 0 || len(contribution.InitializationWarnings) != 0 || contribution.Values.NamespaceObjectCount != 0 || contribution.Values.HeaderIndexEntries != 0 || contribution.Values.DirectoryEntryCount != 0 || contribution.Values.SymlinkTargetBytes != 0 || contribution.Values.ProtectedObjectEntries != 0 || contribution.Values.InitializationWarnings != 0 {
 			return RuntimeInitialState{}, fmt.Errorf("%w: Symlink target facts must belong to namespace source", ErrRuntimeInitialStateInvalid)
 		}
 		if contribution.SourceID == "" {
@@ -495,6 +543,8 @@ func buildRuntimeInitialState(revision uint64, inventory InventoryMetrics, contr
 			aggregate.NamespaceObjectCount = uint64(len(contribution.NamespaceObjectIDs))
 			aggregate.HeaderIndexEntries = uint64(len(contribution.HeaderIndexObjectIDs))
 			aggregate.DirectoryEntryCount = uint64(len(contribution.DirectoryEntries))
+			aggregate.ProtectedObjectEntries = uint64(len(contribution.ProtectedObjectIDs))
+			aggregate.InitializationWarnings = uint64(len(contribution.InitializationWarnings))
 			break
 		}
 	}
@@ -536,8 +586,6 @@ func addRuntimeValues(left, right RuntimeValues) (RuntimeValues, error) {
 		{left.CleanupCandidateFileBytes, right.CleanupCandidateFileBytes, &result.CleanupCandidateFileBytes},
 		{left.CleanupCandidateReclaimableBytes, right.CleanupCandidateReclaimableBytes, &result.CleanupCandidateReclaimableBytes},
 		{left.WritebackQueueEntries, right.WritebackQueueEntries, &result.WritebackQueueEntries},
-		{left.ProtectedObjectEntries, right.ProtectedObjectEntries, &result.ProtectedObjectEntries},
-		{left.InitializationWarnings, right.InitializationWarnings, &result.InitializationWarnings},
 	}
 	for _, field := range fields {
 		value, err := add(field.left, field.right)
@@ -635,6 +683,40 @@ func (i *Inventory) Apply(envelope EventEnvelope) (ApplyResult, error) {
 			return ApplyResult{}, ErrInvalidInventoryEvent
 		}
 		changed, err := i.applyOrchestrationSymlinkTargetLocked(*event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case OrchestrationProtectedObjectChanged:
+		changed, err := i.applyOrchestrationProtectedObjectLocked(event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case *OrchestrationProtectedObjectChanged:
+		if event == nil {
+			return ApplyResult{}, ErrInvalidInventoryEvent
+		}
+		changed, err := i.applyOrchestrationProtectedObjectLocked(*event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case OrchestrationInitializationWarningChanged:
+		changed, err := i.applyOrchestrationInitializationWarningLocked(event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case *OrchestrationInitializationWarningChanged:
+		if event == nil {
+			return ApplyResult{}, ErrInvalidInventoryEvent
+		}
+		changed, err := i.applyOrchestrationInitializationWarningLocked(*event)
 		if err != nil {
 			return ApplyResult{}, err
 		}
@@ -1207,6 +1289,72 @@ func (i *Inventory) commitRevision(envelope EventEnvelope) {
 	i.metrics.Revision = envelope.TargetRevision
 }
 
+func (i *Inventory) applyOrchestrationProtectedObjectLocked(event OrchestrationProtectedObjectChanged) (bool, error) {
+	if !i.runtimeInitialized {
+		return false, ErrRuntimeInitialStateInvalid
+	}
+	if err := event.Validate(); err != nil {
+		return false, err
+	}
+	_, exists := i.orchestrationProtectedObjectIDs[event.ObjectID]
+	if exists == event.Present {
+		return false, nil
+	}
+	if event.Present {
+		if _, objectExists := i.orchestrationObjectIDs[event.ObjectID]; !objectExists {
+			return false, fmt.Errorf("%w: protected Object is not registered", ErrInventoryEventConflict)
+		}
+		next, ok := addMetricCount(i.runtimeAggregate.ProtectedObjectEntries, 1)
+		if !ok {
+			return false, ErrInvalidInventoryEvent
+		}
+		i.orchestrationProtectedObjectIDs[event.ObjectID] = struct{}{}
+		i.runtimeAggregate.ProtectedObjectEntries = next
+		return true, nil
+	}
+	if i.runtimeAggregate.ProtectedObjectEntries == 0 {
+		return false, ErrInvalidInventoryEvent
+	}
+	delete(i.orchestrationProtectedObjectIDs, event.ObjectID)
+	i.runtimeAggregate.ProtectedObjectEntries--
+	return true, nil
+}
+
+func (i *Inventory) applyOrchestrationInitializationWarningLocked(event OrchestrationInitializationWarningChanged) (bool, error) {
+	if !i.runtimeInitialized {
+		return false, ErrRuntimeInitialStateInvalid
+	}
+	if err := event.Validate(); err != nil {
+		return false, err
+	}
+	identity := initializationWarningIdentity{objectID: event.ObjectID, reason: event.Reason}
+	_, exists := i.orchestrationInitializationWarnings[identity]
+	if exists == event.Present {
+		return false, nil
+	}
+	if event.Present {
+		if _, objectExists := i.orchestrationObjectIDs[event.ObjectID]; !objectExists {
+			return false, fmt.Errorf("%w: InitializationWarning Object is not registered", ErrInventoryEventConflict)
+		}
+		if _, headerExists := i.orchestrationHeaderIDs[event.ObjectID]; !headerExists {
+			return false, fmt.Errorf("%w: InitializationWarning Header is not registered", ErrInventoryEventConflict)
+		}
+		next, ok := addMetricCount(i.runtimeAggregate.InitializationWarnings, 1)
+		if !ok {
+			return false, ErrInvalidInventoryEvent
+		}
+		i.orchestrationInitializationWarnings[identity] = struct{}{}
+		i.runtimeAggregate.InitializationWarnings = next
+		return true, nil
+	}
+	if i.runtimeAggregate.InitializationWarnings == 0 {
+		return false, ErrInvalidInventoryEvent
+	}
+	delete(i.orchestrationInitializationWarnings, identity)
+	i.runtimeAggregate.InitializationWarnings--
+	return true, nil
+}
+
 func (i *Inventory) applyOrchestrationSymlinkTargetLocked(event OrchestrationSymlinkTargetChanged) (bool, error) {
 	if !i.runtimeInitialized {
 		return false, ErrRuntimeInitialStateInvalid
@@ -1377,14 +1525,6 @@ func (i *Inventory) applyRuntimeContributionLocked(event RuntimeContributionEven
 		if value == nil {
 			return false, ErrInvalidInventoryEvent
 		}
-	case *ProtectedObjectContributionChanged:
-		if value == nil {
-			return false, ErrInvalidInventoryEvent
-		}
-	case *InitializationWarningContributionChanged:
-		if value == nil {
-			return false, ErrInvalidInventoryEvent
-		}
 	}
 	sourceID := event.SourceID()
 	if sourceID == "" {
@@ -1482,20 +1622,6 @@ func (i *Inventory) applyRuntimeContributionLocked(event RuntimeContributionEven
 			return false, ErrInvalidInventoryEvent
 		}
 		after.WritebackQueueEntries = value.Contribution.WritebackQueueEntries
-	case ProtectedObjectContributionChanged:
-		after.ProtectedObjectEntries = value.Contribution.ProtectedObjectEntries
-	case *ProtectedObjectContributionChanged:
-		if value == nil {
-			return false, ErrInvalidInventoryEvent
-		}
-		after.ProtectedObjectEntries = value.Contribution.ProtectedObjectEntries
-	case InitializationWarningContributionChanged:
-		after.InitializationWarnings = value.Contribution.InitializationWarnings
-	case *InitializationWarningContributionChanged:
-		if value == nil {
-			return false, ErrInvalidInventoryEvent
-		}
-		after.InitializationWarnings = value.Contribution.InitializationWarnings
 	default:
 		return false, fmt.Errorf("%w: unsupported runtime event %T", ErrInvalidInventoryEvent, event)
 	}
@@ -1538,9 +1664,7 @@ func applyRuntimeContributionDelta(aggregate *RuntimeAggregate, before, after Ru
 		!apply(&updated.CleanupCandidateFileCount, before.CleanupCandidateFileCount, after.CleanupCandidateFileCount) ||
 		!apply(&updated.CleanupCandidateFileBytes, before.CleanupCandidateFileBytes, after.CleanupCandidateFileBytes) ||
 		!apply(&updated.CleanupCandidateReclaimableBytes, before.CleanupCandidateReclaimableBytes, after.CleanupCandidateReclaimableBytes) ||
-		!apply(&updated.WritebackQueueEntries, before.WritebackQueueEntries, after.WritebackQueueEntries) ||
-		!apply(&updated.ProtectedObjectEntries, before.ProtectedObjectEntries, after.ProtectedObjectEntries) ||
-		!apply(&updated.InitializationWarnings, before.InitializationWarnings, after.InitializationWarnings) {
+		!apply(&updated.WritebackQueueEntries, before.WritebackQueueEntries, after.WritebackQueueEntries) {
 		return false
 	}
 	*aggregate = updated

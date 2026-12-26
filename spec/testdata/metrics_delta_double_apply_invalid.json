@@ -127,7 +127,7 @@
           "payloadKind": "AffectedFieldContribution"
         },
         "protected-object-changed": {
-          "detectionPoint": "Object inserted into or removed from protected-object set",
+          "detectionPoint": "ObjectID inserted into protected-object set",
           "updateOwner": "Metrics.EventReducer",
           "affectedFields": [
             "protectedObjectEntries"
@@ -135,13 +135,13 @@
           "updatedFields": [
             "protectedObjectEntries"
           ],
-          "eventKind": "runtime-contribution-replaced",
-          "eventSource": "Orchestration protected-object set mutation commit boundaries",
+          "eventKind": "orchestration-protected-object-changed",
+          "eventSource": "Orchestration.addProtected; current lifecycle has no in-process release branch",
           "sourceIdentity": "protected-objects",
-          "payloadKind": "AffectedFieldContribution"
+          "payloadKind": "ObjectIdentityMembership"
         },
         "initialization-warning-changed": {
-          "detectionPoint": "Initialization warning appended or cleared",
+          "detectionPoint": "(ObjectID, reason) warning identity inserted",
           "updateOwner": "Metrics.EventReducer",
           "affectedFields": [
             "initializationWarnings"
@@ -149,10 +149,10 @@
           "updatedFields": [
             "initializationWarnings"
           ],
-          "eventKind": "runtime-contribution-replaced",
-          "eventSource": "Orchestration initialization warning mutation commit boundaries",
+          "eventKind": "orchestration-initialization-warning-changed",
+          "eventSource": "Orchestration.addInitializationWarning; current lifecycle has no in-process resolution branch",
           "sourceIdentity": "initialization-warnings",
-          "payloadKind": "AffectedFieldContribution"
+          "payloadKind": "ObjectIdentityAndReasonMembership"
         }
       }
     },

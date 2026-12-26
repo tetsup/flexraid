@@ -121,9 +121,10 @@ func (layer *Orchestration) updateRuntimeSource(sourceID string, mutationID metr
 	if layer.metrics == nil {
 		return
 	}
-	if mutationID == metrics.MutationSymlinkTargetChanged {
+	switch mutationID {
+	case metrics.MutationSymlinkTargetChanged, metrics.MutationProtectedObjectChanged, metrics.MutationInitializationWarningChanged:
 		if layer.logger != nil {
-			layer.logger.Error("reject legacy Symlink target aggregate update", "source_id", sourceID)
+			layer.logger.Error("reject identity-derived Metrics aggregate update", "source_id", sourceID, "mutation_id", mutationID)
 		}
 		return
 	}
@@ -286,10 +287,6 @@ func runtimeContributionEvent(sourceID string, mutationID metrics.MutationID, va
 		return metrics.CleanupCandidateContributionChanged{Contribution: metrics.CleanupCandidateContribution{CleanupCandidateCount: value.CleanupCandidateCount, CleanupCandidateFileCount: value.CleanupCandidateFileCount, CleanupCandidateFileBytes: value.CleanupCandidateFileBytes, CleanupCandidateReclaimableBytes: value.CleanupCandidateReclaimableBytes}, CleanupCandidates: details}, nil
 	case metrics.MutationWritebackQueueChanged:
 		return metrics.WritebackQueueContributionChanged{Contribution: metrics.WritebackQueueContribution{WritebackQueueEntries: value.WritebackQueueEntries}}, nil
-	case metrics.MutationProtectedObjectChanged:
-		return metrics.ProtectedObjectContributionChanged{Contribution: metrics.ProtectedObjectContribution{ProtectedObjectEntries: value.ProtectedObjectEntries}}, nil
-	case metrics.MutationInitializationWarningChanged:
-		return metrics.InitializationWarningContributionChanged{Contribution: metrics.InitializationWarningContribution{InitializationWarnings: value.InitializationWarnings}}, nil
 	default:
 		return nil, nil
 	}
@@ -523,8 +520,6 @@ func (layer *Orchestration) initializeRuntimeMetricSources(ctx context.Context) 
 	seed("deletion-queue", RuntimeMemoryMetrics{DeletionQueueEntries: memory.DeletionQueueEntries})
 	seed("cleanup-candidates", RuntimeMemoryMetrics{CleanupCandidateCount: memory.CleanupCandidateCount, CleanupCandidateFileCount: memory.CleanupCandidateFileCount, CleanupCandidateFileBytes: memory.CleanupCandidateFileBytes, CleanupCandidateReclaimableBytes: memory.CleanupCandidateReclaimableBytes})
 	seed("writeback-queue", RuntimeMemoryMetrics{WritebackQueueEntries: memory.WritebackQueueEntries})
-	seed("protected-objects", RuntimeMemoryMetrics{ProtectedObjectEntries: memory.ProtectedObjectEntries})
-	seed("initialization-warnings", RuntimeMemoryMetrics{InitializationWarnings: memory.InitializationWarnings})
 	for objectID, values := range fileMetrics {
 		key := objectID.String()
 		seed("file-cache:"+key, RuntimeMemoryMetrics{StripeCacheEntries: values.StripeCacheEntries, StripeCacheDataBytes: values.StripeCacheDataBytes})
@@ -544,8 +539,6 @@ func (layer *Orchestration) captureInitialRuntimeMetricsLocked() RuntimeMemoryMe
 	result.CleanupCandidateCount = uint64(len(layer.cleanupCandidates))
 	layer.cleanupCandidateMu.Unlock()
 	result.WritebackQueueEntries = layer.writebackQueueLength()
-	result.ProtectedObjectEntries = uint64(layer.protectedCount())
-	result.InitializationWarnings = uint64(layer.initializationWarningCount())
 	return result
 }
 

@@ -566,8 +566,6 @@ func TestRuntimeContributionEventsReduceEveryOwnedMetric(t *testing.T) {
 			}},
 		},
 		WritebackQueueContributionChanged{Contribution: WritebackQueueContribution{WritebackQueueEntries: 4}},
-		ProtectedObjectContributionChanged{Contribution: ProtectedObjectContribution{ProtectedObjectEntries: 5}},
-		InitializationWarningContributionChanged{Contribution: InitializationWarningContribution{InitializationWarnings: 6}},
 	}
 
 	for index, event := range events {
@@ -594,7 +592,7 @@ func TestRuntimeContributionEventsReduceEveryOwnedMetric(t *testing.T) {
 			ZeroStripeRangeCount: 3, StripeCacheLockEntries: 1, DeletionQueueEntries: 2,
 			CleanupCandidateCount: 1, CleanupCandidateFileCount: 2, CleanupCandidateFileBytes: 8192,
 			CleanupCandidateReclaimableBytes: 4096, WritebackQueueEntries: 4,
-			ProtectedObjectEntries: 5, InitializationWarnings: 6,
+			ProtectedObjectEntries: 0, InitializationWarnings: 0,
 		},
 	}
 	if got != want {
@@ -605,6 +603,124 @@ func TestRuntimeContributionEventsReduceEveryOwnedMetric(t *testing.T) {
 	}
 	if snapshot.Inventory.Revision != uint64(len(events)) {
 		t.Fatalf("inventory revision = %d, want %d", snapshot.Inventory.Revision, len(events))
+	}
+}
+
+func TestInitializeRuntimeStateSeedsProtectedAndWarningIdentities(t *testing.T) {
+	objectA := mustMetricsUUID(t, "b23e4567-e89b-42d3-a456-426614174000")
+	objectB := mustMetricsUUID(t, "c23e4567-e89b-42d3-a456-426614174000")
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	contribution := RuntimeContribution{SourceID: "namespace", NamespaceIdentitySnapshotComplete: true,
+		NamespaceObjectIDs: []shared.ObjectID{objectA, objectB}, HeaderIndexObjectIDs: []shared.ObjectID{objectA, objectB},
+		ProtectedObjectIDs:     []shared.ObjectID{objectB},
+		InitializationWarnings: []InitializationWarningIdentity{{ObjectID: objectA, Reason: "invalid name"}, {ObjectID: objectB, Reason: "unreachable"}},
+	}
+	if err := inventory.InitializeRuntimeState([]RuntimeContribution{contribution}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := inventory.GetSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Runtime.ProtectedObjectEntries != 1 || snapshot.Runtime.InitializationWarnings != 2 {
+		t.Fatalf("seeded identity counts = protected %d warnings %d, want 1/2", snapshot.Runtime.ProtectedObjectEntries, snapshot.Runtime.InitializationWarnings)
+	}
+}
+
+func TestInitializeRuntimeStateRejectsInvalidProtectionAndWarningIdentities(t *testing.T) {
+	objectID := mustMetricsUUID(t, "d23e4567-e89b-42d3-a456-426614174000")
+	tests := []struct {
+		name         string
+		contribution RuntimeContribution
+	}{
+		{name: "protected object outside namespace", contribution: RuntimeContribution{SourceID: "namespace", NamespaceIdentitySnapshotComplete: true, ProtectedObjectIDs: []shared.ObjectID{mustMetricsUUID(t, "e23e4567-e89b-42d3-a456-426614174000")}}},
+		{name: "warning without header", contribution: RuntimeContribution{SourceID: "namespace", NamespaceIdentitySnapshotComplete: true, NamespaceObjectIDs: []shared.ObjectID{objectID}, InitializationWarnings: []InitializationWarningIdentity{{ObjectID: objectID, Reason: "invalid"}}}},
+		{name: "numeric protected count", contribution: RuntimeContribution{SourceID: "namespace", NamespaceIdentitySnapshotComplete: true, Values: RuntimeValues{ProtectedObjectEntries: 1}}},
+		{name: "duplicate warning identity", contribution: RuntimeContribution{SourceID: "namespace", NamespaceIdentitySnapshotComplete: true, NamespaceObjectIDs: []shared.ObjectID{objectID}, HeaderIndexObjectIDs: []shared.ObjectID{objectID}, InitializationWarnings: []InitializationWarningIdentity{{ObjectID: objectID, Reason: "same"}, {ObjectID: objectID, Reason: "same"}}}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			inventory := NewInventory()
+			if err := inventory.Initialize(nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := inventory.InitializeRuntimeState([]RuntimeContribution{test.contribution}); !errors.Is(err, ErrRuntimeInitialStateInvalid) {
+				t.Fatalf("InitializeRuntimeState error = %v", err)
+			}
+		})
+	}
+}
+
+func TestOrchestrationProtectedObjectReducerTracksMembership(t *testing.T) {
+	objectID := validInventoryObjectID(t)
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := inventory.InitializeRuntimeState([]RuntimeContribution{{SourceID: "namespace", NamespaceIdentitySnapshotComplete: true, NamespaceObjectIDs: []shared.ObjectID{objectID}, HeaderIndexObjectIDs: []shared.ObjectID{objectID}}}); err != nil {
+		t.Fatal(err)
+	}
+	if result := applyInventoryEventForTest(t, inventory, "protected-add", 1, OrchestrationProtectedObjectChanged{ObjectID: objectID, Present: true}); !result.Changed {
+		t.Fatalf("add result = %+v", result)
+	}
+	if result := applyInventoryEventForTest(t, inventory, "protected-duplicate", 2, OrchestrationProtectedObjectChanged{ObjectID: objectID, Present: true}); result.Changed {
+		t.Fatalf("duplicate add changed state: %+v", result)
+	}
+	if result := applyInventoryEventForTest(t, inventory, "protected-remove", 3, OrchestrationProtectedObjectChanged{ObjectID: objectID, Present: false}); !result.Changed {
+		t.Fatalf("remove result = %+v", result)
+	}
+	if result := applyInventoryEventForTest(t, inventory, "protected-absent-remove", 4, OrchestrationProtectedObjectChanged{ObjectID: objectID, Present: false}); result.Changed {
+		t.Fatalf("absent remove changed state: %+v", result)
+	}
+	snapshot, err := inventory.GetSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Runtime.ProtectedObjectEntries != 0 {
+		t.Fatalf("ProtectedObjectEntries = %d, want 0", snapshot.Runtime.ProtectedObjectEntries)
+	}
+	if _, err := inventory.Apply(EventEnvelope{ID: "protected-unknown", BaseRevision: 4, TargetRevision: 5, Event: OrchestrationProtectedObjectChanged{ObjectID: mustMetricsUUID(t, "923e4567-e89b-42d3-a456-426614174000"), Present: true}}); !errors.Is(err, ErrInventoryEventConflict) {
+		t.Fatalf("unknown protected Object error = %v", err)
+	}
+}
+
+func TestOrchestrationInitializationWarningReducerTracksObjectReasonIdentity(t *testing.T) {
+	objectID := validInventoryObjectID(t)
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := inventory.InitializeRuntimeState([]RuntimeContribution{{SourceID: "namespace", NamespaceIdentitySnapshotComplete: true, NamespaceObjectIDs: []shared.ObjectID{objectID}, HeaderIndexObjectIDs: []shared.ObjectID{objectID}}}); err != nil {
+		t.Fatal(err)
+	}
+	first := OrchestrationInitializationWarningChanged{ObjectID: objectID, Reason: "invalid name", Present: true}
+	second := OrchestrationInitializationWarningChanged{ObjectID: objectID, Reason: "unreachable", Present: true}
+	applyInventoryEventForTest(t, inventory, "warning-add-one", 1, first)
+	applyInventoryEventForTest(t, inventory, "warning-add-two", 2, second)
+	if result := applyInventoryEventForTest(t, inventory, "warning-duplicate", 3, first); result.Changed {
+		t.Fatalf("duplicate warning changed state: %+v", result)
+	}
+	snapshot, err := inventory.GetSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Runtime.InitializationWarnings != 2 {
+		t.Fatalf("InitializationWarnings = %d, want 2 distinct reasons", snapshot.Runtime.InitializationWarnings)
+	}
+	applyInventoryEventForTest(t, inventory, "warning-resolve-one", 4, OrchestrationInitializationWarningChanged{ObjectID: objectID, Reason: "invalid name", Present: false})
+	applyInventoryEventForTest(t, inventory, "warning-resolve-absent", 5, OrchestrationInitializationWarningChanged{ObjectID: objectID, Reason: "invalid name", Present: false})
+	snapshot, err = inventory.GetSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Runtime.InitializationWarnings != 1 {
+		t.Fatalf("InitializationWarnings after one resolution = %d, want 1", snapshot.Runtime.InitializationWarnings)
+	}
+	if _, err := inventory.Apply(EventEnvelope{ID: "warning-unknown", BaseRevision: 5, TargetRevision: 6, Event: OrchestrationInitializationWarningChanged{ObjectID: mustMetricsUUID(t, "a23e4567-e89b-42d3-a456-426614174000"), Reason: "unknown", Present: true}}); !errors.Is(err, ErrInventoryEventConflict) {
+		t.Fatalf("unknown warning Object error = %v", err)
 	}
 }
 

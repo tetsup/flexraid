@@ -79,6 +79,53 @@ func TestGetMetricsTracksLogicalOperationsAndReadErrors(t *testing.T) {
 	}
 }
 
+func TestProtectedObjectAndInitializationWarningFactsAreReducedAndBootstrapped(t *testing.T) {
+	fixture := newNamespaceFixture(t)
+	layer := fixture.layer
+	objectID := fixture.rootID
+
+	// Disconnect the initial reducer, mutate the owner state, then reconnect to
+	// force the second publisher attachment to seed from identity snapshots.
+	if err := layer.SetMetricsPublisher(nil); err != nil {
+		t.Fatal(err)
+	}
+	layer.addProtected(objectID)
+	layer.addInitializationWarning(objectID, "startup namespace inconsistency")
+	attachMetricsEventReducerForTest(t, layer)
+
+	got, err := layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RuntimeMemory.ProtectedObjectEntries != 1 || got.RuntimeMemory.InitializationWarnings != 1 {
+		t.Fatalf("bootstrap identity-derived metrics = protected %d warnings %d, want 1/1", got.RuntimeMemory.ProtectedObjectEntries, got.RuntimeMemory.InitializationWarnings)
+	}
+
+	layer.addProtected(objectID)
+	layer.addInitializationWarning(objectID, "startup namespace inconsistency")
+	layer.addInitializationWarning(objectID, "second distinct warning")
+	waitForMetricsEvents(t, layer)
+	got, err = layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RuntimeMemory.ProtectedObjectEntries != 1 || got.RuntimeMemory.InitializationWarnings != 2 {
+		t.Fatalf("live identity-derived metrics = protected %d warnings %d, want 1/2", got.RuntimeMemory.ProtectedObjectEntries, got.RuntimeMemory.InitializationWarnings)
+	}
+	layer.updateRuntimeSource("protected-objects", metrics.MutationProtectedObjectChanged, func(memory *RuntimeMemoryMetrics) { memory.ProtectedObjectEntries += 99 })
+	layer.updateRuntimeSource("initialization-warnings", metrics.MutationInitializationWarningChanged, func(memory *RuntimeMemoryMetrics) { memory.InitializationWarnings += 99 })
+	layer.metrics.mu.RLock()
+	_, protectedContributionExists := layer.metrics.contributions["protected-objects"]
+	_, warningContributionExists := layer.metrics.contributions["initialization-warnings"]
+	layer.metrics.mu.RUnlock()
+	if protectedContributionExists || warningContributionExists {
+		t.Fatal("identity metrics still retain numeric Producer contributions")
+	}
+	if got.RuntimeMemory.ProtectedObjectEntries != 1 || got.RuntimeMemory.InitializationWarnings != 2 {
+		t.Fatalf("legacy numeric update changed identity-derived metrics: %+v", got.RuntimeMemory)
+	}
+}
+
 func TestGetMetricsRequiresLiveContext(t *testing.T) {
 	_, distributed := newEmptyDistribution(t)
 	created, err := CreateRoot(CreateRootRequest{Distribution: distributed})

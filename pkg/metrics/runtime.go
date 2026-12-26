@@ -2,8 +2,11 @@ package metrics
 
 import "github.com/tetsup/flexraid/pkg/shared"
 
-// RuntimeValues is the complete source contribution for Orchestration-owned
-// runtime gauges. Missing-file classifications are owned by Inventory.
+// RuntimeValues is the flattened public aggregate of Orchestration-owned runtime gauges.
+// Namespace membership, Directory entries, Symlink targets, Protected Objects and
+// InitializationWarnings are identity-derived; their numeric fields are projections
+// only and must remain zero in RuntimeContribution.Values. Missing-file classifications
+// are owned by Inventory.
 type RuntimeValues struct {
 	NamespaceObjectCount             uint64
 	HeaderIndexEntries               uint64
@@ -37,8 +40,15 @@ type SymlinkTargetIdentity struct {
 	TargetBytes uint64
 }
 
-// RuntimeContribution is one source's complete retained runtime contribution.
-// Runtime event payloads patch only the fields owned by their MutationID.
+// InitializationWarningIdentity is one distinct diagnostic warning attached to an Object.
+type InitializationWarningIdentity struct {
+	ObjectID shared.ObjectID
+	Reason   string
+}
+
+// RuntimeContribution is one source's complete retained runtime contribution and
+// optional bootstrap identity snapshot. Identity-derived aggregate values are never
+// supplied in Values; the reducer derives them from the identity arrays.
 type RuntimeContribution struct {
 	SourceID                          string
 	Values                            RuntimeValues
@@ -47,6 +57,8 @@ type RuntimeContribution struct {
 	HeaderIndexObjectIDs              []shared.ObjectID
 	DirectoryEntries                  []DirectoryEntryIdentity
 	SymlinkTargets                    []SymlinkTargetIdentity
+	ProtectedObjectIDs                []shared.ObjectID
+	InitializationWarnings            []InitializationWarningIdentity
 	NamespaceIdentitySnapshotComplete bool
 }
 

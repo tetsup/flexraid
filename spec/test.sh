@@ -1683,6 +1683,34 @@ run_case \
   "reject"
 
 run_case \
+  "metrics-aggregate-duplicate-protected-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_aggregate_duplicate_protected_invalid.json" \
+  "aggregate: #MetricsAggregate" \
+  "reject"
+
+run_case \
+  "metrics-aggregate-duplicate-warning-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_aggregate_duplicate_warning_invalid.json" \
+  "aggregate: #MetricsAggregate" \
+  "reject"
+
+run_case \
+  "metrics-aggregate-warning-without-header-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_aggregate_warning_without_header_invalid.json" \
+  "aggregate: #MetricsAggregate" \
+  "reject"
+
+run_case \
+  "metrics-aggregate-protected-numeric-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_aggregate_protected_numeric_invalid.json" \
+  "aggregate: #MetricsAggregate" \
+  "reject"
+
+run_case \
   "metrics-initial-state-valid" \
   "spec/metrics.cue" \
   "spec/testdata/metrics_initial_valid.json" \
@@ -1784,15 +1812,22 @@ run_case \
   "metrics-runtime-protected-object-event-valid" \
   "spec/metrics.cue" \
   "spec/testdata/metrics_runtime_protected_object_event_valid.json" \
-  "event: #MetricsRuntimeContributionEvent" \
+  "event: #MetricsProtectedObjectEvent" \
   "pass"
 
 run_case \
   "metrics-runtime-initialization-warning-event-valid" \
   "spec/metrics.cue" \
   "spec/testdata/metrics_runtime_initialization_warning_event_valid.json" \
-  "event: #MetricsRuntimeContributionEvent" \
+  "event: #MetricsInitializationWarningEvent" \
   "pass"
+
+run_case \
+  "metrics-runtime-initialization-warning-event-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_runtime_initialization_warning_event_invalid.json" \
+  "event: #MetricsInitializationWarningEvent" \
+  "reject"
 
 run_case \
   "metrics-runtime-event-unrelated-field-invalid" \

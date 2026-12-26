@@ -60,6 +60,10 @@ const (
 	EventOrchestrationDirectoryEntryChanged EventKind = "orchestration-directory-entry-changed"
 	// MetricsEventKind: orchestration-symlink-target-changed
 	EventOrchestrationSymlinkTargetChanged EventKind = "orchestration-symlink-target-changed"
+	// MetricsEventKind: orchestration-protected-object-changed
+	EventOrchestrationProtectedObjectChanged EventKind = "orchestration-protected-object-changed"
+	// MetricsEventKind: orchestration-initialization-warning-changed
+	EventOrchestrationInitializationWarningChanged EventKind = "orchestration-initialization-warning-changed"
 	// MetricsEventKind: distribution-version-membership-changed
 	EventDistributionVersionMembershipChanged EventKind = "distribution-version-membership-changed"
 	// MetricsEventKind: distribution-chunk-cache-residency-changed
@@ -281,6 +285,53 @@ func (event OrchestrationSymlinkTargetChanged) Validate() error {
 	}
 	if !event.Present && event.TargetBytes != 0 {
 		return fmt.Errorf("%w: Symlink removal cannot carry a replacement length", ErrInvalidInventoryEvent)
+	}
+	return nil
+}
+
+// OrchestrationProtectedObjectChanged records membership in the protected Object set.
+// The current Orchestration lifecycle only adds protection; Present=false is supported
+// by the reducer for a future explicit release transition.
+type OrchestrationProtectedObjectChanged struct {
+	ObjectID shared.ObjectID
+	Present  bool
+}
+
+func (OrchestrationProtectedObjectChanged) Kind() EventKind {
+	return EventOrchestrationProtectedObjectChanged
+}
+func (OrchestrationProtectedObjectChanged) metricsEvent() {}
+func (OrchestrationProtectedObjectChanged) MutationID() MutationID {
+	return MutationProtectedObjectChanged
+}
+func (OrchestrationProtectedObjectChanged) SourceID() string { return "protected-objects" }
+func (event OrchestrationProtectedObjectChanged) Validate() error {
+	return validateObjectID(event.ObjectID)
+}
+
+// OrchestrationInitializationWarningChanged records one (ObjectID, reason) warning identity.
+// The current Orchestration lifecycle is append-only; Present=false is supported for a
+// future explicit warning-resolution transition, but no current owner emits one.
+type OrchestrationInitializationWarningChanged struct {
+	ObjectID shared.ObjectID
+	Reason   string
+	Present  bool
+}
+
+func (OrchestrationInitializationWarningChanged) Kind() EventKind {
+	return EventOrchestrationInitializationWarningChanged
+}
+func (OrchestrationInitializationWarningChanged) metricsEvent() {}
+func (OrchestrationInitializationWarningChanged) MutationID() MutationID {
+	return MutationInitializationWarningChanged
+}
+func (OrchestrationInitializationWarningChanged) SourceID() string { return "initialization-warnings" }
+func (event OrchestrationInitializationWarningChanged) Validate() error {
+	if err := validateObjectID(event.ObjectID); err != nil {
+		return err
+	}
+	if event.Reason == "" || !utf8.ValidString(event.Reason) || len(event.Reason) > 1024 || strings.ContainsRune(event.Reason, '\x00') {
+		return fmt.Errorf("%w: invalid initialization warning reason", ErrInvalidInventoryEvent)
 	}
 	return nil
 }
@@ -746,42 +797,6 @@ func (WritebackQueueContributionChanged) MutationID() MutationID {
 func (WritebackQueueContributionChanged) SourceID() string { return "writeback-queue" }
 func (WritebackQueueContributionChanged) metricsEvent()    {}
 func (WritebackQueueContributionChanged) Validate() error  { return nil }
-
-type ProtectedObjectContribution struct {
-	ProtectedObjectEntries uint64
-}
-
-// MetricsMutation: protected-object-changed
-type ProtectedObjectContributionChanged struct {
-	Contribution ProtectedObjectContribution
-}
-
-func (ProtectedObjectContributionChanged) Kind() EventKind { return EventRuntimeContributionChanged }
-func (ProtectedObjectContributionChanged) MutationID() MutationID {
-	return MutationProtectedObjectChanged
-}
-func (ProtectedObjectContributionChanged) SourceID() string { return "protected-objects" }
-func (ProtectedObjectContributionChanged) metricsEvent()    {}
-func (ProtectedObjectContributionChanged) Validate() error  { return nil }
-
-type InitializationWarningContribution struct {
-	InitializationWarnings uint64
-}
-
-// MetricsMutation: initialization-warning-changed
-type InitializationWarningContributionChanged struct {
-	Contribution InitializationWarningContribution
-}
-
-func (InitializationWarningContributionChanged) Kind() EventKind {
-	return EventRuntimeContributionChanged
-}
-func (InitializationWarningContributionChanged) MutationID() MutationID {
-	return MutationInitializationWarningChanged
-}
-func (InitializationWarningContributionChanged) SourceID() string { return "initialization-warnings" }
-func (InitializationWarningContributionChanged) metricsEvent()    {}
-func (InitializationWarningContributionChanged) Validate() error  { return nil }
 
 // MetricsInventoryMutation: physical-file-created
 // PhysicalFileCreated reports a newly committed physical chunk file.

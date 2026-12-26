@@ -62,6 +62,64 @@ func TestOperationAndReadErrorSourcesPublishTypedMetricsEvents(t *testing.T) {
 	}
 }
 
+type lockCheckingMetricsPublisher struct {
+	check  func() error
+	mu     sync.Mutex
+	events []metrics.Event
+}
+
+func (publisher *lockCheckingMetricsPublisher) Publish(_ context.Context, event metrics.Event) error {
+	if err := publisher.check(); err != nil {
+		return err
+	}
+	publisher.mu.Lock()
+	publisher.events = append(publisher.events, event)
+	publisher.mu.Unlock()
+	return nil
+}
+
+func (publisher *lockCheckingMetricsPublisher) snapshot() []metrics.Event {
+	publisher.mu.Lock()
+	defer publisher.mu.Unlock()
+	return append([]metrics.Event(nil), publisher.events...)
+}
+
+func TestProtectedObjectAndInitializationWarningFactsPublishAfterOwnerUnlock(t *testing.T) {
+	layer := &Orchestration{metrics: newRuntimeMetricsSources(), protectedObjects: make(map[shared.ObjectID]struct{})}
+	publisher := &lockCheckingMetricsPublisher{}
+	publisher.check = func() error {
+		if !layer.protectedObjectsMu.TryRLock() {
+			return fmt.Errorf("protected Object owner lock held during Publish")
+		}
+		layer.protectedObjectsMu.RUnlock()
+		if !layer.warningsMu.TryRLock() {
+			return fmt.Errorf("InitializationWarning owner lock held during Publish")
+		}
+		layer.warningsMu.RUnlock()
+		return nil
+	}
+	layer.metricsPublisher = publisher
+	objectID := testID("32345678-9abc-4def-8abc-1234567890ab")
+	layer.addProtected(objectID)
+	layer.addProtected(objectID)
+	layer.addInitializationWarning(objectID, "invalid parent")
+	layer.addInitializationWarning(objectID, "invalid parent")
+	layer.addInitializationWarning(objectID, "unreachable")
+	events := publisher.snapshot()
+	if len(events) != 3 {
+		t.Fatalf("published %d events, want one protection and two distinct warnings", len(events))
+	}
+	if event, ok := events[0].(metrics.OrchestrationProtectedObjectChanged); !ok || event.ObjectID != objectID || !event.Present {
+		t.Fatalf("protected fact = %#v", events[0])
+	}
+	for index, reason := range []string{"invalid parent", "unreachable"} {
+		event, ok := events[index+1].(metrics.OrchestrationInitializationWarningChanged)
+		if !ok || event.ObjectID != objectID || event.Reason != reason || !event.Present {
+			t.Fatalf("warning fact %d = %#v", index, events[index+1])
+		}
+	}
+}
+
 func TestDirectoryEntryFactPublishesAfterParentObjectUnlock(t *testing.T) {
 	parentID, err := shared.NewObjectID()
 	if err != nil {
@@ -97,6 +155,35 @@ func TestDirectoryEntryFactPublishesAfterParentObjectUnlock(t *testing.T) {
 	}
 	if !ok || event.DirectoryEntryIdentity.ParentID != parentID || event.Name != "entry" || event.ObjectID != childID || event.ObjectKind != objectKindFile || !event.Present {
 		t.Fatalf("directory entry event = %#v", events[0])
+	}
+}
+
+func TestMetricsFallbackPublisherSeedsProtectedAndWarningIdentityFacts(t *testing.T) {
+	fixture := newNamespaceFixture(t)
+	if err := fixture.layer.SetMetricsPublisher(nil); err != nil {
+		t.Fatal(err)
+	}
+	fixture.layer.addProtected(fixture.rootID)
+	fixture.layer.addInitializationWarning(fixture.rootID, "fallback bootstrap warning")
+	publisher := &recordingMetricsPublisher{}
+	if err := fixture.layer.SetMetricsPublisher(publisher); err != nil {
+		t.Fatal(err)
+	}
+	var protectedFound, warningFound bool
+	for _, event := range publisher.snapshot() {
+		switch fact := event.(type) {
+		case metrics.OrchestrationProtectedObjectChanged:
+			protectedFound = protectedFound || (fact.ObjectID == fixture.rootID && fact.Present)
+		case metrics.OrchestrationInitializationWarningChanged:
+			warningFound = warningFound || (fact.ObjectID == fixture.rootID && fact.Reason == "fallback bootstrap warning" && fact.Present)
+		case metrics.RuntimeContributionEvent:
+			if fact.MutationID() == metrics.MutationProtectedObjectChanged || fact.MutationID() == metrics.MutationInitializationWarningChanged {
+				t.Fatalf("fallback bootstrap emitted a legacy numeric contribution: %#v", fact)
+			}
+		}
+	}
+	if !protectedFound || !warningFound {
+		t.Fatalf("fallback bootstrap identity facts missing: protected=%v warning=%v", protectedFound, warningFound)
 	}
 }
 

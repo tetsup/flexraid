@@ -4,6 +4,8 @@
     "inventoryMutationCount": 6,
     "queuedEventKinds": [
       "runtime-contribution-replaced",
+      "orchestration-protected-object-changed",
+      "orchestration-initialization-warning-changed",
       "physical-file-created",
       "physical-file-removed-present",
       "physical-file-removed-missing",
@@ -13,7 +15,7 @@
       "operation-completed",
       "read-error-observed"
     ],
-    "runtimeEventPayload": "TypedAffectedFieldContribution",
+    "runtimeEventPayload": "TypedAffectedFieldContributionAndIdentityFacts",
     "cleanupCandidatePayload": "SameEventAsCandidateAggregateReplacement",
     "inventoryEventPayload": "PhysicalFileKey",
     "namespaceUnlinkedPayload": "ObjectID",

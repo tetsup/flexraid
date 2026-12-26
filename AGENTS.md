@@ -777,7 +777,7 @@ frcon
 - [x] Distribution の Object / Stripe reference union、detail projection、bootstrap seed、publisher 接続前 IntegrityError 保留を Reducer 経路へ接続。
 - [x] Physical file removal の状態を mutation boundary で capture。Publish helper 内の sibling Version chunk scan を削除。
 - [x] Distribution の集計・detail テスト、全 Go test、CUE suite、metrics traceability check を実行。
-- [ ] Orchestration の Queue / ProtectedObject / Warning は現状 `RuntimeContributionEvent` + `updateRuntimeSource` 経路。Producer が集計値を組み立てているため、新しい identity/source-fact event への移行が必要。
+- [ ] Orchestration の DeletionQueue / WritebackQueue は現状 `RuntimeContributionEvent` + `updateRuntimeSource` 経路。Queue entry identity の enqueue / dequeue / retry fact へ移行が必要。
 - [x] Orchestration `putObject` / `deleteObject` / `putHeader` / `deleteHeader` を ObjectID membership fact event に移行。Object map と Header map は独立した Reducer identity set を持ち、追加・削除・置換・重複・未登録削除を区別する。
 - [x] Orchestration bootstrap で Object map / Header map の ObjectID 集合を別々に seed し、snapshot 完全性と identity uniqueness を検証し、件数は Reducer が identity から導出。mutation owner map lock 下で event を FIFO queue に enqueue し、Publish / reducer 処理は map lock 解放後に実行。
 - [x] Object / Header の重複追加・置換・重複削除・相互独立性、および Producer が membership transition のみ発行することをテスト。旧 namespace aggregate producer を撤去。
@@ -790,12 +790,16 @@ frcon
 - [x] SymlinkTargetBytes を `OrchestrationSymlinkTargetChanged{ObjectID, TargetBytes, Present}` に移行。Reducer は ObjectID ごとの target length を保持し、追加・置換・削除の集計を差分更新。削除 Producer は旧 length を計算・送信しない。
 - [x] Bootstrap は all-Object shared-lock snapshot から loaded Symlink targets を seed し、Namespace Object map / Header index にない target identity を拒否。NamespaceObjectCount / HeaderIndexEntries / DirectoryEntryCount / SymlinkTargetBytes も初期 identity facts から導出し、Producer numeric source values を使わない。
 - [x] Symlink duplicate / same-length replay / target-length replacement / absent remove / bootstrap seed / seeded unlink、Publish after owner lock release、および CUE create/remove payload validation を追加。旧 `SymlinkTargetContributionChanged` と `captureInitialRuntimeMetricsLocked` の target length 合計走査を削除。Traceability: 16 mutations / 29 event kinds; CUE 292 fixtures。
+- [x] ProtectedObject を `OrchestrationProtectedObjectChanged{ObjectID, Present}` に移行。Reducer は ObjectID identity set を保持し、追加・重複・解除・未登録解除を差分更新。現行 Orchestration には稼働中の解除 producer がないことを確認し、Present=false は将来用として reducer の membership removal / absent no-op を検証。
+- [x] InitializationWarning を `OrchestrationInitializationWarningChanged{ObjectID, Reason, Present}` に移行。identity は ObjectID + reason。完全一致の重複のみ no-op、同一 Object の別 reason は別 warning。現行 Orchestration には稼働中の解消 producer がないことを確認。
+- [x] Bootstrap は ProtectedObjectsMap と warnings slice を各 owner lock 下で snapshot し、Namespace identity facts として seed。Reducer は Object map / Header index 所属、duplicate identity、warning reason、Producer numeric count のゼロを検証し、件数を identity から導出。
+- [x] ProtectedObject / InitializationWarning の duplicate / distinct reason / reducer removal / unknown Object conflict / bootstrap seed / Publish outside owner lock テスト、CUE の duplicate ProtectedObject / duplicate warning / missing Header / numeric contribution / empty reason rejection を追加。旧 numeric contribution event / reducer patch を削除。Traceability: 16 mutations / 31 event kinds; CUE 297 fixtures。
 - [ ] Orchestration の Stripe cache / zero range / cache lock は `replaceFileRuntimeMetrics` が Stripe cache 等を再走査する。個別 mutation site から entry / payload / lock / range fact を発行する必要がある。
 - [ ] Cleanup candidate は `rebuildCleanupCandidateQueue` が候補を再構築して group contribution を発行する。候補 FileKey ごとの source fact と Reducer 側の group/index を実装する必要がある。
-- [ ] Initialization warning の解消経路、ProtectedObject の全解除経路、writeback queue の retry/no-op を branch 単位で突き合わせる。
+- [x] ProtectedObject / InitializationWarning の全 mutation site を repo 全体で突合。ProtectedObject は初期 state 構築時の追加と `addProtected`、InitializationWarning は `addInitializationWarning` の append のみ。稼働中の解除・解消 producer は存在しないことを確認し、架空の解除 branch は追加しない。
 - [ ] IO / Management / Orchestration の全 public operation wrapper と ReadError producer の success/error/early-return exactly-once 監査。
 
-このチェックポイントは Distribution と Orchestration の完了範囲および残件を分離する。全レイヤーの Producer 網羅性を PASS とするものではない。次の作業単位は ProtectedObject と InitializationWarning の追加・解除経路を全 branch で突き合わせること。
+このチェックポイントは Distribution と Orchestration の完了範囲および残件を分離する。全レイヤーの Producer 網羅性を PASS とするものではない。次の作業単位は DeletionQueue / WritebackQueue の identity event 移行。
 
 
 この一覧は `GetMetrics` が公開する全診断メトリクスを、Reducer が保持・更新するために必要なイベントへ完全対応付けるための開発ゲートである。依存関係の正本グラフは `spec/metrics-dependency-graph.md` とし、各 API leaf field から Reducer state / Apply handler / Event kind・payload / 全 mutation producer / bootstrap seed / API projection / semantic test までを辿れる状態にする。イベント発行実装・Reducer実装・GetMetrics接続の各工程は、このグラフの未接続 edge を順に閉じる。
@@ -834,8 +838,8 @@ frcon
 | `CleanupCandidates[].FileBytes` | `CleanupCandidateGroupChanged` | 同上 | 同上 |
 | `CleanupCandidates[].ReclaimableBytes` | `CleanupCandidateGroupChanged` | 同上 | 同上 |
 | `RuntimeMemory.WritebackQueueEntries` | `WritebackQueueEntryChanged` | queue entry identity, `present` | writeback queue entry の追加・除去時 |
-| `RuntimeMemory.ProtectedObjectEntries` | `ProtectedObjectChanged` | `ObjectID`, `present` | Cleanup 保護 Object の追加・解除時 |
-| `RuntimeMemory.InitializationWarnings` | `InitializationWarningChanged` | warning identity (対象 Object / warning kind), `present` | warning の追加・解消時 |
+| `RuntimeMemory.ProtectedObjectEntries` | `OrchestrationProtectedObjectChanged` | `ObjectID`, `Present` | `addProtected` の新規追加時。現行 runtime lifecycle に解除 producer はない |
+| `RuntimeMemory.InitializationWarnings` | `OrchestrationInitializationWarningChanged` | `ObjectID`, `Reason`, `Present` | `addInitializationWarning` の新規 identity 追加時。現行 runtime lifecycle に解消 producer はない |
 | `RuntimeMemory.RecoverableMissingFiles` | `PhysicalFileMissingClassificationChanged` | `FileKey`, `DriveID`/`DriveIndex`, old/new classification (`unknown`, `recoverable`, `unrecoverable`, `present`, `removed`) | 物理 FileKey の欠損・復旧・削除、または recoverability の変化時 |
 | `RuntimeMemory.UnrecoverableMissingFiles` | `PhysicalFileMissingClassificationChanged` | 同上 | 同上 |
 | `RecoverableMissingFileCount` | `PhysicalFileMissingClassificationChanged` | 同上 | 同上 |

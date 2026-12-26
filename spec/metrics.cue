@@ -62,6 +62,12 @@ import "list"
 	targetBytes: int & >0
 })
 
+#MetricsInitializationWarningIdentity: close({
+	objectID: string & !=""
+	reason: string & !="" & =~"^[^\\x00]+$"
+	_reasonLength: len(reason) <= 1024
+})
+
 #MetricsContribution: close({
 	sourceID: string & !=""
 	values:   #MetricsRuntimeValues
@@ -71,6 +77,8 @@ import "list"
 	headerIndexObjectIDs: [...string]
 	directoryEntries: [...#MetricsDirectoryEntryIdentity]
 	symlinkTargets: [...#MetricsSymlinkTargetIdentity]
+	protectedObjectIDs: [...string]
+	initializationWarnings: [...#MetricsInitializationWarningIdentity]
 	namespaceIdentitySnapshotComplete?: bool
 })
 
@@ -95,7 +103,7 @@ import "list"
 		"stripeCacheEntries", "stripeCacheDataBytes", "zeroStripeRangeCount",
 		"stripeCacheLockEntries", "deletionQueueEntries", "cleanupCandidateCount",
 		"cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes",
-		"writebackQueueEntries", "protectedObjectEntries", "initializationWarnings",
+		"writebackQueueEntries",
 	]
 	aggregate: {
 		for field in runtimeFields {
@@ -105,6 +113,8 @@ import "list"
 		headerIndexEntries:        list.Sum([for _, item in contributions {len(item.headerIndexObjectIDs)}])
 		directoryEntryCount:       list.Sum([for _, item in contributions {len(item.directoryEntries)}])
 		symlinkTargetBytes:        list.Sum([for _, item in contributions {list.Sum([for _, target in item.symlinkTargets {target.targetBytes}])}])
+		protectedObjectEntries:   list.Sum([for _, item in contributions {len(item.protectedObjectIDs)}])
+		initializationWarnings:   list.Sum([for _, item in contributions {len(item.initializationWarnings)}])
 		recoverableMissingFiles:   inventory.recoverableMissingFiles
 		unrecoverableMissingFiles: inventory.unrecoverableMissingFiles
 	}
@@ -113,19 +123,25 @@ import "list"
 	for _, item in contributions {
 		if item.sourceID == "namespace" {
 			_namespaceSnapshotComplete: true & (item.namespaceIdentitySnapshotComplete == true)
-			_namespaceAggregateValuesZero: true & (item.values.namespaceObjectCount == 0 && item.values.headerIndexEntries == 0 && item.values.directoryEntryCount == 0 && item.values.symlinkTargetBytes == 0)
+			_namespaceAggregateValuesZero: true & (item.values.namespaceObjectCount == 0 && item.values.headerIndexEntries == 0 && item.values.directoryEntryCount == 0 && item.values.symlinkTargetBytes == 0 && item.values.protectedObjectEntries == 0 && item.values.initializationWarnings == 0)
 			let objectIDs = {for _, id in item.namespaceObjectIDs {(id): true}}
 			let headerIDs = {for _, id in item.headerIndexObjectIDs {(id): true}}
 			let symlinkIDs = {for _, target in item.symlinkTargets {(target.objectID): true}}
 			_uniqueSymlinkTargetIDs: len(symlinkIDs) == len(item.symlinkTargets)
+			let protectedIDs = {for _, id in item.protectedObjectIDs {(id): true}}
+			let warningIDs = {for _, warning in item.initializationWarnings {("\(warning.objectID)|\(warning.reason)"): true}}
+			_uniqueProtectedObjectIDs: len(protectedIDs) == len(item.protectedObjectIDs)
+			_uniqueInitializationWarnings: len(warningIDs) == len(item.initializationWarnings)
+			for _, id in item.protectedObjectIDs { _protectedObjectExists: true & objectIDs[id] }
+			for _, warning in item.initializationWarnings { _warningObjectExists: true & objectIDs[warning.objectID] & headerIDs[warning.objectID] }
 			for _, target in item.symlinkTargets {
 				_targetObjectExists: true & objectIDs[target.objectID]
 				_targetHeaderExists: true & headerIDs[target.objectID]
 			}
 		}
 		if item.sourceID != "namespace" {
-			_nonNamespaceIdentityArraysEmpty: true & (len(item.namespaceObjectIDs) == 0 && len(item.headerIndexObjectIDs) == 0 && len(item.directoryEntries) == 0 && len(item.symlinkTargets) == 0)
-			_nonNamespaceIdentityAggregatesZero: true & (item.values.namespaceObjectCount == 0 && item.values.headerIndexEntries == 0 && item.values.directoryEntryCount == 0 && item.values.symlinkTargetBytes == 0)
+			_nonNamespaceIdentityArraysEmpty: true & (len(item.namespaceObjectIDs) == 0 && len(item.headerIndexObjectIDs) == 0 && len(item.directoryEntries) == 0 && len(item.symlinkTargets) == 0 && len(item.protectedObjectIDs) == 0 && len(item.initializationWarnings) == 0)
+			_nonNamespaceIdentityAggregatesZero: true & (item.values.namespaceObjectCount == 0 && item.values.headerIndexEntries == 0 && item.values.directoryEntryCount == 0 && item.values.symlinkTargetBytes == 0 && item.values.protectedObjectEntries == 0 && item.values.initializationWarnings == 0)
 		}
 	}
 }
@@ -146,7 +162,7 @@ import "list"
 		"stripeCacheEntries", "stripeCacheDataBytes", "zeroStripeRangeCount",
 		"stripeCacheLockEntries", "deletionQueueEntries", "cleanupCandidateCount",
 		"cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes",
-		"writebackQueueEntries", "protectedObjectEntries", "initializationWarnings",
+		"writebackQueueEntries",
 	]
 	aggregate: {
 		for field in runtimeFields {
@@ -156,6 +172,8 @@ import "list"
 		headerIndexEntries:        list.Sum([for _, item in contributions {len(item.headerIndexObjectIDs)}])
 		directoryEntryCount:       list.Sum([for _, item in contributions {len(item.directoryEntries)}])
 		symlinkTargetBytes:        list.Sum([for _, item in contributions {list.Sum([for _, target in item.symlinkTargets {target.targetBytes}])}])
+		protectedObjectEntries:   list.Sum([for _, item in contributions {len(item.protectedObjectIDs)}])
+		initializationWarnings:   list.Sum([for _, item in contributions {len(item.initializationWarnings)}])
 		recoverableMissingFiles:   inventoryAggregate.recoverableMissingFiles
 		unrecoverableMissingFiles: inventoryAggregate.unrecoverableMissingFiles
 	}
@@ -164,19 +182,25 @@ import "list"
 	for _, item in contributions {
 		if item.sourceID == "namespace" {
 			_namespaceSnapshotComplete: true & (item.namespaceIdentitySnapshotComplete == true)
-			_namespaceAggregateValuesZero: true & (item.values.namespaceObjectCount == 0 && item.values.headerIndexEntries == 0 && item.values.directoryEntryCount == 0 && item.values.symlinkTargetBytes == 0)
+			_namespaceAggregateValuesZero: true & (item.values.namespaceObjectCount == 0 && item.values.headerIndexEntries == 0 && item.values.directoryEntryCount == 0 && item.values.symlinkTargetBytes == 0 && item.values.protectedObjectEntries == 0 && item.values.initializationWarnings == 0)
 			let objectIDs = {for _, id in item.namespaceObjectIDs {(id): true}}
 			let headerIDs = {for _, id in item.headerIndexObjectIDs {(id): true}}
 			let symlinkIDs = {for _, target in item.symlinkTargets {(target.objectID): true}}
 			_uniqueSymlinkTargetIDs: len(symlinkIDs) == len(item.symlinkTargets)
+			let protectedIDs = {for _, id in item.protectedObjectIDs {(id): true}}
+			let warningIDs = {for _, warning in item.initializationWarnings {("\(warning.objectID)|\(warning.reason)"): true}}
+			_uniqueProtectedObjectIDs: len(protectedIDs) == len(item.protectedObjectIDs)
+			_uniqueInitializationWarnings: len(warningIDs) == len(item.initializationWarnings)
+			for _, id in item.protectedObjectIDs { _protectedObjectExists: true & objectIDs[id] }
+			for _, warning in item.initializationWarnings { _warningObjectExists: true & objectIDs[warning.objectID] & headerIDs[warning.objectID] }
 			for _, target in item.symlinkTargets {
 				_targetObjectExists: true & objectIDs[target.objectID]
 				_targetHeaderExists: true & headerIDs[target.objectID]
 			}
 		}
 		if item.sourceID != "namespace" {
-			_nonNamespaceIdentityArraysEmpty: true & (len(item.namespaceObjectIDs) == 0 && len(item.headerIndexObjectIDs) == 0 && len(item.directoryEntries) == 0 && len(item.symlinkTargets) == 0)
-			_nonNamespaceIdentityAggregatesZero: true & (item.values.namespaceObjectCount == 0 && item.values.headerIndexEntries == 0 && item.values.directoryEntryCount == 0 && item.values.symlinkTargetBytes == 0)
+			_nonNamespaceIdentityArraysEmpty: true & (len(item.namespaceObjectIDs) == 0 && len(item.headerIndexObjectIDs) == 0 && len(item.directoryEntries) == 0 && len(item.symlinkTargets) == 0 && len(item.protectedObjectIDs) == 0 && len(item.initializationWarnings) == 0)
+			_nonNamespaceIdentityAggregatesZero: true & (item.values.namespaceObjectCount == 0 && item.values.headerIndexEntries == 0 && item.values.directoryEntryCount == 0 && item.values.symlinkTargetBytes == 0 && item.values.protectedObjectEntries == 0 && item.values.initializationWarnings == 0)
 		}
 	}
 	let cleanupSources = [for _, item in contributions if item.sourceID == "cleanup-candidates" {item}]
@@ -208,11 +232,11 @@ import "list"
 	"protected-object-changed" | "initialization-warning-changed"
 
 #MetricsMutation: close({
-	eventKind:      #MetricsRuntimeEventKind | "orchestration-symlink-target-changed"
+	eventKind:      #MetricsRuntimeEventKind | "orchestration-symlink-target-changed" | "orchestration-protected-object-changed" | "orchestration-initialization-warning-changed"
 	detectionPoint: string & !=""
 	eventSource:    string & !=""
 	sourceIdentity: string & !=""
-	payloadKind:    "AffectedFieldContribution" | "AffectedFieldContributionAndCandidateList" | "ObjectIdentityAndTargetLength"
+	payloadKind:    "AffectedFieldContribution" | "AffectedFieldContributionAndCandidateList" | "ObjectIdentityAndTargetLength" | "ObjectIdentityMembership" | "ObjectIdentityAndReasonMembership"
 	updateOwner:    "Metrics.EventReducer"
 	affectedFields: [...#MetricsField]
 	updatedFields: [...#MetricsField]
@@ -300,20 +324,20 @@ import "list"
 			updatedFields: ["writebackQueueEntries"]
 		}
 		"protected-object-changed": #MetricsMutation & {
-			eventKind:      #MetricsRuntimeEventKind
-			detectionPoint: "Object inserted into or removed from protected-object set"
-			eventSource:    "Orchestration protected-object set mutation commit boundaries"
+			eventKind:      "orchestration-protected-object-changed"
+			detectionPoint: "ObjectID inserted into protected-object set"
+			eventSource:    "Orchestration.addProtected; current lifecycle has no in-process release branch"
 			sourceIdentity: "protected-objects"
-			payloadKind:    "AffectedFieldContribution"
+			payloadKind:    "ObjectIdentityMembership"
 			affectedFields: ["protectedObjectEntries"]
 			updatedFields: ["protectedObjectEntries"]
 		}
 		"initialization-warning-changed": #MetricsMutation & {
-			eventKind:      #MetricsRuntimeEventKind
-			detectionPoint: "Initialization warning appended or cleared"
-			eventSource:    "Orchestration initialization warning mutation commit boundaries"
+			eventKind:      "orchestration-initialization-warning-changed"
+			detectionPoint: "(ObjectID, reason) warning identity inserted"
+			eventSource:    "Orchestration.addInitializationWarning; current lifecycle has no in-process resolution branch"
 			sourceIdentity: "initialization-warnings"
-			payloadKind:    "AffectedFieldContribution"
+			payloadKind:    "ObjectIdentityAndReasonMembership"
 			affectedFields: ["initializationWarnings"]
 			updatedFields: ["initializationWarnings"]
 		}
@@ -426,27 +450,22 @@ import "list"
 	contribution: #MetricsWritebackQueueContribution
 })
 
-#MetricsProtectedObjectContribution: close({
-	protectedObjectEntries: int & >=0
-})
 #MetricsProtectedObjectEvent: close({
-	eventKind:    #MetricsRuntimeEventKind
-	mutationID:   "protected-object-changed"
-	sourceID:     "protected-objects"
-	contribution: #MetricsProtectedObjectContribution
-})
-
-#MetricsInitializationWarningContribution: close({
-	initializationWarnings: int & >=0
+	eventKind: "orchestration-protected-object-changed"
+	mutationID: "protected-object-changed"
+	objectID: string & !=""
+	present: bool
 })
 #MetricsInitializationWarningEvent: close({
-	eventKind:    #MetricsRuntimeEventKind
-	mutationID:   "initialization-warning-changed"
-	sourceID:     "initialization-warnings"
-	contribution: #MetricsInitializationWarningContribution
+	eventKind: "orchestration-initialization-warning-changed"
+	mutationID: "initialization-warning-changed"
+	objectID: string & !=""
+	reason: string & !="" & =~"^[^\\x00]+$"
+	_reasonLength: len(reason) <= 1024
+	present: bool
 })
 
-#MetricsRuntimeContributionEvent: #MetricsNamespaceObjectEvent | #MetricsStripeCacheEntryEvent | #MetricsZeroRangeEvent | #MetricsCacheLockEvent | #MetricsDeletionQueueEvent | #MetricsCleanupCandidateEvent | #MetricsWritebackQueueEvent | #MetricsProtectedObjectEvent | #MetricsInitializationWarningEvent
+#MetricsRuntimeContributionEvent: #MetricsNamespaceObjectEvent | #MetricsStripeCacheEntryEvent | #MetricsZeroRangeEvent | #MetricsCacheLockEvent | #MetricsDeletionQueueEvent | #MetricsCleanupCandidateEvent | #MetricsWritebackQueueEvent
 
 // Reducer application record: the old contribution is read from reducer-owned
 // state and paired with the event's new contribution. Delivery may be repeated,
@@ -468,7 +487,7 @@ import "list"
 		"stripeCacheEntries", "stripeCacheDataBytes", "zeroStripeRangeCount",
 		"stripeCacheLockEntries", "deletionQueueEntries", "cleanupCandidateCount",
 		"cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes",
-		"writebackQueueEntries", "protectedObjectEntries", "initializationWarnings",
+		"writebackQueueEntries",
 	]
 	for _, field in allFields {
 		if !list.Contains(affectedFields, field) {
@@ -538,21 +557,7 @@ import "list"
 	affectedFields: ["writebackQueueEntries"]
 	after: {writebackQueueEntries: event.contribution.writebackQueueEntries}
 }
-#MetricsProtectedObjectDelta: #MetricsDeltaBase & {
-	event:      #MetricsProtectedObjectEvent
-	mutationID: event.mutationID
-	sourceID:   event.sourceID
-	affectedFields: ["protectedObjectEntries"]
-	after: {protectedObjectEntries: event.contribution.protectedObjectEntries}
-}
-#MetricsInitializationWarningDelta: #MetricsDeltaBase & {
-	event:      #MetricsInitializationWarningEvent
-	mutationID: event.mutationID
-	sourceID:   event.sourceID
-	affectedFields: ["initializationWarnings"]
-	after: {initializationWarnings: event.contribution.initializationWarnings}
-}
-#MetricsDeltaEvent: #MetricsNamespaceObjectDelta | #MetricsStripeCacheEntryDelta | #MetricsZeroRangeDelta | #MetricsCacheLockDelta | #MetricsDeletionQueueDelta | #MetricsCleanupCandidateDelta | #MetricsWritebackQueueDelta | #MetricsProtectedObjectDelta | #MetricsInitializationWarningDelta
+#MetricsDeltaEvent: #MetricsNamespaceObjectDelta | #MetricsStripeCacheEntryDelta | #MetricsZeroRangeDelta | #MetricsCacheLockDelta | #MetricsDeletionQueueDelta | #MetricsCleanupCandidateDelta | #MetricsWritebackQueueDelta
 
 // Reducer eagerly updates the retained final aggregate on every accepted event.
 // GetMetrics only reads that aggregate; it never evaluates pending deltas.
@@ -986,7 +991,7 @@ import "list"
 	}
 }
 
-#MetricsQueuedEvent: #MetricsRuntimeContributionEvent | #MetricsInventoryEvent | #MetricsNamespaceUnlinkedEvent | #MetricsOperationEvent | #MetricsReadErrorEvent
+#MetricsQueuedEvent: #MetricsRuntimeContributionEvent | #MetricsProtectedObjectEvent | #MetricsInitializationWarningEvent | #MetricsInventoryEvent | #MetricsNamespaceUnlinkedEvent | #MetricsOperationEvent | #MetricsReadErrorEvent
 
 // This is the queue/reducer envelope in pkg/metrics/inventory.go.
 #MetricsQueuedEventEnvelope: close({
@@ -1074,8 +1079,8 @@ import "list"
 	missingContributionSourceID: "Metrics.InventoryAggregate"
 	runtimeMutationCount:        len(#MetricsMutationCoverage.mutations)
 	inventoryMutationCount:      len(#MetricsInventoryMutationCoverage.mutations)
-	queuedEventKinds: ["runtime-contribution-replaced", "physical-file-created", "physical-file-removed-present", "physical-file-removed-missing", "physical-file-read-failed", "physical-file-restored", "namespace-unlinked", "operation-completed", "read-error-observed"]
-	runtimeEventPayload:         "TypedAffectedFieldContribution"
+	queuedEventKinds: ["runtime-contribution-replaced", "orchestration-protected-object-changed", "orchestration-initialization-warning-changed", "physical-file-created", "physical-file-removed-present", "physical-file-removed-missing", "physical-file-read-failed", "physical-file-restored", "namespace-unlinked", "operation-completed", "read-error-observed"]
+	runtimeEventPayload:         "TypedAffectedFieldContributionAndIdentityFacts"
 	cleanupCandidatePayload:     "SameEventAsCandidateAggregateReplacement"
 	inventoryEventPayload:       "PhysicalFileKey"
 	namespaceUnlinkedPayload:    "ObjectID"

@@ -80,18 +80,6 @@ func TestRuntimeContributionEventContract(t *testing.T) {
 			mutationID: MutationWritebackQueueChanged,
 			sourceID:   "writeback-queue",
 		},
-		{
-			name:       "protected object",
-			event:      ProtectedObjectContributionChanged{Contribution: ProtectedObjectContribution{ProtectedObjectEntries: 1}},
-			mutationID: MutationProtectedObjectChanged,
-			sourceID:   "protected-objects",
-		},
-		{
-			name:       "initialization warning",
-			event:      InitializationWarningContributionChanged{Contribution: InitializationWarningContribution{InitializationWarnings: 1}},
-			mutationID: MutationInitializationWarningChanged,
-			sourceID:   "initialization-warnings",
-		},
 	}
 
 	for _, test := range tests {
@@ -266,6 +254,35 @@ func TestOrchestrationSymlinkTargetEventValidatesCreateAndRemovalPayloads(t *tes
 	}
 }
 
+// MetricsEventContractTest: orchestration-protected-object-changed
+// MetricsEventContractTest: orchestration-initialization-warning-changed
+func TestOrchestrationProtectionAndWarningEventsValidateIdentityFacts(t *testing.T) {
+	objectID := mustMetricsObjectID(t)
+	valid := []ValidatableEvent{
+		OrchestrationProtectedObjectChanged{ObjectID: objectID, Present: true},
+		OrchestrationProtectedObjectChanged{ObjectID: objectID, Present: false},
+		OrchestrationInitializationWarningChanged{ObjectID: objectID, Reason: "invalid namespace entry", Present: true},
+		OrchestrationInitializationWarningChanged{ObjectID: objectID, Reason: "invalid namespace entry", Present: false},
+	}
+	for _, event := range valid {
+		if err := event.Validate(); err != nil {
+			t.Fatalf("valid identity fact %T rejected: %v", event, err)
+		}
+	}
+	invalid := []OrchestrationInitializationWarningChanged{
+		{ObjectID: objectID},
+		{ObjectID: objectID, Reason: ""},
+		{ObjectID: objectID, Reason: strings.Repeat("x", 1025)},
+		{ObjectID: objectID, Reason: "bad\x00reason"},
+		{Reason: "missing ObjectID"},
+	}
+	for _, event := range invalid {
+		if err := event.Validate(); err == nil {
+			t.Fatalf("invalid warning fact accepted: %+v", event)
+		}
+	}
+}
+
 func TestTypedEventPayloadFieldCoverage(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -281,8 +298,8 @@ func TestTypedEventPayloadFieldCoverage(t *testing.T) {
 		{"DeletionQueueEvent", reflect.TypeOf(DeletionQueueContributionChanged{}), []string{"contribution"}},
 		{"CleanupCandidateEvent", reflect.TypeOf(CleanupCandidateContributionChanged{}), []string{"contribution", "cleanupCandidates"}},
 		{"WritebackQueueEvent", reflect.TypeOf(WritebackQueueContributionChanged{}), []string{"contribution"}},
-		{"ProtectedObjectEvent", reflect.TypeOf(ProtectedObjectContributionChanged{}), []string{"contribution"}},
-		{"InitializationWarningEvent", reflect.TypeOf(InitializationWarningContributionChanged{}), []string{"contribution"}},
+		{"ProtectedObjectEvent", reflect.TypeOf(OrchestrationProtectedObjectChanged{}), []string{"objectID", "present"}},
+		{"InitializationWarningEvent", reflect.TypeOf(OrchestrationInitializationWarningChanged{}), []string{"objectID", "reason", "present"}},
 		{"PhysicalFileCreatedEvent", reflect.TypeOf(PhysicalFileCreated{}), []string{"fileKey"}},
 		{"PhysicalFileRemovedPresentEvent", reflect.TypeOf(PhysicalFileRemoved{}), []string{"fileKey"}},
 		{"PhysicalFileRemovedMissingEvent", reflect.TypeOf(PhysicalFileRemovedMissing{}), []string{"fileKey"}},
@@ -336,7 +353,7 @@ func TestRuntimeValueAndReducerRecordFieldCoverage(t *testing.T) {
 		{
 			name:   "RuntimeContribution",
 			typeOf: reflect.TypeOf(RuntimeContribution{}),
-			want:   []string{"sourceID", "values", "cleanupCandidates", "namespaceObjectIDs", "headerIndexObjectIDs", "directoryEntries", "symlinkTargets", "namespaceIdentitySnapshotComplete"},
+			want:   []string{"sourceID", "values", "cleanupCandidates", "namespaceObjectIDs", "headerIndexObjectIDs", "directoryEntries", "symlinkTargets", "protectedObjectIDs", "initializationWarnings", "namespaceIdentitySnapshotComplete"},
 		},
 		{
 			name:   "NamespaceObjectContribution",
@@ -378,16 +395,6 @@ func TestRuntimeValueAndReducerRecordFieldCoverage(t *testing.T) {
 			name:   "WritebackQueueContribution",
 			typeOf: reflect.TypeOf(WritebackQueueContribution{}),
 			want:   []string{"writebackQueueEntries"},
-		},
-		{
-			name:   "ProtectedObjectContribution",
-			typeOf: reflect.TypeOf(ProtectedObjectContribution{}),
-			want:   []string{"protectedObjectEntries"},
-		},
-		{
-			name:   "InitializationWarningContribution",
-			typeOf: reflect.TypeOf(InitializationWarningContribution{}),
-			want:   []string{"initializationWarnings"},
 		},
 		{
 			name:   "RuntimeAggregate",

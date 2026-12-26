@@ -185,6 +185,23 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 	layer.metrics.mu.Unlock()
 
 	objects := layer.snapshotObjects()
+	protectedSnapshot := layer.snapshotProtected()
+	protectedObjectIDs := make([]shared.ObjectID, 0, len(protectedSnapshot))
+	for objectID := range protectedSnapshot {
+		protectedObjectIDs = append(protectedObjectIDs, objectID)
+	}
+	sort.Slice(protectedObjectIDs, func(i, j int) bool { return protectedObjectIDs[i].String() < protectedObjectIDs[j].String() })
+	warningSnapshot := layer.snapshotInitializationWarnings()
+	initializationWarnings := make([]metrics.InitializationWarningIdentity, 0, len(warningSnapshot))
+	for _, warning := range warningSnapshot {
+		initializationWarnings = append(initializationWarnings, metrics.InitializationWarningIdentity{ObjectID: warning.objectID, Reason: warning.reason})
+	}
+	sort.Slice(initializationWarnings, func(i, j int) bool {
+		if initializationWarnings[i].ObjectID != initializationWarnings[j].ObjectID {
+			return initializationWarnings[i].ObjectID.String() < initializationWarnings[j].ObjectID.String()
+		}
+		return initializationWarnings[i].Reason < initializationWarnings[j].Reason
+	})
 	namespaceObjectIDs := make([]shared.ObjectID, 0, len(objects))
 	for objectID := range objects {
 		namespaceObjectIDs = append(namespaceObjectIDs, objectID)
@@ -238,6 +255,8 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 				contribution.HeaderIndexObjectIDs = append([]shared.ObjectID(nil), headerIndexObjectIDs...)
 				contribution.DirectoryEntries = append([]metrics.DirectoryEntryIdentity(nil), directoryEntries...)
 				contribution.SymlinkTargets = append([]metrics.SymlinkTargetIdentity(nil), symlinkTargets...)
+				contribution.ProtectedObjectIDs = append([]shared.ObjectID(nil), protectedObjectIDs...)
+				contribution.InitializationWarnings = append([]metrics.InitializationWarningIdentity(nil), initializationWarnings...)
 			}
 			if sourceID == "cleanup-candidates" {
 				contribution.CleanupCandidates = make([]metrics.CleanupCandidate, 0, len(cleanupCandidateSnapshot))
@@ -263,7 +282,7 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 			return fmt.Errorf("initialize Orchestration runtime Metrics state: %w", err)
 		}
 	} else {
-		initialEvents := make([]metrics.Event, 0, len(contributions)+len(namespaceObjectIDs)+len(headerIndexObjectIDs)+len(directoryEntries)+len(symlinkTargets))
+		initialEvents := make([]metrics.Event, 0, len(contributions)+len(namespaceObjectIDs)+len(headerIndexObjectIDs)+len(directoryEntries)+len(symlinkTargets)+len(protectedObjectIDs)+len(initializationWarnings))
 		for _, objectID := range namespaceObjectIDs {
 			initialEvents = append(initialEvents, metrics.OrchestrationObjectMembershipChanged{ObjectID: objectID, Present: true})
 		}
@@ -276,6 +295,12 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 		for _, entry := range directoryEntries {
 			initialEvents = append(initialEvents, metrics.OrchestrationDirectoryEntryChanged{DirectoryEntryIdentity: entry, Present: true})
 		}
+		for _, objectID := range protectedObjectIDs {
+			initialEvents = append(initialEvents, metrics.OrchestrationProtectedObjectChanged{ObjectID: objectID, Present: true})
+		}
+		for _, warning := range initializationWarnings {
+			initialEvents = append(initialEvents, metrics.OrchestrationInitializationWarningChanged{ObjectID: warning.ObjectID, Reason: warning.Reason, Present: true})
+		}
 		for sourceID, value := range contributions {
 			mutations := []metrics.MutationID{}
 			switch {
@@ -287,10 +312,6 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 				mutations = []metrics.MutationID{metrics.MutationCleanupCandidateChanged}
 			case sourceID == "writeback-queue":
 				mutations = []metrics.MutationID{metrics.MutationWritebackQueueChanged}
-			case sourceID == "protected-objects":
-				mutations = []metrics.MutationID{metrics.MutationProtectedObjectChanged}
-			case sourceID == "initialization-warnings":
-				mutations = []metrics.MutationID{metrics.MutationInitializationWarningChanged}
 			case strings.HasPrefix(sourceID, "file-cache:"):
 				mutations = []metrics.MutationID{metrics.MutationStripeCacheEntryChanged}
 			case strings.HasPrefix(sourceID, "file-zero-ranges:"):

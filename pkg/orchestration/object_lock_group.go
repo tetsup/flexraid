@@ -640,11 +640,22 @@ func (layer *Orchestration) addProtected(id shared.ObjectID) {
 		layer.protectedObjects = make(map[shared.ObjectID]struct{})
 	}
 	layer.protectedObjects[id] = struct{}{}
+	if !existed {
+		layer.enqueueRuntimeFactEventLocked(metrics.OrchestrationProtectedObjectChanged{ObjectID: id, Present: true})
+	}
 	layer.protectedObjectsMu.Unlock()
-	if !existed && layer.metrics != nil {
-		layer.updateRuntimeSource("protected-objects", metrics.MutationProtectedObjectChanged, func(memory *RuntimeMemoryMetrics) { memory.ProtectedObjectEntries++ })
+	if !existed {
+		layer.dispatchPendingRuntimeMetricsEvents()
 	}
 }
+
+// protectedCount is an Inspect / startup diagnostic projection, not a Metrics Producer.
+func (layer *Orchestration) protectedCount() int {
+	layer.protectedObjectsMu.RLock()
+	defer layer.protectedObjectsMu.RUnlock()
+	return len(layer.protectedObjects)
+}
+
 func (layer *Orchestration) snapshotProtected() map[shared.ObjectID]struct{} {
 	layer.protectedObjectsMu.RLock()
 	defer layer.protectedObjectsMu.RUnlock()
@@ -653,11 +664,6 @@ func (layer *Orchestration) snapshotProtected() map[shared.ObjectID]struct{} {
 		result[id] = struct{}{}
 	}
 	return result
-}
-func (layer *Orchestration) protectedCount() int {
-	layer.protectedObjectsMu.RLock()
-	defer layer.protectedObjectsMu.RUnlock()
-	return len(layer.protectedObjects)
 }
 
 // [OrchestrationMapSynchronization]

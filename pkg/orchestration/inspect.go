@@ -86,13 +86,19 @@ func (layer *Orchestration) addInitializationWarning(id shared.ObjectID, reason 
 		}
 	}
 	layer.warnings = append(layer.warnings, initializationWarning{objectID: id, reason: reason})
+	layer.enqueueRuntimeFactEventLocked(metrics.OrchestrationInitializationWarningChanged{ObjectID: id, Reason: reason, Present: true})
 	layer.warningsMu.Unlock()
-	if layer.metrics != nil {
-		layer.updateRuntimeSource("initialization-warnings", metrics.MutationInitializationWarningChanged, func(memory *RuntimeMemoryMetrics) { memory.InitializationWarnings++ })
-	}
+	layer.dispatchPendingRuntimeMetricsEvents()
 	if layer.logger != nil {
 		layer.logger.Warn("orchestration initialization skipped inconsistent object", "object_id", id.String(), "reason", reason)
 	}
+}
+
+// initializationWarningCount is an Inspect / startup diagnostic projection, not a Metrics Producer.
+func (layer *Orchestration) initializationWarningCount() int {
+	layer.warningsMu.RLock()
+	defer layer.warningsMu.RUnlock()
+	return len(layer.warnings)
 }
 
 func (layer *Orchestration) hasInitializationWarning(id shared.ObjectID) bool {
@@ -110,12 +116,6 @@ func (layer *Orchestration) snapshotInitializationWarnings() []initializationWar
 	layer.warningsMu.RLock()
 	defer layer.warningsMu.RUnlock()
 	return append([]initializationWarning(nil), layer.warnings...)
-}
-
-func (layer *Orchestration) initializationWarningCount() int {
-	layer.warningsMu.RLock()
-	defer layer.warningsMu.RUnlock()
-	return len(layer.warnings)
 }
 
 // [HardLinkCount]
