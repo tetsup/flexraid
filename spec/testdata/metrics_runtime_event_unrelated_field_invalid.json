@@ -1,12 +1,8 @@
 {
   "event": {
-    "eventKind": "runtime-contribution-replaced",
-    "mutationID": "namespace-object-created-removed",
-    "sourceID": "namespace",
-    "contribution": {
-      "namespaceObjectCount": 1,
-      "headerIndexEntries": 1,
-      "directoryEntryCount": 1
-    }
+    "eventKind": "orchestration-object-membership-changed",
+    "objectID": "123e4567-e89b-42d3-a456-426614174000",
+    "present": true,
+    "directoryEntryCount": 1
   }
 }

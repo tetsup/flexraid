@@ -160,14 +160,12 @@ func TestProtectedObjectAndInitializationWarningFactsAreReducedAndBootstrapped(t
 	if got.RuntimeMemory.ProtectedObjectEntries != 1 || got.RuntimeMemory.InitializationWarnings != 2 {
 		t.Fatalf("live identity-derived metrics = protected %d warnings %d, want 1/2", got.RuntimeMemory.ProtectedObjectEntries, got.RuntimeMemory.InitializationWarnings)
 	}
-	layer.updateRuntimeSource("protected-objects", metrics.MutationProtectedObjectChanged, func(memory *RuntimeMemoryMetrics) { memory.ProtectedObjectEntries += 99 })
-	layer.updateRuntimeSource("initialization-warnings", metrics.MutationInitializationWarningChanged, func(memory *RuntimeMemoryMetrics) { memory.InitializationWarnings += 99 })
 	layer.metrics.mu.RLock()
-	_, protectedContributionExists := layer.metrics.contributions["protected-objects"]
-	_, warningContributionExists := layer.metrics.contributions["initialization-warnings"]
+	_, protectedSourceExists := layer.metrics.sourceIDs["protected-objects"]
+	_, warningSourceExists := layer.metrics.sourceIDs["initialization-warnings"]
 	layer.metrics.mu.RUnlock()
-	if protectedContributionExists || warningContributionExists {
-		t.Fatal("identity metrics still retain numeric Producer contributions")
+	if protectedSourceExists || warningSourceExists {
+		t.Fatal("identity-only metrics source list unexpectedly contains aggregate-only sources")
 	}
 	if got.RuntimeMemory.ProtectedObjectEntries != 1 || got.RuntimeMemory.InitializationWarnings != 2 {
 		t.Fatalf("legacy numeric update changed identity-derived metrics: %+v", got.RuntimeMemory)
@@ -296,19 +294,9 @@ func TestSymlinkTargetFactPublishesIdentityAndLengthAfterOwnerUnlock(t *testing.
 		if ok && fact.ObjectID == created.ObjectID && fact.Present && fact.TargetBytes == uint64(len(target)) {
 			found = true
 		}
-		if _, legacy := event.(metrics.RuntimeContributionEvent); legacy && event.Kind() == metrics.EventRuntimeContributionChanged {
-			t.Fatalf("Symlink mutation published legacy runtime contribution: %#v", event)
-		}
 	}
 	if !found {
 		t.Fatalf("Symlink target fact not published: %#v", events)
-	}
-	fixture.layer.updateRuntimeSource("namespace", metrics.MutationSymlinkTargetChanged, func(memory *RuntimeMemoryMetrics) { memory.SymlinkTargetBytes += 999 })
-	fixture.layer.metrics.mu.RLock()
-	legacyBytes := fixture.layer.metrics.contributions["namespace"].SymlinkTargetBytes
-	fixture.layer.metrics.mu.RUnlock()
-	if legacyBytes != 0 {
-		t.Fatalf("Symlink Producer retained an aggregate byte count: %d", legacyBytes)
 	}
 }
 

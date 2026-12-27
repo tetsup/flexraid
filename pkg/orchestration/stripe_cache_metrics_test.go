@@ -11,8 +11,6 @@ import (
 func TestStripeCacheMapMutationCapturesAbsoluteTotals(t *testing.T) {
 	objectID := testObjectID(231)
 	file := &runtimeFile{objectID: objectID, stripeCache: map[uint64]*stripeCacheEntry{0: {data: make([]byte, 8)}}}
-	file.stripeCacheEntries = 1
-	file.stripeCacheDataBytes = 8
 	group := newObjectLockGroup(&Orchestration{})
 
 	file.stripeCacheMu.Lock()
@@ -21,19 +19,20 @@ func TestStripeCacheMapMutationCapturesAbsoluteTotals(t *testing.T) {
 	recordStripeCacheMapMutationLocked(file, 1, nil, group)
 	file.stripeCacheMu.Unlock()
 
-	if file.stripeCacheEntries != 1 || file.stripeCacheDataBytes != 8 {
-		t.Fatalf("totals = (%d entries, %d bytes), want (1, 8)", file.stripeCacheEntries, file.stripeCacheDataBytes)
-	}
-	want := []metrics.StripeCacheContribution{{StripeCacheEntries: 2, StripeCacheDataBytes: 12}, {StripeCacheEntries: 2, StripeCacheDataBytes: 18}, {StripeCacheEntries: 1, StripeCacheDataBytes: 8}}
+	want := []struct {
+		stripeID uint64
+		size     uint64
+		present  bool
+	}{{1, 4, true}, {1, 10, true}, {1, 0, false}}
 	if len(group.metricsEvents) != len(want) {
 		t.Fatalf("captured %d events, want %d", len(group.metricsEvents), len(want))
 	}
 	for i, raw := range group.metricsEvents {
-		event, ok := raw.(metrics.StripeCacheContributionChanged)
+		event, ok := raw.(metrics.OrchestrationStripeCacheEntryChanged)
 		if !ok {
 			t.Fatalf("event %d type = %T", i, raw)
 		}
-		if event.ObjectID != objectID || event.Revision != uint64(i+1) || event.Contribution != want[i] {
+		if event.ObjectID != objectID || event.Revision != uint64(i+1) || event.StripeID != want[i].stripeID || event.SizeBytes != want[i].size || event.Present != want[i].present {
 			t.Fatalf("event %d = %+v, want %+v", i, event, want[i])
 		}
 	}

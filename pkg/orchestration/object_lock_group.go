@@ -533,8 +533,8 @@ func (layer *Orchestration) lockHandleObject(handle *FileHandle, mode objectLock
 func (layer *Orchestration) putObject(id shared.ObjectID, object *runtimeObject) {
 	if object != nil && object.header.Kind == objectKindFile && object.file != nil && layer.metrics != nil {
 		file := object.file
-		file.metricsLockCountChanged = func(count uint64) {
-			layer.enqueueRuntimeFactEventLocked(metrics.StripeCacheLockCountChanged{ObjectID: file.objectID, Count: count})
+		file.metricsLockIdentityChanged = func(stripeID uint64, present bool, revision uint64) {
+			layer.enqueueRuntimeFactEventLocked(metrics.OrchestrationStripeCacheLockChanged{ObjectID: file.objectID, StripeID: stripeID, Present: present, Revision: revision})
 		}
 		file.metricsDispatch = layer.dispatchPendingRuntimeMetricsEvents
 	}
@@ -550,18 +550,19 @@ func (layer *Orchestration) putObject(id shared.ObjectID, object *runtimeObject)
 			file := object.file
 			file.stripeCacheMu.Lock()
 			if file.stripeCacheRevision == 0 {
-				file.stripeCacheEntries = uint64(len(file.stripeCache))
-				file.stripeCacheDataBytes = 0
-				for _, entry := range file.stripeCache {
-					if entry != nil {
-						file.stripeCacheDataBytes += uint64(len(entry.data))
-					}
-				}
 				file.stripeCacheRevision = 1
 			}
-			event := metrics.StripeCacheContributionChanged{ObjectID: file.objectID, Revision: file.stripeCacheRevision, Contribution: metrics.StripeCacheContribution{StripeCacheEntries: file.stripeCacheEntries, StripeCacheDataBytes: file.stripeCacheDataBytes}}
+			entries := make([]metrics.OrchestrationStripeCacheEntryChanged, 0, len(file.stripeCache))
+			for stripeID, entry := range file.stripeCache {
+				if entry == nil {
+					continue
+				}
+				entries = append(entries, metrics.OrchestrationStripeCacheEntryChanged{ObjectID: file.objectID, StripeID: stripeID, SizeBytes: uint64(len(entry.data)), Present: true, Revision: file.stripeCacheRevision})
+			}
 			file.stripeCacheMu.Unlock()
-			layer.enqueueRuntimeFactEventLocked(event)
+			for _, event := range entries {
+				layer.enqueueRuntimeFactEventLocked(event)
+			}
 		}
 	}
 	layer.objectMapMu.Unlock()
@@ -570,15 +571,12 @@ func (layer *Orchestration) putObject(id shared.ObjectID, object *runtimeObject)
 // MetricsMutation: namespace-object-created-removed
 func (layer *Orchestration) deleteObject(id shared.ObjectID) {
 	layer.objectMapMu.Lock()
-	object, existed := layer.objects[id]
+	_, existed := layer.objects[id]
 	delete(layer.objects, id)
 	if existed {
 		layer.enqueueRuntimeFactEventLocked(metrics.OrchestrationObjectMembershipChanged{ObjectID: id, Present: false})
 	}
 	layer.objectMapMu.Unlock()
-	if existed && object != nil && object.header.Kind == objectKindFile && object.file != nil && layer.metrics != nil {
-		layer.removeFileRuntimeMetrics(object.file)
-	}
 }
 
 // snapshotDirectoryEntries copies parent/name bindings while the caller holds

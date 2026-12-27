@@ -297,18 +297,17 @@ import "list"
 // contribution and computes the aggregate delta. Physical Missing classification
 // is exclusively owned by the inventory aggregate.
 // [MetricsMutationCoverage]
-#MetricsRuntimeEventKind: "runtime-contribution-replaced"
 #MetricsMutationID:       "namespace-object-created-removed" | "symlink-target-changed" |
 	"stripe-cache-entry-changed" | "cache-lock-changed" |
 	"deletion-queue-entry-changed" | "cleanup-candidate-file-changed" | "writeback-queue-entry-changed" |
-	"protected-object-changed" | "initialization-warning-changed" | "writeback-queue-entry-changed"
+	"protected-object-changed" | "initialization-warning-changed"
 
 #MetricsMutation: close({
-	eventKind:      #MetricsRuntimeEventKind | "orchestration-symlink-target-changed" | "orchestration-zero-stripe-range-changed" | "orchestration-protected-object-changed" | "orchestration-initialization-warning-changed" | "orchestration-deletion-queue-entry-changed" | "orchestration-writeback-queue-entry-changed" | "orchestration-cleanup-candidate-file-changed"
+	eventKind:      "orchestration-object-membership-changed" | "orchestration-stripe-cache-entry-changed" | "orchestration-stripe-cache-lock-changed" | "orchestration-symlink-target-changed" | "orchestration-zero-stripe-range-changed" | "orchestration-protected-object-changed" | "orchestration-initialization-warning-changed" | "orchestration-deletion-queue-entry-changed" | "orchestration-writeback-queue-entry-changed" | "orchestration-cleanup-candidate-file-changed"
 	detectionPoint: string & !=""
 	eventSource:    string & !=""
 	sourceIdentity: string & !=""
-	payloadKind:    "AffectedFieldContribution" | "AffectedFieldContributionAndCandidateList" | "ObjectIdentityAndTargetLength" | "RangeIdentityMembership" | "ObjectIdentityMembership" | "ObjectIdentityAndReasonMembership" | "QueueEntryAndObjectIdentityMembership" | "AbsoluteSourceCount" | "PhysicalFileIdentityMembership"
+	payloadKind:    "ObjectIdentityAndTargetLength" | "RangeIdentityMembership" | "ObjectIdentityMembership" | "ObjectIdentityAndReasonMembership" | "QueueEntryAndObjectIdentityMembership" | "PhysicalFileIdentityMembership" | "StripeCacheEntryIdentityMembership" | "StripeCacheLockIdentityMembership"
 	updateOwner:    "Metrics.EventReducer"
 	affectedFields: [...#MetricsField]
 	updatedFields: [...#MetricsField]
@@ -323,13 +322,13 @@ import "list"
 #MetricsMutationCoverage: close({
 	mutations: close({
 		"namespace-object-created-removed": #MetricsMutation & {
-			eventKind:      #MetricsRuntimeEventKind
-			detectionPoint: "Successful Namespace Object and Header index insertion/removal"
+			eventKind:      "orchestration-object-membership-changed"
+			detectionPoint: "Successful Namespace Object insertion/removal"
 			eventSource:    "Orchestration putObject/deleteObject and putHeader/deleteHeader commit boundaries"
-			sourceIdentity: "namespace"
-			payloadKind:    "AffectedFieldContribution"
-			affectedFields: ["namespaceObjectCount", "headerIndexEntries"]
-			updatedFields: ["namespaceObjectCount", "headerIndexEntries"]
+			sourceIdentity: "ObjectID"
+			payloadKind:    "ObjectIdentityMembership"
+			affectedFields: ["namespaceObjectCount"]
+			updatedFields: ["namespaceObjectCount"]
 		}
 
 		"symlink-target-changed": #MetricsMutation & {
@@ -342,20 +341,20 @@ import "list"
 			updatedFields: ["symlinkTargetBytes"]
 		}
 		"stripe-cache-entry-changed": #MetricsMutation & {
-			eventKind:      #MetricsRuntimeEventKind
-			detectionPoint: "Stripe Cache entry/data bytes changed or removed"
+			eventKind:      "orchestration-stripe-cache-entry-changed"
+			detectionPoint: "One Stripe Cache map entry inserted, replaced or removed"
 			eventSource:    "Orchestration file Cache mutation and eviction commit boundaries"
-			sourceIdentity: "file-cache:<ObjectID>"
-			payloadKind:    "AffectedFieldContribution"
+			sourceIdentity: "(ObjectID, StripeID)"
+			payloadKind:    "StripeCacheEntryIdentityMembership"
 			affectedFields: ["stripeCacheEntries", "stripeCacheDataBytes"]
 			updatedFields: ["stripeCacheEntries", "stripeCacheDataBytes"]
 		}
 		"cache-lock-changed": #MetricsMutation & {
-			eventKind:      #MetricsRuntimeEventKind
-			detectionPoint: "Stripe Cache lock set changed"
+			eventKind:      "orchestration-stripe-cache-lock-changed"
+			detectionPoint: "One active Stripe Cache lock identity inserted or removed"
 			eventSource:    "Orchestration Stripe Cache lock-set mutation commit boundaries"
-			sourceIdentity: "file-cache-locks:<ObjectID>"
-			payloadKind:    "AbsoluteSourceCount"
+			sourceIdentity: "(ObjectID, StripeID)"
+			payloadKind:    "StripeCacheLockIdentityMembership"
 			affectedFields: ["stripeCacheLockEntries"]
 			updatedFields: ["stripeCacheLockEntries"]
 		}
@@ -425,21 +424,14 @@ import "list"
 // mutation. The reducer merges this patch into the retained complete source
 // contribution, then computes the before/after delta. Queue identity/revision
 // metadata is kept in #MetricsQueuedEventEnvelope.
-#MetricsNamespaceObjectContribution: close({
-	namespaceObjectCount: int & >=0
-	headerIndexEntries:   int & >=0
+#MetricsObjectMembershipEvent: close({
+	eventKind: "orchestration-object-membership-changed"
+	objectID: string & =~"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+	present: bool
 })
-#MetricsNamespaceObjectEvent: close({
-	eventKind:    #MetricsRuntimeEventKind
-	mutationID:   "namespace-object-created-removed"
-	sourceID:     "namespace"
-	contribution: #MetricsNamespaceObjectContribution
-})
-
 
 #MetricsSymlinkTargetEvent: close({
 	eventKind: "orchestration-symlink-target-changed"
-	mutationID: "symlink-target-changed"
 	objectID: string & !=""
 	targetBytes?: int & >0
 	present: bool
@@ -447,17 +439,15 @@ import "list"
 	if !present { targetBytes?: _|_ }
 })
 
-#MetricsStripeCacheEntryContribution: close({
-	stripeCacheEntries:   int & >=0
-	stripeCacheDataBytes: int & >=0
-})
 #MetricsStripeCacheEntryEvent: close({
-	eventKind:    #MetricsRuntimeEventKind
-	mutationID:   "stripe-cache-entry-changed"
-	sourceID:     string & =~"^file-cache:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-	revision:     int & >0
-	contribution: #MetricsStripeCacheEntryContribution
-})
+	eventKind: "orchestration-stripe-cache-entry-changed"
+	mutationID: "stripe-cache-entry-changed"
+	objectID: string & =~"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+	stripeID: int & >=0
+	sizeBytes: int & >=0
+	present: bool
+	revision: int & >0
+}) & ({present: true, sizeBytes: int & >=0} | {present: false, sizeBytes: 0})
 
 #MetricsZeroStripeRangeIdentity: close({
 	start: int & >0
@@ -471,10 +461,12 @@ import "list"
 })
 
 #MetricsCacheLockEvent: close({
-	eventKind:  #MetricsRuntimeEventKind
+	eventKind: "orchestration-stripe-cache-lock-changed"
 	mutationID: "cache-lock-changed"
-	sourceID:   string & =~"^file-cache-locks:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-	count:      int & >=0
+	objectID: string & =~"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+	stripeID: int & >=0
+	present: bool
+	revision: int & >0
 })
 
 #MetricsDeletionQueueEntryEvent: close({
@@ -525,18 +517,18 @@ import "list"
 	present: bool
 })
 
-#MetricsRuntimeContributionEvent: #MetricsNamespaceObjectEvent | #MetricsStripeCacheEntryEvent | #MetricsZeroStripeRangeEvent | #MetricsCacheLockEvent | #MetricsCleanupCandidateFileEvent
+#MetricsRuntimeIdentityEvent: #MetricsObjectMembershipEvent | #MetricsStripeCacheEntryEvent | #MetricsZeroStripeRangeEvent | #MetricsCacheLockEvent | #MetricsCleanupCandidateFileEvent
 
-// Reducer application record: the old contribution is read from reducer-owned
-// state and paired with the event's new contribution. Delivery may be repeated,
-// but the event has one effective application.
+// Reducer application record: the previous identity membership/value is read from
+// reducer-owned state and paired with one source identity fact. Delivery may be
+// repeated, but each fact has one effective application.
 // [MetricsIdempotency]
 #MetricsDeltaBase: {
 	eventID:                   string & !=""
 	revision:                  int & >=1
 	deliveryCount:             int & >=1
 	effectiveApplicationCount: 1
-	event:                     #MetricsRuntimeContributionEvent
+	event:                     #MetricsRuntimeIdentityEvent
 	mutationID:                #MetricsMutationID
 	sourceID:                  string & !=""
 	affectedFields: [...#MetricsField]
@@ -555,48 +547,20 @@ import "list"
 	}
 }
 
-#MetricsNamespaceObjectDelta: #MetricsDeltaBase & {
-	event:      #MetricsNamespaceObjectEvent
-	mutationID: event.mutationID
-	sourceID:   event.sourceID
-	affectedFields: ["namespaceObjectCount", "headerIndexEntries"]
-	after: {
-		namespaceObjectCount: event.contribution.namespaceObjectCount
-		headerIndexEntries:   event.contribution.headerIndexEntries
-	}
-}
-
 #MetricsStripeCacheEntryDelta: #MetricsDeltaBase & {
 	event:      #MetricsStripeCacheEntryEvent
 	mutationID: event.mutationID
-	sourceID:   event.sourceID
+	sourceID:   "(\(event.objectID),\(event.stripeID))"
 	affectedFields: ["stripeCacheEntries", "stripeCacheDataBytes"]
-	after: {
-		stripeCacheEntries:   event.contribution.stripeCacheEntries
-		stripeCacheDataBytes: event.contribution.stripeCacheDataBytes
-	}
-}
-#MetricsCacheLockDelta: #MetricsDeltaBase & {
-	event:      #MetricsCacheLockEvent
-	mutationID: event.mutationID
-	sourceID:   event.sourceID
-	affectedFields: ["stripeCacheLockEntries"]
-	after: {stripeCacheLockEntries: event.count}
-}
-#MetricsCleanupCandidateFileDelta: #MetricsDeltaBase & {
-	event: #MetricsCleanupCandidateFileEvent
-	mutationID: event.mutationID
-	sourceID: event.sourceID
-	affectedFields: ["cleanupCandidateCount", "cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes"]
-	after: {candidateFilePresent: event.present, candidateFileKey: event.fileKey}
+	after: {stripeCacheEntries: 1, stripeCacheDataBytes: event.sizeBytes}
 }
 
-#MetricsDeltaEvent: #MetricsNamespaceObjectDelta | #MetricsStripeCacheEntryDelta | #MetricsCacheLockDelta | #MetricsCleanupCandidateFileDelta
+#MetricsDeltaEvent: #MetricsStripeCacheEntryDelta
 
 // Reducer eagerly updates the retained final aggregate on every accepted event.
 // GetMetrics only reads that aggregate; it never evaluates pending deltas.
-// The resulting aggregate is the prior aggregate plus each source's
-// (new contribution - old contribution), exactly once per event.
+// The resulting aggregate is the prior aggregate plus each identity fact's
+// (new value - retained prior value), exactly once per event.
 // [MetricsDeltaApplication]
 #MetricsDeltaApplication: {
 	baseRevision:           int & >=0
@@ -611,7 +575,7 @@ import "list"
 	let eventIDs = {for _, event in events {(event.eventID): true}}
 	let sourceIDs = {for _, event in events {(event.sourceID): true}}
 	_uniqueEvents:            true & (len(eventIDs) == len(events))
-	_oneReplacementPerSource: true & (len(sourceIDs) == len(events))
+	_oneFactPerSourceIdentity: true & (len(sourceIDs) == len(events))
 	let fields = [
 		"namespaceObjectCount", "headerIndexEntries", "directoryEntryCount", "symlinkTargetBytes",
 		"stripeCacheEntries", "stripeCacheDataBytes", "zeroStripeRangeCount",
@@ -1024,7 +988,7 @@ import "list"
 	}
 }
 
-#MetricsQueuedEvent: #MetricsRuntimeContributionEvent | #MetricsDeletionQueueEntryEvent | #MetricsWritebackQueueEntryEvent | #MetricsProtectedObjectEvent | #MetricsInitializationWarningEvent | #MetricsInventoryEvent | #MetricsNamespaceUnlinkedEvent | #MetricsOperationEvent | #MetricsReadErrorEvent
+#MetricsQueuedEvent: #MetricsRuntimeIdentityEvent | #MetricsDeletionQueueEntryEvent | #MetricsWritebackQueueEntryEvent | #MetricsProtectedObjectEvent | #MetricsInitializationWarningEvent | #MetricsInventoryEvent | #MetricsNamespaceUnlinkedEvent | #MetricsOperationEvent | #MetricsReadErrorEvent
 
 // This is the queue/reducer envelope in pkg/metrics/inventory.go.
 #MetricsQueuedEventEnvelope: close({
@@ -1112,8 +1076,8 @@ import "list"
 	missingContributionSourceID: "Metrics.InventoryAggregate"
 	runtimeMutationCount:        len(#MetricsMutationCoverage.mutations)
 	inventoryMutationCount:      len(#MetricsInventoryMutationCoverage.mutations)
-	queuedEventKinds: ["runtime-contribution-replaced", "orchestration-zero-stripe-range-changed", "orchestration-cleanup-candidate-file-changed", "orchestration-deletion-queue-entry-changed", "orchestration-writeback-queue-entry-changed", "orchestration-protected-object-changed", "orchestration-initialization-warning-changed", "physical-file-created", "physical-file-removed-present", "physical-file-removed-missing", "physical-file-read-failed", "physical-file-restored", "namespace-unlinked", "operation-completed", "read-error-observed"]
-	runtimeEventPayload:         "TypedAffectedFieldContributionAndIdentityFacts"
+	queuedEventKinds: ["orchestration-object-membership-changed", "orchestration-stripe-cache-entry-changed", "orchestration-stripe-cache-lock-changed", "orchestration-zero-stripe-range-changed", "orchestration-cleanup-candidate-file-changed", "orchestration-deletion-queue-entry-changed", "orchestration-writeback-queue-entry-changed", "orchestration-protected-object-changed", "orchestration-initialization-warning-changed", "physical-file-created", "physical-file-removed-present", "physical-file-removed-missing", "physical-file-read-failed", "physical-file-restored", "namespace-unlinked", "operation-completed", "read-error-observed"]
+	runtimeEventPayload:         "TypedSourceIdentityMembershipFacts"
 	cleanupCandidatePayload:     "FileKeyIdentityMembershipWithRevision"
 	inventoryEventPayload:       "PhysicalFileKey"
 	namespaceUnlinkedPayload:    "ObjectID"

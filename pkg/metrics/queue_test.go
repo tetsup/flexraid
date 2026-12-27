@@ -186,7 +186,7 @@ func TestEventQueueReducesRuntimeOperationAndReadErrorEvents(t *testing.T) {
 	go queue.Run(ctx)
 
 	events := []Event{
-		NamespaceObjectContributionChanged{Contribution: NamespaceObjectContribution{NamespaceObjectCount: 1}},
+		OrchestrationObjectMembershipChanged{ObjectID: objectID, Present: true},
 		OperationCompleted{Name: OperationRead, Duration: time.Millisecond, Success: true},
 		ReadErrorObserved{ObjectID: objectID, ErrorType: "io"},
 	}
@@ -228,7 +228,7 @@ func TestEventQueueRejectsTypedNilEvent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var event *NamespaceObjectContributionChanged
+	var event *OrchestrationObjectMembershipChanged
 	if err := queue.Publish(context.Background(), event); err == nil {
 		t.Fatal("expected typed nil event to be rejected")
 	}

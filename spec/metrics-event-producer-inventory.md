@@ -138,18 +138,21 @@
 | pkg/distribution/read_stripe.go:161 | ReadStripe | d.recordRecovery(true) | 監査 PASS: mutually exclusive な recovery outcome branch ごとに exactly-once。pending FIFO 経由で全 Stripe / Version lock 解放後に Publish |
 
 
-## 8. Orchestration: 残存 updateRuntimeSource 呼び出し元
+## 8. Orchestration: RuntimeContributionEvent 廃止と source identity facts 移行
 
-Object map / Header map / Directory entry / Symlink target / ProtectedObject / InitializationWarning は identity fact event 経路へ移行済み。以下はまだ `RuntimeContributionEvent` を使う実際の `updateRuntimeSource` 呼び出しのみを列挙する。
+Orchestration の runtime mutation は `RuntimeContributionEvent` / `updateRuntimeSource` を経由しない。`RuntimeContribution` は起動時の一括 bootstrap container としてのみ残し、稼働中の更新は型付き identity fact event に統一した。Runtime reducer は各 identity map/set から集計値を導出し、Producer は absolute aggregate や source contribution を送らない。
 
-| 呼び出し元 | 関数 | 現行更新 | 判定 |
+| State | Runtime event | Reducer identity / aggregate | Mutation owner / ordering |
 |---|---|---|---|
-| `pkg/orchestration/cleanup.go`, `pkg/orchestration/namespace_timestamps.go` | `initializeCleanupCandidateQueue` bootstrap; `refreshCleanupCandidatesForObjectLocked`; `removeCleanupCandidates`; `touchDirectoryLocked` | `OrchestrationCleanupCandidateFileChanged{FileKey, DriveIndex, Method, SizeBytes, Present, Revision}` | 完了。Directory parent Header 更新も候補再照合に接続。bootstrap 以外の全 Object rebuild は撤去。対象 Object の physical Version inventory と FileKey reverse index を照合し、per-FileKey revision と Cleanup snapshot revision で stale completion を抑止。計算量 O(V_o + S_o log S_o + C_old + C_new) |
-| `pkg/orchestration/metrics.go` | `removeFileRuntimeMetrics` | Object 削除時の Stripe Cache contribution をゼロ化 | Stripe Cache 最終ゼロ化のみ残存。ZeroStripeRange は range identity facts へ移行し、Object membership removal で Reducer の所属 range identity も解放 |
-| `pkg/orchestration/object_lock_group.go` | `enqueueDeletion` / `removeDeletion` | Deletion queue count の加算・置換 | 未移行。queue identity の enqueue / dequeue fact が必要 |
-| `pkg/orchestration/writeback.go` | `enqueueDirtyWritebackLocked` / `dequeueWriteback` / `requeueWriteback` | Writeback queue count の加算・置換 | 未移行。queue identity と retry / duplicate semantics が必要 |
+| Namespace Object | `OrchestrationObjectMembershipChanged{ObjectID, Present}` | `orchestrationObjectIDs` | `putObject` / `deleteObject` の map commit。Object lock 解放後に FIFO dispatch |
+| Stripe Cache entry | `OrchestrationStripeCacheEntryChanged{ObjectID, StripeID, SizeBytes, Present, Revision}` | `(ObjectID, StripeID) -> SizeBytes` と per-entry revision。entry count / bytes は map から導出 | 共通 cache map mutation 境界で revision と immutable fact を capture。Object lock group unlock 後に dispatch |
+| Stripe Cache lock | `OrchestrationStripeCacheLockChanged{ObjectID, StripeID, Present, Revision}` | `(ObjectID, StripeID)` membership と per-entry revision。lock count は set size から導出 | lock-set mutex 内で identity transition と revision を確定。mutex 解放後に event enqueue / dispatch。逆順 callback 到着は revision で stale drop |
+| Zero Stripe range | `OrchestrationZeroStripeRangeChanged{ObjectID, Range, Present}` | per-Object range identity set | Range mutation boundary。Object lock group unlock 後に dispatch |
+| Deletion / Writeback Queue | `OrchestrationDeletionQueueEntryChanged` / `OrchestrationWritebackQueueEntryChanged` | ObjectID set / QueueEntryID map | enqueue/dequeue/retry commit boundary。Object lock group unlock 後に dispatch |
+| Protected Object / Initialization Warning | `OrchestrationProtectedObjectChanged` / `OrchestrationInitializationWarningChanged` | ObjectID set / (ObjectID, Reason) set | identity insertion boundary |
+| Cleanup Candidate | `OrchestrationCleanupCandidateFileChanged{FileKey, DriveIndex, Method, SizeBytes, Present, Revision}` | per-FileKey membership/revision, Object reverse index, group index | per-Object physical Version reconciliation / cleanup completion |
 
-Directory entry の producer はこの一覧から除外し、Section 24 の identity fact event 台帳で管理する。`updateRuntimeSource` の dispatch は Object lock group が1つでも保持されている間は保留され、全 owner lock 解放後に FIFO drainer が Publish する。
+Bootstrap snapshot は `RuntimeContribution` に各 identity collection を含める。Stripe Cache entry / lock の numeric `RuntimeValues` は必ずゼロで、Reducer が identity count / byte total を構築する。Stripe Cache lock fact は lock-set mutex の外で Object lock group batch に capture し、FIFO enqueue は group unlock 後。callback order は per-lock-set revision により整合させる。`captureFileRuntimeMetrics` による cache aggregate seed と producer-side cache counters は撤去済み。
 
 ## 9. Distribution: logOperation 呼び出し元
 
@@ -445,7 +448,7 @@ Sections 8–14 の呼び出し元一覧を、Metrics event の意味と payload
 
 ### Domain producer の禁止事項
 
-- updateRuntimeSource の callback で RuntimeMemory の counter を直接加減算する設計は、Producer が集計責務を持つため移行対象。Producer は entity fact を発行し、reducer が identity と retained prior value から更新する。
+- RuntimeMemory の live producer は entity identity fact のみを発行する。Producer 側で counter を加減算したり absolute aggregate を送る経路は撤去済み。
 - recordOperation は operation completion の事実を一度だけ発行する。Orchestration / IO / Management の61 wrapper、および Distribution の catalogued Operation 13 wrapper は成功・失敗・early return を含む exactly-once 監査を完了（Section 18）。
 - read-error producer は error を観測した事実と ObjectID / FileKey を送る。Unique count や occurrence count を producer で重複計算しない。
 - BackgroundDispatcher は制御上の正本であるため、診断 Metrics 用 event stream に複製しない。直接 snapshot と reducer-owned diagnostic state を混同しない。
@@ -470,17 +473,18 @@ Sections 8–14 の呼び出し元一覧を、Metrics event の意味と payload
 - Physical file removal の Missing / Present 判定は、owner lock 下で capture した `chunkLocation.missing` を payload selection に使う。Publish helper 内の Version chunk scan を撤去。
 - Publisher 接続前の初期 Integrity Error は pending counter に保持し、接続時に seed event として一度発行する。
 
-### 未完了
+### 全体進捗と残る検証
 
-- Orchestration runtime はまだ `updateRuntimeSource` / `RuntimeContributionEvent` を使い、producer が source contribution を計算している。source identity facts への移行が必要。
-- Orchestration Stripe Cache / StripeCacheLock / ZeroStripeRange、DeletionQueue / WritebackQueue、ProtectedObject / InitializationWarning は source mutation 境界の identity fact event へ移行済み。ZeroStripeRange は Object ごとの range identity set を Reducer が保持し、通常更新時の全 range 再走査を行わない。
+- Orchestration runtime の稼働中 mutation は `RuntimeContributionEvent` を撤去し、source identity facts に移行済み。`RuntimeContribution` は bootstrap 専用。
+- Stripe Cache entry / lock は `(ObjectID, StripeID)` identity と per-identity revision を保持し、count / bytes は Reducer が導出する。lock-set revision により owner mutex 解放後の callback 順逆転も抑止する。
+- ZeroStripeRange、DeletionQueue / WritebackQueue、ProtectedObject / InitializationWarning、CleanupCandidate も source identity facts に移行済み。
 - Cleanup candidate は FileKey identity facts に移行済み。Producer / Reducer の FileKey set、Object reverse index、per-key revision、(DriveIndex, Method) group index で差分更新する。
-- IO / Management / Orchestration の Operation / ReadError wrapper exactly-once 監査と Distribution の全対象 state-fact mutation-site 監査は Section 18 のとおり完了。Orchestration Runtime fact の mutation-site / payload / reducer / test 網羅監査は残る。
-- したがって全レイヤーの producer 網羅性は未完了。Distribution の対象 producer family は移行・監査済み、Orchestration Runtime fact は移行途上と判定する。
+- IO / Management / Orchestration の Operation / ReadError wrapper exactly-once 監査と Distribution の全対象 state-fact mutation-site 監査は Section 18 のとおり完了。Orchestration Runtime fact の mutation-site / payload / reducer / test 網羅監査も完了。
+- Distribution / Orchestration の対象 producer family は移行・監査済み。残る作業は全体の CI workflow / 実 FUSE / Endurance の実行結果を別途記録すること。
 
 ## 24. Orchestration mutation / Producer 突合チェックポイント (2026-12-26)
 
-この節は `updateRuntimeSource` の呼び出しだけでなく、現時点で検索・確認した mutation owner と未解消の Producer 違反を分類する。下表の「発行あり」は fact event が完成した意味ではない。
+この節は各 Metrics leaf と mutation owner / event / Reducer identity state の対応を記録する。表中の完了判定は実装とテストの対応を確認した範囲を示す。
 
 | Metrics leaf / state | 現行の Producer / mutation owner | 現行実装 | 判定 / 次の作業 |
 |---|---|---|---|
@@ -492,8 +496,8 @@ Sections 8–14 の呼び出し元一覧を、Metrics event の意味と payload
 | WritebackQueueEntries | `writebackQueue` FIFO; `applyOrchestrationWritebackQueueEntryLocked` | `OrchestrationWritebackQueueEntryChanged{QueueEntryID, ObjectID, Present}` | 完了。各 enqueue occurrence に単調増加 QueueEntryID。dequeue は exact ID を除去、retry は新 ID で FIFO tail に追加。重複 ObjectID は独立 entry |
 | InitializationWarnings | `orchestrationInitializationWarnings`; `applyOrchestrationInitializationWarningLocked` | `OrchestrationInitializationWarningChanged{ObjectID, Reason, Present}` | 完了。identity は ObjectID + reason。完全一致の重複は no-op、同一 Object の別 reason は別 warning。現行 lifecycle に稼働中の解消経路はなく、Present=false は reducer の no-op / 将来解消用。Bootstrap は Warnings slice を seed |
 | SymlinkTargetBytes | `symlinkLocked`, `unlinkNamedObject` (`symlink.go`, `unlink.go`) | `OrchestrationSymlinkTargetChanged{ObjectID, TargetBytes, Present}` | 完了。Reducer `symlinkTargetBytesByObject` が prior target length を保持し、追加・置換・削除の合計差分を導出。Producer は削除時に旧 byte 数を渡さない |
-| StripeCacheEntries / StripeCacheDataBytes | `runtimeFile` の共通 map mutation 関数（Read-through / Write / Truncate / SetAttr / Evict） | `StripeCacheContributionChanged{ObjectID, Revision, Contribution}`。map 操作成立時に変更対象だけで running total と単調増加 Revision を更新し、absolute 合計値を operation-local event batch に記録。Object lock 解放後に Publish。bootstrap は `captureFileRuntimeMetrics` で初期値を seed | 実装済み。Read-through / Write の cache populate・replacement、resize・Truncate・SetAttr の map reconcile、Evict の delete を共通 mutation 境界へ集約。Reducer は Object ごとの最新 Revision より古い event を無視し、共有 Read lock の Publish 順逆転を防ぐ。単体・結合・race、CUE payload、全 producer traceability を検証 |
-| StripeCacheLockEntries | Stripe lock-set acquire / final release owner | `StripeCacheLockCountChanged{ObjectID, Count}` | lock acquire/release の identity transition で absolute count を発行。bootstrap のみ snapshot |
+| StripeCacheEntries / StripeCacheDataBytes | `runtimeFile` の共通 map mutation 関数（Read-through / Write / Truncate / SetAttr / Evict） | `OrchestrationStripeCacheEntryChanged{ObjectID, StripeID, SizeBytes, Present, Revision}`。map identity と per-Object revision のみを capture。件数 / byte 数は Reducer の `(ObjectID, StripeID) -> SizeBytes` map から導出 | 完了。Producer-side counters と `captureFileRuntimeMetrics` aggregate seed を撤去。stale per-entry revision を無視し、Object removal で identity を cascade delete |
+| StripeCacheLockEntries | Stripe lock-set acquire / final release owner | `OrchestrationStripeCacheLockChanged{ObjectID, StripeID, Present, Revision}` | 完了。lock-set mutex 内で membership / revision を確定し、mutex 解放後に Object lock group batch へ capture。group unlock 後に FIFO enqueue。逆順 callback は per-identity revision で stale drop。bootstrap は identity snapshot |
 | ZeroStripeRangeCount | `replaceZeroStripeRangesLocked` / `removeZeroStripeRangeLocked`; `applyOrchestrationZeroStripeRangeLocked` | `OrchestrationZeroStripeRangeChanged{ObjectID, Range{Start,End}, Present}` | 完了。Reducer は Object ごとの range identity set から件数を差分導出。Write stripe materialization split / resize / truncate / SetAttr / persistence clear を mutation commit に接続し、bootstrap は all-Object snapshot。通常更新の range 全走査は撤去 |
 | CleanupCandidate* / CleanupCandidates[] | `refreshCleanupCandidatesForObjectLocked` / `removeCleanupCandidates` | `OrchestrationCleanupCandidateFileChanged{FileKey, DriveIndex, Method, SizeBytes, Present, Revision}` | 完了。Reducer は per-FileKey membership / revision と group index を保持。Producer は対象 Object の候補だけを reconcile し、全 Object queue rebuild は bootstrap / permission-generation change 以外で実行しない |
 

@@ -125,7 +125,7 @@ func (layer *Orchestration) WritebackNext(request WritebackNextRequest) (respons
 		layer.requeueWriteback(objectID)
 		return response, err
 	}
-	stripeUnlocks := lockStripeCacheIDs(file, dirtyStripeCacheIDs(file), true)
+	stripeUnlocks := lockStripeCacheIDs(file, dirtyStripeCacheIDs(file), true, group)
 	defer unlockStripeCacheIDs(stripeUnlocks)
 	persisted, persistErr := layer.persistDirtyStripesLocked(ctx, file, true, group)
 	if persistErr != nil {

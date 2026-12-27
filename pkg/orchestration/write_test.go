@@ -119,22 +119,22 @@ func syncFixtureStripeCacheMetrics(t *testing.T, fixture writeFixture) {
 	t.Helper()
 	file := fixture.layer.objects[fixture.fileID].file
 	file.stripeCacheMu.Lock()
-	file.stripeCacheEntries = uint64(len(file.stripeCache))
-	file.stripeCacheDataBytes = 0
-	for _, entry := range file.stripeCache {
+	file.stripeCacheRevision++
+	events := make([]metrics.Event, 0, len(file.stripeCache))
+	for stripeID, entry := range file.stripeCache {
 		if entry != nil {
-			file.stripeCacheDataBytes += uint64(len(entry.data))
+			events = append(events, metrics.OrchestrationStripeCacheEntryChanged{ObjectID: file.objectID, StripeID: stripeID, SizeBytes: uint64(len(entry.data)), Present: true, Revision: file.stripeCacheRevision})
 		}
 	}
-	file.stripeCacheRevision++
-	event := metrics.StripeCacheContributionChanged{ObjectID: file.objectID, Revision: file.stripeCacheRevision, Contribution: metrics.StripeCacheContribution{StripeCacheEntries: file.stripeCacheEntries, StripeCacheDataBytes: file.stripeCacheDataBytes}}
 	file.stripeCacheMu.Unlock()
 	queue, ok := fixture.layer.metricsPublisher.(*metrics.EventQueue)
 	if !ok {
 		t.Fatal("metrics event queue is not attached")
 	}
-	if err := queue.Publish(context.Background(), event); err != nil {
-		t.Fatalf("publish fixture cache seed: %v", err)
+	for _, event := range events {
+		if err := queue.Publish(context.Background(), event); err != nil {
+			t.Fatalf("publish fixture cache seed: %v", err)
+		}
 	}
 	waitForMetricsEvents(t, fixture.layer)
 }
@@ -160,7 +160,7 @@ func TestReadThroughPublishesStripeCacheAbsoluteContribution(t *testing.T) {
 		t.Fatal(err)
 	}
 	if after.RuntimeMemory.StripeCacheEntries != 2 {
-		t.Fatalf("StripeCacheEntries after Read-through = %d, want 2; file totals=(%d,%d) revision=%d map=%d", after.RuntimeMemory.StripeCacheEntries, fixture.layer.objects[fixture.fileID].file.stripeCacheEntries, fixture.layer.objects[fixture.fileID].file.stripeCacheDataBytes, fixture.layer.objects[fixture.fileID].file.stripeCacheRevision, len(fixture.layer.objects[fixture.fileID].file.stripeCache))
+		t.Fatalf("StripeCacheEntries after Read-through = %d, want 2; map count=%d revision=%d map=%d", after.RuntimeMemory.StripeCacheEntries, len(fixture.layer.objects[fixture.fileID].file.stripeCache), fixture.layer.objects[fixture.fileID].file.stripeCacheRevision, len(fixture.layer.objects[fixture.fileID].file.stripeCache))
 	}
 	if after.RuntimeMemory.StripeCacheDataBytes <= before.RuntimeMemory.StripeCacheDataBytes {
 		t.Fatalf("StripeCacheDataBytes did not increase: before=%d after=%d", before.RuntimeMemory.StripeCacheDataBytes, after.RuntimeMemory.StripeCacheDataBytes)
@@ -190,7 +190,7 @@ func TestRepeatedWriteReadsDirtyStripeCacheWithoutDistributionReload(t *testing.
 		t.Fatal(metricsErr)
 	}
 	if runtimeAfterFirstWrite.RuntimeMemory.StripeCacheEntries != 2 {
-		t.Fatalf("StripeCacheEntries after first partial Write = %d, want 2; file totals=(%d,%d) revision=%d map=%d", runtimeAfterFirstWrite.RuntimeMemory.StripeCacheEntries, fixture.layer.objects[fixture.fileID].file.stripeCacheEntries, fixture.layer.objects[fixture.fileID].file.stripeCacheDataBytes, fixture.layer.objects[fixture.fileID].file.stripeCacheRevision, len(fixture.layer.objects[fixture.fileID].file.stripeCache))
+		t.Fatalf("StripeCacheEntries after first partial Write = %d, want 2; map count=%d revision=%d map=%d", runtimeAfterFirstWrite.RuntimeMemory.StripeCacheEntries, len(fixture.layer.objects[fixture.fileID].file.stripeCache), fixture.layer.objects[fixture.fileID].file.stripeCacheRevision, len(fixture.layer.objects[fixture.fileID].file.stripeCache))
 	}
 	if readCount == 0 {
 		snapshot := metricsInventorySnapshotForTest(t, fixture.layer)

@@ -133,25 +133,56 @@ func (layer *Orchestration) SetTraceRecorder(recorder shared.TraceRecorder) {
 	}
 }
 
-func runtimeValuesFromMemory(value RuntimeMemoryMetrics) metrics.RuntimeValues {
-	return metrics.RuntimeValues{
-		NamespaceObjectCount:             value.NamespaceObjectCount,
-		HeaderIndexEntries:               value.HeaderIndexEntries,
-		DirectoryEntryCount:              value.DirectoryEntryCount,
-		SymlinkTargetBytes:               value.SymlinkTargetBytes,
-		StripeCacheEntries:               value.StripeCacheEntries,
-		StripeCacheDataBytes:             value.StripeCacheDataBytes,
-		ZeroStripeRangeCount:             value.ZeroStripeRangeCount,
-		StripeCacheLockEntries:           value.StripeCacheLockEntries,
-		DeletionQueueEntries:             value.DeletionQueueEntries,
-		CleanupCandidateCount:            value.CleanupCandidateCount,
-		CleanupCandidateFileCount:        value.CleanupCandidateFileCount,
-		CleanupCandidateFileBytes:        value.CleanupCandidateFileBytes,
-		CleanupCandidateReclaimableBytes: value.CleanupCandidateReclaimableBytes,
-		WritebackQueueEntries:            value.WritebackQueueEntries,
-		ProtectedObjectEntries:           value.ProtectedObjectEntries,
-		InitializationWarnings:           value.InitializationWarnings,
+func captureStripeCacheIdentitySnapshot(objects map[shared.ObjectID]*runtimeObject) ([]metrics.StripeCacheEntryIdentity, []metrics.StripeCacheLockIdentity) {
+	entries := make([]metrics.StripeCacheEntryIdentity, 0)
+	locks := make([]metrics.StripeCacheLockIdentity, 0)
+	seen := make(map[shared.ObjectID]struct{})
+	for _, object := range objects {
+		if object == nil || object.file == nil {
+			continue
+		}
+		file := object.file
+		if _, exists := seen[file.objectID]; exists {
+			continue
+		}
+		seen[file.objectID] = struct{}{}
+		file.mu.RLock()
+		file.stripeCacheMu.Lock()
+		if file.stripeCacheRevision == 0 {
+			file.stripeCacheRevision = 1
+		}
+		for stripeID, entry := range file.stripeCache {
+			if entry == nil {
+				continue
+			}
+			entries = append(entries, metrics.StripeCacheEntryIdentity{ObjectID: file.objectID, StripeID: stripeID, SizeBytes: uint64(len(entry.data)), Revision: file.stripeCacheRevision})
+		}
+		file.stripeCacheMu.Unlock()
+		file.stripeLockSetMu.Lock()
+		set := file.stripeLockSet
+		file.stripeLockSetMu.Unlock()
+		if set != nil {
+			set.mu.Lock()
+			for stripeID := range set.locks {
+				locks = append(locks, metrics.StripeCacheLockIdentity{ObjectID: file.objectID, StripeID: stripeID, Revision: set.revision})
+			}
+			set.mu.Unlock()
+		}
+		file.mu.RUnlock()
 	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].ObjectID != entries[j].ObjectID {
+			return entries[i].ObjectID.String() < entries[j].ObjectID.String()
+		}
+		return entries[i].StripeID < entries[j].StripeID
+	})
+	sort.Slice(locks, func(i, j int) bool {
+		if locks[i].ObjectID != locks[j].ObjectID {
+			return locks[i].ObjectID.String() < locks[j].ObjectID.String()
+		}
+		return locks[i].StripeID < locks[j].StripeID
+	})
+	return entries, locks
 }
 
 // SetMetricsPublisher connects Orchestration runtime facts to the Metrics queue and bootstraps the unified initial state.
@@ -188,15 +219,16 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 		return fmt.Errorf("Orchestration runtime Metrics source snapshot is incomplete")
 	}
 	layer.metrics.bootstrapping = true
-	contributions := make(map[string]RuntimeMemoryMetrics, len(layer.metrics.contributions))
+	sourceIDs := make(map[string]struct{}, len(layer.metrics.sourceIDs))
 	var zeroStripeRanges map[string][]metrics.ZeroStripeRangeIdentity
 	cleanupCandidateFiles := append([]metrics.CleanupCandidateFileIdentity(nil), layer.metrics.cleanupCandidateFiles...)
-	for sourceID, contribution := range layer.metrics.contributions {
-		contributions[sourceID] = contribution
+	for sourceID := range layer.metrics.sourceIDs {
+		sourceIDs[sourceID] = struct{}{}
 	}
 	layer.metrics.mu.Unlock()
 
 	objects := layer.snapshotObjects()
+	stripeCacheEntries, stripeCacheLocks := captureStripeCacheIdentitySnapshot(objects)
 	// Zero Stripe ranges are a per-File identity snapshot, not a numeric source
 	// contribution. Refresh it on every publisher attachment so reconnecting
 	// after offline mutations cannot seed stale range membership.
@@ -214,9 +246,7 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 		file.mu.RUnlock()
 		sourceID := "file-zero-ranges:" + file.objectID.String()
 		zeroStripeRanges[sourceID] = identities
-		if _, exists := contributions[sourceID]; !exists {
-			contributions[sourceID] = RuntimeMemoryMetrics{}
-		}
+		sourceIDs[sourceID] = struct{}{}
 	}
 	protectedSnapshot := layer.snapshotProtected()
 	protectedObjectIDs := make([]shared.ObjectID, 0, len(protectedSnapshot))
@@ -270,23 +300,15 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 	if initializer, ok := publisher.(interface {
 		InitializeRuntimeState([]metrics.RuntimeContribution) error
 	}); ok {
-		sourceIDs := make([]string, 0, len(contributions))
-		for sourceID := range contributions {
-			sourceIDs = append(sourceIDs, sourceID)
+		orderedSourceIDs := make([]string, 0, len(sourceIDs))
+		for sourceID := range sourceIDs {
+			orderedSourceIDs = append(orderedSourceIDs, sourceID)
 		}
-		sort.Strings(sourceIDs)
-		initial := make([]metrics.RuntimeContribution, 0, len(sourceIDs))
-		for _, sourceID := range sourceIDs {
-			values := runtimeValuesFromMemory(contributions[sourceID])
-			if sourceID == "namespace" {
-				values.NamespaceObjectCount = 0
-				values.HeaderIndexEntries = 0
-				values.DirectoryEntryCount = 0
-				values.SymlinkTargetBytes = 0
-			}
-			contribution := metrics.RuntimeContribution{SourceID: sourceID, Values: values}
+		sort.Strings(orderedSourceIDs)
+		initial := make([]metrics.RuntimeContribution, 0, len(orderedSourceIDs))
+		for _, sourceID := range orderedSourceIDs {
+			contribution := metrics.RuntimeContribution{SourceID: sourceID}
 			if strings.HasPrefix(sourceID, "file-zero-ranges:") {
-				contribution.Values.ZeroStripeRangeCount = 0
 				contribution.ZeroStripeRanges = append([]metrics.ZeroStripeRangeIdentity(nil), zeroStripeRanges[sourceID]...)
 			}
 			if sourceID == "namespace" {
@@ -297,13 +319,13 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 				contribution.SymlinkTargets = append([]metrics.SymlinkTargetIdentity(nil), symlinkTargets...)
 				contribution.ProtectedObjectIDs = append([]shared.ObjectID(nil), protectedObjectIDs...)
 				contribution.InitializationWarnings = append([]metrics.InitializationWarningIdentity(nil), initializationWarnings...)
+				contribution.StripeCacheEntries = append([]metrics.StripeCacheEntryIdentity(nil), stripeCacheEntries...)
+				contribution.StripeCacheLockIdentities = append([]metrics.StripeCacheLockIdentity(nil), stripeCacheLocks...)
 			}
 			if sourceID == "deletion-queue" {
-				contribution.Values.DeletionQueueEntries = 0
 				contribution.DeletionQueueObjectIDs = append([]shared.ObjectID(nil), deletionQueueObjectIDs...)
 			}
 			if sourceID == "writeback-queue" {
-				contribution.Values.WritebackQueueEntries = 0
 				contribution.WritebackQueueEntries = make([]metrics.WritebackQueueEntryIdentity, 0, len(writebackQueueEntries))
 				for _, entry := range writebackQueueEntries {
 					contribution.WritebackQueueEntries = append(contribution.WritebackQueueEntries, metrics.WritebackQueueEntryIdentity{QueueEntryID: entry.id, ObjectID: entry.objectID})
@@ -322,9 +344,15 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 			return fmt.Errorf("initialize Orchestration runtime Metrics state: %w", err)
 		}
 	} else {
-		initialEvents := make([]metrics.Event, 0, len(contributions)+len(namespaceObjectIDs)+len(headerIndexObjectIDs)+len(directoryEntries)+len(symlinkTargets)+len(protectedObjectIDs)+len(initializationWarnings))
+		initialEvents := make([]metrics.Event, 0, len(sourceIDs)+len(namespaceObjectIDs)+len(headerIndexObjectIDs)+len(directoryEntries)+len(symlinkTargets)+len(protectedObjectIDs)+len(initializationWarnings))
 		for _, objectID := range namespaceObjectIDs {
 			initialEvents = append(initialEvents, metrics.OrchestrationObjectMembershipChanged{ObjectID: objectID, Present: true})
+		}
+		for _, entry := range stripeCacheEntries {
+			initialEvents = append(initialEvents, metrics.OrchestrationStripeCacheEntryChanged{ObjectID: entry.ObjectID, StripeID: entry.StripeID, SizeBytes: entry.SizeBytes, Present: true, Revision: entry.Revision})
+		}
+		for _, lock := range stripeCacheLocks {
+			initialEvents = append(initialEvents, metrics.OrchestrationStripeCacheLockChanged{ObjectID: lock.ObjectID, StripeID: lock.StripeID, Present: true, Revision: lock.Revision})
 		}
 		for _, objectID := range headerIndexObjectIDs {
 			initialEvents = append(initialEvents, metrics.OrchestrationHeaderMembershipChanged{ObjectID: objectID, Present: true})
@@ -347,8 +375,7 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 		for _, warning := range initializationWarnings {
 			initialEvents = append(initialEvents, metrics.OrchestrationInitializationWarningChanged{ObjectID: warning.ObjectID, Reason: warning.Reason, Present: true})
 		}
-		for sourceID, value := range contributions {
-			mutations := []metrics.MutationID{}
+		for sourceID := range sourceIDs {
 			switch {
 			case sourceID == "namespace":
 				// Namespace identity facts are emitted from the frozen bootstrap snapshot above.
@@ -360,8 +387,6 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 					initialEvents = append(initialEvents, metrics.OrchestrationCleanupCandidateFileChanged{FileKey: candidate.FileKey, DriveIndex: candidate.DriveIndex, Method: candidate.Method, SizeBytes: candidate.SizeBytes, Present: true, Revision: 1})
 				}
 				layer.cleanupCandidateMu.Unlock()
-			case strings.HasPrefix(sourceID, "file-cache:"):
-				mutations = []metrics.MutationID{metrics.MutationStripeCacheEntryChanged}
 			case strings.HasPrefix(sourceID, "file-zero-ranges:"):
 				objectID, parseErr := shared.ParseObjectID(strings.TrimPrefix(sourceID, "file-zero-ranges:"))
 				if parseErr != nil {
@@ -370,22 +395,8 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 				for _, identity := range zeroStripeRanges[sourceID] {
 					initialEvents = append(initialEvents, metrics.OrchestrationZeroStripeRangeChanged{ObjectID: objectID, Range: identity, Present: true})
 				}
-			case strings.HasPrefix(sourceID, "file-cache-locks:"):
-				mutations = []metrics.MutationID{metrics.MutationCacheLockChanged}
 			}
-			for _, mutation := range mutations {
-				event, err := runtimeContributionEvent(sourceID, mutation, value)
-				if err != nil {
-					layer.metrics.mu.Lock()
-					layer.metrics.bootstrapping = false
-					layer.metrics.pendingEvents = nil
-					layer.metrics.mu.Unlock()
-					return fmt.Errorf("build initial Orchestration Metrics event: %w", err)
-				}
-				if event != nil {
-					initialEvents = append(initialEvents, event)
-				}
-			}
+
 		}
 		layer.metrics.mu.Lock()
 		layer.metrics.pendingEvents = append(initialEvents, layer.metrics.pendingEvents...)

@@ -1770,7 +1770,7 @@ run_case \
   "metrics-runtime-event-valid" \
   "spec/metrics.cue" \
   "spec/testdata/metrics_runtime_event_valid.json" \
-  "event: #MetricsRuntimeContributionEvent" \
+  "event: #MetricsRuntimeIdentityEvent" \
   "pass"
 
 run_case \
@@ -1805,29 +1805,36 @@ run_case \
   "metrics-runtime-stripe-cache-entry-event-valid" \
   "spec/metrics.cue" \
   "spec/testdata/metrics_runtime_stripe_cache_entry_event_valid.json" \
-  "event: #MetricsRuntimeContributionEvent" \
+  "event: #MetricsRuntimeIdentityEvent" \
   "pass"
 
 run_case \
   "metrics-runtime-stripe-cache-entry-revision-zero-invalid" \
   "spec/metrics.cue" \
   "spec/testdata/metrics_runtime_stripe_cache_entry_revision_zero_invalid.json" \
-  "event: #MetricsRuntimeContributionEvent" \
+  "event: #MetricsRuntimeIdentityEvent" \
   "reject"
 
 run_case \
   "metrics-runtime-zero-stripe-range-event-valid" \
   "spec/metrics.cue" \
   "spec/testdata/metrics_runtime_zero_stripe_range_event_valid.json" \
-  "event: #MetricsRuntimeContributionEvent" \
+  "event: #MetricsRuntimeIdentityEvent" \
   "pass"
 
 run_case \
   "metrics-runtime-cache-lock-event-valid" \
   "spec/metrics.cue" \
   "spec/testdata/metrics_runtime_cache_lock_event_valid.json" \
-  "event: #MetricsRuntimeContributionEvent" \
+  "event: #MetricsRuntimeIdentityEvent" \
   "pass"
+
+run_case \
+  "metrics-runtime-cache-lock-revision-zero-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_runtime_cache_lock_revision_zero_invalid.json" \
+  "event: #MetricsRuntimeIdentityEvent" \
+  "reject"
 
 run_case \
   "metrics-runtime-deletion-queue-event-valid" \
@@ -1882,28 +1889,28 @@ run_case \
   "metrics-runtime-event-unrelated-field-invalid" \
   "spec/metrics.cue" \
   "spec/testdata/metrics_runtime_event_unrelated_field_invalid.json" \
-  "event: #MetricsRuntimeContributionEvent" \
+  "event: #MetricsRuntimeIdentityEvent" \
   "reject"
 
 run_case \
   "metrics-runtime-cleanup-event-valid" \
   "spec/metrics.cue" \
   "spec/testdata/metrics_runtime_cleanup_event_valid.json" \
-  "event: #MetricsRuntimeContributionEvent" \
+  "event: #MetricsRuntimeIdentityEvent" \
   "pass"
 
 run_case \
   "metrics-runtime-cleanup-event-revision-zero-invalid" \
   "spec/metrics.cue" \
   "spec/testdata/metrics_runtime_cleanup_event_revision_zero_invalid.json" \
-  "event: #MetricsRuntimeContributionEvent" \
+  "event: #MetricsRuntimeIdentityEvent" \
   "reject"
 
 run_case \
   "metrics-runtime-cleanup-event-mismatch-invalid" \
   "spec/metrics.cue" \
   "spec/testdata/metrics_runtime_cleanup_event_mismatch_invalid.json" \
-  "event: #MetricsRuntimeContributionEvent" \
+  "event: #MetricsRuntimeIdentityEvent" \
   "reject"
 
 run_case \
@@ -2483,14 +2490,14 @@ run_case \
   "metrics-runtime-zero-stripe-range-start-zero-invalid" \
   "spec/metrics.cue" \
   "spec/testdata/metrics_runtime_zero_stripe_range_start_zero_invalid.json" \
-  "event: #MetricsRuntimeContributionEvent" \
+  "event: #MetricsRuntimeIdentityEvent" \
   "reject"
 
 run_case \
   "metrics-runtime-zero-stripe-range-end-before-start-invalid" \
   "spec/metrics.cue" \
   "spec/testdata/metrics_runtime_zero_stripe_range_end_before_start_invalid.json" \
-  "event: #MetricsRuntimeContributionEvent" \
+  "event: #MetricsRuntimeIdentityEvent" \
   "reject"
 
 echo "CUE validation: ${passed} passed, ${failed} failed"

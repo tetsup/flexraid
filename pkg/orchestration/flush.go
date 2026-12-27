@@ -120,7 +120,7 @@ func (o *Orchestration) flushLocked(r FlushRequest, group *objectLockGroup) (Flu
 	}
 	dirtyStripeIDs := dirtyStripeCacheIDs(f)
 	finishStripeLockWait := o.startTraceSpan("FlushStripeCacheLockWait")
-	stripeUnlocks := lockStripeCacheIDs(f, dirtyStripeIDs, true)
+	stripeUnlocks := lockStripeCacheIDs(f, dirtyStripeIDs, true, group)
 	finishStripeLockWait(nil)
 	defer unlockStripeCacheIDs(stripeUnlocks)
 	finishStripeLockHold := o.startTraceSpan("FlushStripeCacheLockHold")

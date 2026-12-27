@@ -127,7 +127,7 @@ func (layer *Orchestration) writeLocked(request WriteRequest, group *objectLockG
 		return response, lockErr
 	}
 	finishStripeCacheLockWait := layer.startTraceSpan("WriteStripeCacheLockWait")
-	stripeUnlocks := lockStripeCacheIDs(file, targetStripeIDs, true)
+	stripeUnlocks := lockStripeCacheIDs(file, targetStripeIDs, true, group)
 	finishStripeCacheLockWait(nil)
 	defer unlockStripeCacheIDs(stripeUnlocks)
 

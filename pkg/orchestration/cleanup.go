@@ -167,7 +167,7 @@ func (layer *Orchestration) deleteObjectForCleanup(ctx context.Context, objectID
 		for stripeID := range file.stripeCache {
 			stripeIDs = append(stripeIDs, stripeID)
 		}
-		stripeUnlocks := lockStripeCacheIDs(file, stripeIDs, true)
+		stripeUnlocks := lockStripeCacheIDs(file, stripeIDs, true, group)
 		defer unlockStripeCacheIDs(stripeUnlocks)
 		if file.openCount > 0 {
 			return distribution.DeleteObjectResponse{}, true, nil

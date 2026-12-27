@@ -20,7 +20,7 @@ func mustMetricsObjectID(t *testing.T) shared.ObjectID {
 	return id
 }
 
-// MetricsEventContractTest: runtime-contribution-replaced
+// MetricsEventContractTest: orchestration-stripe-cache-entry-changed
 func mustMetricsFileKey(t *testing.T) storage.FileKey {
 	t.Helper()
 	layout, err := storage.ParseLayoutID("M2D1")
@@ -30,61 +30,29 @@ func mustMetricsFileKey(t *testing.T) storage.FileKey {
 	return storage.FileKey{ObjectID: mustMetricsObjectID(t), StripeVersion: 2, LayoutID: layout, StripeID: 1}
 }
 
-func TestRuntimeContributionEventContract(t *testing.T) {
+func TestOrchestrationStripeCacheIdentityEventContracts(t *testing.T) {
 	objectID := mustMetricsObjectID(t)
 	tests := []struct {
-		name       string
-		event      RuntimeContributionEvent
-		mutationID MutationID
-		sourceID   string
+		name     string
+		event    ValidatableEvent
+		kind     EventKind
+		mutation MutationID
 	}{
-		{
-			name:       "namespace object",
-			event:      NamespaceObjectContributionChanged{Contribution: NamespaceObjectContribution{NamespaceObjectCount: 2, HeaderIndexEntries: 2}},
-			mutationID: MutationNamespaceObjectCreatedRemoved,
-			sourceID:   "namespace",
-		},
-		{
-			name:       "stripe cache",
-			event:      StripeCacheContributionChanged{ObjectID: objectID, Revision: 1, Contribution: StripeCacheContribution{StripeCacheEntries: 1, StripeCacheDataBytes: 4096}},
-			mutationID: MutationStripeCacheEntryChanged,
-			sourceID:   "file-cache:" + objectID.String(),
-		},
-		{
-			name:       "cache lock",
-			event:      StripeCacheLockCountChanged{ObjectID: objectID, Count: 1},
-			mutationID: MutationCacheLockChanged,
-			sourceID:   "file-cache-locks:" + objectID.String(),
-		},
-		{
-			name:       "cleanup candidate file",
-			event:      OrchestrationCleanupCandidateFileChanged{FileKey: mustMetricsFileKey(t), DriveIndex: 0, Method: CleanupMethodDeleteOldVersion, SizeBytes: 4096, Present: true, Revision: 1},
-			mutationID: MutationCleanupCandidateFileChanged,
-			sourceID:   "cleanup-candidates",
-		},
+		{"cache entry add", OrchestrationStripeCacheEntryChanged{ObjectID: objectID, StripeID: 4, SizeBytes: 4096, Present: true, Revision: 1}, EventOrchestrationStripeCacheEntryChanged, MutationStripeCacheEntryChanged},
+		{"cache entry remove", OrchestrationStripeCacheEntryChanged{ObjectID: objectID, StripeID: 4, Present: false, Revision: 2}, EventOrchestrationStripeCacheEntryChanged, MutationStripeCacheEntryChanged},
+		{"cache lock add", OrchestrationStripeCacheLockChanged{ObjectID: objectID, StripeID: 4, Present: true, Revision: 1}, EventOrchestrationStripeCacheLockChanged, MutationCacheLockChanged},
+		{"cache lock remove", OrchestrationStripeCacheLockChanged{ObjectID: objectID, StripeID: 4, Present: false, Revision: 2}, EventOrchestrationStripeCacheLockChanged, MutationCacheLockChanged},
 	}
-
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			wantKind := EventRuntimeContributionChanged
-			if test.name == "cleanup candidate file" {
-				wantKind = EventOrchestrationCleanupCandidateFileChanged
+			if test.event.Kind() != test.kind {
+				t.Fatalf("kind = %q", test.event.Kind())
 			}
-			if test.event.Kind() != wantKind {
-				t.Fatalf("event kind = %q", test.event.Kind())
+			if got := test.event.(interface{ MutationID() MutationID }).MutationID(); got != test.mutation {
+				t.Fatalf("mutation = %q", got)
 			}
-			if test.event.MutationID() != test.mutationID {
-				t.Fatalf("mutation ID = %q, want %q", test.event.MutationID(), test.mutationID)
-			}
-			if test.event.SourceID() != test.sourceID {
-				t.Fatalf("source ID = %q, want %q", test.event.SourceID(), test.sourceID)
-			}
-			validatable, ok := test.event.(ValidatableEvent)
-			if !ok {
-				t.Fatal("runtime event does not expose payload validation")
-			}
-			if err := validatable.Validate(); err != nil {
-				t.Fatalf("validate runtime event: %v", err)
+			if err := test.event.Validate(); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}
@@ -321,12 +289,11 @@ func TestTypedEventPayloadFieldCoverage(t *testing.T) {
 		typeOf reflect.Type
 		want   []string
 	}{
-		{"NamespaceObjectEvent", reflect.TypeOf(NamespaceObjectContributionChanged{}), []string{"contribution"}},
 		{"DirectoryEntryEvent", reflect.TypeOf(OrchestrationDirectoryEntryChanged{}), []string{"directoryEntryIdentity", "present"}},
 		{"SymlinkTargetEvent", reflect.TypeOf(OrchestrationSymlinkTargetChanged{}), []string{"objectID", "targetBytes", "present"}},
-		{"StripeCacheEntryEvent", reflect.TypeOf(StripeCacheContributionChanged{}), []string{"objectID", "revision", "contribution"}},
+		{"StripeCacheEntryEvent", reflect.TypeOf(OrchestrationStripeCacheEntryChanged{}), []string{"objectID", "stripeID", "sizeBytes", "present", "revision"}},
 		{"ZeroStripeRangeEvent", reflect.TypeOf(OrchestrationZeroStripeRangeChanged{}), []string{"objectID", "range", "present"}},
-		{"CacheLockCountEvent", reflect.TypeOf(StripeCacheLockCountChanged{}), []string{"objectID", "count"}},
+		{"CacheLockIdentityEvent", reflect.TypeOf(OrchestrationStripeCacheLockChanged{}), []string{"objectID", "stripeID", "present", "revision"}},
 		{"DeletionQueueEntryEvent", reflect.TypeOf(OrchestrationDeletionQueueEntryChanged{}), []string{"objectID", "present"}},
 		{"CleanupCandidateFileEvent", reflect.TypeOf(OrchestrationCleanupCandidateFileChanged{}), []string{"fileKey", "driveIndex", "method", "sizeBytes", "present", "revision"}},
 		{"WritebackQueueEntryEvent", reflect.TypeOf(OrchestrationWritebackQueueEntryChanged{}), []string{"queueEntryID", "objectID", "present"}},
@@ -385,13 +352,9 @@ func TestRuntimeValueAndReducerRecordFieldCoverage(t *testing.T) {
 		{
 			name:   "RuntimeContribution",
 			typeOf: reflect.TypeOf(RuntimeContribution{}),
-			want:   []string{"sourceID", "values", "cleanupCandidateFiles", "namespaceObjectIDs", "headerIndexObjectIDs", "directoryEntries", "symlinkTargets", "protectedObjectIDs", "initializationWarnings", "deletionQueueObjectIDs", "writebackQueueEntries", "zeroStripeRanges", "namespaceIdentitySnapshotComplete"},
+			want:   []string{"sourceID", "values", "stripeCacheEntries", "stripeCacheLockIdentities", "cleanupCandidateFiles", "namespaceObjectIDs", "headerIndexObjectIDs", "directoryEntries", "symlinkTargets", "protectedObjectIDs", "initializationWarnings", "deletionQueueObjectIDs", "writebackQueueEntries", "zeroStripeRanges", "namespaceIdentitySnapshotComplete"},
 		},
-		{
-			name:   "NamespaceObjectContribution",
-			typeOf: reflect.TypeOf(NamespaceObjectContribution{}),
-			want:   []string{"namespaceObjectCount", "headerIndexEntries"},
-		},
+
 		{
 			name:   "DirectoryEntryIdentity",
 			typeOf: reflect.TypeOf(DirectoryEntryIdentity{}),
@@ -399,9 +362,10 @@ func TestRuntimeValueAndReducerRecordFieldCoverage(t *testing.T) {
 		},
 
 		{
-			name:   "StripeCacheContribution",
-			typeOf: reflect.TypeOf(StripeCacheContribution{}),
-			want:   []string{"stripeCacheEntries", "stripeCacheDataBytes"},
+			name: "StripeCacheEntryIdentity", typeOf: reflect.TypeOf(StripeCacheEntryIdentity{}), want: []string{"objectID", "stripeID", "sizeBytes", "revision"},
+		},
+		{
+			name: "StripeCacheLockIdentity", typeOf: reflect.TypeOf(StripeCacheLockIdentity{}), want: []string{"objectID", "stripeID", "revision"},
 		},
 		{
 			name:   "ZeroStripeRangeIdentity",
@@ -425,11 +389,7 @@ func TestRuntimeValueAndReducerRecordFieldCoverage(t *testing.T) {
 			typeOf: reflect.TypeOf(RuntimeInitialState{}),
 			want:   []string{"sourceSnapshotComplete", "sourceRevision", "appliedRevision", "contributions", "inventoryAggregate", "aggregate"},
 		},
-		{
-			name:   "ContributionDelta",
-			typeOf: reflect.TypeOf(ContributionDelta{}),
-			want:   []string{"eventID", "revision", "mutationID", "sourceID", "deliveryCount", "effectiveApplicationCount", "before", "after"},
-		},
+
 		{
 			name:   "EventEnvelope",
 			typeOf: reflect.TypeOf(EventEnvelope{}),

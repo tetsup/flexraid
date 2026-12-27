@@ -131,7 +131,7 @@ func (layer *Orchestration) getStripeData(ctx context.Context, file *runtimeFile
 	if len(groups) > 0 {
 		group = groups[0]
 	}
-	lock := stripeCacheLock(file, key)
+	lock := stripeCacheLock(file, key, group)
 	lock.RLock()
 	entry, err := layer.readStripeCacheEntryLocked(ctx, file, geometry, file.header, false)
 	lock.RUnlock()

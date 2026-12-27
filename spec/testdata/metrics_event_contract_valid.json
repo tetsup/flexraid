@@ -3,7 +3,9 @@
     "runtimeMutationCount": 9,
     "inventoryMutationCount": 6,
     "queuedEventKinds": [
-      "runtime-contribution-replaced",
+      "orchestration-object-membership-changed",
+      "orchestration-stripe-cache-entry-changed",
+      "orchestration-stripe-cache-lock-changed",
       "orchestration-zero-stripe-range-changed",
       "orchestration-cleanup-candidate-file-changed",
       "orchestration-deletion-queue-entry-changed",
@@ -19,7 +21,7 @@
       "operation-completed",
       "read-error-observed"
     ],
-    "runtimeEventPayload": "TypedAffectedFieldContributionAndIdentityFacts",
+    "runtimeEventPayload": "TypedSourceIdentityMembershipFacts",
     "cleanupCandidatePayload": "FileKeyIdentityMembershipWithRevision",
     "inventoryEventPayload": "PhysicalFileKey",
     "namespaceUnlinkedPayload": "ObjectID",

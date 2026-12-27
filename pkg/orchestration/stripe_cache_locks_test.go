@@ -4,6 +4,8 @@ import (
 	"runtime"
 	"testing"
 	"time"
+
+	"github.com/tetsup/flexraid/pkg/metrics"
 )
 
 func TestStripeCacheLocksAreIndependentAcrossStripes(t *testing.T) {
@@ -315,11 +317,46 @@ func TestStripeCacheLockEntryCount(t *testing.T) {
 }
 
 // MetricsContractTest: cache-lock-changed
-func TestStripeCacheLockCountFactsTrackIdentityMembership(t *testing.T) {
+// MetricsEventContractTest: orchestration-stripe-cache-lock-changed
+func TestStripeCacheLockFactsStayInObjectLockGroupBatch(t *testing.T) {
 	file := &runtimeFile{}
-	var counts []uint64
+	group := &objectLockGroup{}
+	file.metricsLockIdentityChanged = func(uint64, bool, uint64) { t.Fatal("group-owned lock fact bypassed the Object lock event batch") }
+	file.metricsDispatch = func() { t.Fatal("group-owned lock fact dispatched before Object lock group release") }
+	lock := stripeCacheLock(file, 12, group)
+	lock.RLock()
+	lock.RUnlock()
+	if len(group.metricsEvents) != 2 {
+		t.Fatalf("group lock facts = %d, want add/remove", len(group.metricsEvents))
+	}
+	added, ok := group.metricsEvents[0].(metrics.OrchestrationStripeCacheLockChanged)
+	if !ok || !added.Present || added.Revision != 1 {
+		t.Fatalf("add fact = %#v", group.metricsEvents[0])
+	}
+	removed, ok := group.metricsEvents[1].(metrics.OrchestrationStripeCacheLockChanged)
+	if !ok || removed.Present || removed.Revision != 2 {
+		t.Fatalf("remove fact = %#v", group.metricsEvents[1])
+	}
+}
+
+func TestStripeCacheLockIdentityFactsTrackMembership(t *testing.T) {
+	file := &runtimeFile{}
+	var changes []struct {
+		stripeID uint64
+		present  bool
+		revision uint64
+	}
 	var dispatches int
-	file.metricsLockCountChanged = func(count uint64) { counts = append(counts, count) }
+	file.metricsLockIdentityChanged = func(stripeID uint64, present bool, revision uint64) {
+		set := stripeCacheLockSetFor(file)
+		set.mu.Lock()
+		set.mu.Unlock()
+		changes = append(changes, struct {
+			stripeID uint64
+			present  bool
+			revision uint64
+		}{stripeID, present, revision})
+	}
 	file.metricsDispatch = func() {
 		set := stripeCacheLockSetFor(file)
 		set.mu.Lock()
@@ -337,13 +374,17 @@ func TestStripeCacheLockCountFactsTrackIdentityMembership(t *testing.T) {
 	first.RUnlock()
 	third.Unlock()
 
-	want := []uint64{1, 2, 1, 0}
-	if len(counts) != len(want) {
-		t.Fatalf("lock count facts = %v, want %v", counts, want)
+	want := []struct {
+		stripeID uint64
+		present  bool
+		revision uint64
+	}{{4, true, 1}, {9, true, 2}, {4, false, 3}, {9, false, 4}}
+	if len(changes) != len(want) {
+		t.Fatalf("lock identity facts = %+v, want %+v", changes, want)
 	}
 	for index := range want {
-		if counts[index] != want[index] {
-			t.Fatalf("lock count facts = %v, want %v", counts, want)
+		if changes[index] != want[index] {
+			t.Fatalf("lock identity facts = %+v, want %+v", changes, want)
 		}
 	}
 	if dispatches != len(want) {

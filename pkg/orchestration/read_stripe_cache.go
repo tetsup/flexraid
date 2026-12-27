@@ -89,34 +89,29 @@ func cloneStripeCacheEntry(entry *stripeCacheEntry) *stripeCacheEntry {
 	}
 }
 
+// MetricsMutation: stripe-cache-entry-changed
 // recordStripeCacheMapMutationLocked applies one authoritative map mutation and
-// captures its absolute metrics fact before releasing the map lock.
+// captures its identity fact before releasing the map lock.
 func recordStripeCacheMapMutationLocked(file *runtimeFile, key uint64, next *stripeCacheEntry, group *objectLockGroup) {
-	previous, existed := file.stripeCache[key]
+	_, existed := file.stripeCache[key]
 	if next == nil {
 		if !existed {
 			return
 		}
 		delete(file.stripeCache, key)
-		file.stripeCacheEntries--
-		if previous != nil {
-			file.stripeCacheDataBytes -= uint64(len(previous.data))
-		}
 	} else {
 		if file.stripeCache == nil {
 			file.stripeCache = make(map[uint64]*stripeCacheEntry)
 		}
 		file.stripeCache[key] = next
-		if !existed {
-			file.stripeCacheEntries++
-		} else if previous != nil {
-			file.stripeCacheDataBytes -= uint64(len(previous.data))
-		}
-		file.stripeCacheDataBytes += uint64(len(next.data))
 	}
 	file.stripeCacheRevision++
 	if group != nil {
-		group.addMetricsEvent(metrics.StripeCacheContributionChanged{ObjectID: file.objectID, Revision: file.stripeCacheRevision, Contribution: metrics.StripeCacheContribution{StripeCacheEntries: file.stripeCacheEntries, StripeCacheDataBytes: file.stripeCacheDataBytes}})
+		event := metrics.OrchestrationStripeCacheEntryChanged{ObjectID: file.objectID, StripeID: key, SizeBytes: 0, Present: next != nil, Revision: file.stripeCacheRevision}
+		if next != nil {
+			event.SizeBytes = uint64(len(next.data))
+		}
+		group.addMetricsEvent(event)
 	}
 }
 

@@ -16,8 +16,6 @@ import (
 type EventKind string
 
 const (
-	// MetricsEventKind: runtime-contribution-replaced
-	EventRuntimeContributionChanged EventKind = "runtime-contribution-replaced"
 	// MetricsEventKind: physical-file-created
 	EventPhysicalFileCreated EventKind = "physical-file-created"
 	// MetricsEventKind: physical-file-removed-present
@@ -72,6 +70,10 @@ const (
 	EventOrchestrationWritebackQueueEntryChanged EventKind = "orchestration-writeback-queue-entry-changed"
 	// MetricsEventKind: orchestration-cleanup-candidate-file-changed
 	EventOrchestrationCleanupCandidateFileChanged EventKind = "orchestration-cleanup-candidate-file-changed"
+	// MetricsEventKind: orchestration-stripe-cache-entry-changed
+	EventOrchestrationStripeCacheEntryChanged EventKind = "orchestration-stripe-cache-entry-changed"
+	// MetricsEventKind: orchestration-stripe-cache-lock-changed
+	EventOrchestrationStripeCacheLockChanged EventKind = "orchestration-stripe-cache-lock-changed"
 	// MetricsEventKind: distribution-version-membership-changed
 	EventDistributionVersionMembershipChanged EventKind = "distribution-version-membership-changed"
 	// MetricsEventKind: distribution-chunk-cache-residency-changed
@@ -618,15 +620,6 @@ type ValidatableEvent interface {
 	Validate() error
 }
 
-// RuntimeContributionEvent carries the changed fields for one stable source.
-// The reducer retains the previous complete source contribution and computes
-// the delta; publishers do not read or calculate the old contribution.
-type RuntimeContributionEvent interface {
-	Event
-	MutationID() MutationID
-	SourceID() string
-}
-
 // InventoryMutationEvent changes the physical inventory owned by Metrics.
 type InventoryMutationEvent interface {
 	Event
@@ -662,50 +655,69 @@ type DistributionDetailsProvider interface {
 	GetDistributionDetails() (DistributionDetails, error)
 }
 
-type NamespaceObjectContribution struct {
-	NamespaceObjectCount uint64
-	HeaderIndexEntries   uint64
+// StripeCacheEntryIdentity is one cached Stripe payload in the bootstrap snapshot.
+type StripeCacheEntryIdentity struct {
+	ObjectID  shared.ObjectID
+	StripeID  uint64
+	SizeBytes uint64
+	Revision  uint64
 }
 
-// MetricsMutation: namespace-object-created-removed
-type NamespaceObjectContributionChanged struct {
-	Contribution NamespaceObjectContribution
+// OrchestrationStripeCacheEntryChanged records one cache map identity transition.
+type OrchestrationStripeCacheEntryChanged struct {
+	ObjectID  shared.ObjectID
+	StripeID  uint64
+	SizeBytes uint64
+	Present   bool
+	Revision  uint64
 }
 
-func (NamespaceObjectContributionChanged) Kind() EventKind { return EventRuntimeContributionChanged }
-func (NamespaceObjectContributionChanged) MutationID() MutationID {
-	return MutationNamespaceObjectCreatedRemoved
+func (OrchestrationStripeCacheEntryChanged) Kind() EventKind {
+	return EventOrchestrationStripeCacheEntryChanged
 }
-func (NamespaceObjectContributionChanged) SourceID() string { return "namespace" }
-func (NamespaceObjectContributionChanged) metricsEvent()    {}
-func (NamespaceObjectContributionChanged) Validate() error  { return nil }
-
-type StripeCacheContribution struct {
-	StripeCacheEntries   uint64
-	StripeCacheDataBytes uint64
-}
-
-// MetricsMutation: stripe-cache-entry-changed
-type StripeCacheContributionChanged struct {
-	ObjectID     shared.ObjectID
-	Revision     uint64
-	Contribution StripeCacheContribution
-}
-
-func (StripeCacheContributionChanged) Kind() EventKind { return EventRuntimeContributionChanged }
-func (StripeCacheContributionChanged) MutationID() MutationID {
+func (OrchestrationStripeCacheEntryChanged) MutationID() MutationID {
 	return MutationStripeCacheEntryChanged
 }
-func (event StripeCacheContributionChanged) SourceID() string {
-	return "file-cache:" + event.ObjectID.String()
-}
-func (StripeCacheContributionChanged) metricsEvent() {}
-func (event StripeCacheContributionChanged) Validate() error {
+func (OrchestrationStripeCacheEntryChanged) metricsEvent() {}
+func (event OrchestrationStripeCacheEntryChanged) Validate() error {
 	if err := validateObjectID(event.ObjectID); err != nil {
 		return err
 	}
 	if event.Revision == 0 {
-		return errors.New("Stripe Cache contribution revision must be positive")
+		return errors.New("Stripe Cache entry revision must be positive")
+	}
+	if !event.Present && event.SizeBytes != 0 {
+		return errors.New("Stripe Cache entry removal must not carry a size")
+	}
+	return nil
+}
+
+// StripeCacheLockIdentity is one active per-Stripe lock in the bootstrap snapshot.
+type StripeCacheLockIdentity struct {
+	ObjectID shared.ObjectID
+	StripeID uint64
+	Revision uint64
+}
+
+// OrchestrationStripeCacheLockChanged records one live Stripe lock identity.
+type OrchestrationStripeCacheLockChanged struct {
+	ObjectID shared.ObjectID
+	StripeID uint64
+	Present  bool
+	Revision uint64
+}
+
+func (OrchestrationStripeCacheLockChanged) Kind() EventKind {
+	return EventOrchestrationStripeCacheLockChanged
+}
+func (OrchestrationStripeCacheLockChanged) MutationID() MutationID { return MutationCacheLockChanged }
+func (OrchestrationStripeCacheLockChanged) metricsEvent()          {}
+func (event OrchestrationStripeCacheLockChanged) Validate() error {
+	if err := validateObjectID(event.ObjectID); err != nil {
+		return err
+	}
+	if event.Revision == 0 {
+		return errors.New("Stripe Cache lock revision must be positive")
 	}
 	return nil
 }
@@ -736,22 +748,6 @@ func (event OrchestrationZeroStripeRangeChanged) Validate() error {
 	}
 	return nil
 }
-
-// StripeCacheLockCountChanged reports the owner-maintained number of live
-// Stripe Cache lock identities for one File. The Producer captures this count
-// at the lock-set membership transition; it does not scan the lock set later.
-type StripeCacheLockCountChanged struct {
-	ObjectID shared.ObjectID
-	Count    uint64
-}
-
-func (StripeCacheLockCountChanged) Kind() EventKind        { return EventRuntimeContributionChanged }
-func (StripeCacheLockCountChanged) MutationID() MutationID { return MutationCacheLockChanged }
-func (event StripeCacheLockCountChanged) SourceID() string {
-	return "file-cache-locks:" + event.ObjectID.String()
-}
-func (StripeCacheLockCountChanged) metricsEvent()         {}
-func (event StripeCacheLockCountChanged) Validate() error { return validateObjectID(event.ObjectID) }
 
 // OrchestrationDeletionQueueEntryChanged records one ObjectID membership fact.
 // DeletionQueue is a set: duplicate enqueue and absent removal are no-ops.
@@ -805,8 +801,7 @@ func (OrchestrationCleanupCandidateFileChanged) Kind() EventKind {
 func (OrchestrationCleanupCandidateFileChanged) MutationID() MutationID {
 	return MutationCleanupCandidateFileChanged
 }
-func (OrchestrationCleanupCandidateFileChanged) SourceID() string { return "cleanup-candidates" }
-func (OrchestrationCleanupCandidateFileChanged) metricsEvent()    {}
+func (OrchestrationCleanupCandidateFileChanged) metricsEvent() {}
 func (event OrchestrationCleanupCandidateFileChanged) Validate() error {
 	if err := validateInventoryFileKey(event.FileKey); err != nil {
 		return err

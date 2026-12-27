@@ -3,6 +3,8 @@ package orchestration
 import (
 	"sort"
 	"sync"
+
+	"github.com/tetsup/flexraid/pkg/metrics"
 )
 
 // MetricsMutation: cache-lock-changed
@@ -12,8 +14,9 @@ type stripeCacheLockEntry struct {
 }
 
 type stripeCacheLockSet struct {
-	mu    sync.Mutex
-	locks map[uint64]*stripeCacheLockEntry
+	mu       sync.Mutex
+	locks    map[uint64]*stripeCacheLockEntry
+	revision uint64
 }
 
 // stripeCacheLockHandle preserves the RWMutex lock/unlock interface while
@@ -23,6 +26,7 @@ type stripeCacheLockHandle struct {
 	stripeID uint64
 	entry    *stripeCacheLockEntry
 	file     *runtimeFile
+	group    *objectLockGroup
 }
 
 func stripeCacheLockSetFor(file *runtimeFile) *stripeCacheLockSet {
@@ -34,8 +38,23 @@ func stripeCacheLockSetFor(file *runtimeFile) *stripeCacheLockSet {
 	return file.stripeLockSet
 }
 
-func stripeCacheLock(file *runtimeFile, stripeID uint64) *stripeCacheLockHandle {
-	return &stripeCacheLockHandle{set: stripeCacheLockSetFor(file), stripeID: stripeID, file: file}
+func stripeCacheLock(file *runtimeFile, stripeID uint64, groups ...*objectLockGroup) *stripeCacheLockHandle {
+	var group *objectLockGroup
+	if len(groups) > 0 {
+		group = groups[0]
+	}
+	return &stripeCacheLockHandle{set: stripeCacheLockSetFor(file), stripeID: stripeID, file: file, group: group}
+}
+
+func (handle *stripeCacheLockHandle) recordIdentityChange(present bool, revision uint64) {
+	if handle.group != nil {
+		handle.group.addMetricsEvent(metrics.OrchestrationStripeCacheLockChanged{ObjectID: handle.file.objectID, StripeID: handle.stripeID, Present: present, Revision: revision})
+		return
+	}
+	if handle.file != nil && handle.file.metricsLockIdentityChanged != nil {
+		handle.file.metricsLockIdentityChanged(handle.stripeID, present, revision)
+		handle.file.dispatchMetricsEvents()
+	}
 }
 
 func (handle *stripeCacheLockHandle) acquire(exclusive bool) {
@@ -43,19 +62,18 @@ func (handle *stripeCacheLockHandle) acquire(exclusive bool) {
 	set.mu.Lock()
 	entry := set.locks[handle.stripeID]
 	created := entry == nil
+	var revision uint64
 	if created {
 		entry = &stripeCacheLockEntry{}
 		set.locks[handle.stripeID] = entry
+		set.revision++
+		revision = set.revision
 	}
 	entry.refs++
 	handle.entry = entry
-	count := uint64(len(set.locks))
-	if created && handle.file != nil && handle.file.metricsLockCountChanged != nil {
-		handle.file.metricsLockCountChanged(count)
-	}
 	set.mu.Unlock()
-	if created && handle.file != nil && handle.file.metricsLockCountChanged != nil {
-		handle.file.dispatchMetricsEvents()
+	if created {
+		handle.recordIdentityChange(true, revision)
 	}
 	if exclusive {
 		entry.mu.Lock()
@@ -83,16 +101,15 @@ func (handle *stripeCacheLockHandle) release(exclusive bool) {
 	set.mu.Lock()
 	entry.refs--
 	removed := entry.refs == 0 && set.locks[handle.stripeID] == entry
+	var revision uint64
 	if removed {
 		delete(set.locks, handle.stripeID)
-	}
-	count := uint64(len(set.locks))
-	if removed && handle.file != nil && handle.file.metricsLockCountChanged != nil {
-		handle.file.metricsLockCountChanged(count)
+		set.revision++
+		revision = set.revision
 	}
 	set.mu.Unlock()
-	if removed && handle.file != nil && handle.file.metricsLockCountChanged != nil {
-		handle.file.dispatchMetricsEvents()
+	if removed {
+		handle.recordIdentityChange(false, revision)
 	}
 	handle.entry = nil
 }
@@ -105,8 +122,8 @@ func (handle *stripeCacheLockHandle) RUnlock() {
 	handle.release(false)
 }
 
-func acquireStripeCacheLock(file *runtimeFile, stripeID uint64, exclusive bool) func() {
-	lock := stripeCacheLock(file, stripeID)
+func acquireStripeCacheLock(file *runtimeFile, stripeID uint64, exclusive bool, groups ...*objectLockGroup) func() {
+	lock := stripeCacheLock(file, stripeID, groups...)
 	if exclusive {
 		lock.Lock()
 		return lock.Unlock
@@ -115,7 +132,7 @@ func acquireStripeCacheLock(file *runtimeFile, stripeID uint64, exclusive bool) 
 	return lock.RUnlock
 }
 
-func lockStripeCacheIDs(file *runtimeFile, stripeIDs []uint64, exclusive bool) []func() {
+func lockStripeCacheIDs(file *runtimeFile, stripeIDs []uint64, exclusive bool, groups ...*objectLockGroup) []func() {
 	ids := append([]uint64(nil), stripeIDs...)
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	unlocks := make([]func(), 0, len(ids))
@@ -125,7 +142,7 @@ func lockStripeCacheIDs(file *runtimeFile, stripeIDs []uint64, exclusive bool) [
 			continue
 		}
 		previous = id
-		unlocks = append(unlocks, acquireStripeCacheLock(file, id, exclusive))
+		unlocks = append(unlocks, acquireStripeCacheLock(file, id, exclusive, groups...))
 	}
 	return unlocks
 }

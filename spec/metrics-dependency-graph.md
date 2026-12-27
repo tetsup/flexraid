@@ -69,8 +69,8 @@ flowchart TB
 | RuntimeMemory.NamespaceObjectCount | `orchestrationObjectIDs`; `applyOrchestrationObjectMembershipLocked` | `OrchestrationObjectMembershipChanged{ObjectID, Present}` | `putObject` / `deleteObject`; seed: `SetMetricsPublisher` の Namespace identity snapshot |
 | RuntimeMemory.HeaderIndexEntries | `orchestrationHeaderIDs`; `applyOrchestrationHeaderMembershipLocked` | `OrchestrationHeaderMembershipChanged{ObjectID, Present}` | `putHeader` / `deleteHeader`; seed: `SetMetricsPublisher` の独立 Header identity snapshot |
 | RuntimeMemory.DirectoryEntryCount | `directoryEntriesByParent`; `applyOrchestrationDirectoryEntryLocked` | `OrchestrationDirectoryEntryChanged{ParentID, Name, ObjectID, ObjectKind, Present}` | all `parent.children` add/remove sites; bootstrap: all-Object shared-lock snapshot |
-| RuntimeMemory.StripeCacheEntries / StripeCacheDataBytes | runtimeAggregate fields; applyRuntimeContributionLocked + per-source latest revision | `StripeCacheContributionChanged{ObjectID, Revision, Contribution}` | Common runtimeFile map mutation function updates only the touched key and captures absolute totals + monotonic source revision under stripeCacheMu; Read-through / Write / Truncate / SetAttr / Evict publish after Object unlock; stale source revisions are ignored; seed: captureFileRuntimeMetrics |
-| RuntimeMemory.StripeCacheLockEntries | runtimeAggregate.StripeCacheLockEntries | StripeCacheLockCountChanged{ObjectID, Count} | Stripe lock-set acquire / final release membership transition; seed: captureFileRuntimeMetrics |
+| RuntimeMemory.StripeCacheEntries / StripeCacheDataBytes | `orchestrationStripeCacheEntries[(ObjectID, StripeID)]`; reducer derives count / bytes | `OrchestrationStripeCacheEntryChanged{ObjectID, StripeID, SizeBytes, Present, Revision}` | Common cache map mutation publishes only the changed identity after Object unlock; per-Object revision rejects stale same-entry facts; bootstrap carries identity snapshot, no producer aggregate |
+| RuntimeMemory.StripeCacheLockEntries | `orchestrationStripeCacheLocks[(ObjectID, StripeID)]`; reducer derives count | `OrchestrationStripeCacheLockChanged{ObjectID, StripeID, Present, Revision}` | Lock-set mutex allocates monotonically increasing revision at membership transition; fact is captured in the Object lock group batch after mutex unlock, then FIFO-enqueued after group unlock; stale callback order is rejected by reducer; bootstrap carries lock identities |
 | RuntimeMemory.ZeroStripeRangeCount | runtimeAggregate.ZeroStripeRangeCount + zeroStripeRangesByObject | OrchestrationZeroStripeRangeChanged{ObjectID, Range{Start,End}, Present} | Write stripe materialization split; resize/truncate/SetAttr/persist clear commit; seed: SetMetricsPublisher all-Object range identity snapshot |
 | RuntimeMemory.SymlinkTargetBytes | `symlinkTargetBytesByObject` + `runtimeAggregate.SymlinkTargetBytes`; `applyOrchestrationSymlinkTargetLocked` | `OrchestrationSymlinkTargetChanged{ObjectID, TargetBytes, Present}` | `symlinkLocked` (create), `unlinkNamedObject` (remove); bootstrap: all-Object shared-lock snapshot of loaded Symlink targets |
 | RuntimeMemory.DeletionQueueEntries | `orchestrationDeletionQueueIDs` + `runtimeAggregate.DeletionQueueEntries` | `OrchestrationDeletionQueueEntryChanged{ObjectID, Present}` | enqueueDeletion / removeDeletion; seed: SetMetricsPublisher DeletionQueueMap snapshot |
@@ -135,7 +135,8 @@ flowchart TB
   AD --> DS[domainOperationState.apply]
   RE[ReadErrorObserved] --> AR[applyReadErrorEventLocked]
   IOR[IOReadErrorFileObserved] --> AIR[applyIOReadErrorFileLocked]
-  RC[RuntimeContributionEvent] --> ARC[applyRuntimeContributionLocked]
+  SCE[OrchestrationStripeCacheEntryChanged] --> ASCE[applyOrchestrationStripeCacheEntryLocked]
+  SCL[OrchestrationStripeCacheLockChanged] --> ASCL[applyOrchestrationStripeCacheLockLocked]
   CH[DistributionChunkOperationCompleted] --> ACH[applyDistributionChunkLocked]
   OR[DistributionOrphanChanged] --> AOR[applyDistributionOrphanLocked]
   VM[DistributionVersionMembershipChanged] --> AVM[applyDistributionVersionMembershipLocked]

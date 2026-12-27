@@ -707,7 +707,44 @@ func TestCleanupCandidateFileIdentityReducerMaintainsGroupsAndRemovesObjectState
 	}
 }
 
-func TestRuntimeContributionEventsReduceEveryOwnedMetric(t *testing.T) {
+func TestInitializeRuntimeStateSeedsStripeCacheAndLockIdentityRevisions(t *testing.T) {
+	objectID := validInventoryObjectID(t)
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	initial := RuntimeContribution{SourceID: "namespace", NamespaceObjectIDs: []shared.ObjectID{objectID}, NamespaceIdentitySnapshotComplete: true,
+		StripeCacheEntries:        []StripeCacheEntryIdentity{{ObjectID: objectID, StripeID: 11, SizeBytes: 2048, Revision: 5}},
+		StripeCacheLockIdentities: []StripeCacheLockIdentity{{ObjectID: objectID, StripeID: 11, Revision: 7}},
+	}
+	if err := inventory.InitializeRuntimeState([]RuntimeContribution{initial}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := inventory.GetSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Runtime.StripeCacheEntries != 1 || snapshot.Runtime.StripeCacheDataBytes != 2048 || snapshot.Runtime.StripeCacheLockEntries != 1 {
+		t.Fatalf("bootstrap identity aggregate = %+v", snapshot.Runtime)
+	}
+	if result := applyInventoryEventForTest(t, inventory, "cache-stale-after-bootstrap", 1, OrchestrationStripeCacheEntryChanged{ObjectID: objectID, StripeID: 11, Present: false, Revision: 4}); result.Changed {
+		t.Fatal("stale cache event changed bootstrapped identity")
+	}
+	if result := applyInventoryEventForTest(t, inventory, "lock-stale-after-bootstrap", 2, OrchestrationStripeCacheLockChanged{ObjectID: objectID, StripeID: 11, Present: false, Revision: 6}); result.Changed {
+		t.Fatal("stale lock event changed bootstrapped identity")
+	}
+	applyInventoryEventForTest(t, inventory, "cache-remove-after-bootstrap", 3, OrchestrationStripeCacheEntryChanged{ObjectID: objectID, StripeID: 11, Present: false, Revision: 6})
+	applyInventoryEventForTest(t, inventory, "lock-remove-after-bootstrap", 4, OrchestrationStripeCacheLockChanged{ObjectID: objectID, StripeID: 11, Present: false, Revision: 8})
+	snapshot, err = inventory.GetSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Runtime.StripeCacheEntries != 0 || snapshot.Runtime.StripeCacheDataBytes != 0 || snapshot.Runtime.StripeCacheLockEntries != 0 {
+		t.Fatalf("post-bootstrap removal aggregate = %+v", snapshot.Runtime)
+	}
+}
+
+func TestOrchestrationStripeCacheIdentityFactsReduceAndCascade(t *testing.T) {
 	objectID := mustMetricsUUID(t, "123e4567-e89b-42d3-a456-426614174000")
 	inventory := NewInventory()
 	if err := inventory.Initialize(nil); err != nil {
@@ -716,53 +753,36 @@ func TestRuntimeContributionEventsReduceEveryOwnedMetric(t *testing.T) {
 	if err := inventory.InitializeRuntimeState([]RuntimeContribution{{SourceID: "namespace", NamespaceObjectIDs: []shared.ObjectID{objectID}, NamespaceIdentitySnapshotComplete: true}}); err != nil {
 		t.Fatal(err)
 	}
-
-	events := []Event{
-		NamespaceObjectContributionChanged{Contribution: NamespaceObjectContribution{NamespaceObjectCount: 1, HeaderIndexEntries: 3}},
-		StripeCacheContributionChanged{ObjectID: objectID, Revision: 1, Contribution: StripeCacheContribution{StripeCacheEntries: 2, StripeCacheDataBytes: 8192}},
-		OrchestrationZeroStripeRangeChanged{ObjectID: objectID, Range: ZeroStripeRangeIdentity{Start: 1, End: 3}, Present: true},
-		OrchestrationZeroStripeRangeChanged{ObjectID: objectID, Range: ZeroStripeRangeIdentity{Start: 5, End: 5}, Present: true},
-		OrchestrationZeroStripeRangeChanged{ObjectID: objectID, Range: ZeroStripeRangeIdentity{Start: 7, End: 9}, Present: true},
-		StripeCacheLockCountChanged{ObjectID: objectID, Count: 1},
-		OrchestrationCleanupCandidateFileChanged{FileKey: mirrorFile(objectID, 1, 1, 1), DriveIndex: 0, Method: CleanupMethodDeleteOldVersion, SizeBytes: 4096, Present: true, Revision: 1},
-		OrchestrationCleanupCandidateFileChanged{FileKey: mirrorFile(objectID, 2, 1, 2), DriveIndex: 0, Method: CleanupMethodPreserveAbnormal, SizeBytes: 4096, Present: true, Revision: 1},
+	applyInventoryEventForTest(t, inventory, "cache-add", 1, OrchestrationStripeCacheEntryChanged{ObjectID: objectID, StripeID: 7, SizeBytes: 4096, Present: true, Revision: 1})
+	applyInventoryEventForTest(t, inventory, "lock-add", 2, OrchestrationStripeCacheLockChanged{ObjectID: objectID, StripeID: 7, Present: true, Revision: 1})
+	applyInventoryEventForTest(t, inventory, "lock-remove-new", 3, OrchestrationStripeCacheLockChanged{ObjectID: objectID, StripeID: 7, Present: false, Revision: 3})
+	if result := applyInventoryEventForTest(t, inventory, "lock-add-stale", 4, OrchestrationStripeCacheLockChanged{ObjectID: objectID, StripeID: 7, Present: true, Revision: 2}); result.Changed {
+		t.Fatal("stale lock identity fact changed state")
 	}
-
-	for index, event := range events {
-		result, err := inventory.Apply(EventEnvelope{
-			ID: fmt.Sprintf("runtime-%d", index+1), BaseRevision: uint64(index), TargetRevision: uint64(index + 1), Event: event,
-		})
-		if err != nil {
-			t.Fatalf("Apply(%s): %v", event.Kind(), err)
-		}
-		if !result.Applied || !result.Changed {
-			t.Fatalf("Apply(%s) = %+v, want changed", event.Kind(), result)
-		}
+	applyInventoryEventForTest(t, inventory, "lock-add-current", 5, OrchestrationStripeCacheLockChanged{ObjectID: objectID, StripeID: 7, Present: true, Revision: 4})
+	if result := applyInventoryEventForTest(t, inventory, "cache-stale", 6, OrchestrationStripeCacheEntryChanged{ObjectID: objectID, StripeID: 7, SizeBytes: 1, Present: true, Revision: 1}); result.Changed {
+		t.Fatal("stale cache fact changed identity state")
 	}
-
+	if result := applyInventoryEventForTest(t, inventory, "cache-replace", 7, OrchestrationStripeCacheEntryChanged{ObjectID: objectID, StripeID: 7, SizeBytes: 8192, Present: true, Revision: 2}); !result.Changed {
+		t.Fatal("cache size replacement was not applied")
+	}
 	snapshot, err := inventory.GetSnapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := snapshot.Runtime
-	want := RuntimeAggregate{
-		RuntimeValues: RuntimeValues{
-			NamespaceObjectCount: 2, HeaderIndexEntries: 3, DirectoryEntryCount: 0,
-			SymlinkTargetBytes: 0, StripeCacheEntries: 2, StripeCacheDataBytes: 8192,
-			ZeroStripeRangeCount: 3, StripeCacheLockEntries: 1, DeletionQueueEntries: 0,
-			CleanupCandidateCount: 2, CleanupCandidateFileCount: 2, CleanupCandidateFileBytes: 8192,
-			CleanupCandidateReclaimableBytes: 4096, WritebackQueueEntries: 0,
-			ProtectedObjectEntries: 0, InitializationWarnings: 0,
-		},
+	if snapshot.Runtime.StripeCacheEntries != 1 || snapshot.Runtime.StripeCacheDataBytes != 8192 || snapshot.Runtime.StripeCacheLockEntries != 1 {
+		t.Fatalf("identity-derived cache aggregate = %+v", snapshot.Runtime)
 	}
-	if got != want {
-		t.Fatalf("runtime aggregate = %+v, want %+v", got, want)
+	applyInventoryEventForTest(t, inventory, "object-remove-cache", 8, OrchestrationObjectMembershipChanged{ObjectID: objectID, Present: false})
+	if result := applyInventoryEventForTest(t, inventory, "late-lock-release", 9, OrchestrationStripeCacheLockChanged{ObjectID: objectID, StripeID: 7, Present: false, Revision: 5}); result.Changed {
+		t.Fatal("late lock release changed state after Object removal")
 	}
-	if len(snapshot.CleanupCandidates) != 2 || snapshot.CleanupCandidates[0].ReclaimableBytes != 4096 {
-		t.Fatalf("cleanup candidate detail was not retained: %+v", snapshot.CleanupCandidates)
+	snapshot, err = inventory.GetSnapshot()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if snapshot.Inventory.Revision != uint64(len(events)) {
-		t.Fatalf("inventory revision = %d, want %d", snapshot.Inventory.Revision, len(events))
+	if snapshot.Runtime.StripeCacheEntries != 0 || snapshot.Runtime.StripeCacheDataBytes != 0 || snapshot.Runtime.StripeCacheLockEntries != 0 {
+		t.Fatalf("Object removal did not cascade cache identities: %+v", snapshot.Runtime)
 	}
 }
 
@@ -1089,43 +1109,6 @@ func TestInitializeRuntimeStateSeedsSymlinkTargetIdentityLengths(t *testing.T) {
 	got, _ = inventory.GetRuntimeAggregate()
 	if got.SymlinkTargetBytes != 0 {
 		t.Fatalf("seeded target removal left %d bytes", got.SymlinkTargetBytes)
-	}
-}
-
-func TestRuntimeContributionPatchPreservesOtherSourceFieldsAndIsIdempotent(t *testing.T) {
-	objectID := validInventoryObjectID(t)
-	inventory := NewInventory()
-	if err := inventory.Initialize(nil); err != nil {
-		t.Fatal(err)
-	}
-	initializeRuntimeStateForTest(t, inventory)
-	first := EventEnvelope{
-		ID: "namespace-1", BaseRevision: 0, TargetRevision: 1,
-		Event: NamespaceObjectContributionChanged{Contribution: NamespaceObjectContribution{NamespaceObjectCount: 2, HeaderIndexEntries: 4}},
-	}
-	if _, err := inventory.Apply(first); err != nil {
-		t.Fatal(err)
-	}
-	second := EventEnvelope{
-		ID: "cache-1", BaseRevision: 1, TargetRevision: 2,
-		Event: StripeCacheContributionChanged{ObjectID: objectID, Revision: 1, Contribution: StripeCacheContribution{StripeCacheEntries: 1}},
-	}
-	if _, err := inventory.Apply(second); err != nil {
-		t.Fatal(err)
-	}
-	replay, err := inventory.Apply(first)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if replay.Applied || replay.Changed {
-		t.Fatalf("replayed event changed reducer state: %+v", replay)
-	}
-	got, err := inventory.GetRuntimeAggregate()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.NamespaceObjectCount != 2 || got.HeaderIndexEntries != 4 || got.DirectoryEntryCount != 0 || got.SymlinkTargetBytes != 0 || got.StripeCacheEntries != 1 {
-		t.Fatalf("patch changed unrelated fields or replayed: %+v", got)
 	}
 }
 
@@ -1857,15 +1840,17 @@ func TestDistributionStripeLockCountDeltaReplacesOneObjectInConstantWork(t *test
 	}
 }
 
-func TestStripeCacheContributionIgnoresOutOfOrderSourceRevision(t *testing.T) {
+func TestStripeCacheIdentityIgnoresOutOfOrderPerStripeRevision(t *testing.T) {
 	objectID := validInventoryObjectID(t)
 	inventory := NewInventory()
 	if err := inventory.Initialize(nil); err != nil {
 		t.Fatal(err)
 	}
-	initializeRuntimeStateForTest(t, inventory)
-	newer := StripeCacheContributionChanged{ObjectID: objectID, Revision: 2, Contribution: StripeCacheContribution{StripeCacheEntries: 2, StripeCacheDataBytes: 20}}
-	older := StripeCacheContributionChanged{ObjectID: objectID, Revision: 1, Contribution: StripeCacheContribution{StripeCacheEntries: 1, StripeCacheDataBytes: 10}}
+	if err := inventory.InitializeRuntimeState([]RuntimeContribution{{SourceID: "namespace", NamespaceObjectIDs: []shared.ObjectID{objectID}, NamespaceIdentitySnapshotComplete: true}}); err != nil {
+		t.Fatal(err)
+	}
+	newer := OrchestrationStripeCacheEntryChanged{ObjectID: objectID, StripeID: 4, Revision: 2, Present: true, SizeBytes: 20}
+	older := OrchestrationStripeCacheEntryChanged{ObjectID: objectID, StripeID: 4, Revision: 1, Present: true, SizeBytes: 10}
 	if _, err := inventory.Apply(EventEnvelope{ID: "cache-rev-2", BaseRevision: 0, TargetRevision: 1, Event: newer}); err != nil {
 		t.Fatal(err)
 	}
@@ -1874,13 +1859,13 @@ func TestStripeCacheContributionIgnoresOutOfOrderSourceRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	if result.Changed {
-		t.Fatalf("stale source revision changed inventory: %+v", result)
+		t.Fatalf("stale identity revision changed inventory: %+v", result)
 	}
 	got, err := inventory.GetRuntimeAggregate()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.StripeCacheEntries != 2 || got.StripeCacheDataBytes != 20 {
-		t.Fatalf("aggregate = (%d entries, %d bytes), want (2, 20)", got.StripeCacheEntries, got.StripeCacheDataBytes)
+	if got.StripeCacheEntries != 1 || got.StripeCacheDataBytes != 20 {
+		t.Fatalf("aggregate = (%d entries, %d bytes), want (1, 20)", got.StripeCacheEntries, got.StripeCacheDataBytes)
 	}
 }

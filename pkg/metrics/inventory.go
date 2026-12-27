@@ -143,72 +143,80 @@ type ApplyResult struct {
 }
 
 type Inventory struct {
-	mu                                  sync.RWMutex
-	ready                               bool
-	runtimeInitialized                  bool
-	lastRevision                        uint64
-	lastEventID                         string
-	stripes                             map[stripeIdentity]*stripeInventory
-	objects                             map[shared.ObjectID]*objectInventory
-	metrics                             InventoryMetrics
-	runtimeContributions                map[string]RuntimeValues
-	runtimeContributionRevisions        map[string]uint64
-	orchestrationObjectIDs              map[shared.ObjectID]struct{}
-	orchestrationHeaderIDs              map[shared.ObjectID]struct{}
-	directoryEntriesByParent            map[shared.ObjectID]map[string]directoryEntryIdentity
-	symlinkTargetBytesByObject          map[shared.ObjectID]uint64
-	zeroStripeRangesByObject            map[shared.ObjectID]map[ZeroStripeRangeIdentity]struct{}
-	orchestrationProtectedObjectIDs     map[shared.ObjectID]struct{}
-	orchestrationInitializationWarnings map[initializationWarningIdentity]struct{}
-	orchestrationDeletionQueueIDs       map[shared.ObjectID]struct{}
-	orchestrationWritebackQueueEntries  map[uint64]shared.ObjectID
-	runtimeAggregate                    RuntimeAggregate
-	cleanupCandidateFiles               map[cleanupCandidateFileKey]uint64
-	cleanupCandidateFilesByObject       map[shared.ObjectID]map[cleanupCandidateFileKey]struct{}
-	cleanupCandidateFileRevisions       map[cleanupCandidateFileKey]uint64
-	cleanupCandidateGroups              map[cleanupCandidateGroupKey]CleanupCandidate
-	operations                          map[OperationName]*operationState
-	readErrorOccurrences                uint64
-	readErrorObjects                    map[shared.ObjectID]uint64
-	readErrorSamples                    [recentMetricsLimit]readErrorSample
-	readErrorNext                       int
-	readErrorCount                      int
-	recentReadErrorObjects              map[shared.ObjectID]uint64
-	recentReadErrorTypes                map[string]uint64
-	domainOperations                    map[DiagnosticDomain]map[string]*domainOperationState
-	ioReadErrorFiles                    map[ioReadErrorIdentity]struct{}
-	ioReadErrorOccurrences              map[string]uint64
-	ioReadErrorUniqueByDriveOperation   map[string]uint64
-	ioReadErrorUniqueCount              uint64
-	distributionChunks                  map[DistributionChunkOperation]*DistributionChunkMetrics
-	distributionIntegrityErrors         uint64
-	distributionRecoveries              uint64
-	distributionRecoveryFailures        uint64
-	distributionCacheAggregate          DistributionCacheContribution
-	distributionStripeLockCounts        map[shared.ObjectID]uint64
-	distributionOrphans                 map[distributionOrphanIdentity]struct{}
-	distributionOrphanCountsByDrive     map[int]uint64
-	distributionCurrentStripes          map[stripeIdentity]struct{}
-	distributionObjectIndexes           map[shared.ObjectID]struct{}
-	distributionObjectReferenceCounts   map[shared.ObjectID]uint64
-	distributionStripeReferenceCounts   map[stripeIdentity]uint64
-	distributionVersionIndexes          map[distributionVersionIdentity]struct{}
-	distributionVersionCountsByObject   map[shared.ObjectID]uint64
-	distributionVersionCountsByStripe   map[stripeIdentity]uint64
-	distributionOrphanCountsByObject    map[shared.ObjectID]uint64
-	distributionOrphanCountsByStripe    map[stripeIdentity]uint64
-	distributionCachedChunks            map[distributionChunkCacheIdentity]uint64
-	distributionVersionStates           map[distributionVersionIdentity]*distributionVersionState
-	distributionVersionChunks           map[distributionVersionIdentity]map[uint8]storage.FileKey
-	distributionVersionMissing          map[distributionVersionIdentity]map[uint8]struct{}
-	distributionStripeClassifications   map[stripeIdentity]distributionStripeClassification
-	distributionStripeAggregate         DistributionStripeAggregate
+	mu                                    sync.RWMutex
+	ready                                 bool
+	runtimeInitialized                    bool
+	lastRevision                          uint64
+	lastEventID                           string
+	stripes                               map[stripeIdentity]*stripeInventory
+	objects                               map[shared.ObjectID]*objectInventory
+	metrics                               InventoryMetrics
+	cleanupCandidateAggregate             map[string]RuntimeValues
+	orchestrationStripeCacheEntries       map[shared.ObjectID]map[uint64]uint64
+	orchestrationStripeCacheRevisions     map[stripeCacheEntryIdentity]uint64
+	orchestrationStripeCacheLocks         map[shared.ObjectID]map[uint64]struct{}
+	orchestrationStripeCacheLockRevisions map[stripeCacheEntryIdentity]uint64
+	orchestrationObjectIDs                map[shared.ObjectID]struct{}
+	orchestrationHeaderIDs                map[shared.ObjectID]struct{}
+	directoryEntriesByParent              map[shared.ObjectID]map[string]directoryEntryIdentity
+	symlinkTargetBytesByObject            map[shared.ObjectID]uint64
+	zeroStripeRangesByObject              map[shared.ObjectID]map[ZeroStripeRangeIdentity]struct{}
+	orchestrationProtectedObjectIDs       map[shared.ObjectID]struct{}
+	orchestrationInitializationWarnings   map[initializationWarningIdentity]struct{}
+	orchestrationDeletionQueueIDs         map[shared.ObjectID]struct{}
+	orchestrationWritebackQueueEntries    map[uint64]shared.ObjectID
+	runtimeAggregate                      RuntimeAggregate
+	cleanupCandidateFiles                 map[cleanupCandidateFileKey]uint64
+	cleanupCandidateFilesByObject         map[shared.ObjectID]map[cleanupCandidateFileKey]struct{}
+	cleanupCandidateFileRevisions         map[cleanupCandidateFileKey]uint64
+	cleanupCandidateGroups                map[cleanupCandidateGroupKey]CleanupCandidate
+	operations                            map[OperationName]*operationState
+	readErrorOccurrences                  uint64
+	readErrorObjects                      map[shared.ObjectID]uint64
+	readErrorSamples                      [recentMetricsLimit]readErrorSample
+	readErrorNext                         int
+	readErrorCount                        int
+	recentReadErrorObjects                map[shared.ObjectID]uint64
+	recentReadErrorTypes                  map[string]uint64
+	domainOperations                      map[DiagnosticDomain]map[string]*domainOperationState
+	ioReadErrorFiles                      map[ioReadErrorIdentity]struct{}
+	ioReadErrorOccurrences                map[string]uint64
+	ioReadErrorUniqueByDriveOperation     map[string]uint64
+	ioReadErrorUniqueCount                uint64
+	distributionChunks                    map[DistributionChunkOperation]*DistributionChunkMetrics
+	distributionIntegrityErrors           uint64
+	distributionRecoveries                uint64
+	distributionRecoveryFailures          uint64
+	distributionCacheAggregate            DistributionCacheContribution
+	distributionStripeLockCounts          map[shared.ObjectID]uint64
+	distributionOrphans                   map[distributionOrphanIdentity]struct{}
+	distributionOrphanCountsByDrive       map[int]uint64
+	distributionCurrentStripes            map[stripeIdentity]struct{}
+	distributionObjectIndexes             map[shared.ObjectID]struct{}
+	distributionObjectReferenceCounts     map[shared.ObjectID]uint64
+	distributionStripeReferenceCounts     map[stripeIdentity]uint64
+	distributionVersionIndexes            map[distributionVersionIdentity]struct{}
+	distributionVersionCountsByObject     map[shared.ObjectID]uint64
+	distributionVersionCountsByStripe     map[stripeIdentity]uint64
+	distributionOrphanCountsByObject      map[shared.ObjectID]uint64
+	distributionOrphanCountsByStripe      map[stripeIdentity]uint64
+	distributionCachedChunks              map[distributionChunkCacheIdentity]uint64
+	distributionVersionStates             map[distributionVersionIdentity]*distributionVersionState
+	distributionVersionChunks             map[distributionVersionIdentity]map[uint8]storage.FileKey
+	distributionVersionMissing            map[distributionVersionIdentity]map[uint8]struct{}
+	distributionStripeClassifications     map[stripeIdentity]distributionStripeClassification
+	distributionStripeAggregate           DistributionStripeAggregate
 }
 
 type cleanupCandidateFileKey struct {
 	fileKey    storage.FileKey
 	driveIndex int
 	method     CleanupMethod
+}
+
+type stripeCacheEntryIdentity struct {
+	objectID shared.ObjectID
+	stripeID uint64
 }
 
 type cleanupCandidateGroupKey struct {
@@ -218,49 +226,52 @@ type cleanupCandidateGroupKey struct {
 
 func NewInventory() *Inventory {
 	inventory := &Inventory{
-		stripes:                             make(map[stripeIdentity]*stripeInventory),
-		objects:                             make(map[shared.ObjectID]*objectInventory),
-		runtimeContributions:                make(map[string]RuntimeValues),
-		runtimeContributionRevisions:        make(map[string]uint64),
-		orchestrationObjectIDs:              make(map[shared.ObjectID]struct{}),
-		orchestrationHeaderIDs:              make(map[shared.ObjectID]struct{}),
-		directoryEntriesByParent:            make(map[shared.ObjectID]map[string]directoryEntryIdentity),
-		symlinkTargetBytesByObject:          make(map[shared.ObjectID]uint64),
-		zeroStripeRangesByObject:            make(map[shared.ObjectID]map[ZeroStripeRangeIdentity]struct{}),
-		orchestrationProtectedObjectIDs:     make(map[shared.ObjectID]struct{}),
-		orchestrationInitializationWarnings: make(map[initializationWarningIdentity]struct{}),
-		orchestrationDeletionQueueIDs:       make(map[shared.ObjectID]struct{}),
-		orchestrationWritebackQueueEntries:  make(map[uint64]shared.ObjectID),
-		cleanupCandidateFiles:               make(map[cleanupCandidateFileKey]uint64),
-		cleanupCandidateFilesByObject:       make(map[shared.ObjectID]map[cleanupCandidateFileKey]struct{}),
-		cleanupCandidateFileRevisions:       make(map[cleanupCandidateFileKey]uint64),
-		cleanupCandidateGroups:              make(map[cleanupCandidateGroupKey]CleanupCandidate),
-		operations:                          make(map[OperationName]*operationState),
-		readErrorObjects:                    make(map[shared.ObjectID]uint64),
-		recentReadErrorObjects:              make(map[shared.ObjectID]uint64),
-		recentReadErrorTypes:                make(map[string]uint64),
-		domainOperations:                    make(map[DiagnosticDomain]map[string]*domainOperationState),
-		ioReadErrorFiles:                    make(map[ioReadErrorIdentity]struct{}),
-		ioReadErrorOccurrences:              make(map[string]uint64),
-		ioReadErrorUniqueByDriveOperation:   make(map[string]uint64),
-		distributionChunks:                  make(map[DistributionChunkOperation]*DistributionChunkMetrics),
-		distributionStripeLockCounts:        make(map[shared.ObjectID]uint64),
-		distributionOrphans:                 make(map[distributionOrphanIdentity]struct{}),
-		distributionOrphanCountsByDrive:     make(map[int]uint64),
-		distributionCurrentStripes:          make(map[stripeIdentity]struct{}),
-		distributionObjectIndexes:           make(map[shared.ObjectID]struct{}),
-		distributionObjectReferenceCounts:   make(map[shared.ObjectID]uint64),
-		distributionStripeReferenceCounts:   make(map[stripeIdentity]uint64),
-		distributionVersionIndexes:          make(map[distributionVersionIdentity]struct{}),
-		distributionVersionCountsByObject:   make(map[shared.ObjectID]uint64),
-		distributionVersionCountsByStripe:   make(map[stripeIdentity]uint64),
-		distributionOrphanCountsByObject:    make(map[shared.ObjectID]uint64),
-		distributionOrphanCountsByStripe:    make(map[stripeIdentity]uint64),
-		distributionCachedChunks:            make(map[distributionChunkCacheIdentity]uint64),
-		distributionVersionStates:           make(map[distributionVersionIdentity]*distributionVersionState),
-		distributionVersionChunks:           make(map[distributionVersionIdentity]map[uint8]storage.FileKey),
-		distributionVersionMissing:          make(map[distributionVersionIdentity]map[uint8]struct{}),
-		distributionStripeClassifications:   make(map[stripeIdentity]distributionStripeClassification),
+		stripes:                               make(map[stripeIdentity]*stripeInventory),
+		objects:                               make(map[shared.ObjectID]*objectInventory),
+		cleanupCandidateAggregate:             make(map[string]RuntimeValues),
+		orchestrationStripeCacheEntries:       make(map[shared.ObjectID]map[uint64]uint64),
+		orchestrationStripeCacheRevisions:     make(map[stripeCacheEntryIdentity]uint64),
+		orchestrationStripeCacheLocks:         make(map[shared.ObjectID]map[uint64]struct{}),
+		orchestrationStripeCacheLockRevisions: make(map[stripeCacheEntryIdentity]uint64),
+		orchestrationObjectIDs:                make(map[shared.ObjectID]struct{}),
+		orchestrationHeaderIDs:                make(map[shared.ObjectID]struct{}),
+		directoryEntriesByParent:              make(map[shared.ObjectID]map[string]directoryEntryIdentity),
+		symlinkTargetBytesByObject:            make(map[shared.ObjectID]uint64),
+		zeroStripeRangesByObject:              make(map[shared.ObjectID]map[ZeroStripeRangeIdentity]struct{}),
+		orchestrationProtectedObjectIDs:       make(map[shared.ObjectID]struct{}),
+		orchestrationInitializationWarnings:   make(map[initializationWarningIdentity]struct{}),
+		orchestrationDeletionQueueIDs:         make(map[shared.ObjectID]struct{}),
+		orchestrationWritebackQueueEntries:    make(map[uint64]shared.ObjectID),
+		cleanupCandidateFiles:                 make(map[cleanupCandidateFileKey]uint64),
+		cleanupCandidateFilesByObject:         make(map[shared.ObjectID]map[cleanupCandidateFileKey]struct{}),
+		cleanupCandidateFileRevisions:         make(map[cleanupCandidateFileKey]uint64),
+		cleanupCandidateGroups:                make(map[cleanupCandidateGroupKey]CleanupCandidate),
+		operations:                            make(map[OperationName]*operationState),
+		readErrorObjects:                      make(map[shared.ObjectID]uint64),
+		recentReadErrorObjects:                make(map[shared.ObjectID]uint64),
+		recentReadErrorTypes:                  make(map[string]uint64),
+		domainOperations:                      make(map[DiagnosticDomain]map[string]*domainOperationState),
+		ioReadErrorFiles:                      make(map[ioReadErrorIdentity]struct{}),
+		ioReadErrorOccurrences:                make(map[string]uint64),
+		ioReadErrorUniqueByDriveOperation:     make(map[string]uint64),
+		distributionChunks:                    make(map[DistributionChunkOperation]*DistributionChunkMetrics),
+		distributionStripeLockCounts:          make(map[shared.ObjectID]uint64),
+		distributionOrphans:                   make(map[distributionOrphanIdentity]struct{}),
+		distributionOrphanCountsByDrive:       make(map[int]uint64),
+		distributionCurrentStripes:            make(map[stripeIdentity]struct{}),
+		distributionObjectIndexes:             make(map[shared.ObjectID]struct{}),
+		distributionObjectReferenceCounts:     make(map[shared.ObjectID]uint64),
+		distributionStripeReferenceCounts:     make(map[stripeIdentity]uint64),
+		distributionVersionIndexes:            make(map[distributionVersionIdentity]struct{}),
+		distributionVersionCountsByObject:     make(map[shared.ObjectID]uint64),
+		distributionVersionCountsByStripe:     make(map[stripeIdentity]uint64),
+		distributionOrphanCountsByObject:      make(map[shared.ObjectID]uint64),
+		distributionOrphanCountsByStripe:      make(map[stripeIdentity]uint64),
+		distributionCachedChunks:              make(map[distributionChunkCacheIdentity]uint64),
+		distributionVersionStates:             make(map[distributionVersionIdentity]*distributionVersionState),
+		distributionVersionChunks:             make(map[distributionVersionIdentity]map[uint8]storage.FileKey),
+		distributionVersionMissing:            make(map[distributionVersionIdentity]map[uint8]struct{}),
+		distributionStripeClassifications:     make(map[stripeIdentity]distributionStripeClassification),
 	}
 	for _, name := range allOperationNames() {
 		inventory.operations[name] = &operationState{recent: RecentOperationMetrics{ErrorTypes: make(map[string]uint64)}}
@@ -371,6 +382,11 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 	initializationWarnings := make(map[initializationWarningIdentity]struct{})
 	deletionQueueIDs := make(map[shared.ObjectID]struct{})
 	writebackQueueEntries := make(map[uint64]shared.ObjectID)
+	stripeCacheEntries := make(map[shared.ObjectID]map[uint64]uint64)
+	stripeCacheRevisions := make(map[stripeCacheEntryIdentity]uint64)
+	stripeCacheLocks := make(map[shared.ObjectID]map[uint64]struct{})
+	stripeCacheLockRevisions := make(map[stripeCacheEntryIdentity]uint64)
+	var stripeCacheEntryCount, stripeCacheDataBytes, stripeCacheLockCount uint64
 	var symlinkTargetBytes uint64
 	for _, contribution := range initial.Contributions {
 		retained[contribution.SourceID] = contribution.Values
@@ -379,6 +395,12 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 		}
 		if contribution.SourceID == "namespace" && !contribution.NamespaceIdentitySnapshotComplete {
 			return fmt.Errorf("%w: namespace source requires a complete identity snapshot", ErrRuntimeInitialStateInvalid)
+		}
+		if contribution.Values.StripeCacheEntries != 0 || contribution.Values.StripeCacheDataBytes != 0 || contribution.Values.StripeCacheLockEntries != 0 {
+			return fmt.Errorf("%w: Stripe Cache metrics must be derived from identities", ErrRuntimeInitialStateInvalid)
+		}
+		if contribution.SourceID != "namespace" && (len(contribution.StripeCacheEntries) != 0 || len(contribution.StripeCacheLockIdentities) != 0) {
+			return fmt.Errorf("%w: Stripe Cache identities must belong to namespace source", ErrRuntimeInitialStateInvalid)
 		}
 		if !contribution.NamespaceIdentitySnapshotComplete && (len(contribution.NamespaceObjectIDs) != 0 || len(contribution.HeaderIndexObjectIDs) != 0 || len(contribution.DirectoryEntries) != 0 || len(contribution.SymlinkTargets) != 0 || len(contribution.ProtectedObjectIDs) != 0 || len(contribution.InitializationWarnings) != 0) {
 			return fmt.Errorf("%w: incomplete namespace identity snapshot contains identities", ErrRuntimeInitialStateInvalid)
@@ -525,6 +547,59 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 			initializationWarnings[identity] = struct{}{}
 		}
 	}
+	for _, contribution := range initial.Contributions {
+		if contribution.SourceID != "namespace" {
+			continue
+		}
+		for _, entry := range contribution.StripeCacheEntries {
+			event := OrchestrationStripeCacheEntryChanged{ObjectID: entry.ObjectID, StripeID: entry.StripeID, SizeBytes: entry.SizeBytes, Present: true, Revision: entry.Revision}
+			if err := event.Validate(); err != nil {
+				return fmt.Errorf("%w: invalid initial Stripe Cache entry: %v", ErrRuntimeInitialStateInvalid, err)
+			}
+			if _, ok := objectIDs[event.ObjectID]; !ok {
+				return fmt.Errorf("%w: initial Stripe Cache Object is not registered", ErrRuntimeInitialStateInvalid)
+			}
+			if stripeCacheEntries[event.ObjectID] == nil {
+				stripeCacheEntries[event.ObjectID] = make(map[uint64]uint64)
+			}
+			if _, exists := stripeCacheEntries[event.ObjectID][entry.StripeID]; exists {
+				return fmt.Errorf("%w: duplicate initial Stripe Cache entry", ErrRuntimeInitialStateInvalid)
+			}
+			stripeCacheEntries[event.ObjectID][entry.StripeID] = entry.SizeBytes
+			stripeCacheRevisions[stripeCacheEntryIdentity{objectID: event.ObjectID, stripeID: entry.StripeID}] = entry.Revision
+			var ok bool
+			stripeCacheEntryCount, ok = addMetricCount(stripeCacheEntryCount, 1)
+			if !ok {
+				return fmt.Errorf("%w: Stripe Cache entry count overflow", ErrRuntimeInitialStateInvalid)
+			}
+			stripeCacheDataBytes, ok = addMetricCount(stripeCacheDataBytes, entry.SizeBytes)
+			if !ok {
+				return fmt.Errorf("%w: Stripe Cache byte count overflow", ErrRuntimeInitialStateInvalid)
+			}
+		}
+		for _, lock := range contribution.StripeCacheLockIdentities {
+			objectID := lock.ObjectID
+			if _, ok := objectIDs[objectID]; !ok {
+				return fmt.Errorf("%w: initial Stripe Cache lock Object is not registered", ErrRuntimeInitialStateInvalid)
+			}
+			if stripeCacheLocks[objectID] == nil {
+				stripeCacheLocks[objectID] = make(map[uint64]struct{})
+			}
+			if _, exists := stripeCacheLocks[objectID][lock.StripeID]; exists {
+				return fmt.Errorf("%w: duplicate initial Stripe Cache lock identity", ErrRuntimeInitialStateInvalid)
+			}
+			stripeCacheLocks[objectID][lock.StripeID] = struct{}{}
+			if lock.Revision == 0 {
+				return fmt.Errorf("%w: initial Stripe Cache lock revision must be positive", ErrRuntimeInitialStateInvalid)
+			}
+			stripeCacheLockRevisions[stripeCacheEntryIdentity{objectID: objectID, stripeID: lock.StripeID}] = lock.Revision
+			var ok bool
+			stripeCacheLockCount, ok = addMetricCount(stripeCacheLockCount, 1)
+			if !ok {
+				return fmt.Errorf("%w: Stripe Cache lock count overflow", ErrRuntimeInitialStateInvalid)
+			}
+		}
+	}
 	for objectID := range deletionQueueIDs {
 		if _, exists := objectIDs[objectID]; !exists {
 			return fmt.Errorf("%w: DeletionQueue Object is not registered in Namespace", ErrRuntimeInitialStateInvalid)
@@ -556,8 +631,7 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 			return fmt.Errorf("%w: initial Symlink target has no Header index entry", ErrRuntimeInitialStateInvalid)
 		}
 	}
-	i.runtimeContributions = retained
-	i.runtimeContributionRevisions = make(map[string]uint64)
+	i.cleanupCandidateAggregate = retained
 	i.orchestrationObjectIDs = objectIDs
 	i.orchestrationHeaderIDs = headerIDs
 	i.directoryEntriesByParent = directoryEntries
@@ -567,6 +641,13 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 	i.orchestrationInitializationWarnings = initializationWarnings
 	i.orchestrationDeletionQueueIDs = deletionQueueIDs
 	i.orchestrationWritebackQueueEntries = writebackQueueEntries
+	i.orchestrationStripeCacheEntries = stripeCacheEntries
+	i.orchestrationStripeCacheRevisions = stripeCacheRevisions
+	i.orchestrationStripeCacheLocks = stripeCacheLocks
+	i.orchestrationStripeCacheLockRevisions = stripeCacheLockRevisions
+	initial.Aggregate.StripeCacheEntries = stripeCacheEntryCount
+	initial.Aggregate.StripeCacheDataBytes = stripeCacheDataBytes
+	initial.Aggregate.StripeCacheLockEntries = stripeCacheLockCount
 	initial.Aggregate.WritebackQueueEntries = uint64(len(writebackQueueEntries))
 	initial.Aggregate.DeletionQueueEntries = uint64(len(deletionQueueIDs))
 	initial.Aggregate.SymlinkTargetBytes = symlinkTargetBytes
@@ -618,7 +699,7 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 			cleanupValues.CleanupCandidateReclaimableBytes += group.ReclaimableBytes
 		}
 	}
-	i.runtimeContributions["cleanup-candidates"] = cleanupValues
+	i.cleanupCandidateAggregate["cleanup-candidates"] = cleanupValues
 	i.runtimeAggregate = initial.Aggregate
 	i.runtimeInitialized = true
 	return nil
@@ -671,6 +752,12 @@ func buildRuntimeInitialState(revision uint64, inventory InventoryMetrics, contr
 			if err := (OrchestrationWritebackQueueEntryChanged{QueueEntryID: entry.QueueEntryID, ObjectID: entry.ObjectID, Present: true}).Validate(); err != nil {
 				return RuntimeInitialState{}, fmt.Errorf("%w: invalid initial WritebackQueue entry: %v", ErrRuntimeInitialStateInvalid, err)
 			}
+		}
+		if contribution.SourceID != "namespace" && (len(contribution.StripeCacheEntries) != 0 || len(contribution.StripeCacheLockIdentities) != 0 || contribution.Values.StripeCacheEntries != 0 || contribution.Values.StripeCacheDataBytes != 0 || contribution.Values.StripeCacheLockEntries != 0) {
+			return RuntimeInitialState{}, fmt.Errorf("%w: Stripe Cache identities must belong to namespace source and numeric aggregates must be zero", ErrRuntimeInitialStateInvalid)
+		}
+		if contribution.Values.StripeCacheEntries != 0 || contribution.Values.StripeCacheDataBytes != 0 || contribution.Values.StripeCacheLockEntries != 0 {
+			return RuntimeInitialState{}, fmt.Errorf("%w: Stripe Cache metrics must be derived from identities", ErrRuntimeInitialStateInvalid)
 		}
 		if contribution.SourceID == "" {
 			return RuntimeInitialState{}, fmt.Errorf("%w: source ID is required", ErrRuntimeInitialStateInvalid)
@@ -873,6 +960,57 @@ func (i *Inventory) Apply(envelope EventEnvelope) (ApplyResult, error) {
 		}
 		i.commitRevision(envelope)
 		return ApplyResult{Applied: true, Changed: changed}, nil
+	case OrchestrationStripeCacheEntryChanged:
+		changed, err := i.applyOrchestrationStripeCacheEntryLocked(event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case *OrchestrationStripeCacheEntryChanged:
+		if event == nil {
+			return ApplyResult{}, ErrInvalidInventoryEvent
+		}
+		changed, err := i.applyOrchestrationStripeCacheEntryLocked(*event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case OrchestrationStripeCacheLockChanged:
+		changed, err := i.applyOrchestrationStripeCacheLockLocked(event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case *OrchestrationStripeCacheLockChanged:
+		if event == nil {
+			return ApplyResult{}, ErrInvalidInventoryEvent
+		}
+		changed, err := i.applyOrchestrationStripeCacheLockLocked(*event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case OrchestrationCleanupCandidateFileChanged:
+		changed, err := i.applyCleanupCandidateFileChangedLocked(event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
+	case *OrchestrationCleanupCandidateFileChanged:
+		if event == nil {
+			return ApplyResult{}, ErrInvalidInventoryEvent
+		}
+		changed, err := i.applyCleanupCandidateFileChangedLocked(*event)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: changed}, nil
 	case OrchestrationZeroStripeRangeChanged:
 		changed, err := i.applyOrchestrationZeroStripeRangeLocked(event)
 		if err != nil {
@@ -963,13 +1101,6 @@ func (i *Inventory) Apply(envelope EventEnvelope) (ApplyResult, error) {
 			return ApplyResult{}, ErrInvalidInventoryEvent
 		}
 		changed, err := i.applyOrchestrationInitializationWarningLocked(*event)
-		if err != nil {
-			return ApplyResult{}, err
-		}
-		i.commitRevision(envelope)
-		return ApplyResult{Applied: true, Changed: changed}, nil
-	case RuntimeContributionEvent:
-		changed, err := i.applyRuntimeContributionLocked(event)
 		if err != nil {
 			return ApplyResult{}, err
 		}
@@ -1753,6 +1884,118 @@ func (i *Inventory) applyOrchestrationDirectoryEntryLocked(event OrchestrationDi
 	return true, nil
 }
 
+func (i *Inventory) applyOrchestrationStripeCacheEntryLocked(event OrchestrationStripeCacheEntryChanged) (bool, error) {
+	if !i.runtimeInitialized {
+		return false, ErrRuntimeInitialStateInvalid
+	}
+	if err := event.Validate(); err != nil {
+		return false, err
+	}
+	if _, ok := i.orchestrationObjectIDs[event.ObjectID]; !ok {
+		return false, fmt.Errorf("%w: Stripe Cache Object is not registered", ErrInventoryEventConflict)
+	}
+	identity := stripeCacheEntryIdentity{objectID: event.ObjectID, stripeID: event.StripeID}
+	if event.Revision <= i.orchestrationStripeCacheRevisions[identity] {
+		return false, nil
+	}
+	entries := i.orchestrationStripeCacheEntries[event.ObjectID]
+	previous, exists := entries[event.StripeID]
+	if event.Present == exists && (!event.Present || previous == event.SizeBytes) {
+		i.orchestrationStripeCacheRevisions[identity] = event.Revision
+		return false, nil
+	}
+	updated := i.runtimeAggregate
+	if event.Present {
+		if !exists {
+			n, ok := addMetricCount(updated.StripeCacheEntries, 1)
+			if !ok {
+				return false, ErrInvalidInventoryEvent
+			}
+			updated.StripeCacheEntries = n
+		} else {
+			if updated.StripeCacheDataBytes < previous {
+				return false, ErrInvalidInventoryEvent
+			}
+			updated.StripeCacheDataBytes -= previous
+		}
+		n, ok := addMetricCount(updated.StripeCacheDataBytes, event.SizeBytes)
+		if !ok {
+			return false, ErrInvalidInventoryEvent
+		}
+		updated.StripeCacheDataBytes = n
+		if entries == nil {
+			entries = make(map[uint64]uint64)
+			i.orchestrationStripeCacheEntries[event.ObjectID] = entries
+		}
+		entries[event.StripeID] = event.SizeBytes
+	} else {
+		if !exists {
+			i.orchestrationStripeCacheRevisions[identity] = event.Revision
+			return false, nil
+		}
+		if updated.StripeCacheEntries == 0 || updated.StripeCacheDataBytes < previous {
+			return false, ErrInvalidInventoryEvent
+		}
+		updated.StripeCacheEntries--
+		updated.StripeCacheDataBytes -= previous
+		delete(entries, event.StripeID)
+		if len(entries) == 0 {
+			delete(i.orchestrationStripeCacheEntries, event.ObjectID)
+		}
+	}
+	i.runtimeAggregate = updated
+	i.orchestrationStripeCacheRevisions[identity] = event.Revision
+	return true, nil
+}
+
+func (i *Inventory) applyOrchestrationStripeCacheLockLocked(event OrchestrationStripeCacheLockChanged) (bool, error) {
+	if !i.runtimeInitialized {
+		return false, ErrRuntimeInitialStateInvalid
+	}
+	if err := event.Validate(); err != nil {
+		return false, err
+	}
+	if _, ok := i.orchestrationObjectIDs[event.ObjectID]; !ok {
+		// A runtimeFile may outlive Namespace membership briefly while its final
+		// Stripe lock holder releases. Such late lock facts cannot contribute to
+		// the public Namespace-scoped metric and are intentionally ignored.
+		return false, nil
+	}
+	identity := stripeCacheEntryIdentity{objectID: event.ObjectID, stripeID: event.StripeID}
+	if event.Revision <= i.orchestrationStripeCacheLockRevisions[identity] {
+		return false, nil
+	}
+	locks := i.orchestrationStripeCacheLocks[event.ObjectID]
+	_, exists := locks[event.StripeID]
+	if exists == event.Present {
+		i.orchestrationStripeCacheLockRevisions[identity] = event.Revision
+		return false, nil
+	}
+	if event.Present {
+		n, ok := addMetricCount(i.runtimeAggregate.StripeCacheLockEntries, 1)
+		if !ok {
+			return false, ErrInvalidInventoryEvent
+		}
+		if locks == nil {
+			locks = make(map[uint64]struct{})
+			i.orchestrationStripeCacheLocks[event.ObjectID] = locks
+		}
+		locks[event.StripeID] = struct{}{}
+		i.runtimeAggregate.StripeCacheLockEntries = n
+	} else {
+		if i.runtimeAggregate.StripeCacheLockEntries == 0 {
+			return false, ErrInvalidInventoryEvent
+		}
+		delete(locks, event.StripeID)
+		if len(locks) == 0 {
+			delete(i.orchestrationStripeCacheLocks, event.ObjectID)
+		}
+		i.runtimeAggregate.StripeCacheLockEntries--
+	}
+	i.orchestrationStripeCacheLockRevisions[identity] = event.Revision
+	return true, nil
+}
+
 func (i *Inventory) applyOrchestrationObjectMembershipLocked(event OrchestrationObjectMembershipChanged) (bool, error) {
 	if err := event.Validate(); err != nil {
 		return false, err
@@ -1785,6 +2028,29 @@ func (i *Inventory) applyOrchestrationObjectMembershipLocked(event Orchestration
 	ranges := i.zeroStripeRangesByObject[event.ObjectID]
 	if i.runtimeAggregate.ZeroStripeRangeCount < uint64(len(ranges)) {
 		return false, ErrInvalidInventoryEvent
+	}
+	if entries := i.orchestrationStripeCacheEntries[event.ObjectID]; len(entries) > 0 {
+		for stripeID, size := range entries {
+			if i.runtimeAggregate.StripeCacheEntries == 0 || i.runtimeAggregate.StripeCacheDataBytes < size {
+				return false, ErrInvalidInventoryEvent
+			}
+			i.runtimeAggregate.StripeCacheEntries--
+			i.runtimeAggregate.StripeCacheDataBytes -= size
+			delete(i.orchestrationStripeCacheRevisions, stripeCacheEntryIdentity{objectID: event.ObjectID, stripeID: stripeID})
+		}
+		delete(i.orchestrationStripeCacheEntries, event.ObjectID)
+	}
+	if locks := i.orchestrationStripeCacheLocks[event.ObjectID]; len(locks) > 0 {
+		if i.runtimeAggregate.StripeCacheLockEntries < uint64(len(locks)) {
+			return false, ErrInvalidInventoryEvent
+		}
+		i.runtimeAggregate.StripeCacheLockEntries -= uint64(len(locks))
+		delete(i.orchestrationStripeCacheLocks, event.ObjectID)
+	}
+	for identity := range i.orchestrationStripeCacheLockRevisions {
+		if identity.objectID == event.ObjectID {
+			delete(i.orchestrationStripeCacheLockRevisions, identity)
+		}
 	}
 	delete(i.orchestrationObjectIDs, event.ObjectID)
 	i.runtimeAggregate.NamespaceObjectCount--
@@ -1859,100 +2125,6 @@ func (i *Inventory) applyOrchestrationZeroStripeRangeLocked(event OrchestrationZ
 	return true, nil
 }
 
-func (i *Inventory) applyRuntimeContributionLocked(event RuntimeContributionEvent) (bool, error) {
-	if !i.runtimeInitialized {
-		return false, ErrRuntimeInitialStateInvalid
-	}
-	switch value := event.(type) {
-	case *NamespaceObjectContributionChanged:
-		if value == nil {
-			return false, ErrInvalidInventoryEvent
-		}
-	case *StripeCacheContributionChanged:
-		if value == nil {
-			return false, ErrInvalidInventoryEvent
-		}
-	case *OrchestrationCleanupCandidateFileChanged:
-		if value == nil {
-			return false, ErrInvalidInventoryEvent
-		}
-	}
-	sourceID := event.SourceID()
-	if sourceID == "" {
-		return false, fmt.Errorf("%w: runtime source identity is required", ErrInvalidInventoryEvent)
-	}
-	var stripeCacheRevision uint64
-	switch value := event.(type) {
-	case StripeCacheContributionChanged:
-		stripeCacheRevision = value.Revision
-	case *StripeCacheContributionChanged:
-		stripeCacheRevision = value.Revision
-	}
-	if stripeCacheRevision > 0 && stripeCacheRevision <= i.runtimeContributionRevisions[sourceID] {
-		return false, nil
-	}
-	before := i.runtimeContributions[sourceID]
-	after := before
-	switch value := event.(type) {
-	case OrchestrationCleanupCandidateFileChanged:
-		return i.applyCleanupCandidateFileChangedLocked(value)
-	case *OrchestrationCleanupCandidateFileChanged:
-		if value == nil {
-			return false, ErrInvalidInventoryEvent
-		}
-		return i.applyCleanupCandidateFileChangedLocked(*value)
-	case NamespaceObjectContributionChanged:
-		after.NamespaceObjectCount = value.Contribution.NamespaceObjectCount
-		after.HeaderIndexEntries = value.Contribution.HeaderIndexEntries
-	case *NamespaceObjectContributionChanged:
-		if value == nil {
-			return false, ErrInvalidInventoryEvent
-		}
-		after.NamespaceObjectCount = value.Contribution.NamespaceObjectCount
-		after.HeaderIndexEntries = value.Contribution.HeaderIndexEntries
-	case StripeCacheContributionChanged:
-		if err := validateObjectID(value.ObjectID); err != nil {
-			return false, err
-		}
-		after.StripeCacheEntries = value.Contribution.StripeCacheEntries
-		after.StripeCacheDataBytes = value.Contribution.StripeCacheDataBytes
-	case *StripeCacheContributionChanged:
-		if value == nil {
-			return false, ErrInvalidInventoryEvent
-		}
-		if err := validateObjectID(value.ObjectID); err != nil {
-			return false, err
-		}
-		after.StripeCacheEntries = value.Contribution.StripeCacheEntries
-		after.StripeCacheDataBytes = value.Contribution.StripeCacheDataBytes
-	case StripeCacheLockCountChanged:
-		if err := value.Validate(); err != nil {
-			return false, err
-		}
-		after.StripeCacheLockEntries = value.Count
-	default:
-		return false, fmt.Errorf("%w: unsupported runtime event %T", ErrInvalidInventoryEvent, event)
-	}
-	if before.DeletionQueueEntries != 0 || after.DeletionQueueEntries != 0 || before.WritebackQueueEntries != 0 || after.WritebackQueueEntries != 0 {
-		return false, fmt.Errorf("%w: Queue entry counts must be derived from retained identities", ErrInvalidInventoryEvent)
-	}
-	if before != after {
-		updated := i.runtimeAggregate
-		if !applyRuntimeContributionDelta(&updated, before, after) {
-			return false, fmt.Errorf("%w: runtime aggregate delta underflow or overflow", ErrInvalidInventoryEvent)
-		}
-		i.runtimeAggregate = updated
-		i.runtimeContributions[sourceID] = after
-	} else if stripeCacheRevision > 0 {
-		// Retain the newest source revision even when aggregate values are unchanged.
-		i.runtimeContributions[sourceID] = after
-	}
-	if stripeCacheRevision > 0 {
-		i.runtimeContributionRevisions[sourceID] = stripeCacheRevision
-	}
-	return before != after, nil
-}
-
 func (i *Inventory) applyCleanupCandidateFileChangedLocked(event OrchestrationCleanupCandidateFileChanged) (bool, error) {
 	if err := event.Validate(); err != nil {
 		return false, err
@@ -1975,7 +2147,7 @@ func (i *Inventory) applyCleanupCandidateFileChangedLocked(event OrchestrationCl
 		i.cleanupCandidateFileRevisions[key] = event.Revision
 		return false, nil
 	}
-	before := i.runtimeContributions["cleanup-candidates"]
+	before := i.cleanupCandidateAggregate["cleanup-candidates"]
 	after := before
 	groupKey := cleanupCandidateGroupKey{driveIndex: event.DriveIndex, method: event.Method}
 	group := i.cleanupCandidateGroups[groupKey]
@@ -2072,11 +2244,11 @@ func (i *Inventory) applyCleanupCandidateFileChangedLocked(event OrchestrationCl
 		}
 	}
 	updated := i.runtimeAggregate
-	if !applyRuntimeContributionDelta(&updated, before, after) {
+	if !applyRuntimeAggregateDelta(&updated, before, after) {
 		return false, ErrInvalidInventoryEvent
 	}
 	i.runtimeAggregate = updated
-	i.runtimeContributions["cleanup-candidates"] = after
+	i.cleanupCandidateAggregate["cleanup-candidates"] = after
 	i.cleanupCandidateFileRevisions[key] = event.Revision
 	if group.FileCount == 0 {
 		delete(i.cleanupCandidateGroups, groupKey)
@@ -2086,7 +2258,7 @@ func (i *Inventory) applyCleanupCandidateFileChangedLocked(event OrchestrationCl
 	return true, nil
 }
 
-func applyRuntimeContributionDelta(aggregate *RuntimeAggregate, before, after RuntimeValues) bool {
+func applyRuntimeAggregateDelta(aggregate *RuntimeAggregate, before, after RuntimeValues) bool {
 	updated := *aggregate
 	apply := func(current *uint64, old, next uint64) bool {
 		value, ok := applyMetricDelta(*current, old, next)

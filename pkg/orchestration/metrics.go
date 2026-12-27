@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"sort"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -98,7 +97,7 @@ type GetMetricsResponse struct {
 type runtimeMetricsSources struct {
 	mu                      sync.RWMutex
 	initialSnapshotComplete bool
-	contributions           map[string]RuntimeMemoryMetrics
+	sourceIDs               map[string]struct{}
 	cleanupCandidateFiles   []metrics.CleanupCandidateFileIdentity
 	pendingEvents           []metrics.Event
 	dispatching             bool
@@ -108,52 +107,7 @@ type runtimeMetricsSources struct {
 
 func newRuntimeMetricsSources() *runtimeMetricsSources {
 	return &runtimeMetricsSources{
-		contributions: make(map[string]RuntimeMemoryMetrics),
-	}
-}
-
-// [MetricsPublishOutsideSourceLock]
-// updateRuntimeSource captures the source-owned contribution and immutable event
-// payload at the mutation boundary. Events are appended in the same critical
-// section as the source update, then published by a single FIFO drainer outside
-// the source lock.
-func (layer *Orchestration) updateRuntimeSource(sourceID string, mutationID metrics.MutationID, update func(*RuntimeMemoryMetrics)) {
-	if layer.metrics == nil {
-		return
-	}
-	switch mutationID {
-	case metrics.MutationStripeCacheEntryChanged, metrics.MutationSymlinkTargetChanged, metrics.MutationProtectedObjectChanged, metrics.MutationInitializationWarningChanged, metrics.MutationDeletionQueueEntryChanged, metrics.MutationWritebackQueueEntryChanged:
-		if layer.logger != nil {
-			layer.logger.Error("reject identity-derived Metrics aggregate update", "source_id", sourceID, "mutation_id", mutationID)
-		}
-		return
-	}
-	layer.metrics.mu.Lock()
-	next := layer.metrics.contributions[sourceID]
-	update(&next)
-	layer.metrics.contributions[sourceID] = next
-	if layer.metricsPublisher == nil && !layer.metrics.bootstrapping {
-		layer.metrics.mu.Unlock()
-		return
-	}
-	event, err := runtimeContributionEvent(sourceID, mutationID, next)
-	if err != nil {
-		layer.metrics.mu.Unlock()
-		if layer.logger != nil {
-			layer.logger.Error("build runtime Metrics event", "source_id", sourceID, "error", err)
-		}
-		return
-	}
-	if event != nil {
-		layer.metrics.pendingEvents = append(layer.metrics.pendingEvents, event)
-	}
-	startDispatch := layer.metricsPublisher != nil && layer.metrics.activeObjectLockGroups == 0 && len(layer.metrics.pendingEvents) > 0 && !layer.metrics.dispatching
-	if startDispatch {
-		layer.metrics.dispatching = true
-	}
-	layer.metrics.mu.Unlock()
-	if startDispatch {
-		layer.drainRuntimeMetricsEvents()
+		sourceIDs: make(map[string]struct{}),
 	}
 }
 
@@ -250,38 +204,6 @@ func metricsCleanupMethod(method distribution.CleanupMethod) (metrics.CleanupMet
 	default:
 		return 0, fmt.Errorf("unknown Distribution cleanup method %d", method)
 	}
-}
-
-// runtimeContributionEvent converts the remaining scalar source facts into typed patches.
-func runtimeContributionEvent(sourceID string, mutationID metrics.MutationID, value RuntimeMemoryMetrics) (metrics.Event, error) {
-	switch mutationID {
-	case metrics.MutationSymlinkTargetChanged:
-		return nil, fmt.Errorf("Symlink target metrics require an ObjectID fact event")
-	case metrics.MutationStripeCacheEntryChanged:
-		separator := strings.IndexByte(sourceID, ':')
-		if separator < 0 {
-			return nil, nil
-		}
-		objectID, err := shared.ParseObjectID(sourceID[separator+1:])
-		if err != nil {
-			return nil, err
-		}
-		return metrics.StripeCacheContributionChanged{ObjectID: objectID, Revision: 1, Contribution: metrics.StripeCacheContribution{StripeCacheEntries: value.StripeCacheEntries, StripeCacheDataBytes: value.StripeCacheDataBytes}}, nil
-	default:
-		return nil, nil
-	}
-}
-
-func (layer *Orchestration) removeFileRuntimeMetrics(file *runtimeFile) {
-	if file == nil {
-		return
-	}
-	file.stripeCacheMu.Lock()
-	file.stripeCacheRevision++
-	event := metrics.StripeCacheContributionChanged{ObjectID: file.objectID, Revision: file.stripeCacheRevision}
-	file.stripeCacheMu.Unlock()
-	layer.enqueueRuntimeFactEventLocked(event)
-	layer.dispatchPendingRuntimeMetricsEvents()
 }
 
 func (layer *Orchestration) startTraceSpan(operation string) func(error) {
@@ -446,7 +368,7 @@ func (layer *Orchestration) GetMetrics(request GetMetricsRequest) (response GetM
 	return response, nil
 }
 
-// initializeRuntimeMetricSources captures one consistent initial set of source contributions.
+// initializeRuntimeMetricSources records the source identities included in the bootstrap snapshot.
 // Subsequent changes are published as typed events; GetMetrics reads only the reducer.
 func (layer *Orchestration) initializeRuntimeMetricSources(ctx context.Context) error {
 	if ctx == nil {
@@ -465,7 +387,7 @@ func (layer *Orchestration) initializeRuntimeMetricSources(ctx context.Context) 
 	if err != nil {
 		return err
 	}
-	fileMetrics := layer.captureFileRuntimeMetrics()
+	fileObjectIDs := layer.captureFileRuntimeObjectIDs()
 	group.Unlock()
 
 	candidateFiles, err := layer.initializeCleanupCandidateQueue(ctx)
@@ -477,20 +399,16 @@ func (layer *Orchestration) initializeRuntimeMetricSources(ctx context.Context) 
 	}
 
 	layer.metrics.mu.Lock()
-	layer.metrics.contributions = make(map[string]RuntimeMemoryMetrics, len(fileMetrics)*3+7)
+	layer.metrics.sourceIDs = make(map[string]struct{}, len(fileObjectIDs)+4)
 	layer.metrics.initialSnapshotComplete = false
-	seed := func(sourceID string, values RuntimeMemoryMetrics) {
-		layer.metrics.contributions[sourceID] = values
-	}
-	seed("namespace", RuntimeMemoryMetrics{})
-	seed("deletion-queue", RuntimeMemoryMetrics{})
-	seed("cleanup-candidates", RuntimeMemoryMetrics{})
-	seed("writeback-queue", RuntimeMemoryMetrics{})
-	for objectID, values := range fileMetrics {
+	seed := func(sourceID string) { layer.metrics.sourceIDs[sourceID] = struct{}{} }
+	seed("namespace")
+	seed("deletion-queue")
+	seed("cleanup-candidates")
+	seed("writeback-queue")
+	for objectID := range fileObjectIDs {
 		key := objectID.String()
-		seed("file-cache:"+key, RuntimeMemoryMetrics{StripeCacheEntries: values.StripeCacheEntries, StripeCacheDataBytes: values.StripeCacheDataBytes})
-		seed("file-zero-ranges:"+key, RuntimeMemoryMetrics{})
-		seed("file-cache-locks:"+key, RuntimeMemoryMetrics{StripeCacheLockEntries: values.StripeCacheLockEntries})
+		seed("file-zero-ranges:" + key)
 	}
 	layer.metrics.cleanupCandidateFiles = append([]metrics.CleanupCandidateFileIdentity(nil), candidateFiles...)
 	layer.metrics.initialSnapshotComplete = true
@@ -498,38 +416,12 @@ func (layer *Orchestration) initializeRuntimeMetricSources(ctx context.Context) 
 	return nil
 }
 
-func (layer *Orchestration) captureInitialRuntimeMetricsLocked() RuntimeMemoryMetrics {
-	var result RuntimeMemoryMetrics
-	return result
-}
-
-func (layer *Orchestration) captureFileRuntimeMetrics() map[shared.ObjectID]RuntimeMemoryMetrics {
-	result := make(map[shared.ObjectID]RuntimeMemoryMetrics)
+func (layer *Orchestration) captureFileRuntimeObjectIDs() map[shared.ObjectID]struct{} {
+	result := make(map[shared.ObjectID]struct{})
 	for _, object := range layer.snapshotObjects() {
-		if object.file == nil {
-			continue
+		if object != nil && object.file != nil {
+			result[object.file.objectID] = struct{}{}
 		}
-		file := object.file
-		if _, exists := result[file.objectID]; exists {
-			continue
-		}
-		file.mu.RLock()
-		file.stripeCacheMu.Lock()
-		value := RuntimeMemoryMetrics{StripeCacheEntries: uint64(len(file.stripeCache))}
-		for _, entry := range file.stripeCache {
-			if entry != nil {
-				value.StripeCacheDataBytes += uint64(len(entry.data))
-			}
-		}
-		file.stripeCacheEntries = value.StripeCacheEntries
-		file.stripeCacheDataBytes = value.StripeCacheDataBytes
-		if file.stripeCacheRevision == 0 {
-			file.stripeCacheRevision = 1
-		}
-		file.stripeCacheMu.Unlock()
-		value.StripeCacheLockEntries = stripeCacheLockEntryCount(file)
-		file.mu.RUnlock()
-		result[file.objectID] = value
 	}
 	return result
 }

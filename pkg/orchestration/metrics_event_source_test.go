@@ -280,10 +280,6 @@ func TestMetricsFallbackPublisherSeedsProtectedAndWarningIdentityFacts(t *testin
 			protectedFound = protectedFound || (fact.ObjectID == fixture.rootID && fact.Present)
 		case metrics.OrchestrationInitializationWarningChanged:
 			warningFound = warningFound || (fact.ObjectID == fixture.rootID && fact.Reason == "fallback bootstrap warning" && fact.Present)
-		case metrics.RuntimeContributionEvent:
-			if fact.MutationID() == metrics.MutationProtectedObjectChanged || fact.MutationID() == metrics.MutationInitializationWarningChanged {
-				t.Fatalf("fallback bootstrap emitted a legacy numeric contribution: %#v", fact)
-			}
 		}
 	}
 	if !protectedFound || !warningFound {

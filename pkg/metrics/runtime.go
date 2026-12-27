@@ -52,12 +52,13 @@ type InitializationWarningIdentity struct {
 	Reason   string
 }
 
-// RuntimeContribution is one source's complete retained runtime contribution and
-// optional bootstrap identity snapshot. Identity-derived aggregate values are never
-// supplied in Values; the reducer derives them from the identity arrays.
+// RuntimeContribution is the bootstrap container for one source's initial state.
+// Runtime mutations are represented by source identity events, not contribution patches.
 type RuntimeContribution struct {
 	SourceID                          string
 	Values                            RuntimeValues
+	StripeCacheEntries                []StripeCacheEntryIdentity
+	StripeCacheLockIdentities         []StripeCacheLockIdentity
 	CleanupCandidateFiles             []CleanupCandidateFileIdentity
 	NamespaceObjectIDs                []shared.ObjectID
 	HeaderIndexObjectIDs              []shared.ObjectID
@@ -79,17 +80,4 @@ type RuntimeInitialState struct {
 	Contributions          []RuntimeContribution
 	InventoryAggregate     InventoryMetrics
 	Aggregate              RuntimeAggregate
-}
-
-// ContributionDelta records the reducer's old and new complete source values
-// after applying one typed event patch.
-type ContributionDelta struct {
-	EventID                   string
-	Revision                  uint64
-	MutationID                MutationID
-	SourceID                  string
-	DeliveryCount             uint64
-	EffectiveApplicationCount uint8
-	Before                    RuntimeValues
-	After                     RuntimeValues
 }

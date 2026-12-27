@@ -2,20 +2,18 @@
   "coverage": {
     "mutations": {
       "namespace-object-created-removed": {
-        "detectionPoint": "Successful Namespace Object and Header index insertion/removal",
+        "detectionPoint": "Successful Namespace Object insertion/removal",
         "updateOwner": "Metrics.EventReducer",
         "affectedFields": [
-          "namespaceObjectCount",
-          "headerIndexEntries"
+          "namespaceObjectCount"
         ],
         "updatedFields": [
-          "namespaceObjectCount",
-          "headerIndexEntries"
+          "namespaceObjectCount"
         ],
-        "eventKind": "runtime-contribution-replaced",
+        "eventKind": "orchestration-object-membership-changed",
         "eventSource": "Orchestration putObject/deleteObject and putHeader/deleteHeader commit boundaries",
-        "sourceIdentity": "namespace",
-        "payloadKind": "AffectedFieldContribution"
+        "sourceIdentity": "ObjectID",
+        "payloadKind": "ObjectIdentityMembership"
       },
       "symlink-target-changed": {
         "detectionPoint": "Successful Symlink target publication/removal",
@@ -32,7 +30,7 @@
         "payloadKind": "ObjectIdentityAndTargetLength"
       },
       "stripe-cache-entry-changed": {
-        "detectionPoint": "Stripe Cache entry/data bytes changed or removed",
+        "detectionPoint": "One Stripe Cache map entry inserted, replaced or removed",
         "updateOwner": "Metrics.EventReducer",
         "affectedFields": [
           "stripeCacheEntries",
@@ -42,13 +40,13 @@
           "stripeCacheEntries",
           "stripeCacheDataBytes"
         ],
-        "eventKind": "runtime-contribution-replaced",
+        "eventKind": "orchestration-stripe-cache-entry-changed",
         "eventSource": "Orchestration file Cache mutation and eviction commit boundaries",
-        "sourceIdentity": "file-cache:<ObjectID>",
-        "payloadKind": "AffectedFieldContribution"
+        "sourceIdentity": "(ObjectID, StripeID)",
+        "payloadKind": "StripeCacheEntryIdentityMembership"
       },
       "cache-lock-changed": {
-        "detectionPoint": "Stripe Cache lock set changed",
+        "detectionPoint": "One active Stripe Cache lock identity inserted or removed",
         "updateOwner": "Metrics.EventReducer",
         "affectedFields": [
           "stripeCacheLockEntries"
@@ -56,10 +54,10 @@
         "updatedFields": [
           "stripeCacheLockEntries"
         ],
-        "eventKind": "runtime-contribution-replaced",
+        "eventKind": "orchestration-stripe-cache-lock-changed",
         "eventSource": "Orchestration Stripe Cache lock-set mutation commit boundaries",
-        "sourceIdentity": "file-cache-locks:<ObjectID>",
-        "payloadKind": "AbsoluteSourceCount"
+        "sourceIdentity": "(ObjectID, StripeID)",
+        "payloadKind": "StripeCacheLockIdentityMembership"
       },
       "deletion-queue-entry-changed": {
         "detectionPoint": "DeletionQueue ObjectID membership inserted or removed",
