@@ -31,11 +31,11 @@ func (layer *Orchestration) Mkdir(request MkdirRequest) (response MkdirResponse,
 	}
 	defer group.Unlock()
 	defer func() { layer.recordOperation("Mkdir", started, err) }()
-	return layer.mkdirLocked(request)
+	return layer.mkdirLocked(request, group)
 }
 
 // MetricsEventKind: orchestration-directory-entry-changed
-func (layer *Orchestration) mkdirLocked(request MkdirRequest) (response MkdirResponse, err error) {
+func (layer *Orchestration) mkdirLocked(request MkdirRequest, group *objectLockGroup) (response MkdirResponse, err error) {
 	started := time.Now()
 	ctx := request.Context
 	if ctx == nil {
@@ -98,7 +98,7 @@ func (layer *Orchestration) mkdirLocked(request MkdirRequest) (response MkdirRes
 	}
 
 	object := &runtimeObject{header: objectHeader, stripe0Cache: stripe0Cache, children: make(map[string]*runtimeObject)}
-	if err = layer.touchDirectoryLocked(ctx, parent, now); err != nil {
+	if err = layer.touchDirectoryLocked(ctx, parent, now, group); err != nil {
 		return response, fmt.Errorf("update parent directory timestamps: %w", err)
 	}
 	parent.children[request.Name] = object

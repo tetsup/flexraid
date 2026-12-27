@@ -50,11 +50,11 @@ func (layer *Orchestration) Rename(request RenameRequest) (response RenameRespon
 	now := time.Now()
 	sourceParent := layer.getObject(request.SourceParentID)
 	destinationParent := layer.getObject(request.DestinationParentID)
-	if err = layer.touchDirectoryLocked(request.Context, sourceParent, now); err != nil {
+	if err = layer.touchDirectoryLocked(request.Context, sourceParent, now, group); err != nil {
 		return RenameResponse{}, fmt.Errorf("update source parent directory timestamps: %w", err)
 	}
 	if destinationParent != sourceParent {
-		if err = layer.touchDirectoryLocked(request.Context, destinationParent, now); err != nil {
+		if err = layer.touchDirectoryLocked(request.Context, destinationParent, now, group); err != nil {
 			return RenameResponse{}, fmt.Errorf("update destination parent directory timestamps: %w", err)
 		}
 	}

@@ -77,7 +77,7 @@ func assertPhysicalFileCounts(t *testing.T, ios []*physicalio.IO, want []int) {
 	}
 }
 
-// MetricsContractTest: cleanup-candidate-changed
+// MetricsContractTest: cleanup-candidate-file-changed
 // MetricsContractTest: deletion-queue-entry-changed
 func TestStartupRebuildsDeletionQueueAndCleanupDeletesObject(t *testing.T) {
 	ctx := context.Background()
@@ -361,7 +361,7 @@ func TestCleanupDeletesOldStripeZeroVersionsForEveryObjectKind(t *testing.T) {
 	} {
 		found := false
 		for candidate := range layer.cleanupCandidates {
-			if candidate.objectID == objectID && candidate.stripeID == 0 && candidate.version == 1 && candidate.method == distribution.CleanupMethodDeleteOldVersion {
+			if candidate.fileKey.ObjectID == objectID && candidate.fileKey.StripeID == 0 && candidate.fileKey.StripeVersion == 1 && candidate.method == distribution.CleanupMethodDeleteOldVersion {
 				found = true
 				break
 			}
@@ -656,6 +656,71 @@ func TestOrchestrationMetricsOwnCleanupCandidateInventory(t *testing.T) {
 		if candidate.Method != distribution.CleanupMethodDeleteOldVersion || candidate.FileCount != 2 || candidate.FileBytes == 0 || candidate.ReclaimableBytes != candidate.FileBytes {
 			t.Errorf("cleanup candidate metrics = %+v", candidate)
 		}
+	}
+}
+
+// MetricsEventContractTest: orchestration-cleanup-candidate-file-changed
+func TestCleanupCandidateRemovalIgnoresStaleCleanupRevision(t *testing.T) {
+	layer, _, _ := newPhysicalCleanupFixture(t)
+	waitForMetricsEvents(t, layer)
+
+	layer.cleanupCandidateMu.Lock()
+	var candidate cleanupCandidateKey
+	var revision uint64
+	for key := range layer.cleanupCandidates {
+		candidate = key
+		revision = layer.cleanupCandidateRevisions[key]
+		break
+	}
+	if revision == 0 {
+		layer.cleanupCandidateMu.Unlock()
+		t.Fatal("fixture did not seed a versioned Cleanup candidate")
+	}
+	// Model a concurrent eligibility refresh after Cleanup captured its work
+	// snapshot but before it publishes completion for that old snapshot.
+	newRevision := layer.nextCleanupCandidateRevisionLocked(candidate)
+	layer.cleanupCandidateMu.Unlock()
+
+	layer.removeCleanupCandidates([]cleanupCandidateRevision{{key: candidate, revision: revision}})
+
+	layer.cleanupCandidateMu.Lock()
+	_, stillPresent := layer.cleanupCandidates[candidate]
+	gotRevision := layer.cleanupCandidateRevisions[candidate]
+	layer.cleanupCandidateMu.Unlock()
+	if !stillPresent || gotRevision != newRevision {
+		t.Fatalf("stale cleanup completion removed refreshed candidate: present=%t revision=%d want=%d", stillPresent, gotRevision, newRevision)
+	}
+}
+
+func TestCleanupCandidateFileFactsRefreshForOneObjectAfterSetAttr(t *testing.T) {
+	layer, _, objectID := newPhysicalCleanupFixture(t)
+	waitForMetricsEvents(t, layer)
+	before, err := layer.GetMetrics(GetMetricsRequest{Context: context.Background()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.RuntimeMemory.CleanupCandidateCount == 0 {
+		t.Fatal("fixture did not seed Cleanup candidate FileKeys")
+	}
+
+	shrunkSize := uint64(0)
+	if _, err := layer.SetAttr(SetAttrRequest{Context: context.Background(), ObjectID: objectID, Size: &shrunkSize}); err != nil {
+		t.Fatalf("SetAttr shrink: %v", err)
+	}
+	waitForMetricsEvents(t, layer)
+	after, err := layer.GetMetrics(GetMetricsRequest{Context: context.Background()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.RuntimeMemory.CleanupCandidateCount <= before.RuntimeMemory.CleanupCandidateCount {
+		t.Fatalf("candidate FileKey count did not reflect newly out-of-range physical files: before=%d after=%d", before.RuntimeMemory.CleanupCandidateCount, after.RuntimeMemory.CleanupCandidateCount)
+	}
+	layer.cleanupCandidateMu.Lock()
+	localCount := uint64(len(layer.cleanupCandidates))
+	indexCount := uint64(len(layer.cleanupCandidateKeysByObject[objectID]))
+	layer.cleanupCandidateMu.Unlock()
+	if after.RuntimeMemory.CleanupCandidateCount != localCount || localCount != indexCount {
+		t.Fatalf("candidate identity indexes diverged: reducer=%d queue=%d object-index=%d", after.RuntimeMemory.CleanupCandidateCount, localCount, indexCount)
 	}
 }
 

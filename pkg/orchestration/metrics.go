@@ -96,14 +96,14 @@ type GetMetricsResponse struct {
 }
 
 type runtimeMetricsSources struct {
-	mu                       sync.RWMutex
-	initialSnapshotComplete  bool
-	contributions            map[string]RuntimeMemoryMetrics
-	cleanupCandidateSnapshot []CleanupCandidateMetrics
-	pendingEvents            []metrics.Event
-	dispatching              bool
-	bootstrapping            bool
-	activeObjectLockGroups   int
+	mu                      sync.RWMutex
+	initialSnapshotComplete bool
+	contributions           map[string]RuntimeMemoryMetrics
+	cleanupCandidateFiles   []metrics.CleanupCandidateFileIdentity
+	pendingEvents           []metrics.Event
+	dispatching             bool
+	bootstrapping           bool
+	activeObjectLockGroups  int
 }
 
 func newRuntimeMetricsSources() *runtimeMetricsSources {
@@ -136,11 +136,7 @@ func (layer *Orchestration) updateRuntimeSource(sourceID string, mutationID metr
 		layer.metrics.mu.Unlock()
 		return
 	}
-	var candidates []CleanupCandidateMetrics
-	if mutationID == metrics.MutationCleanupCandidateChanged {
-		candidates = append([]CleanupCandidateMetrics(nil), layer.metrics.cleanupCandidateSnapshot...)
-	}
-	event, err := runtimeContributionEvent(sourceID, mutationID, next, candidates)
+	event, err := runtimeContributionEvent(sourceID, mutationID, next)
 	if err != nil {
 		layer.metrics.mu.Unlock()
 		if layer.logger != nil {
@@ -249,10 +245,8 @@ func metricsCleanupMethod(method distribution.CleanupMethod) (metrics.CleanupMet
 	}
 }
 
-// runtimeContributionEvent converts a captured source contribution into its
-// typed replacement patch. Candidate details are passed as a detached snapshot
-// so event construction never reacquires the source lock.
-func runtimeContributionEvent(sourceID string, mutationID metrics.MutationID, value RuntimeMemoryMetrics, candidates []CleanupCandidateMetrics) (metrics.Event, error) {
+// runtimeContributionEvent converts the remaining scalar source facts into typed patches.
+func runtimeContributionEvent(sourceID string, mutationID metrics.MutationID, value RuntimeMemoryMetrics) (metrics.Event, error) {
 	switch mutationID {
 	case metrics.MutationSymlinkTargetChanged:
 		return nil, fmt.Errorf("Symlink target metrics require an ObjectID fact event")
@@ -266,16 +260,6 @@ func runtimeContributionEvent(sourceID string, mutationID metrics.MutationID, va
 			return nil, err
 		}
 		return metrics.StripeCacheContributionChanged{ObjectID: objectID, Revision: 1, Contribution: metrics.StripeCacheContribution{StripeCacheEntries: value.StripeCacheEntries, StripeCacheDataBytes: value.StripeCacheDataBytes}}, nil
-	case metrics.MutationCleanupCandidateChanged:
-		details := make([]metrics.CleanupCandidate, 0, len(candidates))
-		for _, candidate := range candidates {
-			method, err := metricsCleanupMethod(candidate.Method)
-			if err != nil {
-				return nil, fmt.Errorf("convert cleanup candidate method: %w", err)
-			}
-			details = append(details, metrics.CleanupCandidate{Method: method, DriveIndex: candidate.DriveIndex, FileCount: candidate.FileCount, FileBytes: candidate.FileBytes, ReclaimableBytes: candidate.ReclaimableBytes})
-		}
-		return metrics.CleanupCandidateContributionChanged{Contribution: metrics.CleanupCandidateContribution{CleanupCandidateCount: value.CleanupCandidateCount, CleanupCandidateFileCount: value.CleanupCandidateFileCount, CleanupCandidateFileBytes: value.CleanupCandidateFileBytes, CleanupCandidateReclaimableBytes: value.CleanupCandidateReclaimableBytes}, CleanupCandidates: details}, nil
 	default:
 		return nil, nil
 	}
@@ -475,27 +459,16 @@ func (layer *Orchestration) initializeRuntimeMetricSources(ctx context.Context) 
 	if err != nil {
 		return err
 	}
-	memory := layer.captureInitialRuntimeMetricsLocked()
 	fileMetrics := layer.captureFileRuntimeMetrics()
 	group.Unlock()
 
-	if err := layer.rebuildCleanupCandidateQueue(ctx); err != nil {
-		return fmt.Errorf("rebuild Cleanup candidate snapshot: %w", err)
+	candidateFiles, err := layer.initializeCleanupCandidateQueue(ctx)
+	if err != nil {
+		return fmt.Errorf("initialize Cleanup candidate FileKey snapshot: %w", err)
 	}
-	layer.metrics.mu.RLock()
-	candidates := append([]CleanupCandidateMetrics(nil), layer.metrics.cleanupCandidateSnapshot...)
-	layer.metrics.mu.RUnlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	for _, candidate := range candidates {
-		memory.CleanupCandidateFileCount += candidate.FileCount
-		memory.CleanupCandidateFileBytes += candidate.FileBytes
-		memory.CleanupCandidateReclaimableBytes += candidate.ReclaimableBytes
-	}
-	layer.cleanupCandidateMu.Lock()
-	memory.CleanupCandidateCount = uint64(len(layer.cleanupCandidates))
-	layer.cleanupCandidateMu.Unlock()
 
 	layer.metrics.mu.Lock()
 	layer.metrics.contributions = make(map[string]RuntimeMemoryMetrics, len(fileMetrics)*3+7)
@@ -505,7 +478,7 @@ func (layer *Orchestration) initializeRuntimeMetricSources(ctx context.Context) 
 	}
 	seed("namespace", RuntimeMemoryMetrics{})
 	seed("deletion-queue", RuntimeMemoryMetrics{})
-	seed("cleanup-candidates", RuntimeMemoryMetrics{CleanupCandidateCount: memory.CleanupCandidateCount, CleanupCandidateFileCount: memory.CleanupCandidateFileCount, CleanupCandidateFileBytes: memory.CleanupCandidateFileBytes, CleanupCandidateReclaimableBytes: memory.CleanupCandidateReclaimableBytes})
+	seed("cleanup-candidates", RuntimeMemoryMetrics{})
 	seed("writeback-queue", RuntimeMemoryMetrics{})
 	for objectID, values := range fileMetrics {
 		key := objectID.String()
@@ -513,7 +486,7 @@ func (layer *Orchestration) initializeRuntimeMetricSources(ctx context.Context) 
 		seed("file-zero-ranges:"+key, RuntimeMemoryMetrics{})
 		seed("file-cache-locks:"+key, RuntimeMemoryMetrics{StripeCacheLockEntries: values.StripeCacheLockEntries})
 	}
-	layer.metrics.cleanupCandidateSnapshot = append([]CleanupCandidateMetrics(nil), candidates...)
+	layer.metrics.cleanupCandidateFiles = append([]metrics.CleanupCandidateFileIdentity(nil), candidateFiles...)
 	layer.metrics.initialSnapshotComplete = true
 	layer.metrics.mu.Unlock()
 	return nil
@@ -521,9 +494,6 @@ func (layer *Orchestration) initializeRuntimeMetricSources(ctx context.Context) 
 
 func (layer *Orchestration) captureInitialRuntimeMetricsLocked() RuntimeMemoryMetrics {
 	var result RuntimeMemoryMetrics
-	layer.cleanupCandidateMu.Lock()
-	result.CleanupCandidateCount = uint64(len(layer.cleanupCandidates))
-	layer.cleanupCandidateMu.Unlock()
 	return result
 }
 
@@ -569,90 +539,6 @@ func stripeCacheLockEntryCount(file *runtimeFile) uint64 {
 	count := uint64(len(set.locks))
 	set.mu.Unlock()
 	return count
-}
-
-func (layer *Orchestration) cleanupCandidateMetrics(ctx context.Context) ([]CleanupCandidateMetrics, error) {
-	layer.cleanupCandidateMu.Lock()
-	queued := make([]cleanupCandidateKey, 0, len(layer.cleanupCandidates))
-	for candidate := range layer.cleanupCandidates {
-		queued = append(queued, candidate)
-	}
-	layer.cleanupCandidateMu.Unlock()
-
-	type metricKey struct {
-		method distribution.CleanupMethod
-		drive  int
-	}
-	byDrive := make(map[metricKey]*CleanupCandidateMetrics)
-	byObject := make(map[shared.ObjectID][]cleanupCandidateKey)
-	for _, candidate := range queued {
-		byObject[candidate.objectID] = append(byObject[candidate.objectID], candidate)
-	}
-	objectIDs := make([]shared.ObjectID, 0, len(byObject))
-	for objectID := range byObject {
-		objectIDs = append(objectIDs, objectID)
-	}
-	sort.Slice(objectIDs, func(i, j int) bool { return objectIDs[i].String() < objectIDs[j].String() })
-	for _, objectID := range objectIDs {
-		object := layer.getObject(objectID)
-		if object == nil || object.header.Deleted {
-			continue
-		}
-		if object.file != nil {
-			object.file.mu.RLock()
-		}
-		eligible, err := layer.cleanupCandidatesForObjectLocked(ctx, objectID, object)
-		if err != nil {
-			if object.file != nil {
-				object.file.mu.RUnlock()
-			}
-			return nil, err
-		}
-		inventory, err := layer.distribution.ListObjectPhysicalVersions(distribution.ListObjectPhysicalVersionsRequest{Context: ctx, ObjectID: objectID})
-		if object.file != nil {
-			object.file.mu.RUnlock()
-		}
-		if err != nil {
-			return nil, err
-		}
-		for _, candidate := range byObject[objectID] {
-			if _, stillEligible := eligible[candidate]; !stillEligible {
-				continue
-			}
-			for _, version := range inventory.Versions {
-				if version.StripeID != candidate.stripeID || version.Version != candidate.version {
-					continue
-				}
-				for _, location := range version.Locations {
-					if location.IOIndex != candidate.ioIndex {
-						continue
-					}
-					key := metricKey{method: candidate.method, drive: candidate.ioIndex}
-					metric := byDrive[key]
-					if metric == nil {
-						metric = &CleanupCandidateMetrics{Method: candidate.method, DriveIndex: candidate.ioIndex}
-						byDrive[key] = metric
-					}
-					metric.FileCount++
-					metric.FileBytes += location.SizeBytes
-					if candidate.method == distribution.CleanupMethodDeleteOldVersion {
-						metric.ReclaimableBytes += location.SizeBytes
-					}
-				}
-			}
-		}
-	}
-	result := make([]CleanupCandidateMetrics, 0, len(byDrive))
-	for _, metric := range byDrive {
-		result = append(result, *metric)
-	}
-	sort.Slice(result, func(i, j int) bool {
-		if result[i].DriveIndex != result[j].DriveIndex {
-			return result[i].DriveIndex < result[j].DriveIndex
-		}
-		return result[i].Method < result[j].Method
-	})
-	return result, nil
 }
 
 // removeZeroStripeRangeLocked changes only the containing range and captures its

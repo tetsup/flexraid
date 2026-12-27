@@ -1,22 +1,18 @@
 {
   "event": {
-    "eventKind": "runtime-contribution-replaced",
-    "mutationID": "cleanup-candidate-changed",
+    "eventKind": "orchestration-cleanup-candidate-file-changed",
+    "mutationID": "cleanup-candidate-file-changed",
     "sourceID": "cleanup-candidates",
-    "contribution": {
-      "cleanupCandidateCount": 6,
-      "cleanupCandidateFileCount": 6,
-      "cleanupCandidateFileBytes": 12288,
-      "cleanupCandidateReclaimableBytes": 12288
+    "fileKey": {
+      "objectID": "123e4567-e89b-42d3-a456-426614174000",
+      "stripeVersion": 1,
+      "layoutID": "M2D1",
+      "stripeID": 7
     },
-    "cleanupCandidates": [
-      {
-        "method": 1,
-        "driveIndex": 0,
-        "fileCount": 6,
-        "fileBytes": 12288,
-        "reclaimableBytes": 12288
-      }
-    ]
+    "driveIndex": 0,
+    "method": 1,
+    "sizeBytes": 4096,
+    "present": true,
+    "revision": 1
   }
 }

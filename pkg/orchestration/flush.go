@@ -132,6 +132,11 @@ func (o *Orchestration) flushLocked(r FlushRequest, group *objectLockGroup) (Flu
 	if err != nil {
 		return out, err
 	}
+	if candidateObject := o.getObject(f.objectID); candidateObject != nil {
+		if refreshErr := o.refreshCleanupCandidatesForObjectLocked(ctx, candidateObject, group); refreshErr != nil && o.logger != nil {
+			o.logger.Error("refresh Cleanup candidate FileKeys after Flush", "object_id", f.objectID.String(), "error", refreshErr)
+		}
+	}
 	return out, nil
 }
 

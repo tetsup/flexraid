@@ -163,7 +163,10 @@ type Inventory struct {
 	orchestrationDeletionQueueIDs       map[shared.ObjectID]struct{}
 	orchestrationWritebackQueueEntries  map[uint64]shared.ObjectID
 	runtimeAggregate                    RuntimeAggregate
-	cleanupCandidates                   []CleanupCandidate
+	cleanupCandidateFiles               map[cleanupCandidateFileKey]uint64
+	cleanupCandidateFilesByObject       map[shared.ObjectID]map[cleanupCandidateFileKey]struct{}
+	cleanupCandidateFileRevisions       map[cleanupCandidateFileKey]uint64
+	cleanupCandidateGroups              map[cleanupCandidateGroupKey]CleanupCandidate
 	operations                          map[OperationName]*operationState
 	readErrorOccurrences                uint64
 	readErrorObjects                    map[shared.ObjectID]uint64
@@ -202,6 +205,17 @@ type Inventory struct {
 	distributionStripeAggregate         DistributionStripeAggregate
 }
 
+type cleanupCandidateFileKey struct {
+	fileKey    storage.FileKey
+	driveIndex int
+	method     CleanupMethod
+}
+
+type cleanupCandidateGroupKey struct {
+	driveIndex int
+	method     CleanupMethod
+}
+
 func NewInventory() *Inventory {
 	inventory := &Inventory{
 		stripes:                             make(map[stripeIdentity]*stripeInventory),
@@ -217,6 +231,10 @@ func NewInventory() *Inventory {
 		orchestrationInitializationWarnings: make(map[initializationWarningIdentity]struct{}),
 		orchestrationDeletionQueueIDs:       make(map[shared.ObjectID]struct{}),
 		orchestrationWritebackQueueEntries:  make(map[uint64]shared.ObjectID),
+		cleanupCandidateFiles:               make(map[cleanupCandidateFileKey]uint64),
+		cleanupCandidateFilesByObject:       make(map[shared.ObjectID]map[cleanupCandidateFileKey]struct{}),
+		cleanupCandidateFileRevisions:       make(map[cleanupCandidateFileKey]uint64),
+		cleanupCandidateGroups:              make(map[cleanupCandidateGroupKey]CleanupCandidate),
 		operations:                          make(map[OperationName]*operationState),
 		readErrorObjects:                    make(map[shared.ObjectID]uint64),
 		recentReadErrorObjects:              make(map[shared.ObjectID]uint64),
@@ -555,12 +573,52 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 	initial.Aggregate.ZeroStripeRangeCount = zeroStripeRangeCount
 	initial.Aggregate.ProtectedObjectEntries = uint64(len(protectedObjectIDs))
 	initial.Aggregate.InitializationWarnings = uint64(len(initializationWarnings))
+	cleanupFiles := make(map[cleanupCandidateFileKey]uint64)
+	cleanupFilesByObject := make(map[shared.ObjectID]map[cleanupCandidateFileKey]struct{})
+	cleanupGroups := make(map[cleanupCandidateGroupKey]CleanupCandidate)
 	for _, contribution := range initial.Contributions {
-		if contribution.SourceID == "cleanup-candidates" {
-			i.cleanupCandidates = append([]CleanupCandidate(nil), contribution.CleanupCandidates...)
-			break
+		if contribution.SourceID != "cleanup-candidates" {
+			continue
+		}
+		for _, candidate := range contribution.CleanupCandidateFiles {
+			if _, exists := objectIDs[candidate.FileKey.ObjectID]; !exists {
+				return fmt.Errorf("%w: Cleanup candidate FileKey Object is not registered in Namespace", ErrRuntimeInitialStateInvalid)
+			}
+			key := cleanupCandidateFileKey{fileKey: candidate.FileKey, driveIndex: candidate.DriveIndex, method: candidate.Method}
+			cleanupFiles[key] = candidate.SizeBytes
+			if cleanupFilesByObject[candidate.FileKey.ObjectID] == nil {
+				cleanupFilesByObject[candidate.FileKey.ObjectID] = make(map[cleanupCandidateFileKey]struct{})
+			}
+			cleanupFilesByObject[candidate.FileKey.ObjectID][key] = struct{}{}
+			groupKey := cleanupCandidateGroupKey{driveIndex: candidate.DriveIndex, method: candidate.Method}
+			group := cleanupGroups[groupKey]
+			group.Method = candidate.Method
+			group.DriveIndex = candidate.DriveIndex
+			group.FileCount++
+			group.FileBytes += candidate.SizeBytes
+			if candidate.Method == CleanupMethodDeleteOldVersion {
+				group.ReclaimableBytes += candidate.SizeBytes
+			}
+			cleanupGroups[groupKey] = group
+		}
+		break
+	}
+	i.cleanupCandidateFiles = cleanupFiles
+	i.cleanupCandidateFilesByObject = cleanupFilesByObject
+	i.cleanupCandidateFileRevisions = make(map[cleanupCandidateFileKey]uint64)
+	i.cleanupCandidateGroups = cleanupGroups
+	var cleanupValues RuntimeValues
+	for _, size := range cleanupFiles {
+		cleanupValues.CleanupCandidateCount++
+		cleanupValues.CleanupCandidateFileCount++
+		cleanupValues.CleanupCandidateFileBytes += size
+	}
+	for key, group := range cleanupGroups {
+		if key.method == CleanupMethodDeleteOldVersion {
+			cleanupValues.CleanupCandidateReclaimableBytes += group.ReclaimableBytes
 		}
 	}
+	i.runtimeContributions["cleanup-candidates"] = cleanupValues
 	i.runtimeAggregate = initial.Aggregate
 	i.runtimeInitialized = true
 	return nil
@@ -628,20 +686,42 @@ func buildRuntimeInitialState(revision uint64, inventory InventoryMetrics, contr
 		}
 		if contribution.SourceID == "cleanup-candidates" {
 			cleanupSourceFound = true
-			validation := CleanupCandidateContributionChanged{
-				Contribution: CleanupCandidateContribution{
-					CleanupCandidateCount:            contribution.Values.CleanupCandidateCount,
-					CleanupCandidateFileCount:        contribution.Values.CleanupCandidateFileCount,
-					CleanupCandidateFileBytes:        contribution.Values.CleanupCandidateFileBytes,
-					CleanupCandidateReclaimableBytes: contribution.Values.CleanupCandidateReclaimableBytes,
-				},
-				CleanupCandidates: contribution.CleanupCandidates,
+			if contribution.Values.CleanupCandidateCount != 0 || contribution.Values.CleanupCandidateFileCount != 0 || contribution.Values.CleanupCandidateFileBytes != 0 || contribution.Values.CleanupCandidateReclaimableBytes != 0 {
+				return RuntimeInitialState{}, fmt.Errorf("%w: cleanup aggregates must be derived from FileKey identities", ErrRuntimeInitialStateInvalid)
 			}
-			if err := validation.Validate(); err != nil {
-				return RuntimeInitialState{}, fmt.Errorf("%w: initial cleanup candidate details: %v", ErrRuntimeInitialStateInvalid, err)
+			seenCandidates := make(map[cleanupCandidateFileKey]struct{}, len(contribution.CleanupCandidateFiles))
+			for _, candidate := range contribution.CleanupCandidateFiles {
+				event := OrchestrationCleanupCandidateFileChanged{FileKey: candidate.FileKey, DriveIndex: candidate.DriveIndex, Method: candidate.Method, SizeBytes: candidate.SizeBytes, Present: true, Revision: 1}
+				if err := event.Validate(); err != nil {
+					return RuntimeInitialState{}, fmt.Errorf("%w: invalid initial Cleanup candidate FileKey: %v", ErrRuntimeInitialStateInvalid, err)
+				}
+				key := cleanupCandidateFileKey{fileKey: candidate.FileKey, driveIndex: candidate.DriveIndex, method: candidate.Method}
+				if _, exists := seenCandidates[key]; exists {
+					return RuntimeInitialState{}, fmt.Errorf("%w: duplicate initial Cleanup candidate FileKey", ErrRuntimeInitialStateInvalid)
+				}
+				seenCandidates[key] = struct{}{}
+				var ok bool
+				aggregate.CleanupCandidateCount, ok = addMetricCount(aggregate.CleanupCandidateCount, 1)
+				if !ok {
+					return RuntimeInitialState{}, fmt.Errorf("%w: Cleanup candidate count overflow", ErrRuntimeInitialStateInvalid)
+				}
+				aggregate.CleanupCandidateFileCount, ok = addMetricCount(aggregate.CleanupCandidateFileCount, 1)
+				if !ok {
+					return RuntimeInitialState{}, fmt.Errorf("%w: Cleanup candidate file count overflow", ErrRuntimeInitialStateInvalid)
+				}
+				aggregate.CleanupCandidateFileBytes, ok = addMetricCount(aggregate.CleanupCandidateFileBytes, candidate.SizeBytes)
+				if !ok {
+					return RuntimeInitialState{}, fmt.Errorf("%w: Cleanup candidate file bytes overflow", ErrRuntimeInitialStateInvalid)
+				}
+				if candidate.Method == CleanupMethodDeleteOldVersion {
+					aggregate.CleanupCandidateReclaimableBytes, ok = addMetricCount(aggregate.CleanupCandidateReclaimableBytes, candidate.SizeBytes)
+					if !ok {
+						return RuntimeInitialState{}, fmt.Errorf("%w: Cleanup candidate reclaimable bytes overflow", ErrRuntimeInitialStateInvalid)
+					}
+				}
 			}
-		} else if len(contribution.CleanupCandidates) != 0 {
-			return RuntimeInitialState{}, fmt.Errorf("%w: cleanup details on non-cleanup source %q", ErrRuntimeInitialStateInvalid, contribution.SourceID)
+		} else if len(contribution.CleanupCandidateFiles) != 0 {
+			return RuntimeInitialState{}, fmt.Errorf("%w: Cleanup candidate FileKeys on non-cleanup source %q", ErrRuntimeInitialStateInvalid, contribution.SourceID)
 		}
 	}
 	if !cleanupSourceFound && (aggregate.CleanupCandidateCount != 0 || aggregate.CleanupCandidateFileCount != 0 || aggregate.CleanupCandidateFileBytes != 0 || aggregate.CleanupCandidateReclaimableBytes != 0) {
@@ -1693,6 +1773,15 @@ func (i *Inventory) applyOrchestrationObjectMembershipLocked(event Orchestration
 	if i.runtimeAggregate.NamespaceObjectCount == 0 {
 		return false, ErrInvalidInventoryEvent
 	}
+	for key := range i.cleanupCandidateFilesByObject[event.ObjectID] {
+		revision := i.cleanupCandidateFileRevisions[key] + 1
+		if revision == 0 {
+			return false, ErrInvalidInventoryEvent
+		}
+		if _, err := i.applyCleanupCandidateFileChangedLocked(OrchestrationCleanupCandidateFileChanged{FileKey: key.fileKey, DriveIndex: key.driveIndex, Method: key.method, Present: false, Revision: revision}); err != nil {
+			return false, err
+		}
+	}
 	ranges := i.zeroStripeRangesByObject[event.ObjectID]
 	if i.runtimeAggregate.ZeroStripeRangeCount < uint64(len(ranges)) {
 		return false, ErrInvalidInventoryEvent
@@ -1783,7 +1872,7 @@ func (i *Inventory) applyRuntimeContributionLocked(event RuntimeContributionEven
 		if value == nil {
 			return false, ErrInvalidInventoryEvent
 		}
-	case *CleanupCandidateContributionChanged:
+	case *OrchestrationCleanupCandidateFileChanged:
 		if value == nil {
 			return false, ErrInvalidInventoryEvent
 		}
@@ -1804,9 +1893,14 @@ func (i *Inventory) applyRuntimeContributionLocked(event RuntimeContributionEven
 	}
 	before := i.runtimeContributions[sourceID]
 	after := before
-	var nextCandidates []CleanupCandidate
-	candidatesChanged := false
 	switch value := event.(type) {
+	case OrchestrationCleanupCandidateFileChanged:
+		return i.applyCleanupCandidateFileChangedLocked(value)
+	case *OrchestrationCleanupCandidateFileChanged:
+		if value == nil {
+			return false, ErrInvalidInventoryEvent
+		}
+		return i.applyCleanupCandidateFileChangedLocked(*value)
 	case NamespaceObjectContributionChanged:
 		after.NamespaceObjectCount = value.Contribution.NamespaceObjectCount
 		after.HeaderIndexEntries = value.Contribution.HeaderIndexEntries
@@ -1836,29 +1930,6 @@ func (i *Inventory) applyRuntimeContributionLocked(event RuntimeContributionEven
 			return false, err
 		}
 		after.StripeCacheLockEntries = value.Count
-	case CleanupCandidateContributionChanged:
-		if err := value.Validate(); err != nil {
-			return false, err
-		}
-		after.CleanupCandidateCount = value.Contribution.CleanupCandidateCount
-		after.CleanupCandidateFileCount = value.Contribution.CleanupCandidateFileCount
-		after.CleanupCandidateFileBytes = value.Contribution.CleanupCandidateFileBytes
-		after.CleanupCandidateReclaimableBytes = value.Contribution.CleanupCandidateReclaimableBytes
-		nextCandidates = append([]CleanupCandidate(nil), value.CleanupCandidates...)
-		candidatesChanged = true
-	case *CleanupCandidateContributionChanged:
-		if value == nil {
-			return false, ErrInvalidInventoryEvent
-		}
-		if err := value.Validate(); err != nil {
-			return false, err
-		}
-		after.CleanupCandidateCount = value.Contribution.CleanupCandidateCount
-		after.CleanupCandidateFileCount = value.Contribution.CleanupCandidateFileCount
-		after.CleanupCandidateFileBytes = value.Contribution.CleanupCandidateFileBytes
-		after.CleanupCandidateReclaimableBytes = value.Contribution.CleanupCandidateReclaimableBytes
-		nextCandidates = append([]CleanupCandidate(nil), value.CleanupCandidates...)
-		candidatesChanged = true
 	default:
 		return false, fmt.Errorf("%w: unsupported runtime event %T", ErrInvalidInventoryEvent, event)
 	}
@@ -1879,13 +1950,140 @@ func (i *Inventory) applyRuntimeContributionLocked(event RuntimeContributionEven
 	if stripeCacheRevision > 0 {
 		i.runtimeContributionRevisions[sourceID] = stripeCacheRevision
 	}
-	if candidatesChanged {
-		candidatesChanged = !equalCleanupCandidates(i.cleanupCandidates, nextCandidates)
-		if candidatesChanged {
-			i.cleanupCandidates = nextCandidates
+	return before != after, nil
+}
+
+func (i *Inventory) applyCleanupCandidateFileChangedLocked(event OrchestrationCleanupCandidateFileChanged) (bool, error) {
+	if err := event.Validate(); err != nil {
+		return false, err
+	}
+	key := cleanupCandidateFileKey{fileKey: event.FileKey, driveIndex: event.DriveIndex, method: event.Method}
+	if event.Revision <= i.cleanupCandidateFileRevisions[key] {
+		return false, nil
+	}
+	if event.Present {
+		if _, exists := i.orchestrationObjectIDs[event.FileKey.ObjectID]; !exists {
+			return false, fmt.Errorf("%w: Cleanup candidate Object is not registered", ErrInventoryEventConflict)
 		}
 	}
-	return before != after || candidatesChanged, nil
+	previousSize, exists := i.cleanupCandidateFiles[key]
+	if event.Present && exists && previousSize == event.SizeBytes {
+		i.cleanupCandidateFileRevisions[key] = event.Revision
+		return false, nil
+	}
+	if !event.Present && !exists {
+		i.cleanupCandidateFileRevisions[key] = event.Revision
+		return false, nil
+	}
+	before := i.runtimeContributions["cleanup-candidates"]
+	after := before
+	groupKey := cleanupCandidateGroupKey{driveIndex: event.DriveIndex, method: event.Method}
+	group := i.cleanupCandidateGroups[groupKey]
+	group.Method = event.Method
+	group.DriveIndex = event.DriveIndex
+	if event.Present {
+		if exists {
+			if event.SizeBytes > previousSize {
+				delta := event.SizeBytes - previousSize
+				var ok bool
+				after.CleanupCandidateFileBytes, ok = addMetricCount(after.CleanupCandidateFileBytes, delta)
+				if !ok {
+					return false, ErrInvalidInventoryEvent
+				}
+				group.FileBytes, ok = addMetricCount(group.FileBytes, delta)
+				if !ok {
+					return false, ErrInvalidInventoryEvent
+				}
+				if event.Method == CleanupMethodDeleteOldVersion {
+					after.CleanupCandidateReclaimableBytes, ok = addMetricCount(after.CleanupCandidateReclaimableBytes, delta)
+					if !ok {
+						return false, ErrInvalidInventoryEvent
+					}
+					group.ReclaimableBytes, ok = addMetricCount(group.ReclaimableBytes, delta)
+					if !ok {
+						return false, ErrInvalidInventoryEvent
+					}
+				}
+			} else {
+				delta := previousSize - event.SizeBytes
+				if after.CleanupCandidateFileBytes < delta || group.FileBytes < delta {
+					return false, ErrInvalidInventoryEvent
+				}
+				after.CleanupCandidateFileBytes -= delta
+				group.FileBytes -= delta
+				if event.Method == CleanupMethodDeleteOldVersion {
+					if after.CleanupCandidateReclaimableBytes < delta || group.ReclaimableBytes < delta {
+						return false, ErrInvalidInventoryEvent
+					}
+					after.CleanupCandidateReclaimableBytes -= delta
+					group.ReclaimableBytes -= delta
+				}
+			}
+
+		} else {
+			var ok bool
+			after.CleanupCandidateCount, ok = addMetricCount(after.CleanupCandidateCount, 1)
+			if !ok {
+				return false, ErrInvalidInventoryEvent
+			}
+			after.CleanupCandidateFileCount, ok = addMetricCount(after.CleanupCandidateFileCount, 1)
+			if !ok {
+				return false, ErrInvalidInventoryEvent
+			}
+			after.CleanupCandidateFileBytes, ok = addMetricCount(after.CleanupCandidateFileBytes, event.SizeBytes)
+			if !ok {
+				return false, ErrInvalidInventoryEvent
+			}
+			group.FileCount++
+			group.FileBytes += event.SizeBytes
+			if event.Method == CleanupMethodDeleteOldVersion {
+				after.CleanupCandidateReclaimableBytes, ok = addMetricCount(after.CleanupCandidateReclaimableBytes, event.SizeBytes)
+				if !ok {
+					return false, ErrInvalidInventoryEvent
+				}
+				group.ReclaimableBytes += event.SizeBytes
+			}
+		}
+		i.cleanupCandidateFiles[key] = event.SizeBytes
+		if i.cleanupCandidateFilesByObject[event.FileKey.ObjectID] == nil {
+			i.cleanupCandidateFilesByObject[event.FileKey.ObjectID] = make(map[cleanupCandidateFileKey]struct{})
+		}
+		i.cleanupCandidateFilesByObject[event.FileKey.ObjectID][key] = struct{}{}
+	} else {
+		if after.CleanupCandidateCount == 0 || after.CleanupCandidateFileCount == 0 || after.CleanupCandidateFileBytes < previousSize || group.FileCount == 0 || group.FileBytes < previousSize {
+			return false, ErrInvalidInventoryEvent
+		}
+		after.CleanupCandidateCount--
+		after.CleanupCandidateFileCount--
+		after.CleanupCandidateFileBytes -= previousSize
+		group.FileCount--
+		group.FileBytes -= previousSize
+		if event.Method == CleanupMethodDeleteOldVersion {
+			if after.CleanupCandidateReclaimableBytes < previousSize || group.ReclaimableBytes < previousSize {
+				return false, ErrInvalidInventoryEvent
+			}
+			after.CleanupCandidateReclaimableBytes -= previousSize
+			group.ReclaimableBytes -= previousSize
+		}
+		delete(i.cleanupCandidateFiles, key)
+		delete(i.cleanupCandidateFilesByObject[event.FileKey.ObjectID], key)
+		if len(i.cleanupCandidateFilesByObject[event.FileKey.ObjectID]) == 0 {
+			delete(i.cleanupCandidateFilesByObject, event.FileKey.ObjectID)
+		}
+	}
+	updated := i.runtimeAggregate
+	if !applyRuntimeContributionDelta(&updated, before, after) {
+		return false, ErrInvalidInventoryEvent
+	}
+	i.runtimeAggregate = updated
+	i.runtimeContributions["cleanup-candidates"] = after
+	i.cleanupCandidateFileRevisions[key] = event.Revision
+	if group.FileCount == 0 {
+		delete(i.cleanupCandidateGroups, groupKey)
+	} else {
+		i.cleanupCandidateGroups[groupKey] = group
+	}
+	return true, nil
 }
 
 func applyRuntimeContributionDelta(aggregate *RuntimeAggregate, before, after RuntimeValues) bool {
@@ -3010,6 +3208,20 @@ func (i *Inventory) GetRuntimeAggregate() (RuntimeAggregate, error) {
 	return i.runtimeAggregate, nil
 }
 
+func cleanupCandidateGroupSnapshot(groups map[cleanupCandidateGroupKey]CleanupCandidate) []CleanupCandidate {
+	result := make([]CleanupCandidate, 0, len(groups))
+	for _, group := range groups {
+		result = append(result, group)
+	}
+	sort.Slice(result, func(a, b int) bool {
+		if result[a].DriveIndex != result[b].DriveIndex {
+			return result[a].DriveIndex < result[b].DriveIndex
+		}
+		return result[a].Method < result[b].Method
+	})
+	return result
+}
+
 // GetSnapshot returns retained gauges and copied diagnostic data.
 func (i *Inventory) GetSnapshot() (MetricsSnapshot, error) {
 	i.mu.RLock()
@@ -3020,7 +3232,7 @@ func (i *Inventory) GetSnapshot() (MetricsSnapshot, error) {
 	result := MetricsSnapshot{
 		Inventory:         i.metrics,
 		Runtime:           i.runtimeAggregate,
-		CleanupCandidates: append([]CleanupCandidate(nil), i.cleanupCandidates...),
+		CleanupCandidates: cleanupCandidateGroupSnapshot(i.cleanupCandidateGroups),
 		Operations:        make(map[OperationName]OperationMetrics, len(i.operations)),
 	}
 	for name, state := range i.operations {

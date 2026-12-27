@@ -1,1 +1,7 @@
-{"event":{"eventKind":"distribution-chunk-operation-completed","operation":"Read","success":false}}
+{
+  "event": {
+    "eventKind": "distribution-chunk-operation-completed",
+    "operation": "Read",
+    "success": false
+  }
+}

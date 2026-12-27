@@ -265,6 +265,11 @@ func (layer *Orchestration) writeLocked(request WriteRequest, group *objectLockG
 		}
 	}
 	layer.enqueueDirtyWritebackLocked(file)
+	if candidateObject := layer.getObject(file.objectID); candidateObject != nil {
+		if refreshErr := layer.refreshCleanupCandidatesForObjectLocked(ctx, candidateObject, group); refreshErr != nil && layer.logger != nil {
+			layer.logger.Error("refresh Cleanup candidate FileKeys after Write", "object_id", file.objectID.String(), "error", refreshErr)
+		}
+	}
 	response.Written = uint32(len(request.Data))
 	finishPublish(nil)
 	return response, nil

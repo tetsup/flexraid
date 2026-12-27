@@ -34,7 +34,7 @@ func (layer *Orchestration) Rmdir(request RmdirRequest) (response RmdirResponse,
 		return response, err
 	}
 	parent := layer.getObject(request.ParentID)
-	if err = layer.touchDirectoryLocked(request.Context, parent, time.Now()); err != nil {
+	if err = layer.touchDirectoryLocked(request.Context, parent, time.Now(), group); err != nil {
 		return RmdirResponse{}, fmt.Errorf("update parent directory timestamps: %w", err)
 	}
 	return response, nil

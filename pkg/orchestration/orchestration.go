@@ -37,38 +37,46 @@ func (layer *Orchestration) SetCleanupPermissionStore(store *shared.CleanupPermi
 		return fmt.Errorf("cleanup permission store is required")
 	}
 	layer.cleanupPermissionStore = store
+	if err := layer.refreshAllCleanupCandidates(context.Background()); err != nil {
+		return fmt.Errorf("refresh Cleanup candidate FileKeys after permission attachment: %w", err)
+	}
+	layer.cleanupCandidateMu.Lock()
+	layer.cleanupPermissionGeneration = store.Snapshot().Generation
+	layer.cleanupCandidateMu.Unlock()
 	return nil
 }
 
 type Orchestration struct {
-	objectMapMu                 sync.RWMutex
-	warningsMu                  sync.RWMutex
-	headerMapMu                 sync.RWMutex
-	deletionQueueMu             sync.RWMutex
-	protectedObjectsMu          sync.RWMutex
-	distribution                *distribution.Distribution
-	cleanupPhysicalVersion      func(distribution.CleanupPhysicalVersionRequest) (distribution.CleanupPhysicalVersionResponse, error)
-	cleanupPermissionStore      *shared.CleanupPermissionStore
-	placementReservations       shared.PlacementReservationCoordinator
-	logger                      *slog.Logger
-	headers                     map[shared.ObjectID]header
-	objects                     map[shared.ObjectID]*runtimeObject
-	root                        *runtimeObject
-	deletionQueue               map[shared.ObjectID]struct{}
-	protectedObjects            map[shared.ObjectID]struct{}
-	cleanupCandidateMu          sync.Mutex
-	cleanupCandidates           map[cleanupCandidateKey]struct{}
-	cleanupWorkerMu             sync.Mutex
-	writebackQueueMu            sync.Mutex
-	writebackQueue              []writebackQueueEntry
-	nextWritebackQueueEntryID   uint64
-	cleanupSkipCandidateRebuild bool
-	cleanupSkipProbeOnce        bool
-	warnings                    []initializationWarning
-	metrics                     *runtimeMetricsSources
-	trace                       shared.TraceRecorder
-	metricsPublisher            metrics.Publisher
-	objectLockDiagnostics       objectLockDiagnostics
+	objectMapMu                  sync.RWMutex
+	warningsMu                   sync.RWMutex
+	headerMapMu                  sync.RWMutex
+	deletionQueueMu              sync.RWMutex
+	protectedObjectsMu           sync.RWMutex
+	distribution                 *distribution.Distribution
+	cleanupPhysicalVersion       func(distribution.CleanupPhysicalVersionRequest) (distribution.CleanupPhysicalVersionResponse, error)
+	cleanupPermissionStore       *shared.CleanupPermissionStore
+	placementReservations        shared.PlacementReservationCoordinator
+	logger                       *slog.Logger
+	headers                      map[shared.ObjectID]header
+	objects                      map[shared.ObjectID]*runtimeObject
+	root                         *runtimeObject
+	deletionQueue                map[shared.ObjectID]struct{}
+	protectedObjects             map[shared.ObjectID]struct{}
+	cleanupCandidateMu           sync.Mutex
+	cleanupPermissionGeneration  uint64
+	cleanupCandidates            map[cleanupCandidateKey]uint64
+	cleanupCandidateKeysByObject map[shared.ObjectID]map[cleanupCandidateKey]struct{}
+	cleanupCandidateRevisions    map[cleanupCandidateKey]uint64
+	cleanupWorkerMu              sync.Mutex
+	writebackQueueMu             sync.Mutex
+	writebackQueue               []writebackQueueEntry
+	nextWritebackQueueEntryID    uint64
+	cleanupSkipProbeOnce         bool
+	warnings                     []initializationWarning
+	metrics                      *runtimeMetricsSources
+	trace                        shared.TraceRecorder
+	metricsPublisher             metrics.Publisher
+	objectLockDiagnostics        objectLockDiagnostics
 }
 
 func New(request NewRequest) (NewResponse, error) {
@@ -93,13 +101,15 @@ func New(request NewRequest) (NewResponse, error) {
 	}
 
 	layer := &Orchestration{
-		distribution:           request.Distribution,
-		cleanupPhysicalVersion: request.Distribution.CleanupPhysicalVersion,
-		metrics:                newRuntimeMetricsSources(),
-		cleanupPermissionStore: request.CleanupPermissions,
-		cleanupCandidates:      make(map[cleanupCandidateKey]struct{}),
-		logger:                 logger,
-		objectLockDiagnostics:  objectLockDiagnostics{enabled: request.ObjectLockDiagnosticsEnabled},
+		distribution:                 request.Distribution,
+		cleanupPhysicalVersion:       request.Distribution.CleanupPhysicalVersion,
+		metrics:                      newRuntimeMetricsSources(),
+		cleanupPermissionStore:       request.CleanupPermissions,
+		cleanupCandidates:            make(map[cleanupCandidateKey]uint64),
+		cleanupCandidateKeysByObject: make(map[shared.ObjectID]map[cleanupCandidateKey]struct{}),
+		cleanupCandidateRevisions:    make(map[cleanupCandidateKey]uint64),
+		logger:                       logger,
+		objectLockDiagnostics:        objectLockDiagnostics{enabled: request.ObjectLockDiagnosticsEnabled},
 	}
 	if request.CleanupPermissions != nil {
 		if err := layer.SetCleanupPermissionStore(request.CleanupPermissions); err != nil {
@@ -180,7 +190,7 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 	layer.metrics.bootstrapping = true
 	contributions := make(map[string]RuntimeMemoryMetrics, len(layer.metrics.contributions))
 	var zeroStripeRanges map[string][]metrics.ZeroStripeRangeIdentity
-	cleanupCandidateSnapshot := append([]CleanupCandidateMetrics(nil), layer.metrics.cleanupCandidateSnapshot...)
+	cleanupCandidateFiles := append([]metrics.CleanupCandidateFileIdentity(nil), layer.metrics.cleanupCandidateFiles...)
 	for sourceID, contribution := range layer.metrics.contributions {
 		contributions[sourceID] = contribution
 	}
@@ -300,18 +310,7 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 				}
 			}
 			if sourceID == "cleanup-candidates" {
-				contribution.CleanupCandidates = make([]metrics.CleanupCandidate, 0, len(cleanupCandidateSnapshot))
-				for _, candidate := range cleanupCandidateSnapshot {
-					method, err := metricsCleanupMethod(candidate.Method)
-					if err != nil {
-						layer.metrics.mu.Lock()
-						layer.metrics.bootstrapping = false
-						layer.metrics.pendingEvents = nil
-						layer.metrics.mu.Unlock()
-						return fmt.Errorf("initialize cleanup candidate Metrics details: %w", err)
-					}
-					contribution.CleanupCandidates = append(contribution.CleanupCandidates, metrics.CleanupCandidate{Method: method, DriveIndex: candidate.DriveIndex, FileCount: candidate.FileCount, FileBytes: candidate.FileBytes, ReclaimableBytes: candidate.ReclaimableBytes})
-				}
+				contribution.CleanupCandidateFiles = append([]metrics.CleanupCandidateFileIdentity(nil), cleanupCandidateFiles...)
 			}
 			initial = append(initial, contribution)
 		}
@@ -354,7 +353,13 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 			case sourceID == "namespace":
 				// Namespace identity facts are emitted from the frozen bootstrap snapshot above.
 			case sourceID == "cleanup-candidates":
-				mutations = []metrics.MutationID{metrics.MutationCleanupCandidateChanged}
+				layer.cleanupCandidateMu.Lock()
+				for _, candidate := range cleanupCandidateFiles {
+					key := cleanupCandidateKey{fileKey: candidate.FileKey, ioIndex: candidate.DriveIndex, method: distribution.CleanupMethod(candidate.Method)}
+					layer.cleanupCandidateRevisions[key] = 1
+					initialEvents = append(initialEvents, metrics.OrchestrationCleanupCandidateFileChanged{FileKey: candidate.FileKey, DriveIndex: candidate.DriveIndex, Method: candidate.Method, SizeBytes: candidate.SizeBytes, Present: true, Revision: 1})
+				}
+				layer.cleanupCandidateMu.Unlock()
 			case strings.HasPrefix(sourceID, "file-cache:"):
 				mutations = []metrics.MutationID{metrics.MutationStripeCacheEntryChanged}
 			case strings.HasPrefix(sourceID, "file-zero-ranges:"):
@@ -369,7 +374,7 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 				mutations = []metrics.MutationID{metrics.MutationCacheLockChanged}
 			}
 			for _, mutation := range mutations {
-				event, err := runtimeContributionEvent(sourceID, mutation, value, cleanupCandidateSnapshot)
+				event, err := runtimeContributionEvent(sourceID, mutation, value)
 				if err != nil {
 					layer.metrics.mu.Lock()
 					layer.metrics.bootstrapping = false

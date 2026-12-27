@@ -58,7 +58,7 @@ type InitializationWarningIdentity struct {
 type RuntimeContribution struct {
 	SourceID                          string
 	Values                            RuntimeValues
-	CleanupCandidates                 []CleanupCandidate
+	CleanupCandidateFiles             []CleanupCandidateFileIdentity
 	NamespaceObjectIDs                []shared.ObjectID
 	HeaderIndexObjectIDs              []shared.ObjectID
 	DirectoryEntries                  []DirectoryEntryIdentity

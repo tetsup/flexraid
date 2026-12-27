@@ -54,22 +54,6 @@
           "deletionQueueEntries"
         ]
       },
-      "cleanup-candidate-changed": {
-        "detectionPoint": "rebuildCleanupCandidateQueue/removeCleanupCandidates",
-        "updateOwner": "LegacyMetricsOwner",
-        "affectedFields": [
-          "cleanupCandidateCount",
-          "cleanupCandidateFileCount",
-          "cleanupCandidateFileBytes",
-          "cleanupCandidateReclaimableBytes"
-        ],
-        "updatedFields": [
-          "cleanupCandidateCount",
-          "cleanupCandidateFileCount",
-          "cleanupCandidateFileBytes",
-          "cleanupCandidateReclaimableBytes"
-        ]
-      },
       "writeback-queue-entry-changed": {
         "detectionPoint": "enqueueDirtyWritebackLocked/dequeueWriteback/requeueWriteback",
         "updateOwner": "LegacyMetricsOwner",
@@ -107,6 +91,26 @@
         "eventSource": "Orchestration.addInitializationWarning; current lifecycle has no in-process resolution branch",
         "sourceIdentity": "initialization-warnings",
         "payloadKind": "ObjectIdentityAndReasonMembership"
+      },
+      "cleanup-candidate-file-changed": {
+        "detectionPoint": "One eligible physical FileKey is added, removed or its retained size is replaced",
+        "updateOwner": "LegacyMetricsOwner",
+        "affectedFields": [
+          "cleanupCandidateCount",
+          "cleanupCandidateFileCount",
+          "cleanupCandidateFileBytes",
+          "cleanupCandidateReclaimableBytes"
+        ],
+        "updatedFields": [
+          "cleanupCandidateCount",
+          "cleanupCandidateFileCount",
+          "cleanupCandidateFileBytes",
+          "cleanupCandidateReclaimableBytes"
+        ],
+        "eventSource": "Orchestration per-Object physical Version reconciliation at File / Directory Header mutations and completed physical cleanup",
+        "sourceIdentity": "(FileKey, DriveIndex, Method)",
+        "payloadKind": "PhysicalFileIdentityMembership",
+        "eventKind": "orchestration-cleanup-candidate-file-changed"
       }
     }
   }

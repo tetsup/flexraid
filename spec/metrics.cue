@@ -76,7 +76,7 @@ import "list"
 #MetricsContribution: close({
 	sourceID: string & !=""
 	values:   #MetricsRuntimeValues
-	cleanupCandidates?: [...#MetricsCleanupCandidate]
+	cleanupCandidateFiles?: [...#MetricsCleanupCandidateFileIdentity]
 	// Namespace bootstrap retains independent Object map, Header index and Directory entry identities.
 	namespaceObjectIDs: [...string]
 	headerIndexObjectIDs: [...string]
@@ -109,6 +109,7 @@ import "list"
 	aggregate: #MetricsValues
 	let namespaceObjectIDs = [for _, item in contributions if item.sourceID == "namespace" {item.namespaceObjectIDs}][0]
 	for _, item in contributions {
+		if item.sourceID != "cleanup-candidates" { _nonCleanupCandidateFilesEmpty: len(item.cleanupCandidateFiles) == 0 }
 		_writebackQueueEntryIDsUnique: true & list.UniqueItems([for _, entry in item.writebackQueueEntries {entry.queueEntryID}])
 		if item.sourceID != "writeback-queue" {
 			_writebackQueueIdentitySource: true & (len(item.writebackQueueEntries) == 0)
@@ -132,12 +133,24 @@ import "list"
 	}
 	let runtimeFields = [
 		"stripeCacheEntries", "stripeCacheDataBytes", "zeroStripeRangeCount",
-		"stripeCacheLockEntries", "cleanupCandidateCount",
-		"cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes",
+		"stripeCacheLockEntries",
 	]
 	aggregate: {
 		for field in runtimeFields {
 			"\(field)": list.Sum([for _, item in contributions {item.values["\(field)"]}])
+		}
+		let cleanupSources = [for _, item in contributions if item.sourceID == "cleanup-candidates" {item}]
+		if len(cleanupSources) == 1 {
+			cleanupCandidateCount: len(cleanupSources[0].cleanupCandidateFiles)
+			cleanupCandidateFileCount: len(cleanupSources[0].cleanupCandidateFiles)
+			cleanupCandidateFileBytes: list.Sum([for _, file in cleanupSources[0].cleanupCandidateFiles {file.sizeBytes}])
+			cleanupCandidateReclaimableBytes: list.Sum([for _, file in cleanupSources[0].cleanupCandidateFiles if file.method == 1 {file.sizeBytes}])
+		}
+		if len(cleanupSources) == 0 {
+			cleanupCandidateCount: 0
+			cleanupCandidateFileCount: 0
+			cleanupCandidateFileBytes: 0
+			cleanupCandidateReclaimableBytes: 0
 		}
 		deletionQueueEntries: list.Sum([for _, item in contributions {len(item.deletionQueueObjectIDs)}])
 		writebackQueueEntries: list.Sum([for _, item in contributions {len(item.writebackQueueEntries)}])
@@ -192,8 +205,7 @@ import "list"
 	_sameRevision:      true & (appliedRevision == sourceRevision && inventoryAggregate.revision == sourceRevision)
 	let runtimeFields = [
 		"stripeCacheEntries", "stripeCacheDataBytes", "zeroStripeRangeCount",
-		"stripeCacheLockEntries", "cleanupCandidateCount",
-		"cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes",
+		"stripeCacheLockEntries",
 	]
 	aggregate: {
 		for field in runtimeFields {
@@ -213,6 +225,9 @@ import "list"
 	let sourceIDs = {for _, item in contributions {(item.sourceID): true}}
 	let initialNamespaceObjectIDs = [for _, item in contributions if item.sourceID == "namespace" {item.namespaceObjectIDs}][0]
 	for _, item in contributions {
+		if item.sourceID == "cleanup-candidates" {
+			for _, candidate in item.cleanupCandidateFiles { _candidateObjectRegistered: true & list.Contains(initialNamespaceObjectIDs, candidate.fileKey.objectID) }
+		}
 		_deletionQueueIdentitiesUnique: true & list.UniqueItems(item.deletionQueueObjectIDs)
 		if item.sourceID != "deletion-queue" {
 			_deletionQueueIdentitySource: true & (len(item.deletionQueueObjectIDs) == 0)
@@ -262,19 +277,19 @@ import "list"
 	}
 	let cleanupSources = [for _, item in contributions if item.sourceID == "cleanup-candidates" {item}]
 	if len(cleanupSources) == 1 {
-		if cleanupSources[0].values.cleanupCandidateCount == 0 {
-			_noCandidateDetails: len(cleanupSources[0].cleanupCandidates) == 0
-		}
-		if cleanupSources[0].values.cleanupCandidateCount > 0 {
-			_candidateDetailsPresent: len(cleanupSources[0].cleanupCandidates) > 0
-		}
-		_cleanupCandidateFileCountMatches: true & (aggregate.cleanupCandidateFileCount == list.Sum([for _, item in cleanupSources[0].cleanupCandidates {item.fileCount}]))
-		_cleanupCandidateFileBytesMatches: true & (aggregate.cleanupCandidateFileBytes == list.Sum([for _, item in cleanupSources[0].cleanupCandidates {item.fileBytes}]))
-		_cleanupCandidateReclaimableBytesMatches: true & (aggregate.cleanupCandidateReclaimableBytes == list.Sum([for _, item in cleanupSources[0].cleanupCandidates {item.reclaimableBytes}]))
+		_cleanupSourceNumericValuesZero: true & (cleanupSources[0].values.cleanupCandidateCount == 0 && cleanupSources[0].values.cleanupCandidateFileCount == 0 && cleanupSources[0].values.cleanupCandidateFileBytes == 0 && cleanupSources[0].values.cleanupCandidateReclaimableBytes == 0)
+		let files = cleanupSources[0].cleanupCandidateFiles
+		let fileIdentities = [for _, file in files {"\(file.fileKey.objectID)|\(file.fileKey.stripeID)|\(file.fileKey.stripeVersion)|\(file.fileKey.layoutID)|\(file.driveIndex)|\(file.method)"}]
+		_uniqueCleanupCandidateFiles: true & list.UniqueItems(fileIdentities)
+		_cleanupCandidateCountMatches: true & (aggregate.cleanupCandidateCount == len(files))
+		_cleanupCandidateFileCountMatches: true & (aggregate.cleanupCandidateFileCount == len(files))
+		_cleanupCandidateFileBytesMatches: true & (aggregate.cleanupCandidateFileBytes == list.Sum([for _, file in files {file.sizeBytes}]))
+		_cleanupCandidateReclaimableBytesMatches: true & (aggregate.cleanupCandidateReclaimableBytes == list.Sum([for _, file in files if file.method == 1 {file.sizeBytes}]))
 	}
 	if len(cleanupSources) == 0 {
 		_noCleanupCandidateSummary: true & (aggregate.cleanupCandidateCount == 0 && aggregate.cleanupCandidateFileCount == 0 && aggregate.cleanupCandidateFileBytes == 0 && aggregate.cleanupCandidateReclaimableBytes == 0)
 	}
+
 })
 
 // Each Orchestration runtime mutation has one typed source-fact contract. The event carries
@@ -285,15 +300,15 @@ import "list"
 #MetricsRuntimeEventKind: "runtime-contribution-replaced"
 #MetricsMutationID:       "namespace-object-created-removed" | "symlink-target-changed" |
 	"stripe-cache-entry-changed" | "cache-lock-changed" |
-	"deletion-queue-entry-changed" | "cleanup-candidate-changed" | "writeback-queue-entry-changed" |
+	"deletion-queue-entry-changed" | "cleanup-candidate-file-changed" | "writeback-queue-entry-changed" |
 	"protected-object-changed" | "initialization-warning-changed" | "writeback-queue-entry-changed"
 
 #MetricsMutation: close({
-	eventKind:      #MetricsRuntimeEventKind | "orchestration-symlink-target-changed" | "orchestration-zero-stripe-range-changed" | "orchestration-protected-object-changed" | "orchestration-initialization-warning-changed" | "orchestration-deletion-queue-entry-changed" | "orchestration-writeback-queue-entry-changed"
+	eventKind:      #MetricsRuntimeEventKind | "orchestration-symlink-target-changed" | "orchestration-zero-stripe-range-changed" | "orchestration-protected-object-changed" | "orchestration-initialization-warning-changed" | "orchestration-deletion-queue-entry-changed" | "orchestration-writeback-queue-entry-changed" | "orchestration-cleanup-candidate-file-changed"
 	detectionPoint: string & !=""
 	eventSource:    string & !=""
 	sourceIdentity: string & !=""
-	payloadKind:    "AffectedFieldContribution" | "AffectedFieldContributionAndCandidateList" | "ObjectIdentityAndTargetLength" | "RangeIdentityMembership" | "ObjectIdentityMembership" | "ObjectIdentityAndReasonMembership" | "QueueEntryAndObjectIdentityMembership" | "AbsoluteSourceCount"
+	payloadKind:    "AffectedFieldContribution" | "AffectedFieldContributionAndCandidateList" | "ObjectIdentityAndTargetLength" | "RangeIdentityMembership" | "ObjectIdentityMembership" | "ObjectIdentityAndReasonMembership" | "QueueEntryAndObjectIdentityMembership" | "AbsoluteSourceCount" | "PhysicalFileIdentityMembership"
 	updateOwner:    "Metrics.EventReducer"
 	affectedFields: [...#MetricsField]
 	updatedFields: [...#MetricsField]
@@ -354,15 +369,16 @@ import "list"
 			updatedFields: ["deletionQueueEntries"]
 		}
 
-		"cleanup-candidate-changed": #MetricsMutation & {
-			eventKind:      #MetricsRuntimeEventKind
-			detectionPoint: "Cleanup candidate set and its file/reclaimable totals replaced"
-			eventSource:    "Orchestration cleanup candidate rebuild and removal commit boundaries"
-			sourceIdentity: "cleanup-candidates"
-			payloadKind:    "AffectedFieldContributionAndCandidateList"
+		"cleanup-candidate-file-changed": #MetricsMutation & {
+			eventKind:      "orchestration-cleanup-candidate-file-changed"
+			detectionPoint: "One eligible physical FileKey is added, removed or its retained size is replaced"
+			eventSource:    "Orchestration per-Object physical Version reconciliation at File / Directory Header mutations and completed physical cleanup"
+			sourceIdentity: "(FileKey, DriveIndex, Method)"
+			payloadKind:    "PhysicalFileIdentityMembership"
 			affectedFields: ["cleanupCandidateCount", "cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes"]
 			updatedFields: ["cleanupCandidateCount", "cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes"]
 		}
+
 		"writeback-queue-entry-changed": #MetricsMutation & {
 			eventKind:      "orchestration-writeback-queue-entry-changed"
 			detectionPoint: "A FIFO Writeback notification occurrence is enqueued, dequeued or retried"
@@ -468,23 +484,23 @@ import "list"
 	present: bool
 })
 
-#MetricsCleanupCandidateContribution: close({
-	cleanupCandidateCount:            int & >=0
-	cleanupCandidateFileCount:        int & >=0
-	cleanupCandidateFileBytes:        int & >=0
-	cleanupCandidateReclaimableBytes: int & >=0
+#MetricsCleanupCandidateFileIdentity: close({
+	fileKey: #MetricsFileKey
+	driveIndex: int & >=0
+	method: 1 | 2
+	sizeBytes: int & >0
 })
-#MetricsCleanupCandidateEvent: close({
-	eventKind:    #MetricsRuntimeEventKind
-	mutationID:   "cleanup-candidate-changed"
-	sourceID:     "cleanup-candidates"
-	contribution: #MetricsCleanupCandidateContribution
-	cleanupCandidates: [...#MetricsCleanupCandidate]
-	_candidateDetailsPresenceMatches: (contribution.cleanupCandidateCount == 0 && len(cleanupCandidates) == 0) || (contribution.cleanupCandidateCount > 0 && len(cleanupCandidates) > 0)
-	_candidateFileCountMatches: true & (contribution.cleanupCandidateFileCount == list.Sum([for _, candidate in cleanupCandidates {candidate.fileCount}]))
-	_candidateFileBytesMatch: true & (contribution.cleanupCandidateFileBytes == list.Sum([for _, candidate in cleanupCandidates {candidate.fileBytes}]))
-	_candidateReclaimableBytesMatch: true & (contribution.cleanupCandidateReclaimableBytes == list.Sum([for _, candidate in cleanupCandidates {candidate.reclaimableBytes}]))
-})
+#MetricsCleanupCandidateFileEvent: close({
+	eventKind: "orchestration-cleanup-candidate-file-changed"
+	mutationID: "cleanup-candidate-file-changed"
+	sourceID: "cleanup-candidates"
+	fileKey: #MetricsFileKey
+	driveIndex: int & >=0
+	method: 1 | 2
+	sizeBytes: int & >=0
+	present: bool
+	revision: int & >0
+}) & ({present: true, sizeBytes: int & >0} | {present: false, sizeBytes: 0})
 
 #MetricsWritebackQueueEntryEvent: close({
 	eventKind: "orchestration-writeback-queue-entry-changed"
@@ -509,7 +525,7 @@ import "list"
 	present: bool
 })
 
-#MetricsRuntimeContributionEvent: #MetricsNamespaceObjectEvent | #MetricsStripeCacheEntryEvent | #MetricsZeroStripeRangeEvent | #MetricsCacheLockEvent | #MetricsCleanupCandidateEvent
+#MetricsRuntimeContributionEvent: #MetricsNamespaceObjectEvent | #MetricsStripeCacheEntryEvent | #MetricsZeroStripeRangeEvent | #MetricsCacheLockEvent | #MetricsCleanupCandidateFileEvent
 
 // Reducer application record: the old contribution is read from reducer-owned
 // state and paired with the event's new contribution. Delivery may be repeated,
@@ -567,19 +583,15 @@ import "list"
 	affectedFields: ["stripeCacheLockEntries"]
 	after: {stripeCacheLockEntries: event.count}
 }
-#MetricsCleanupCandidateDelta: #MetricsDeltaBase & {
-	event:      #MetricsCleanupCandidateEvent
+#MetricsCleanupCandidateFileDelta: #MetricsDeltaBase & {
+	event: #MetricsCleanupCandidateFileEvent
 	mutationID: event.mutationID
-	sourceID:   event.sourceID
+	sourceID: event.sourceID
 	affectedFields: ["cleanupCandidateCount", "cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes"]
-	after: {
-		cleanupCandidateCount:            event.contribution.cleanupCandidateCount
-		cleanupCandidateFileCount:        event.contribution.cleanupCandidateFileCount
-		cleanupCandidateFileBytes:        event.contribution.cleanupCandidateFileBytes
-		cleanupCandidateReclaimableBytes: event.contribution.cleanupCandidateReclaimableBytes
-	}
+	after: {candidateFilePresent: event.present, candidateFileKey: event.fileKey}
 }
-#MetricsDeltaEvent: #MetricsNamespaceObjectDelta | #MetricsStripeCacheEntryDelta | #MetricsCacheLockDelta | #MetricsCleanupCandidateDelta
+
+#MetricsDeltaEvent: #MetricsNamespaceObjectDelta | #MetricsStripeCacheEntryDelta | #MetricsCacheLockDelta | #MetricsCleanupCandidateFileDelta
 
 // Reducer eagerly updates the retained final aggregate on every accepted event.
 // GetMetrics only reads that aggregate; it never evaluates pending deltas.
@@ -1100,9 +1112,9 @@ import "list"
 	missingContributionSourceID: "Metrics.InventoryAggregate"
 	runtimeMutationCount:        len(#MetricsMutationCoverage.mutations)
 	inventoryMutationCount:      len(#MetricsInventoryMutationCoverage.mutations)
-	queuedEventKinds: ["runtime-contribution-replaced", "orchestration-zero-stripe-range-changed", "orchestration-deletion-queue-entry-changed", "orchestration-writeback-queue-entry-changed", "orchestration-protected-object-changed", "orchestration-initialization-warning-changed", "physical-file-created", "physical-file-removed-present", "physical-file-removed-missing", "physical-file-read-failed", "physical-file-restored", "namespace-unlinked", "operation-completed", "read-error-observed"]
+	queuedEventKinds: ["runtime-contribution-replaced", "orchestration-zero-stripe-range-changed", "orchestration-cleanup-candidate-file-changed", "orchestration-deletion-queue-entry-changed", "orchestration-writeback-queue-entry-changed", "orchestration-protected-object-changed", "orchestration-initialization-warning-changed", "physical-file-created", "physical-file-removed-present", "physical-file-removed-missing", "physical-file-read-failed", "physical-file-restored", "namespace-unlinked", "operation-completed", "read-error-observed"]
 	runtimeEventPayload:         "TypedAffectedFieldContributionAndIdentityFacts"
-	cleanupCandidatePayload:     "SameEventAsCandidateAggregateReplacement"
+	cleanupCandidatePayload:     "FileKeyIdentityMembershipWithRevision"
 	inventoryEventPayload:       "PhysicalFileKey"
 	namespaceUnlinkedPayload:    "ObjectID"
 	operationEventPayload:       "OutcomeAndDuration"

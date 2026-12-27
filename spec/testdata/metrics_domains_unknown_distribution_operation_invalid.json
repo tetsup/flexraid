@@ -1,1 +1,10 @@
-{"event":{"eventKind":"domain-operation-completed","domain":"Distribution","operationName":"NotAnOperation","durationNanos":1,"success":true,"errorType":""}}
+{
+  "event": {
+    "eventKind": "domain-operation-completed",
+    "domain": "Distribution",
+    "operationName": "NotAnOperation",
+    "durationNanos": 1,
+    "success": true,
+    "errorType": ""
+  }
+}

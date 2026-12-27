@@ -34,11 +34,11 @@ func (layer *Orchestration) Create(request CreateRequest) (response CreateRespon
 		return response, lockErr
 	}
 	defer group.Unlock()
-	return layer.createLocked(request)
+	return layer.createLocked(request, group)
 }
 
 // MetricsEventKind: orchestration-directory-entry-changed
-func (layer *Orchestration) createLocked(request CreateRequest) (response CreateResponse, err error) {
+func (layer *Orchestration) createLocked(request CreateRequest, group *objectLockGroup) (response CreateResponse, err error) {
 	started := time.Now()
 	ctx := request.Context
 	if ctx == nil {
@@ -119,7 +119,7 @@ func (layer *Orchestration) createLocked(request CreateRequest) (response Create
 	}
 	object := &runtimeObject{header: objectHeader, file: file}
 	finishParentUpdate := layer.startTraceSpan("CreatePersistParentDirectoryHeader")
-	err = layer.touchDirectoryLocked(ctx, parent, now)
+	err = layer.touchDirectoryLocked(ctx, parent, now, group)
 	finishParentUpdate(err)
 	if err != nil {
 		return response, fmt.Errorf("update parent directory timestamps: %w", err)

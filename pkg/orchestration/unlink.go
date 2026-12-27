@@ -51,7 +51,7 @@ func (layer *Orchestration) Unlink(request UnlinkRequest) (response UnlinkRespon
 		layer.publishMetricsEvent(request.Context, metrics.NamespaceUnlinked{ObjectID: unlinkedObjectID})
 	}
 	parent := layer.getObject(request.ParentID)
-	if err = layer.touchDirectoryLocked(request.Context, parent, time.Now()); err != nil {
+	if err = layer.touchDirectoryLocked(request.Context, parent, time.Now(), group); err != nil {
 		return UnlinkResponse{}, fmt.Errorf("update parent directory timestamps: %w", err)
 	}
 	return response, nil
@@ -157,6 +157,9 @@ func (layer *Orchestration) unlinkNamedObject(ctx context.Context, parent, objec
 	if object.file != nil {
 		object.file.linkCount = 0
 	}
+	if refreshErr := layer.refreshCleanupCandidatesForObjectLocked(ctx, object, group); refreshErr != nil && layer.logger != nil {
+		layer.logger.Error("refresh Cleanup candidate FileKeys after Unlink", "object_id", next.ObjectID.String(), "error", refreshErr)
+	}
 	delete(parent.children, next.Name)
 	layer.enqueueDirectoryEntryFact(parent, object.header.Name, object, false)
 	if object.header.Kind == objectKindSymlink {
@@ -216,6 +219,9 @@ func (layer *Orchestration) unlinkHardLink(ctx context.Context, parent, object *
 		target.file.header = nextTarget
 	}
 	layer.putHeader(nextTarget.ObjectID, nextTarget)
+	if refreshErr := layer.refreshCleanupCandidatesForObjectLocked(ctx, target, group); refreshErr != nil && layer.logger != nil {
+		layer.logger.Error("refresh Cleanup candidate FileKeys after HardLink Unlink", "object_id", nextTarget.ObjectID.String(), "error", refreshErr)
+	}
 	if nextTarget.Deleted && (target.file == nil || openHandleCount(target.file) == 0) {
 		layer.enqueueDeletion(nextTarget.ObjectID)
 	}

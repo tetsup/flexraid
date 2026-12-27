@@ -49,7 +49,7 @@ func (layer *Orchestration) readStripeCacheEntryLocked(
 	file.stripeCacheMu.Unlock()
 
 	finishMiss := layer.startTraceSpan("StripeCacheMissRead")
-	data, version, err := layer.readStripeValidatedWithVersion(ctx, file.objectID, header, geometry)
+	data, version, repaired, err := layer.readStripeValidatedWithVersion(ctx, file.objectID, header, geometry)
 	finishMiss(err)
 	if err != nil {
 		return nil, err
@@ -66,6 +66,15 @@ func (layer *Orchestration) readStripeCacheEntryLocked(
 		recordStripeCacheMapMutationLocked(file, key, cloneStripeCacheEntry(entry), firstObjectLockGroup(groups))
 	}
 	file.stripeCacheMu.Unlock()
+	if repaired {
+		if group := firstObjectLockGroup(groups); group != nil {
+			if object := layer.getObject(file.objectID); object != nil {
+				if refreshErr := layer.refreshCleanupCandidatesForObjectLocked(ctx, object, group); refreshErr != nil && layer.logger != nil {
+					layer.logger.Error("refresh Cleanup candidate FileKeys after physical Read repair", "object_id", file.objectID.String(), "error", refreshErr)
+				}
+			}
+		}
+	}
 	return entry, nil
 }
 

@@ -1725,6 +1725,27 @@ run_case \
   "pass"
 
 run_case \
+  "metrics-initial-cleanup-candidate-duplicate-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_initial_cleanup_candidate_duplicate_invalid.json" \
+  "state: #MetricsInitialState" \
+  "reject"
+
+run_case \
+  "metrics-initial-cleanup-candidate-unknown-object-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_initial_cleanup_candidate_unknown_object_invalid.json" \
+  "state: #MetricsInitialState" \
+  "reject"
+
+run_case \
+  "metrics-initial-cleanup-candidate-numeric-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_initial_cleanup_candidate_numeric_invalid.json" \
+  "state: #MetricsInitialState" \
+  "reject"
+
+run_case \
   "metrics-initial-state-incomplete-invalid" \
   "spec/metrics.cue" \
   "spec/testdata/metrics_initial_incomplete_invalid.json" \
@@ -1870,6 +1891,13 @@ run_case \
   "spec/testdata/metrics_runtime_cleanup_event_valid.json" \
   "event: #MetricsRuntimeContributionEvent" \
   "pass"
+
+run_case \
+  "metrics-runtime-cleanup-event-revision-zero-invalid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_runtime_cleanup_event_revision_zero_invalid.json" \
+  "event: #MetricsRuntimeContributionEvent" \
+  "reject"
 
 run_case \
   "metrics-runtime-cleanup-event-mismatch-invalid" \

@@ -70,6 +70,8 @@ const (
 	EventOrchestrationDeletionQueueEntryChanged EventKind = "orchestration-deletion-queue-entry-changed"
 	// MetricsEventKind: orchestration-writeback-queue-entry-changed
 	EventOrchestrationWritebackQueueEntryChanged EventKind = "orchestration-writeback-queue-entry-changed"
+	// MetricsEventKind: orchestration-cleanup-candidate-file-changed
+	EventOrchestrationCleanupCandidateFileChanged EventKind = "orchestration-cleanup-candidate-file-changed"
 	// MetricsEventKind: distribution-version-membership-changed
 	EventDistributionVersionMembershipChanged EventKind = "distribution-version-membership-changed"
 	// MetricsEventKind: distribution-chunk-cache-residency-changed
@@ -590,7 +592,7 @@ const (
 	MutationStripeCacheEntryChanged       MutationID = "stripe-cache-entry-changed"
 	MutationCacheLockChanged              MutationID = "cache-lock-changed"
 	MutationDeletionQueueEntryChanged     MutationID = "deletion-queue-entry-changed"
-	MutationCleanupCandidateChanged       MutationID = "cleanup-candidate-changed"
+	MutationCleanupCandidateFileChanged   MutationID = "cleanup-candidate-file-changed"
 	MutationWritebackQueueEntryChanged    MutationID = "writeback-queue-entry-changed"
 	MutationProtectedObjectChanged        MutationID = "protected-object-changed"
 	MutationInitializationWarningChanged  MutationID = "initialization-warning-changed"
@@ -769,13 +771,6 @@ func (event OrchestrationDeletionQueueEntryChanged) Validate() error {
 	return validateObjectID(event.ObjectID)
 }
 
-type CleanupCandidateContribution struct {
-	CleanupCandidateCount            uint64
-	CleanupCandidateFileCount        uint64
-	CleanupCandidateFileBytes        uint64
-	CleanupCandidateReclaimableBytes uint64
-}
-
 // CleanupMethod values mirror the public semantic values in the CUE contract.
 type CleanupMethod uint8
 
@@ -784,6 +779,56 @@ const (
 	CleanupMethodPreserveAbnormal CleanupMethod = 2
 )
 
+// CleanupCandidateFileIdentity is one eligible physical file. FileKey is the
+// physical identity; DriveIndex distinguishes copies stored on different drives.
+type CleanupCandidateFileIdentity struct {
+	FileKey    storage.FileKey
+	DriveIndex int
+	Method     CleanupMethod
+	SizeBytes  uint64
+}
+
+// OrchestrationCleanupCandidateFileChanged records one physical candidate
+// identity transition. Group counters and details are reducer-derived.
+type OrchestrationCleanupCandidateFileChanged struct {
+	FileKey    storage.FileKey
+	DriveIndex int
+	Method     CleanupMethod
+	SizeBytes  uint64
+	Present    bool
+	Revision   uint64
+}
+
+func (OrchestrationCleanupCandidateFileChanged) Kind() EventKind {
+	return EventOrchestrationCleanupCandidateFileChanged
+}
+func (OrchestrationCleanupCandidateFileChanged) MutationID() MutationID {
+	return MutationCleanupCandidateFileChanged
+}
+func (OrchestrationCleanupCandidateFileChanged) SourceID() string { return "cleanup-candidates" }
+func (OrchestrationCleanupCandidateFileChanged) metricsEvent()    {}
+func (event OrchestrationCleanupCandidateFileChanged) Validate() error {
+	if err := validateInventoryFileKey(event.FileKey); err != nil {
+		return err
+	}
+	if event.DriveIndex < 0 {
+		return errors.New("invalid cleanup candidate drive index")
+	}
+	if event.Revision == 0 {
+		return errors.New("cleanup candidate revision must be positive")
+	}
+	if event.Method != CleanupMethodDeleteOldVersion && event.Method != CleanupMethodPreserveAbnormal {
+		return errors.New("invalid cleanup candidate method")
+	}
+	if event.Present && event.SizeBytes == 0 {
+		return errors.New("cleanup candidate file size must be positive")
+	}
+	if !event.Present && event.SizeBytes != 0 {
+		return errors.New("cleanup candidate removal must not carry a size")
+	}
+	return nil
+}
+
 type CleanupCandidate struct {
 	Method           CleanupMethod
 	DriveIndex       int
@@ -791,19 +836,6 @@ type CleanupCandidate struct {
 	FileBytes        uint64
 	ReclaimableBytes uint64
 }
-
-// MetricsMutation: cleanup-candidate-changed
-type CleanupCandidateContributionChanged struct {
-	Contribution      CleanupCandidateContribution
-	CleanupCandidates []CleanupCandidate
-}
-
-func (CleanupCandidateContributionChanged) Kind() EventKind { return EventRuntimeContributionChanged }
-func (CleanupCandidateContributionChanged) MutationID() MutationID {
-	return MutationCleanupCandidateChanged
-}
-func (CleanupCandidateContributionChanged) SourceID() string { return "cleanup-candidates" }
-func (CleanupCandidateContributionChanged) metricsEvent()    {}
 
 // OrchestrationWritebackQueueEntryChanged records one FIFO notification occurrence.
 // QueueEntryID distinguishes repeated notifications for the same ObjectID; retry
@@ -986,38 +1018,6 @@ func (event ReadErrorObserved) Validate() error {
 func validateObjectID(objectID shared.ObjectID) error {
 	_, err := objectID.MarshalBinary()
 	return err
-}
-
-func (event CleanupCandidateContributionChanged) Validate() error {
-	var fileCount, fileBytes, reclaimableBytes uint64
-	for _, candidate := range event.CleanupCandidates {
-		if candidate.Method != CleanupMethodDeleteOldVersion && candidate.Method != CleanupMethodPreserveAbnormal {
-			return errors.New("invalid cleanup candidate method")
-		}
-		if candidate.DriveIndex < 0 {
-			return errors.New("invalid cleanup candidate drive index")
-		}
-		var ok bool
-		if fileCount, ok = addMetricCount(fileCount, candidate.FileCount); !ok {
-			return errors.New("cleanup candidate file count overflows")
-		}
-		if fileBytes, ok = addMetricCount(fileBytes, candidate.FileBytes); !ok {
-			return errors.New("cleanup candidate file bytes overflow")
-		}
-		if reclaimableBytes, ok = addMetricCount(reclaimableBytes, candidate.ReclaimableBytes); !ok {
-			return errors.New("cleanup candidate reclaimable bytes overflow")
-		}
-	}
-	contribution := event.Contribution
-	if contribution.CleanupCandidateCount == 0 && len(event.CleanupCandidates) != 0 || contribution.CleanupCandidateCount > 0 && len(event.CleanupCandidates) == 0 {
-		return errors.New("cleanup candidate count does not match detail presence")
-	}
-	if contribution.CleanupCandidateFileCount != fileCount ||
-		contribution.CleanupCandidateFileBytes != fileBytes ||
-		contribution.CleanupCandidateReclaimableBytes != reclaimableBytes {
-		return errors.New("cleanup candidate summary does not match candidate details")
-	}
-	return nil
 }
 
 func addMetricCount(current, next uint64) (uint64, bool) {

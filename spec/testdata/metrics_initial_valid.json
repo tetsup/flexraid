@@ -112,23 +112,14 @@
           "zeroStripeRangeCount": 0,
           "stripeCacheLockEntries": 0,
           "deletionQueueEntries": 0,
-          "cleanupCandidateCount": 6,
-          "cleanupCandidateFileCount": 6,
-          "cleanupCandidateFileBytes": 12288,
-          "cleanupCandidateReclaimableBytes": 8192,
+          "cleanupCandidateCount": 0,
+          "cleanupCandidateFileCount": 0,
+          "cleanupCandidateFileBytes": 0,
+          "cleanupCandidateReclaimableBytes": 0,
           "writebackQueueEntries": 0,
           "protectedObjectEntries": 0,
           "initializationWarnings": 0
         },
-        "cleanupCandidates": [
-          {
-            "method": 1,
-            "driveIndex": 0,
-            "fileCount": 6,
-            "fileBytes": 12288,
-            "reclaimableBytes": 8192
-          }
-        ],
         "directoryEntries": [],
         "symlinkTargets": [],
         "namespaceObjectIDs": [],
@@ -136,7 +127,75 @@
         "protectedObjectIDs": [],
         "initializationWarnings": [],
         "deletionQueueObjectIDs": [],
-        "writebackQueueEntries": []
+        "writebackQueueEntries": [],
+        "cleanupCandidateFiles": [
+          {
+            "fileKey": {
+              "objectID": "123e4567-e89b-42d3-a456-426614174010",
+              "stripeVersion": 1,
+              "layoutID": "M2D1",
+              "stripeID": 1
+            },
+            "driveIndex": 0,
+            "method": 1,
+            "sizeBytes": 2048
+          },
+          {
+            "fileKey": {
+              "objectID": "123e4567-e89b-42d3-a456-426614174010",
+              "stripeVersion": 1,
+              "layoutID": "M2D1",
+              "stripeID": 2
+            },
+            "driveIndex": 0,
+            "method": 1,
+            "sizeBytes": 2048
+          },
+          {
+            "fileKey": {
+              "objectID": "123e4567-e89b-42d3-a456-426614174010",
+              "stripeVersion": 1,
+              "layoutID": "M2D1",
+              "stripeID": 3
+            },
+            "driveIndex": 0,
+            "method": 1,
+            "sizeBytes": 2048
+          },
+          {
+            "fileKey": {
+              "objectID": "123e4567-e89b-42d3-a456-426614174010",
+              "stripeVersion": 1,
+              "layoutID": "M2D1",
+              "stripeID": 4
+            },
+            "driveIndex": 0,
+            "method": 1,
+            "sizeBytes": 2048
+          },
+          {
+            "fileKey": {
+              "objectID": "123e4567-e89b-42d3-a456-426614174010",
+              "stripeVersion": 1,
+              "layoutID": "M2D1",
+              "stripeID": 5
+            },
+            "driveIndex": 0,
+            "method": 2,
+            "sizeBytes": 2048
+          },
+          {
+            "fileKey": {
+              "objectID": "123e4567-e89b-42d3-a456-426614174010",
+              "stripeVersion": 1,
+              "layoutID": "M2D1",
+              "stripeID": 6
+            },
+            "driveIndex": 0,
+            "method": 2,
+            "sizeBytes": 2048
+          }
+        ]
       },
       {
         "sourceID": "writeback-queue",

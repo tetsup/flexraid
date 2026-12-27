@@ -78,26 +78,6 @@
           "sourceIdentity": "DeletionQueueMap:<ObjectID>",
           "payloadKind": "ObjectIdentityMembership"
         },
-        "cleanup-candidate-changed": {
-          "detectionPoint": "Cleanup candidate set and its file/reclaimable totals replaced",
-          "updateOwner": "Metrics.EventReducer",
-          "affectedFields": [
-            "cleanupCandidateCount",
-            "cleanupCandidateFileCount",
-            "cleanupCandidateFileBytes",
-            "cleanupCandidateReclaimableBytes"
-          ],
-          "updatedFields": [
-            "cleanupCandidateCount",
-            "cleanupCandidateFileCount",
-            "cleanupCandidateFileBytes",
-            "cleanupCandidateReclaimableBytes"
-          ],
-          "eventKind": "runtime-contribution-replaced",
-          "eventSource": "Orchestration cleanup candidate rebuild and removal commit boundaries",
-          "sourceIdentity": "cleanup-candidates",
-          "payloadKind": "AffectedFieldContributionAndCandidateList"
-        },
         "writeback-queue-entry-changed": {
           "detectionPoint": "A FIFO Writeback notification occurrence is enqueued, dequeued or retried",
           "updateOwner": "Metrics.EventReducer",
@@ -139,6 +119,26 @@
           "eventSource": "Orchestration.addInitializationWarning; current lifecycle has no in-process resolution branch",
           "sourceIdentity": "initialization-warnings",
           "payloadKind": "ObjectIdentityAndReasonMembership"
+        },
+        "cleanup-candidate-file-changed": {
+          "detectionPoint": "One eligible physical FileKey is added, removed or its retained size is replaced",
+          "updateOwner": "Metrics.EventReducer",
+          "affectedFields": [
+            "cleanupCandidateCount",
+            "cleanupCandidateFileCount",
+            "cleanupCandidateFileBytes",
+            "cleanupCandidateReclaimableBytes"
+          ],
+          "updatedFields": [
+            "cleanupCandidateCount",
+            "cleanupCandidateFileCount",
+            "cleanupCandidateFileBytes",
+            "cleanupCandidateReclaimableBytes"
+          ],
+          "eventKind": "orchestration-cleanup-candidate-file-changed",
+          "eventSource": "Orchestration per-Object physical Version reconciliation at File / Directory Header mutations and completed physical cleanup",
+          "sourceIdentity": "(FileKey, DriveIndex, Method)",
+          "payloadKind": "PhysicalFileIdentityMembership"
         }
       }
     },

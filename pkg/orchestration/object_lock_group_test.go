@@ -684,7 +684,7 @@ func TestCleanFlushDoesNotTakeObjectLockAndDirtyFlushDoes(t *testing.T) {
 }
 
 // [ObjectLockGroup] [CleanupCandidateSnapshotLockScope]
-func TestCleanupCandidateRebuildUsesSharedObjectLock(t *testing.T) {
+func TestCleanupCandidateBootstrapUsesSharedObjectLock(t *testing.T) {
 	fixture := newNamespaceFixture(t)
 	created, err := fixture.layer.Create(CreateRequest{ParentID: fixture.rootID, Name: "cleanup-scan", Mode: 0644})
 	if err != nil {
@@ -696,7 +696,10 @@ func TestCleanupCandidateRebuildUsesSharedObjectLock(t *testing.T) {
 	}
 	completed := make(chan error, 1)
 	go func() {
-		completed <- fixture.layer.rebuildCleanupCandidateQueue(context.Background())
+		completed <- func() error {
+			_, err := fixture.layer.initializeCleanupCandidateQueue(context.Background())
+			return err
+		}()
 	}()
 	select {
 	case err := <-completed:
@@ -706,7 +709,7 @@ func TestCleanupCandidateRebuildUsesSharedObjectLock(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		group.Unlock()
-		t.Fatal("read-only Cleanup candidate rebuild required an exclusive Object lock")
+		t.Fatal("read-only Cleanup candidate bootstrap required an exclusive Object lock")
 	}
 	group.Unlock()
 }

@@ -603,6 +603,110 @@ func TestZeroStripeRangeIdentityBootstrapAndReducerTransitions(t *testing.T) {
 	}
 }
 
+func TestCleanupCandidateBootstrapRejectsDuplicateAndUnknownFileKeys(t *testing.T) {
+	ownerID := validInventoryObjectID(t)
+	otherID := validInventoryObjectID(t)
+	file := CleanupCandidateFileIdentity{FileKey: mirrorFile(ownerID, 1, 1, 1), DriveIndex: 0, Method: CleanupMethodDeleteOldVersion, SizeBytes: 4096}
+	for _, test := range []struct {
+		name  string
+		files []CleanupCandidateFileIdentity
+	}{
+		{name: "duplicate", files: []CleanupCandidateFileIdentity{file, file}},
+		{name: "unknown Object", files: []CleanupCandidateFileIdentity{{FileKey: mirrorFile(otherID, 1, 1, 1), DriveIndex: 0, Method: CleanupMethodDeleteOldVersion, SizeBytes: 4096}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			inventory := NewInventory()
+			if err := inventory.Initialize(nil); err != nil {
+				t.Fatal(err)
+			}
+			err := inventory.InitializeRuntimeState([]RuntimeContribution{
+				{SourceID: "namespace", NamespaceObjectIDs: []shared.ObjectID{ownerID}, NamespaceIdentitySnapshotComplete: true},
+				{SourceID: "cleanup-candidates", CleanupCandidateFiles: test.files},
+			})
+			if !errors.Is(err, ErrRuntimeInitialStateInvalid) {
+				t.Fatalf("invalid Cleanup candidate bootstrap error = %v, want %v", err, ErrRuntimeInitialStateInvalid)
+			}
+		})
+	}
+}
+
+func TestCleanupCandidateFileIdentityReducerMaintainsGroupsAndRemovesObjectState(t *testing.T) {
+	objectID := validInventoryObjectID(t)
+	inventory := NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := inventory.InitializeRuntimeState([]RuntimeContribution{
+		{SourceID: "namespace", NamespaceObjectIDs: []shared.ObjectID{objectID}, NamespaceIdentitySnapshotComplete: true},
+		{SourceID: "cleanup-candidates"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	first := OrchestrationCleanupCandidateFileChanged{FileKey: mirrorFile(objectID, 1, 1, 1), DriveIndex: 0, Method: CleanupMethodDeleteOldVersion, SizeBytes: 4096, Present: true, Revision: 1}
+	second := OrchestrationCleanupCandidateFileChanged{FileKey: mirrorFile(objectID, 2, 1, 1), DriveIndex: 0, Method: CleanupMethodPreserveAbnormal, SizeBytes: 8192, Present: true, Revision: 1}
+	third := OrchestrationCleanupCandidateFileChanged{FileKey: mirrorFile(objectID, 3, 1, 1), DriveIndex: 1, Method: CleanupMethodDeleteOldVersion, SizeBytes: 2048, Present: true, Revision: 1}
+	for index, event := range []OrchestrationCleanupCandidateFileChanged{first, second, third} {
+		if result := applyInventoryEventForTest(t, inventory, fmt.Sprintf("candidate-add-%d", index), uint64(index+1), event); !result.Changed {
+			t.Fatalf("candidate addition %d was not applied", index)
+		}
+	}
+	if result := applyInventoryEventForTest(t, inventory, "candidate-duplicate", 4, first); result.Changed {
+		t.Fatal("duplicate candidate addition changed state")
+	}
+	first.SizeBytes = 8192
+	first.Revision = 2
+	if result := applyInventoryEventForTest(t, inventory, "candidate-size-update", 5, first); !result.Changed {
+		t.Fatal("candidate size replacement was not applied")
+	}
+	staleRemoval := first
+	staleRemoval.Present = false
+	staleRemoval.SizeBytes = 0
+	staleRemoval.Revision = 1
+	if result := applyInventoryEventForTest(t, inventory, "candidate-stale-remove", 6, staleRemoval); result.Changed {
+		t.Fatal("stale candidate removal changed newer state")
+	}
+	second.Present = false
+	second.SizeBytes = 0
+	second.Revision = 2
+	if result := applyInventoryEventForTest(t, inventory, "candidate-remove", 7, second); !result.Changed {
+		t.Fatal("candidate removal was not applied")
+	}
+	if result := applyInventoryEventForTest(t, inventory, "candidate-remove-absent", 8, second); result.Changed {
+		t.Fatal("absent candidate removal changed state")
+	}
+
+	snapshot, err := inventory.GetSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Runtime.CleanupCandidateCount != 2 || snapshot.Runtime.CleanupCandidateFileCount != 2 ||
+		snapshot.Runtime.CleanupCandidateFileBytes != 10240 || snapshot.Runtime.CleanupCandidateReclaimableBytes != 10240 {
+		t.Fatalf("candidate aggregate after transitions = %+v", snapshot.Runtime.RuntimeValues)
+	}
+	if len(snapshot.CleanupCandidates) != 2 {
+		t.Fatalf("candidate groups = %+v, want two drive groups", snapshot.CleanupCandidates)
+	}
+	for _, group := range snapshot.CleanupCandidates {
+		if group.Method != CleanupMethodDeleteOldVersion || group.FileCount != 1 || group.FileBytes == 0 || group.ReclaimableBytes != group.FileBytes {
+			t.Errorf("candidate group = %+v", group)
+		}
+	}
+
+	if result := applyInventoryEventForTest(t, inventory, "candidate-owner-remove", 9, OrchestrationObjectMembershipChanged{ObjectID: objectID, Present: false}); !result.Changed {
+		t.Fatal("Object removal was not applied")
+	}
+	snapshot, err = inventory.GetSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.Runtime.CleanupCandidateCount != 0 || snapshot.Runtime.CleanupCandidateFileCount != 0 ||
+		snapshot.Runtime.CleanupCandidateFileBytes != 0 || snapshot.Runtime.CleanupCandidateReclaimableBytes != 0 ||
+		len(snapshot.CleanupCandidates) != 0 {
+		t.Fatalf("candidate state remained after Object removal: runtime=%+v groups=%+v", snapshot.Runtime, snapshot.CleanupCandidates)
+	}
+}
+
 func TestRuntimeContributionEventsReduceEveryOwnedMetric(t *testing.T) {
 	objectID := mustMetricsUUID(t, "123e4567-e89b-42d3-a456-426614174000")
 	inventory := NewInventory()
@@ -620,16 +724,8 @@ func TestRuntimeContributionEventsReduceEveryOwnedMetric(t *testing.T) {
 		OrchestrationZeroStripeRangeChanged{ObjectID: objectID, Range: ZeroStripeRangeIdentity{Start: 5, End: 5}, Present: true},
 		OrchestrationZeroStripeRangeChanged{ObjectID: objectID, Range: ZeroStripeRangeIdentity{Start: 7, End: 9}, Present: true},
 		StripeCacheLockCountChanged{ObjectID: objectID, Count: 1},
-		CleanupCandidateContributionChanged{
-			Contribution: CleanupCandidateContribution{
-				CleanupCandidateCount: 1, CleanupCandidateFileCount: 2,
-				CleanupCandidateFileBytes: 8192, CleanupCandidateReclaimableBytes: 4096,
-			},
-			CleanupCandidates: []CleanupCandidate{{
-				Method: CleanupMethodDeleteOldVersion, DriveIndex: 0,
-				FileCount: 2, FileBytes: 8192, ReclaimableBytes: 4096,
-			}},
-		},
+		OrchestrationCleanupCandidateFileChanged{FileKey: mirrorFile(objectID, 1, 1, 1), DriveIndex: 0, Method: CleanupMethodDeleteOldVersion, SizeBytes: 4096, Present: true, Revision: 1},
+		OrchestrationCleanupCandidateFileChanged{FileKey: mirrorFile(objectID, 2, 1, 2), DriveIndex: 0, Method: CleanupMethodPreserveAbnormal, SizeBytes: 4096, Present: true, Revision: 1},
 	}
 
 	for index, event := range events {
@@ -654,7 +750,7 @@ func TestRuntimeContributionEventsReduceEveryOwnedMetric(t *testing.T) {
 			NamespaceObjectCount: 2, HeaderIndexEntries: 3, DirectoryEntryCount: 0,
 			SymlinkTargetBytes: 0, StripeCacheEntries: 2, StripeCacheDataBytes: 8192,
 			ZeroStripeRangeCount: 3, StripeCacheLockEntries: 1, DeletionQueueEntries: 0,
-			CleanupCandidateCount: 1, CleanupCandidateFileCount: 2, CleanupCandidateFileBytes: 8192,
+			CleanupCandidateCount: 2, CleanupCandidateFileCount: 2, CleanupCandidateFileBytes: 8192,
 			CleanupCandidateReclaimableBytes: 4096, WritebackQueueEntries: 0,
 			ProtectedObjectEntries: 0, InitializationWarnings: 0,
 		},
@@ -662,7 +758,7 @@ func TestRuntimeContributionEventsReduceEveryOwnedMetric(t *testing.T) {
 	if got != want {
 		t.Fatalf("runtime aggregate = %+v, want %+v", got, want)
 	}
-	if len(snapshot.CleanupCandidates) != 1 || snapshot.CleanupCandidates[0].ReclaimableBytes != 4096 {
+	if len(snapshot.CleanupCandidates) != 2 || snapshot.CleanupCandidates[0].ReclaimableBytes != 4096 {
 		t.Fatalf("cleanup candidate detail was not retained: %+v", snapshot.CleanupCandidates)
 	}
 	if snapshot.Inventory.Revision != uint64(len(events)) {
@@ -1039,15 +1135,10 @@ func TestRuntimeContributionRejectsInvalidCleanupDetailsWithoutMutation(t *testi
 		t.Fatal(err)
 	}
 	initializeRuntimeStateForTest(t, inventory)
-	event := CleanupCandidateContributionChanged{
-		Contribution: CleanupCandidateContribution{CleanupCandidateCount: 1, CleanupCandidateFileCount: 2},
-		CleanupCandidates: []CleanupCandidate{{
-			Method: CleanupMethodDeleteOldVersion, DriveIndex: 0, FileCount: 1,
-		}},
-	}
+	event := OrchestrationCleanupCandidateFileChanged{FileKey: mirrorFile(validInventoryObjectID(t), 1, 1, 1), DriveIndex: -1, Method: CleanupMethodDeleteOldVersion, SizeBytes: 1, Present: true, Revision: 1}
 	_, err := inventory.Apply(EventEnvelope{ID: "invalid-cleanup", TargetRevision: 1, Event: event})
 	if err == nil {
-		t.Fatal("expected inconsistent candidate details to fail")
+		t.Fatal("expected invalid candidate identity to fail")
 	}
 	metrics, snapshotErr := inventory.GetSnapshot()
 	if snapshotErr != nil {
@@ -1157,7 +1248,7 @@ func TestReadErrorReducerTracksPerObjectAndRecentWindowEviction(t *testing.T) {
 }
 
 func TestInventoryInitializeRuntimeStateRetainsGroupedCleanupDetailsAtInventoryRevision(t *testing.T) {
-	objectID := inventoryObjectID(44)
+	objectID := validInventoryObjectID(t)
 	first := mirrorFile(objectID, 3, 1, 1)
 	second := mirrorFile(objectID, 3, 1, 2)
 	inventory := NewInventory()
@@ -1169,8 +1260,15 @@ func TestInventoryInitializeRuntimeStateRetainsGroupedCleanupDetailsAtInventoryR
 	}
 	parentID := validInventoryObjectID(t)
 	contributions := []RuntimeContribution{
-		{SourceID: "namespace", Values: RuntimeValues{}, NamespaceObjectIDs: []shared.ObjectID{validInventoryObjectID(t), validInventoryObjectID(t), validInventoryObjectID(t)}, HeaderIndexObjectIDs: []shared.ObjectID{validInventoryObjectID(t), validInventoryObjectID(t), validInventoryObjectID(t)}, DirectoryEntries: []DirectoryEntryIdentity{{ParentID: parentID, Name: "a", ObjectID: validInventoryObjectID(t), ObjectKind: shared.ObjectKind(1)}, {ParentID: parentID, Name: "b", ObjectID: validInventoryObjectID(t), ObjectKind: shared.ObjectKind(1)}}, NamespaceIdentitySnapshotComplete: true},
-		{SourceID: "cleanup-candidates", Values: RuntimeValues{CleanupCandidateCount: 6, CleanupCandidateFileCount: 6, CleanupCandidateFileBytes: 12288, CleanupCandidateReclaimableBytes: 8192}, CleanupCandidates: []CleanupCandidate{{Method: CleanupMethodDeleteOldVersion, DriveIndex: 0, FileCount: 6, FileBytes: 12288, ReclaimableBytes: 8192}}},
+		{SourceID: "namespace", Values: RuntimeValues{}, NamespaceObjectIDs: []shared.ObjectID{objectID, validInventoryObjectID(t), validInventoryObjectID(t)}, HeaderIndexObjectIDs: []shared.ObjectID{validInventoryObjectID(t), validInventoryObjectID(t), validInventoryObjectID(t)}, DirectoryEntries: []DirectoryEntryIdentity{{ParentID: parentID, Name: "a", ObjectID: validInventoryObjectID(t), ObjectKind: shared.ObjectKind(1)}, {ParentID: parentID, Name: "b", ObjectID: validInventoryObjectID(t), ObjectKind: shared.ObjectKind(1)}}, NamespaceIdentitySnapshotComplete: true},
+		{SourceID: "cleanup-candidates", CleanupCandidateFiles: []CleanupCandidateFileIdentity{
+			{FileKey: mirrorFile(objectID, 1, 1, 1), DriveIndex: 0, Method: CleanupMethodDeleteOldVersion, SizeBytes: 2048},
+			{FileKey: mirrorFile(objectID, 2, 1, 1), DriveIndex: 0, Method: CleanupMethodDeleteOldVersion, SizeBytes: 2048},
+			{FileKey: mirrorFile(objectID, 3, 1, 1), DriveIndex: 0, Method: CleanupMethodDeleteOldVersion, SizeBytes: 2048},
+			{FileKey: mirrorFile(objectID, 4, 1, 1), DriveIndex: 0, Method: CleanupMethodDeleteOldVersion, SizeBytes: 2048},
+			{FileKey: mirrorFile(objectID, 5, 1, 1), DriveIndex: 0, Method: CleanupMethodPreserveAbnormal, SizeBytes: 2048},
+			{FileKey: mirrorFile(objectID, 6, 1, 1), DriveIndex: 0, Method: CleanupMethodPreserveAbnormal, SizeBytes: 2048},
+		}},
 	}
 	if err := inventory.InitializeRuntimeState(contributions); err != nil {
 		t.Fatal(err)
@@ -1182,7 +1280,7 @@ func TestInventoryInitializeRuntimeStateRetainsGroupedCleanupDetailsAtInventoryR
 	if snapshot.Inventory.Revision != 1 || snapshot.Runtime.NamespaceObjectCount != 3 || snapshot.Runtime.RecoverableMissingFiles != 1 {
 		t.Fatalf("unified initial aggregate = inventory:%+v runtime:%+v", snapshot.Inventory, snapshot.Runtime)
 	}
-	if snapshot.Runtime.CleanupCandidateCount != 6 || len(snapshot.CleanupCandidates) != 1 || snapshot.CleanupCandidates[0].FileCount != 6 {
+	if snapshot.Runtime.CleanupCandidateCount != 6 || len(snapshot.CleanupCandidates) != 2 || snapshot.CleanupCandidates[0].FileCount+snapshot.CleanupCandidates[1].FileCount != 6 {
 		t.Fatalf("initial grouped cleanup details = %+v, runtime=%+v", snapshot.CleanupCandidates, snapshot.Runtime)
 	}
 	if err := inventory.InitializeRuntimeState(contributions); !errors.Is(err, ErrRuntimeInitialStateAlreadyBuilt) {

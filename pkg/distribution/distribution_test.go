@@ -94,6 +94,9 @@ func TestWriteReadParityAndRepairCorruptChunk(t *testing.T) {
 	if !bytes.Equal(read.Data, data) {
 		t.Fatalf("got %q", read.Data)
 	}
+	if !read.Repaired {
+		t.Fatal("ReadStripe did not report that it repaired a missing physical chunk")
+	}
 	if _, err := os.Stat(corruptPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("corrupted physical chunk remains after repair: %v", err)
 	}

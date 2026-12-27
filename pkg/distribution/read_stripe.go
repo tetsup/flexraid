@@ -21,8 +21,9 @@ type ReadStripeRequest struct {
 	RepairIOIndexes []int
 }
 type ReadStripeResponse struct {
-	Data    []byte
-	Version storage.StripeVersion
+	Data     []byte
+	Version  storage.StripeVersion
+	Repaired bool
 }
 
 func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStripeResponse, err error) {
@@ -164,6 +165,7 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 		d.mapMu.Unlock()
 		d.logger.Warn("stripe recovered from missing chunks", "object_id", request.ObjectID.String(), "stripe_id", request.StripeID, "missing_chunks", len(missing))
 		d.repairStripe(request, info, missing, restored)
+		response.Repaired = true
 		needsClassificationRefresh = true
 	}
 	if needsClassificationRefresh {

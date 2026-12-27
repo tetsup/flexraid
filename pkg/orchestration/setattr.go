@@ -173,6 +173,11 @@ func (layer *Orchestration) setAttrLocked(request SetAttrRequest, group *objectL
 		file.header = staged.header
 		layer.enqueueDirtyWritebackLocked(file)
 		layer.putHeader(file.objectID, staged.header)
+		if candidateObject := layer.getObject(file.objectID); candidateObject != nil {
+			if refreshErr := layer.refreshCleanupCandidatesForObjectLocked(ctx, candidateObject, group); refreshErr != nil && layer.logger != nil {
+				layer.logger.Error("refresh Cleanup candidate FileKeys after SetAttr", "object_id", file.objectID.String(), "error", refreshErr)
+			}
+		}
 		return response, nil
 	}
 

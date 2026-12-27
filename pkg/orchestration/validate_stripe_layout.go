@@ -75,30 +75,30 @@ func validateHeaderStripeLayouts(ctx context.Context, layer *distribution.Distri
 }
 
 func (layer *Orchestration) readStripeValidated(ctx context.Context, objectID shared.ObjectID, h header, geometry stripeGeometry) ([]byte, error) {
-	data, _, err := layer.readStripeValidatedWithVersion(ctx, objectID, h, geometry)
+	data, _, _, err := layer.readStripeValidatedWithVersion(ctx, objectID, h, geometry)
 	return data, err
 }
 
-func (layer *Orchestration) readStripeValidatedWithVersion(ctx context.Context, objectID shared.ObjectID, h header, geometry stripeGeometry) (data []byte, version storage.StripeVersion, err error) {
+func (layer *Orchestration) readStripeValidatedWithVersion(ctx context.Context, objectID shared.ObjectID, h header, geometry stripeGeometry) (data []byte, version storage.StripeVersion, repaired bool, err error) {
 	defer func() { layer.recordReadError(objectID, err) }()
 	info, err := layer.distribution.GetStripeInfo(distribution.GetStripeInfoRequest{
 		Context: ctx, ObjectID: objectID, StripeID: geometry.StripeID,
 	})
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, false, err
 	}
 	if info.Layout != geometry.Layout {
-		return nil, 0, fmt.Errorf("%w: stripe %d layout does not match header", distribution.ErrDataCorrupted, geometry.StripeID)
+		return nil, 0, false, fmt.Errorf("%w: stripe %d layout does not match header", distribution.ErrDataCorrupted, geometry.StripeID)
 	}
 	if geometry.StripeID > 0 && info.ChunkSize != geometry.ChunkSize {
-		return nil, 0, fmt.Errorf("%w: stripe %d chunk size %d does not match header chunk size %d",
+		return nil, 0, false, fmt.Errorf("%w: stripe %d chunk size %d does not match header chunk size %d",
 			distribution.ErrDataCorrupted, geometry.StripeID, info.ChunkSize, geometry.ChunkSize)
 	}
 	stripe, err := layer.distribution.ReadStripe(distribution.ReadStripeRequest{
 		Context: ctx, ObjectID: objectID, StripeID: geometry.StripeID, ChunkSize: geometry.ChunkSize,
 	})
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, false, err
 	}
-	return stripe.Data, stripe.Version, nil
+	return stripe.Data, stripe.Version, stripe.Repaired, nil
 }

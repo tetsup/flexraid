@@ -21,6 +21,15 @@ func mustMetricsObjectID(t *testing.T) shared.ObjectID {
 }
 
 // MetricsEventContractTest: runtime-contribution-replaced
+func mustMetricsFileKey(t *testing.T) storage.FileKey {
+	t.Helper()
+	layout, err := storage.ParseLayoutID("M2D1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return storage.FileKey{ObjectID: mustMetricsObjectID(t), StripeVersion: 2, LayoutID: layout, StripeID: 1}
+}
+
 func TestRuntimeContributionEventContract(t *testing.T) {
 	objectID := mustMetricsObjectID(t)
 	tests := []struct {
@@ -48,25 +57,20 @@ func TestRuntimeContributionEventContract(t *testing.T) {
 			sourceID:   "file-cache-locks:" + objectID.String(),
 		},
 		{
-			name: "cleanup candidates",
-			event: CleanupCandidateContributionChanged{
-				Contribution: CleanupCandidateContribution{
-					CleanupCandidateCount: 1, CleanupCandidateFileCount: 2,
-					CleanupCandidateFileBytes: 8192, CleanupCandidateReclaimableBytes: 8192,
-				},
-				CleanupCandidates: []CleanupCandidate{{
-					Method: CleanupMethodDeleteOldVersion, DriveIndex: 0,
-					FileCount: 2, FileBytes: 8192, ReclaimableBytes: 8192,
-				}},
-			},
-			mutationID: MutationCleanupCandidateChanged,
+			name:       "cleanup candidate file",
+			event:      OrchestrationCleanupCandidateFileChanged{FileKey: mustMetricsFileKey(t), DriveIndex: 0, Method: CleanupMethodDeleteOldVersion, SizeBytes: 4096, Present: true, Revision: 1},
+			mutationID: MutationCleanupCandidateFileChanged,
 			sourceID:   "cleanup-candidates",
 		},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if test.event.Kind() != EventRuntimeContributionChanged {
+			wantKind := EventRuntimeContributionChanged
+			if test.name == "cleanup candidate file" {
+				wantKind = EventOrchestrationCleanupCandidateFileChanged
+			}
+			if test.event.Kind() != wantKind {
 				t.Fatalf("event kind = %q", test.event.Kind())
 			}
 			if test.event.MutationID() != test.mutationID {
@@ -99,19 +103,22 @@ func TestCleanupMethodValuesMatchContract(t *testing.T) {
 	}
 }
 
-func TestCleanupCandidateEventRejectsInconsistentSummary(t *testing.T) {
-	event := CleanupCandidateContributionChanged{
-		Contribution: CleanupCandidateContribution{
-			CleanupCandidateCount: 1, CleanupCandidateFileCount: 3,
-			CleanupCandidateFileBytes: 8192, CleanupCandidateReclaimableBytes: 8192,
-		},
-		CleanupCandidates: []CleanupCandidate{{
-			Method: CleanupMethodDeleteOldVersion, DriveIndex: 0,
-			FileCount: 2, FileBytes: 8192, ReclaimableBytes: 8192,
-		}},
+func TestCleanupCandidateFileEventValidatesIdentityAndTransition(t *testing.T) {
+	key := mustMetricsFileKey(t)
+	valid := OrchestrationCleanupCandidateFileChanged{FileKey: key, DriveIndex: 1, Method: CleanupMethodDeleteOldVersion, SizeBytes: 4096, Present: true, Revision: 1}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("valid candidate file event: %v", err)
 	}
-	if err := event.Validate(); err == nil {
-		t.Fatal("expected inconsistent cleanup candidate summary to fail validation")
+	invalid := []OrchestrationCleanupCandidateFileChanged{
+		{FileKey: key, DriveIndex: -1, Method: CleanupMethodDeleteOldVersion, SizeBytes: 1, Present: true, Revision: 1},
+		{FileKey: key, DriveIndex: 0, Method: 0, SizeBytes: 1, Present: true, Revision: 1},
+		{FileKey: key, DriveIndex: 0, Method: CleanupMethodDeleteOldVersion, Present: true},
+		{FileKey: key, DriveIndex: 0, Method: CleanupMethodDeleteOldVersion, SizeBytes: 1, Present: false, Revision: 1},
+	}
+	for _, event := range invalid {
+		if err := event.Validate(); err == nil {
+			t.Fatalf("invalid candidate event accepted: %+v", event)
+		}
 	}
 }
 
@@ -321,7 +328,7 @@ func TestTypedEventPayloadFieldCoverage(t *testing.T) {
 		{"ZeroStripeRangeEvent", reflect.TypeOf(OrchestrationZeroStripeRangeChanged{}), []string{"objectID", "range", "present"}},
 		{"CacheLockCountEvent", reflect.TypeOf(StripeCacheLockCountChanged{}), []string{"objectID", "count"}},
 		{"DeletionQueueEntryEvent", reflect.TypeOf(OrchestrationDeletionQueueEntryChanged{}), []string{"objectID", "present"}},
-		{"CleanupCandidateEvent", reflect.TypeOf(CleanupCandidateContributionChanged{}), []string{"contribution", "cleanupCandidates"}},
+		{"CleanupCandidateFileEvent", reflect.TypeOf(OrchestrationCleanupCandidateFileChanged{}), []string{"fileKey", "driveIndex", "method", "sizeBytes", "present", "revision"}},
 		{"WritebackQueueEntryEvent", reflect.TypeOf(OrchestrationWritebackQueueEntryChanged{}), []string{"queueEntryID", "objectID", "present"}},
 		{"ProtectedObjectEvent", reflect.TypeOf(OrchestrationProtectedObjectChanged{}), []string{"objectID", "present"}},
 		{"InitializationWarningEvent", reflect.TypeOf(OrchestrationInitializationWarningChanged{}), []string{"objectID", "reason", "present"}},
@@ -378,7 +385,7 @@ func TestRuntimeValueAndReducerRecordFieldCoverage(t *testing.T) {
 		{
 			name:   "RuntimeContribution",
 			typeOf: reflect.TypeOf(RuntimeContribution{}),
-			want:   []string{"sourceID", "values", "cleanupCandidates", "namespaceObjectIDs", "headerIndexObjectIDs", "directoryEntries", "symlinkTargets", "protectedObjectIDs", "initializationWarnings", "deletionQueueObjectIDs", "writebackQueueEntries", "zeroStripeRanges", "namespaceIdentitySnapshotComplete"},
+			want:   []string{"sourceID", "values", "cleanupCandidateFiles", "namespaceObjectIDs", "headerIndexObjectIDs", "directoryEntries", "symlinkTargets", "protectedObjectIDs", "initializationWarnings", "deletionQueueObjectIDs", "writebackQueueEntries", "zeroStripeRanges", "namespaceIdentitySnapshotComplete"},
 		},
 		{
 			name:   "NamespaceObjectContribution",
@@ -400,11 +407,6 @@ func TestRuntimeValueAndReducerRecordFieldCoverage(t *testing.T) {
 			name:   "ZeroStripeRangeIdentity",
 			typeOf: reflect.TypeOf(ZeroStripeRangeIdentity{}),
 			want:   []string{"start", "end"},
-		},
-		{
-			name:   "CleanupCandidateContribution",
-			typeOf: reflect.TypeOf(CleanupCandidateContribution{}),
-			want:   []string{"cleanupCandidateCount", "cleanupCandidateFileCount", "cleanupCandidateFileBytes", "cleanupCandidateReclaimableBytes"},
 		},
 
 		{
@@ -480,18 +482,8 @@ func TestRuntimeValueAndReducerRecordFieldCoverage(t *testing.T) {
 	}
 }
 
-func TestCleanupCandidateCountCanExceedGroupedDetailCount(t *testing.T) {
-	event := CleanupCandidateContributionChanged{
-		Contribution: CleanupCandidateContribution{
-			CleanupCandidateCount: 6, CleanupCandidateFileCount: 6,
-			CleanupCandidateFileBytes: 12288, CleanupCandidateReclaimableBytes: 12288,
-		},
-		CleanupCandidates: []CleanupCandidate{{
-			Method: CleanupMethodDeleteOldVersion, DriveIndex: 0,
-			FileCount: 6, FileBytes: 12288, ReclaimableBytes: 12288,
-		}},
-	}
-	if err := event.Validate(); err != nil {
-		t.Fatalf("validate grouped cleanup candidate summary: %v", err)
+func TestCleanupCandidateMethodValuesMatchContract(t *testing.T) {
+	if CleanupMethodDeleteOldVersion != 1 || CleanupMethodPreserveAbnormal != 2 {
+		t.Fatal("cleanup method values changed")
 	}
 }
