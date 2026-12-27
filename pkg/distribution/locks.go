@@ -36,6 +36,9 @@ func (d *Distribution) lockStripe(key stripeIDKey, exclusive bool) (unlockStripe
 		d.stripeLocks[key] = entry
 	}
 	entry.refs++ // Include waiters before releasing mapMu.
+	d.metricsEventsMu.Lock()
+	d.activeMetricsLockRefs++
+	d.metricsEventsMu.Unlock()
 	firstReference := entry.refs == 1
 	if firstReference {
 		d.stripeLockCountByObject[key.objectID]++
@@ -78,10 +81,14 @@ func (d *Distribution) lockStripe(key stripeIDKey, exclusive bool) (unlockStripe
 				d.enqueueMetricsEvents(metrics.DistributionStripeLockCountChanged{ObjectID: key.objectID, Count: d.stripeLockCountByObject[key.objectID]})
 			}
 			d.mapMu.Unlock()
+			d.metricsEventsMu.Lock()
+			if d.activeMetricsLockRefs > 0 {
+				d.activeMetricsLockRefs--
+			}
+			d.metricsEventsMu.Unlock()
 			d.publishObjectMetrics()
 		}, func() {
 			d.mapMu.Unlock()
-			d.publishObjectMetrics()
 		}
 }
 
@@ -110,6 +117,9 @@ func (d *Distribution) lockVersion(key stripeIDKey, version storage.StripeVersio
 		d.versionLocks[versionKey] = entry
 	}
 	entry.refs++
+	d.metricsEventsMu.Lock()
+	d.activeMetricsLockRefs++
+	d.metricsEventsMu.Unlock()
 	d.mapMu.Unlock()
 	finishWait := d.startTraceSpan("VersionLockWait")
 	if exclusive {
@@ -132,5 +142,11 @@ func (d *Distribution) lockVersion(key stripeIDKey, version storage.StripeVersio
 			delete(d.versionLocks, versionKey)
 		}
 		d.mapMu.Unlock()
+		d.metricsEventsMu.Lock()
+		if d.activeMetricsLockRefs > 0 {
+			d.activeMetricsLockRefs--
+		}
+		d.metricsEventsMu.Unlock()
+		d.publishObjectMetrics()
 	}
 }

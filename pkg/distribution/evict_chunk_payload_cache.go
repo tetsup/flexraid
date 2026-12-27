@@ -85,7 +85,6 @@ func (d *Distribution) EvictChunkPayloadCache(request EvictChunkPayloadCacheRequ
 		for i := len(versionUnlocks) - 1; i >= 0; i-- {
 			versionUnlocks[i]()
 		}
-		d.publishObjectMetrics()
 	}()
 	for _, key := range versionKeys {
 		if err := request.Context.Err(); err != nil {

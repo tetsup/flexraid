@@ -60,10 +60,7 @@ func (d *Distribution) CleanupPhysicalVersion(request CleanupPhysicalVersionRequ
 	stripeKey := stripeIDKey{objectID: request.ObjectID, stripeID: request.StripeID}
 	versionKey := versionIDKey{stripeIDKey: stripeKey, version: request.Version}
 	unlockVersion := d.lockVersion(stripeKey, request.Version, true)
-	defer func() {
-		unlockVersion()
-		d.publishObjectMetrics()
-	}()
+	defer unlockVersion()
 
 	d.mapMu.RLock()
 	locations := d.cleanupLocationsLocked(versionKey, request.IOIndex)

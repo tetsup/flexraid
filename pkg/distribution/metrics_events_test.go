@@ -2,6 +2,7 @@ package distribution
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	physicalio "github.com/tetsup/flexraid/pkg/io"
@@ -202,5 +203,249 @@ func TestDistributionMetricsEventsPublishAfterMapUnlock(t *testing.T) {
 	}
 	if publisher.failed {
 		t.Fatal("Distribution published a Metrics event while mapMu was held")
+	}
+}
+
+type lockCheckingDistributionPublisher struct {
+	layer    *Distribution
+	events   []metrics.Event
+	lockHeld bool
+}
+
+func (p *lockCheckingDistributionPublisher) Publish(_ context.Context, event metrics.Event) error {
+	if !p.layer.mapMu.TryLock() {
+		p.lockHeld = true
+		return fmt.Errorf("Distribution map lock held during Metrics Publish")
+	}
+	for _, entry := range p.layer.stripeLocks {
+		if !entry.mu.TryLock() {
+			p.lockHeld = true
+			p.layer.mapMu.Unlock()
+			return fmt.Errorf("Stripe lock held during Metrics Publish")
+		}
+		entry.mu.Unlock()
+	}
+	for _, entry := range p.layer.versionLocks {
+		if !entry.mu.TryLock() {
+			p.lockHeld = true
+			p.layer.mapMu.Unlock()
+			return fmt.Errorf("Version lock held during Metrics Publish")
+		}
+		entry.mu.Unlock()
+	}
+	p.layer.mapMu.Unlock()
+	p.events = append(p.events, event)
+	return nil
+}
+
+func TestChunkOperationAndOperationCompletionPublishExactlyOnceAfterUnlock(t *testing.T) {
+	created, err := New(NewRequest{IOs: makeIOs(t, 2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publisher := &lockCheckingDistributionPublisher{layer: created.Layer}
+	created.Layer.SetMetricsPublisher(publisher)
+	if _, err := created.Layer.writeStripe(WriteStripeRequest{
+		Context: context.Background(), ObjectID: testObjectID(), StripeID: 17,
+		ChunkSize: 8, Layout: Layout{Type: LayoutMirror, NumChunks: 2},
+		IOIndexes: []int{0, 1}, Data: []byte("exactly"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if publisher.lockHeld {
+		t.Fatal("Metrics Publisher ran while a Distribution lock was held")
+	}
+	var operationCount, chunkWriteCount int
+	operationIndex, lastChunkWriteIndex := -1, -1
+	for index, event := range publisher.events {
+		switch value := event.(type) {
+		case metrics.DomainOperationCompleted:
+			if value.Name == "WriteStripe" {
+				operationCount++
+				operationIndex = index
+				if !value.Success {
+					t.Fatalf("WriteStripe operation unexpectedly failed: %+v", value)
+				}
+			}
+		case metrics.DistributionChunkOperationCompleted:
+			if value.Operation == metrics.DistributionChunkWrite {
+				chunkWriteCount++
+				lastChunkWriteIndex = index
+				if !value.Success {
+					t.Fatalf("chunk write unexpectedly failed: %+v", value)
+				}
+			}
+		}
+	}
+	if operationCount != 1 || chunkWriteCount != 2 {
+		t.Fatalf("WriteStripe operation events=%d, physical Chunk Write events=%d; want 1 and 2 (all=%#v)", operationCount, chunkWriteCount, publisher.events)
+	}
+	if lastChunkWriteIndex >= operationIndex {
+		t.Fatalf("OperationCompleted preceded its Chunk Write facts: %#v", publisher.events)
+	}
+}
+
+func TestDistributionOperationWrappersPublishExactlyOnceOnEarlyReturn(t *testing.T) {
+	created, err := New(NewRequest{IOs: makeIOs(t, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publisher := &recordingMetricsPublisher{}
+	created.Layer.SetMetricsPublisher(publisher)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	objectID := testObjectID()
+	operations := []struct {
+		name string
+		call func() error
+	}{
+		{"ReadStripe", func() error {
+			_, err := created.Layer.ReadStripe(ReadStripeRequest{Context: ctx, ObjectID: objectID, ChunkSize: 8})
+			return err
+		}},
+		{"WriteStripe", func() error {
+			_, err := created.Layer.writeStripe(WriteStripeRequest{Context: ctx, ObjectID: objectID, ChunkSize: 8})
+			return err
+		}},
+		{"WriteStripeSet", func() error {
+			_, err := created.Layer.WriteStripeSet(WriteStripeSetRequest{Context: ctx, ObjectID: objectID})
+			return err
+		}},
+		{"DeleteObject", func() error {
+			_, err := created.Layer.DeleteObject(DeleteObjectRequest{Context: ctx, ObjectID: objectID})
+			return err
+		}},
+		{"ListObjects", func() error { _, err := created.Layer.ListObjects(ListObjectsRequest{Context: ctx}); return err }},
+		{"GetStripeInfo", func() error {
+			_, err := created.Layer.GetStripeInfo(GetStripeInfoRequest{Context: ctx, ObjectID: objectID})
+			return err
+		}},
+		{"ListStripeInfos", func() error {
+			_, err := created.Layer.ListStripeInfos(ListStripeInfosRequest{Context: ctx, ObjectID: objectID})
+			return err
+		}},
+		{"SyncObject", func() error {
+			_, err := created.Layer.SyncObject(SyncObjectRequest{Context: ctx, ObjectID: objectID})
+			return err
+		}},
+		{"GetCapacity", func() error { _, err := created.Layer.GetCapacity(CapacityRequest{Context: ctx}); return err }},
+		{"ListObjectPhysicalVersions", func() error {
+			_, err := created.Layer.ListObjectPhysicalVersions(ListObjectPhysicalVersionsRequest{Context: ctx, ObjectID: objectID})
+			return err
+		}},
+		{"CleanupPhysicalVersion", func() error {
+			_, err := created.Layer.CleanupPhysicalVersion(CleanupPhysicalVersionRequest{IOIndex: -1})
+			return err
+		}},
+		{"ObjectDriveIndexes", func() error {
+			_, err := created.Layer.ObjectDriveIndexes(ObjectDriveIndexesRequest{Context: ctx, ObjectID: objectID})
+			return err
+		}},
+		{"EvictChunkPayloadCache", func() error {
+			_, err := created.Layer.EvictChunkPayloadCache(EvictChunkPayloadCacheRequest{Context: ctx})
+			return err
+		}},
+	}
+	for _, operation := range operations {
+		before := len(publisher.events)
+		if err := operation.call(); err == nil {
+			t.Errorf("%s early-return fixture unexpectedly succeeded", operation.name)
+		}
+		count := 0
+		for _, event := range publisher.events[before:] {
+			if completed, ok := event.(metrics.DomainOperationCompleted); ok && completed.Domain == metrics.DomainDistribution && completed.Name == operation.name {
+				count++
+				if completed.Success {
+					t.Errorf("%s early-return event marked success", operation.name)
+				}
+			}
+		}
+		if count != 1 {
+			t.Errorf("%s emitted %d completion events, want exactly one; events=%#v", operation.name, count, publisher.events[before:])
+		}
+	}
+}
+
+func TestChunkWriteFailureIsCountedOncePerPhysicalAttempt(t *testing.T) {
+	ctx := context.Background()
+	ios := makeIOs(t, 2)
+	created, err := New(NewRequest{IOs: ios})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publisher := &lockCheckingDistributionPublisher{layer: created.Layer}
+	created.Layer.SetMetricsPublisher(publisher)
+	objectID := testObjectID()
+	occupied := storage.FileKey{
+		ObjectID: objectID, StripeVersion: 1, StripeID: 23,
+		LayoutID: storage.LayoutID{Type: storage.LayoutType(LayoutMirror), DriveCount: 2, Role: storage.ChunkRoleData, Index: 1},
+	}
+	if _, err := ios[0].Write(physicalio.WriteRequest{Context: ctx, Key: occupied, Data: []byte("occupied")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := created.Layer.writeStripe(WriteStripeRequest{
+		Context: ctx, ObjectID: objectID, StripeID: 23, ChunkSize: 8,
+		Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte("partial"),
+	}); err == nil {
+		t.Fatal("WriteStripe succeeded despite the injected physical FileKey collision")
+	}
+	if publisher.lockHeld {
+		t.Fatal("Metrics Publisher ran while a Distribution lock was held")
+	}
+	var operationFailures, chunkWriteSuccess, chunkWriteFailure int
+	for _, event := range publisher.events {
+		switch value := event.(type) {
+		case metrics.DomainOperationCompleted:
+			if value.Name == "WriteStripe" && !value.Success {
+				operationFailures++
+			}
+		case metrics.DistributionChunkOperationCompleted:
+			if value.Operation == metrics.DistributionChunkWrite {
+				if value.Success {
+					chunkWriteSuccess++
+				} else {
+					chunkWriteFailure++
+				}
+			}
+		}
+	}
+	if operationFailures != 1 || chunkWriteSuccess != 1 || chunkWriteFailure != 1 {
+		t.Fatalf("operation failures=%d, Chunk Write success=%d failure=%d; want 1/1/1 (events=%#v)", operationFailures, chunkWriteSuccess, chunkWriteFailure, publisher.events)
+	}
+}
+
+func TestDistributionMetricsWaitForAllActiveStripeAndVersionLocks(t *testing.T) {
+	created, err := New(NewRequest{IOs: makeIOs(t, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publisher := &lockCheckingDistributionPublisher{layer: created.Layer}
+	created.Layer.SetMetricsPublisher(publisher)
+	firstStripe, firstMap := created.Layer.lockStripe(stripeIDKey{objectID: testObjectID(), stripeID: 31}, true)
+	firstMap()
+	firstVersion := created.Layer.lockVersion(stripeIDKey{objectID: testObjectID(), stripeID: 31}, 1, true)
+	created.Layer.recordChunkOperation("Write", nil)
+	firstVersion()
+	if len(publisher.events) != 0 {
+		t.Fatalf("event published while first Stripe lock remained active: %#v", publisher.events)
+	}
+	secondStripe, secondMap := created.Layer.lockStripe(stripeIDKey{objectID: testObjectID(), stripeID: 32}, true)
+	secondMap()
+	firstStripe()
+	if len(publisher.events) != 0 {
+		t.Fatalf("event published while another Stripe lock remained active: %#v", publisher.events)
+	}
+	secondStripe()
+	if publisher.lockHeld {
+		t.Fatal("Metrics Publisher ran while a Distribution lock was held")
+	}
+	chunkWrites := 0
+	for _, event := range publisher.events {
+		if value, ok := event.(metrics.DistributionChunkOperationCompleted); ok && value.Operation == metrics.DistributionChunkWrite {
+			chunkWrites++
+		}
+	}
+	if chunkWrites != 1 {
+		t.Fatalf("queued Chunk Write events = %d, want exactly 1: %#v", chunkWrites, publisher.events)
 	}
 }

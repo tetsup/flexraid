@@ -91,10 +91,7 @@ func (d *Distribution) PrepareWriteStart(request PrepareWriteStartRequest) error
 
 func (d *Distribution) removeWriteStartVersion(ctx context.Context, objectID shared.ObjectID, candidate writeStartVersion) error {
 	unlockVersion := d.lockVersion(candidate.key, candidate.version, true)
-	defer func() {
-		unlockVersion()
-		d.publishObjectMetrics()
-	}()
+	defer unlockVersion()
 
 	d.mapMu.Lock()
 	locations := make([]chunkLocation, 0)

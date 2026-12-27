@@ -90,25 +90,31 @@ func (d *Distribution) enqueueMetricsEvents(events ...metrics.Event) {
 // FIFO append is the only Metrics-specific critical section during mutation;
 // Publisher.Publish always runs without Distribution state or queue locks.
 func (d *Distribution) publishObjectMetrics() {
-	d.metricsEventsMu.Lock()
-	if d.metricsDispatching || len(d.metricsPendingEvents) == 0 {
-		d.metricsEventsMu.Unlock()
-		return
-	}
-	d.metricsDispatching = true
-	d.metricsEventsMu.Unlock()
 	for {
+		// activeMetricsLockRefs and the pending FIFO share metricsEventsMu. This
+		// makes the lock-free admission boundary atomic with detaching a Publish
+		// batch, without taking Distribution's state map lock in the drainer.
 		d.metricsEventsMu.Lock()
-		if len(d.metricsPendingEvents) == 0 {
-			d.metricsDispatching = false
+		if d.metricsDispatching || d.activeMetricsLockRefs != 0 || len(d.metricsPendingEvents) == 0 {
 			d.metricsEventsMu.Unlock()
 			return
 		}
-		event := d.metricsPendingEvents[0]
-		d.metricsPendingEvents[0] = nil
-		d.metricsPendingEvents = d.metricsPendingEvents[1:]
+		d.metricsDispatching = true
+		events := d.metricsPendingEvents
+		d.metricsPendingEvents = nil
 		d.metricsEventsMu.Unlock()
-		d.publishMetricsEvent(context.Background(), event)
+
+		for _, event := range events {
+			d.publishMetricsEvent(context.Background(), event)
+		}
+
+		d.metricsEventsMu.Lock()
+		d.metricsDispatching = false
+		more := d.activeMetricsLockRefs == 0 && len(d.metricsPendingEvents) > 0
+		d.metricsEventsMu.Unlock()
+		if !more {
+			return
+		}
 	}
 }
 
@@ -212,14 +218,11 @@ type GetMetricsResponse struct {
 }
 
 func (d *Distribution) recordChunkOperation(kind string, err error) {
-	publisher := d.getMetricsPublisher()
-	if publisher == nil {
-		return
-	}
-	operation := metrics.DistributionChunkOperation(kind)
-	if publishErr := publisher.Publish(context.Background(), metrics.DistributionChunkOperationCompleted{Operation: operation, Success: err == nil}); publishErr != nil && !errors.Is(publishErr, metrics.ErrEventQueueClosed) {
-		d.logger.Error("publish Distribution chunk metrics event failed", "operation", kind, "error", publishErr)
-	}
+	// Chunk completion is captured once per physical I/O attempt. Queueing keeps
+	// Publisher latency outside Stripe / Version lock critical sections.
+	d.enqueueMetricsEvents(metrics.DistributionChunkOperationCompleted{
+		Operation: metrics.DistributionChunkOperation(kind), Success: err == nil,
+	})
 }
 
 func (d *Distribution) recordIntegrityError() {
@@ -233,19 +236,11 @@ func (d *Distribution) recordIntegrityError() {
 		return
 	}
 	d.metricsPublisherMu.Unlock()
-	if err := publisher.Publish(context.Background(), metrics.DistributionIntegrityErrorObserved{Count: 1}); err != nil && !errors.Is(err, metrics.ErrEventQueueClosed) {
-		d.logger.Error("publish Distribution integrity metrics event failed", "error", err)
-	}
+	d.enqueueMetricsEvents(metrics.DistributionIntegrityErrorObserved{Count: 1})
 }
 
 func (d *Distribution) recordRecovery(success bool) {
-	publisher := d.getMetricsPublisher()
-	if publisher == nil {
-		return
-	}
-	if err := publisher.Publish(context.Background(), metrics.DistributionRecoveryCompleted{Success: success}); err != nil && !errors.Is(err, metrics.ErrEventQueueClosed) {
-		d.logger.Error("publish Distribution recovery metrics event failed", "error", err)
-	}
+	d.enqueueMetricsEvents(metrics.DistributionRecoveryCompleted{Success: success})
 }
 
 var distributionMetricOperations = [...]string{"ReadStripe", "WriteStripe", "WriteStripeSet", "DeleteObject", "ListObjects", "GetStripeInfo", "ListStripeInfos", "SyncObject", "GetCapacity", "ListObjectPhysicalVersions", "CleanupPhysicalVersion", "ObjectDriveIndexes", "EvictChunkPayloadCache"}

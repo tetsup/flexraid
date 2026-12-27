@@ -40,6 +40,7 @@ type Distribution struct {
 	metricsPendingEvents          []metrics.Event
 	metricsDispatching            bool
 	metricsPendingIntegrityErrors uint64
+	activeMetricsLockRefs         uint64 // Protected by metricsEventsMu; includes Stripe / Version lock holders and waiters.
 	versionKeysByObject           map[shared.ObjectID]map[stripeIDKey]struct{}
 	stripeLockCountByObject       map[shared.ObjectID]uint64
 	orphans                       map[shared.ObjectID][]chunkLocation

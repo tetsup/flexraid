@@ -103,42 +103,42 @@
 
 | 呼び出し元 | 関数 | 呼び出し式 | 初期判定 |
 |---|---|---|---|
-| pkg/distribution/cleanup_physical_version.go:80 | CleanupPhysicalVersion | d.recordChunkOperation("Delete", err) | 発行あり・意味確認待ち |
-| pkg/distribution/cleanup_physical_version.go:86 | CleanupPhysicalVersion | d.recordChunkOperation("Preserve", err) | 発行あり・意味確認待ち |
-| pkg/distribution/delete_physical_location.go:26 | deletePhysicalLocation | d.recordChunkOperation("Delete", deleteErr) | 発行あり・意味確認待ち |
-| pkg/distribution/read_stripe.go:98 | ReadStripe | d.recordChunkOperation("Read", readErr) | 発行あり・意味確認待ち |
-| pkg/distribution/read_stripe.go:260 | repairStripe | d.recordChunkOperation("Delete", removeErr) | 発行あり・意味確認待ち |
-| pkg/distribution/read_stripe.go:273 | repairStripe | d.recordChunkOperation("Write", err) | 発行あり・意味確認待ち |
-| pkg/distribution/sync_object.go:92 | SyncObject | d.recordChunkOperation("Sync", syncErr) | 発行あり・意味確認待ち |
-| pkg/distribution/write_stripe.go:230 | writeStripeLocked | d.recordChunkOperation("Write", result.err) | 発行あり・意味確認待ち |
+| pkg/distribution/cleanup_physical_version.go:77 | CleanupPhysicalVersion | d.recordChunkOperation("Delete", err) | 監査 PASS: 物理 I/O の各実試行につき exactly-once。pending FIFO に enqueue し、全 Distribution Stripe / Version lock 解放後に Publish |
+| pkg/distribution/cleanup_physical_version.go:83 | CleanupPhysicalVersion | d.recordChunkOperation("Preserve", err) | 監査 PASS: 物理 I/O の各実試行につき exactly-once。pending FIFO に enqueue し、全 Distribution Stripe / Version lock 解放後に Publish |
+| pkg/distribution/delete_physical_location.go:26 | deletePhysicalLocation | d.recordChunkOperation("Delete", deleteErr) | 監査 PASS: 物理 I/O の各実試行につき exactly-once。pending FIFO に enqueue し、全 Distribution Stripe / Version lock 解放後に Publish |
+| pkg/distribution/read_stripe.go:99 | ReadStripe | d.recordChunkOperation("Read", readErr) | 監査 PASS: 物理 I/O の各実試行につき exactly-once。pending FIFO に enqueue し、全 Distribution Stripe / Version lock 解放後に Publish |
+| pkg/distribution/read_stripe.go:289 | repairStripe | d.recordChunkOperation("Delete", removeErr) | 監査 PASS: 物理 I/O の各実試行につき exactly-once。pending FIFO に enqueue し、全 Distribution Stripe / Version lock 解放後に Publish |
+| pkg/distribution/read_stripe.go:302 | repairStripe | d.recordChunkOperation("Write", err) | 監査 PASS: 物理 I/O の各実試行につき exactly-once。pending FIFO に enqueue し、全 Distribution Stripe / Version lock 解放後に Publish |
+| pkg/distribution/sync_object.go:92 | SyncObject | d.recordChunkOperation("Sync", syncErr) | 監査 PASS: 物理 I/O の各実試行につき exactly-once。pending FIFO に enqueue し、全 Distribution Stripe / Version lock 解放後に Publish |
+| pkg/distribution/write_stripe.go:243 | writeStripeLocked | d.recordChunkOperation("Write", result.err) | 監査 PASS: 物理 I/O の各実試行につき exactly-once。pending FIFO に enqueue し、全 Distribution Stripe / Version lock 解放後に Publish |
 
 
 ## 6. Distribution: Integrity event の呼び出し元
 
 | 呼び出し元 | 関数 | 呼び出し式 | 初期判定 |
 |---|---|---|---|
-| pkg/distribution/distribution.go:106 | New | d.recordIntegrityError() | FAIL: New 時点で publisher 未接続のため破棄 |
-| pkg/distribution/distribution.go:112 | New | d.recordIntegrityError() | FAIL: New 時点で publisher 未接続のため破棄 |
-| pkg/distribution/distribution.go:117 | New | d.recordIntegrityError() | FAIL: New 時点で publisher 未接続のため破棄 |
-| pkg/distribution/distribution.go:137 | New | d.recordIntegrityError() | FAIL: New 時点で publisher 未接続のため破棄 |
-| pkg/distribution/distribution.go:143 | New | d.recordIntegrityError() | FAIL: New 時点で publisher 未接続のため破棄 |
-| pkg/distribution/distribution.go:149 | New | d.recordIntegrityError() | FAIL: New 時点で publisher 未接続のため破棄 |
-| pkg/distribution/distribution.go:157 | New | d.recordIntegrityError() | FAIL: New 時点で publisher 未接続のため破棄 |
-| pkg/distribution/distribution.go:164 | New | d.recordIntegrityError() | FAIL: New 時点で publisher 未接続のため破棄 |
-| pkg/distribution/read_stripe.go:112 | ReadStripe | d.recordIntegrityError() | 発行あり・意味確認待ち |
-| pkg/distribution/read_stripe.go:123 | ReadStripe | d.recordIntegrityError() | 発行あり・意味確認待ち |
-| pkg/distribution/read_stripe.go:133 | ReadStripe | d.recordIntegrityError() | 発行あり・意味確認待ち |
-| pkg/distribution/read_stripe.go:151 | ReadStripe | d.recordIntegrityError() | 発行あり・意味確認待ち |
+| pkg/distribution/distribution.go:109 | New | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。New の8 branchはpending counterに保持し、Publisher接続時に一度seed |
+| pkg/distribution/distribution.go:115 | New | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。New の8 branchはpending counterに保持し、Publisher接続時に一度seed |
+| pkg/distribution/distribution.go:120 | New | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。New の8 branchはpending counterに保持し、Publisher接続時に一度seed |
+| pkg/distribution/distribution.go:140 | New | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。New の8 branchはpending counterに保持し、Publisher接続時に一度seed |
+| pkg/distribution/distribution.go:146 | New | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。New の8 branchはpending counterに保持し、Publisher接続時に一度seed |
+| pkg/distribution/distribution.go:152 | New | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。New の8 branchはpending counterに保持し、Publisher接続時に一度seed |
+| pkg/distribution/distribution.go:160 | New | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。New の8 branchはpending counterに保持し、Publisher接続時に一度seed |
+| pkg/distribution/distribution.go:167 | New | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。New の8 branchはpending counterに保持し、Publisher接続時に一度seed |
+| pkg/distribution/read_stripe.go:113 | ReadStripe | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。New の8 branchはpending counterに保持し、Publisher接続時に一度seed |
+| pkg/distribution/read_stripe.go:124 | ReadStripe | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。New の8 branchはpending counterに保持し、Publisher接続時に一度seed |
+| pkg/distribution/read_stripe.go:134 | ReadStripe | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。New の8 branchはpending counterに保持し、Publisher接続時に一度seed |
+| pkg/distribution/read_stripe.go:152 | ReadStripe | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。New の8 branchはpending counterに保持し、Publisher接続時に一度seed |
 
 
 ## 7. Distribution: Recovery event の呼び出し元
 
 | 呼び出し元 | 関数 | 呼び出し式 | 初期判定 |
 |---|---|---|---|
-| pkg/distribution/read_stripe.go:124 | ReadStripe | d.recordRecovery(false) | 発行あり・意味確認待ち |
-| pkg/distribution/read_stripe.go:134 | ReadStripe | d.recordRecovery(false) | 発行あり・意味確認待ち |
-| pkg/distribution/read_stripe.go:152 | ReadStripe | d.recordRecovery(false) | 発行あり・意味確認待ち |
-| pkg/distribution/read_stripe.go:160 | ReadStripe | d.recordRecovery(true) | 発行あり・意味確認待ち |
+| pkg/distribution/read_stripe.go:125 | ReadStripe | d.recordRecovery(false) | 監査 PASS: mutually exclusive な recovery outcome branch ごとに exactly-once。pending FIFO 経由で全 Stripe / Version lock 解放後に Publish |
+| pkg/distribution/read_stripe.go:135 | ReadStripe | d.recordRecovery(false) | 監査 PASS: mutually exclusive な recovery outcome branch ごとに exactly-once。pending FIFO 経由で全 Stripe / Version lock 解放後に Publish |
+| pkg/distribution/read_stripe.go:153 | ReadStripe | d.recordRecovery(false) | 監査 PASS: mutually exclusive な recovery outcome branch ごとに exactly-once。pending FIFO 経由で全 Stripe / Version lock 解放後に Publish |
+| pkg/distribution/read_stripe.go:161 | ReadStripe | d.recordRecovery(true) | 監査 PASS: mutually exclusive な recovery outcome branch ごとに exactly-once。pending FIFO 経由で全 Stripe / Version lock 解放後に Publish |
 
 
 ## 8. Orchestration: 残存 updateRuntimeSource 呼び出し元
@@ -158,19 +158,19 @@ Directory entry の producer はこの一覧から除外し、Section 24 の ide
 
 | 呼び出し元 | 関数 | 呼び出し式 | 初期判定 |
 |---|---|---|---|
-| pkg/distribution/capacity.go:33 | GetCapacity | defer func() { logOperation(d, "GetCapacity", started, err, "drives", len(d.ios)) }() | 発行あり・意味確認待ち |
-| pkg/distribution/cleanup_physical_version.go:45 | CleanupPhysicalVersion | logOperation(d, "CleanupPhysicalVersion", started, err, | 発行あり・意味確認待ち |
-| pkg/distribution/delete_object.go:43 | DeleteObject | logOperation(d, "DeleteObject", started, err, | 発行あり・意味確認待ち |
-| pkg/distribution/evict_chunk_payload_cache.go:25 | EvictChunkPayloadCache | defer func() { logOperation(d, "EvictChunkPayloadCache", started, err) }() | 発行あり・意味確認待ち |
-| pkg/distribution/get_stripe_info.go:28 | GetStripeInfo | logOperation(d, "GetStripeInfo", started, err, "object_id", request.ObjectID.String(), "stripe_id", request.StripeID) | 発行あり・意味確認待ち |
-| pkg/distribution/list_object_physical_versions.go:44 | ListObjectPhysicalVersions | logOperation(d, "ListObjectPhysicalVersions", started, err, "object_id", request.ObjectID.String(), "versions", len(response.Versions)) | 発行あり・意味確認待ち |
-| pkg/distribution/list_objects.go:16 | ListObjects | defer func() { logOperation(d, "ListObjects", started, err, "objects", len(response.ObjectIDs)) }() | 発行あり・意味確認待ち |
-| pkg/distribution/list_stripe_infos.go:32 | ListStripeInfos | logOperation(d, "ListStripeInfos", started, err, "object_id", request.ObjectID.String(), "stripes", len(response.Stripes)) | 発行あり・意味確認待ち |
-| pkg/distribution/object_drive_indexes.go:27 | ObjectDriveIndexes | logOperation(d, "ObjectDriveIndexes", started, err, "object_id", request.ObjectID.String(), "drives", len(response.IOIndexes)) | 発行あり・意味確認待ち |
-| pkg/distribution/read_stripe.go:31 | ReadStripe | logOperation(d, "ReadStripe", started, err, "object_id", request.ObjectID.String(), "stripe_id", request.StripeID, "bytes", len(response.Data)) | 発行あり・意味確認待ち |
-| pkg/distribution/sync_object.go:29 | SyncObject | logOperation(d, "SyncObject", started, err, "object_id", request.ObjectID.String(), "synced_chunks", response.SyncedChunks) | 発行あり・意味確認待ち |
-| pkg/distribution/write_stripe.go:38 | writeStripe | logOperation(d, "WriteStripe", started, err, "object_id", request.ObjectID.String(), "stripe_id", request.StripeID, "bytes", len(request.Data)) | 発行あり・意味確認待ち |
-| pkg/distribution/write_stripe_set.go:39 | WriteStripeSet | logOperation(d, "WriteStripeSet", started, err, | 発行あり・意味確認待ち |
+| pkg/distribution/capacity.go:33 | GetCapacity | defer func() { logOperation(d, "GetCapacity", started, err, "drives", len(d.ios)) }() | 監査 PASS: 開始時に completion defer を一度登録。success / error / early-return を exactly-once 記録 |
+| pkg/distribution/cleanup_physical_version.go:45 | CleanupPhysicalVersion | logOperation(d, "CleanupPhysicalVersion", started, err, | 監査 PASS: 開始時に completion defer を一度登録。success / error / early-return を exactly-once 記録 |
+| pkg/distribution/delete_object.go:43 | DeleteObject | logOperation(d, "DeleteObject", started, err, | 監査 PASS: 開始時に completion defer を一度登録。success / error / early-return を exactly-once 記録 |
+| pkg/distribution/evict_chunk_payload_cache.go:25 | EvictChunkPayloadCache | defer func() { logOperation(d, "EvictChunkPayloadCache", started, err) }() | 監査 PASS: 開始時に completion defer を一度登録。success / error / early-return を exactly-once 記録 |
+| pkg/distribution/get_stripe_info.go:28 | GetStripeInfo | logOperation(d, "GetStripeInfo", started, err, "object_id", request.ObjectID.String(), "stripe_id", request.StripeID) | 監査 PASS: 開始時に completion defer を一度登録。success / error / early-return を exactly-once 記録 |
+| pkg/distribution/list_object_physical_versions.go:44 | ListObjectPhysicalVersions | logOperation(d, "ListObjectPhysicalVersions", started, err, "object_id", request.ObjectID.String(), "versions", len(response.Versions)) | 監査 PASS: 開始時に completion defer を一度登録。success / error / early-return を exactly-once 記録 |
+| pkg/distribution/list_objects.go:16 | ListObjects | defer func() { logOperation(d, "ListObjects", started, err, "objects", len(response.ObjectIDs)) }() | 監査 PASS: 開始時に completion defer を一度登録。success / error / early-return を exactly-once 記録 |
+| pkg/distribution/list_stripe_infos.go:32 | ListStripeInfos | logOperation(d, "ListStripeInfos", started, err, "object_id", request.ObjectID.String(), "stripes", len(response.Stripes)) | 監査 PASS: 開始時に completion defer を一度登録。success / error / early-return を exactly-once 記録 |
+| pkg/distribution/object_drive_indexes.go:27 | ObjectDriveIndexes | logOperation(d, "ObjectDriveIndexes", started, err, "object_id", request.ObjectID.String(), "drives", len(response.IOIndexes)) | 監査 PASS: 開始時に completion defer を一度登録。success / error / early-return を exactly-once 記録 |
+| pkg/distribution/read_stripe.go:31 | ReadStripe | logOperation(d, "ReadStripe", started, err, "object_id", request.ObjectID.String(), "stripe_id", request.StripeID, "bytes", len(response.Data)) | 監査 PASS: 開始時に completion defer を一度登録。success / error / early-return を exactly-once 記録 |
+| pkg/distribution/sync_object.go:29 | SyncObject | logOperation(d, "SyncObject", started, err, "object_id", request.ObjectID.String(), "synced_chunks", response.SyncedChunks) | 監査 PASS: 開始時に completion defer を一度登録。success / error / early-return を exactly-once 記録 |
+| pkg/distribution/write_stripe.go:38 | writeStripe | logOperation(d, "WriteStripe", started, err, "object_id", request.ObjectID.String(), "stripe_id", request.StripeID, "bytes", len(request.Data)) | 監査 PASS: 開始時に completion defer を一度登録。success / error / early-return を exactly-once 記録 |
+| pkg/distribution/write_stripe_set.go:39 | WriteStripeSet | logOperation(d, "WriteStripeSet", started, err, | 監査 PASS: 開始時に completion defer を一度登録。success / error / early-return を exactly-once 記録 |
 
 
 ## 10. Operation event wrapper の呼び出し元
@@ -272,7 +272,7 @@ Directory entry の producer はこの一覧から除外し、Section 24 の ide
 
 | 呼び出し元 | 内容 | 判定 |
 |---|---|---|
-| pkg/distribution/distribution.go:New | 起動時の物理 inventory scan 中に不正 metadata を検出して recordIntegrityError を呼ぶ（8 箇所） | FAIL: publisher 未接続で recordIntegrityError は no-op。初期 error count を保持し、publisher 接続時に DistributionIntegrityErrorObserved{Count:n} として seed する必要あり |
+| pkg/distribution/distribution.go:109,115,120,140,146,152,160,167 | New | 起動時 inventory scan の integrity failure（8 branch） | PASS: publisher 未接続中は pending counter に保持し、SetMetricsPublisher で DistributionIntegrityErrorObserved{Count:n} を一度 seed |
 | pkg/management/metrics_events.go:connectMetricsEvents | Distribution の初期 FileKey を PhysicalFileCreated として投入 | 初期 seed・整合性境界の検証待ち |
 | pkg/distribution/distribution.go:SetMetricsPublisher | Version / Object / Current Stripe / Orphan / Stripe lock / Version detail を fact event で seed | 接続済み。旧 whole-Object aggregate seed は撤去済み |
 
@@ -328,9 +328,9 @@ ReadStripe の markChunkPresent は物理 read が成功し既存 Missing を解
 - startup seed は runtime mutation と分離し、同一の retained record を構築する。
 - Orchestration / IO / Management の全61 Operation wrapper 呼び出し元（Orchestration 26 / IO 7 / Management 28）について、全成功・失敗 exit path で一度だけ event が発行されることを確認済み（下記監査記録）。
 - Operation / ReadError producer について、exactly-once と lock 解放境界を検証する回帰テストを追加。その他 producer の event/reducer 対応テストは別ゲートで継続する。
-- Distribution New の初期 Integrity error 8 箇所は現状 publish されない。初期 error count を bootstrap event として reducer に seed する。
+- Distribution New の初期 Integrity error 8 branch は pending counter に保持し、SetMetricsPublisher で一度だけ bootstrap event として seed する。
 - publishPhysicalFileRemoved は writeStripeLocked / CleanupPhysicalVersion / deletePhysicalLocation から呼ばれ、内部で Version chunks を走査して Missing/Present を再判定する。呼び出し元で確定した状態を payload として渡す契約に改める。
-- Distribution operation event の early return / error path を含む exactly-once 性は未検証。
+- Distribution の catalogued Operation wrapper 13箇所（12 public operation + package-private `writeStripe` test helper）は、開始時 defer による success / error / early-return exactly-once を監査済み。Exported coordination helpers `PrepareWriteStart` / `ObjectWatermark` / `StripeIOIndexes` と `GetMetrics` は CUE operation catalog の対象外であり、operation 計測対象の契約を別途確定する。
 
 ### Operation / ReadError exactly-once audit (2026-12-27)
 
@@ -339,9 +339,21 @@ ReadStripe の markChunkPresent は物理 read が成功し既存 Missing を解
 - Orchestration ReadError は直接 Publish せず、immutable `ReadErrorObserved` を pending event queue に積み、active Object lock group がなくなった後に FIFO dispatch する。成功・nil error・context canceled / deadline exceeded は発行しない。1 回の `readStripeValidatedWithVersion` の失敗につき 1 event。
 - IO の Read / Write / Delete / ListChunks / ScanHeaders は nil Context を error として返す。以前は nil dereference panic のまま named `err == nil` で completion defer が動き、誤って成功計上する可能性があった。Preserve は既存の nil Context error、Sync は既存の nil Context を Background に置換する契約を維持。
 - IO ReadError FileKey event は Read / ListChunks / ScanHeaders の各 read-failure callback から、失敗した FileKey ごとに一度発行。ListChunks / ScanHeaders の directory walk / metadata error や callback error は content read failure ではないため ReadError に数えず、operation failure のみ記録する。
+
+### Distribution Operation / Chunk / Recovery / Integrity exactly-once audit (2026-12-27)
+
+- `logOperation` の呼び出し元13箇所（catalogued public operation 12箇所 + package-private `writeStripe` test helper 1箇所）を監査。各 wrapper は named `err` を参照する completion defer を開始直後に一度だけ登録し、validation / context / lock / I/O / partial-write の全 return path を同じ defer で記録する。`WriteStripeSet` は `writeStripeLocked` を直接呼び、内側の重複 Operation event を発行しない。
+- 回帰テストは catalogued operation 全13種類について canceled context / invalid argument の early-return が失敗 event を一度だけ発行することを確認。成功・物理書き込み部分失敗では Operation event と Chunk attempt event を別々に検証。
+- `recordChunkOperation` 8 callsites は物理 `Read` / `Write` / `Delete` / `Preserve` / `Sync` の各実試行の直後に一度だけ呼ぶ。Write の並列実行は各 result を一度ずつ走査し、repair の retry は実際に試した drive ごとに一度、未試行の候補には発行しない。`os.ErrNotExist` の Delete も実 I/O attempt の failure として一度記録し、その後の idempotent cleanup 成否とは混同しない。
+- Chunk event は直接 Publish せず pending FIFO に enqueue。Stripe / Version lock の holder と waiter の総数を `metricsEventsMu` 下で追跡し、すべての Distribution lock が解放された境界でだけ pending batch を detach / Publish する。Publish は Distribution map / Stripe / Version lock と queue lock の外で行う。複数 Stripe lock を持つ WriteStripeSet / Evict で最初の unlock が残りの lock をまたいで event を送らないことも回帰テストで確認。
+- `recordRecovery` は ReadStripe の mutually exclusive な outcome branch で一度だけ発行。Stripe restore 成功時（欠損 chunk を復元できた場合）の Success と、chunk length validation / restoreStripe failure の Failure を区別する。repair の物理書き込み成否は Chunk Write event が別途表す。既に unrecoverable と判定済みの Version を読む前段 rejection は新たな Recovery attempt ではないため Recovery event を重複発行しない。
+- `recordIntegrityError` は New inventory scan の8 failure branch と ReadStripe の decode / length / restore failure の各検出境界で一度発行。New 時に Publisher 未接続なら pending counter に累積し、SetMetricsPublisher で一つの Count event として一度 seed する。Runtime は pending FIFO に enqueue し、Stripe / Version lock 解放後に Publish。
+- Regression tests verify successful recovery (Integrity=1, Recovery success=1), failed reconstruction (Integrity=1, Recovery failure=1), physical Chunk attempt success/failure counts, all catalogued Operation early returns, Publish outside Distribution locks, and deferral until all concurrent Stripe / Version locks release.
+- Contract boundary: `PrepareWriteStart`, `ObjectWatermark`, `StripeIOIndexes` are exported coordination helpers but are not present in `#MetricsDistributionOperationName`; `GetMetrics` is a snapshot API. They are intentionally not included in the 13 Operation completion wrappers pending an explicit API metrics contract decision.
+
 - Management の public operation wrapper と status / inspection / background dispatch worker wrapper は、admission error・validation error・worker error を含むすべての exit path を開始時登録の completion defer で一度だけ記録する。GetMetrics 自身は Management / IO では対象外。Orchestration.GetMetrics の自己計測は現行契約どおり一回記録するが、全レイヤーでの対象範囲の不一致は Section 19 の別契約課題として残す。
 - Regression tests: IO 全7 operation の nil-context / error completion、Orchestration success + early error exactly-once、OperationCompleted Publish 時の Object lock 解放、ReadErrorObserved の Object lock 解放前保留と解除後 exactly-once、cancel / deadline 除外。
-- Scope: 本監査は Operation / ReadError producer の exactly-once と Publish 境界。Distribution operation / chunk / recovery / integrity event の全 early-return 監査、および他の Metrics producer の mutation-site 網羅性を完了扱いにはしない。
+- Scope: Operation / ReadError と Distribution Operation / Chunk / Recovery / Integrity producer の exactly-once / Publish 境界を監査。その他 Metrics state-fact producer の mutation-site 網羅性は完了扱いにしない。
 
 ## 19. Metrics API 自身の operation event 扱い
 
@@ -422,16 +434,16 @@ Sections 8–14 の呼び出し元一覧を、Metrics event の意味と payload
 ### Domain producer の禁止事項
 
 - updateRuntimeSource の callback で RuntimeMemory の counter を直接加減算する設計は、Producer が集計責務を持つため移行対象。Producer は entity fact を発行し、reducer が identity と retained prior value から更新する。
-- recordOperation は operation completion の事実を一度だけ発行する。Orchestration / IO / Management の対象 wrapper は成功・失敗・early return を含む全 exit path の exactly-once 監査を完了（Section 18）。Distribution operation event は別途監査する。
+- recordOperation は operation completion の事実を一度だけ発行する。Orchestration / IO / Management の61 wrapper、および Distribution の catalogued Operation 13 wrapper は成功・失敗・early return を含む exactly-once 監査を完了（Section 18）。
 - read-error producer は error を観測した事実と ObjectID / FileKey を送る。Unique count や occurrence count を producer で重複計算しない。
 - BackgroundDispatcher は制御上の正本であるため、診断 Metrics 用 event stream に複製しない。直接 snapshot と reducer-owned diagnostic state を混同しない。
 
 ### 網羅性の現状判定
 
-- Distribution: Sections 1–7 / 15–17 に既存発行 callsite、seed、旧集計呼び出し、主要 state mutation と不足 event を列挙。Section 21 で必要 payload を定義したが、全 branch の payload source / lock boundary / no-op 条件の静的照合は未完了。
+- Distribution: Operation / Chunk / Recovery / Integrity event の全 callsite・outcome exactly-once と Publish lock boundary は Section 18 で監査済み。その他の Version / Stripe / Orphan / Cache state-fact producer は mutation-site / payload / reducer / no-op 条件の網羅照合が継続。
 - Orchestration / IO / Management: Operation / ReadError producer の全 public wrapper exit path、exactly-once、owner Object lock 解放後の Publish を監査済み（Section 18）。他の runtime fact producer は mutation site と event source の完全突合が残る。
-- Distribution: Operation / Chunk / Recovery / Integrity event の early-return / error path exactly-once は未監査。
-- よって Operation / ReadError family の監査完了を全 producer 網羅性 PASS と読み替えない。残件は Distribution operation event と他 family の source-state write / callsite ledger 突合。
+- Distribution Operation / Chunk / Recovery / Integrity exactly-once は上記監査記録の範囲で PASS。Distribution のその他の state-fact producer の mutation-site / payload / reducer / test 網羅監査は継続。
+- よって Operation / ReadError / Distribution Operation・Chunk・Recovery・Integrity family の監査完了を全 producer 網羅性 PASS と読み替えない。残件は Distribution の他 state-fact family と Orchestration Runtime fact の source-state write / callsite ledger 突合。
 
 
 ## 23. Distribution 移行実績と残件
@@ -451,7 +463,7 @@ Sections 8–14 の呼び出し元一覧を、Metrics event の意味と payload
 - Orchestration runtime はまだ `updateRuntimeSource` / `RuntimeContributionEvent` を使い、producer が source contribution を計算している。source identity facts への移行が必要。
 - Orchestration Stripe Cache / StripeCacheLock / ZeroStripeRange は source mutation 境界の fact event へ移行済み。ZeroStripeRange は Object ごとの range identity set を Reducer が保持し、通常更新時の全 range 再走査を行わない。
 - Cleanup candidate は source 側で候補集合・合計値を再構築し、置換 contribution を発行している。file identity / bytes facts へ分解する必要がある。
-- IO / Management / Orchestration の Operation / ReadError wrapper exactly-once 監査は Section 18 のとおり完了。Distribution operation event の early-return / error path と、他 Metrics producer の mutation-site 網羅監査は残る。
+- IO / Management / Orchestration の Operation / ReadError wrapper exactly-once 監査は Section 18 のとおり完了。Distribution のその他 state-fact producer と Orchestration Runtime fact の mutation-site / payload / reducer / test 網羅監査は残る。
 - したがって全レイヤーの producer 網羅性は未完了。Distribution のみ移行済みと判定する。
 
 ## 24. Orchestration mutation / Producer 突合チェックポイント (2026-12-26)

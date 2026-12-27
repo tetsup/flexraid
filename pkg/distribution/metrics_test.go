@@ -3,6 +3,8 @@ package distribution
 import (
 	"bytes"
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -307,6 +309,7 @@ func TestMetricsKeepOnlyLatestThousandSamples(t *testing.T) {
 		}
 		created.Layer.recordChunkOperation("Write", nil)
 	}
+	created.Layer.publishObjectMetrics()
 	waitDistributionMetricsReducer(t, queue)
 	got, err := created.Layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
 	if err != nil {
@@ -462,11 +465,12 @@ func TestStripeLockMetricsUseBoundedLockCountEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if locked.CacheMemory.StripeLockEntries != 1 {
-		t.Fatalf("active Stripe lock count = %d, want 1", locked.CacheMemory.StripeLockEntries)
+	if locked.CacheMemory.StripeLockEntries != 0 {
+		t.Fatalf("active Stripe lock count was Published before unlock: %d", locked.CacheMemory.StripeLockEntries)
 	}
 
 	unlockStripe()
+	created.Layer.publishObjectMetrics()
 	waitDistributionMetricsReducer(t, queue)
 	unlocked, err := created.Layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
 	if err != nil {
@@ -474,5 +478,97 @@ func TestStripeLockMetricsUseBoundedLockCountEvents(t *testing.T) {
 	}
 	if unlocked.CacheMemory.StripeLockEntries != 0 {
 		t.Fatalf("released Stripe lock count = %d, want 0", unlocked.CacheMemory.StripeLockEntries)
+	}
+}
+
+func TestReadStripeRecoveryAndIntegrityEventsAreExactlyOnce(t *testing.T) {
+	ctx := context.Background()
+	ios := makeIOs(t, 2)
+	initial, err := New(NewRequest{IOs: ios})
+	if err != nil {
+		t.Fatal(err)
+	}
+	objectID := testObjectID()
+	data := []byte("recover me")
+	written, err := initial.Layer.writeStripe(WriteStripeRequest{
+		Context: ctx, ObjectID: objectID, StripeID: 21, ChunkSize: 16,
+		Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: data,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := storage.FileKey{ObjectID: objectID, StripeVersion: written.Version, StripeID: 21,
+		LayoutID: storage.LayoutID{Type: storage.LayoutType(LayoutMirror), DriveCount: 2, Role: storage.ChunkRoleData, Index: 1}}
+	path, err := key.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ios[0].RootPath(), filepath.FromSlash(path)), []byte("corrupt"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := New(NewRequest{IOs: ios})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue := attachDistributionMetricsReducer(t, restarted.Layer)
+	read, err := restarted.Layer.ReadStripe(ReadStripeRequest{
+		Context: ctx, ObjectID: objectID, StripeID: 21, ChunkSize: 16, RepairIOIndexes: []int{1},
+	})
+	if err != nil || !bytes.Equal(read.Data, data) || !read.Repaired {
+		t.Fatalf("ReadStripe = %+v, %v", read, err)
+	}
+	waitDistributionMetricsReducer(t, queue)
+	got, err := restarted.Layer.GetMetrics(GetMetricsRequest{Context: ctx, SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.IntegrityErrorCount != 1 || got.RecoveryCount != 1 || got.RecoveryFailureCount != 0 {
+		t.Fatalf("recovery/integrity metrics = integrity:%d recovery:%d failures:%d; want 1/1/0", got.IntegrityErrorCount, got.RecoveryCount, got.RecoveryFailureCount)
+	}
+	if got.Chunks.Read.SuccessCount != 1 || got.Chunks.Read.FailureCount != 0 || got.Chunks.Delete.SuccessCount != 0 || got.Chunks.Write.SuccessCount != 1 || got.Chunks.Write.FailureCount != 0 {
+		t.Fatalf("physical chunk attempts were not counted once: %+v", got.Chunks)
+	}
+}
+
+func TestReadStripeFailedRecoveryAndIntegrityEventsAreExactlyOnce(t *testing.T) {
+	ctx := context.Background()
+	ios := makeIOs(t, 2)
+	initial, err := New(NewRequest{IOs: ios})
+	if err != nil {
+		t.Fatal(err)
+	}
+	objectID := testObjectID()
+	written, err := initial.Layer.writeStripe(WriteStripeRequest{
+		Context: ctx, ObjectID: objectID, StripeID: 22, ChunkSize: 16,
+		Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte("unrecoverable"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := New(NewRequest{IOs: ios})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue := attachDistributionMetricsReducer(t, restarted.Layer)
+	stripeKey := stripeIDKey{objectID: objectID, stripeID: 22}
+	restarted.Layer.mapMu.Lock()
+	stripe := restarted.Layer.objects[objectID][22]
+	version := restarted.Layer.versions[stripeKey][written.Version]
+	stripe.chunks = make(map[chunkNo]chunkLocation)
+	version.chunks = make(map[chunkNo]chunkLocation)
+	restarted.Layer.mapMu.Unlock()
+	if _, err := restarted.Layer.ReadStripe(ReadStripeRequest{Context: ctx, ObjectID: objectID, StripeID: 22, ChunkSize: 16}); err == nil {
+		t.Fatal("ReadStripe unexpectedly recovered a Stripe with no physical chunks")
+	}
+	waitDistributionMetricsReducer(t, queue)
+	got, err := restarted.Layer.GetMetrics(GetMetricsRequest{Context: ctx, SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.IntegrityErrorCount != 1 || got.RecoveryCount != 0 || got.RecoveryFailureCount != 1 {
+		t.Fatalf("failed recovery/integrity metrics = integrity:%d recovery:%d failures:%d; want 1/0/1", got.IntegrityErrorCount, got.RecoveryCount, got.RecoveryFailureCount)
+	}
+	if got.Chunks.Read.FailureCount != 0 {
+		t.Fatalf("no physical read was attempted after the in-memory chunk index was empty: %+v", got.Chunks.Read)
 	}
 }
