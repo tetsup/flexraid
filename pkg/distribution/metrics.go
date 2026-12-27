@@ -71,7 +71,7 @@ func (d *Distribution) enqueueStripeClassification(objectID shared.ObjectID, str
 }
 
 func (d *Distribution) enqueueChunkCacheResidency(objectID shared.ObjectID, stripeID storage.StripeID, version storage.StripeVersion, chunk chunkNo, source metrics.DistributionChunkCacheSource, location chunkLocation, present bool) {
-	if present && location.data == nil {
+	if location.data == nil {
 		return
 	}
 	d.enqueueMetricsEvents(metrics.DistributionChunkCacheResidencyChanged{ObjectID: objectID, StripeID: stripeID, Version: version, ChunkIndex: uint8(chunk), Source: source, ByteLength: uint64(len(location.data)), Present: present})

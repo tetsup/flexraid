@@ -130,6 +130,125 @@ func TestReadStripePublishesMissingAndRestoredPhysicalFile(t *testing.T) {
 	}
 }
 
+// MetricsEventContractTest: distribution-object-index-changed
+// MetricsEventContractTest: distribution-current-stripe-changed
+func TestDeletePhysicalLocationRemovesLastObjectAndStripeIndexes(t *testing.T) {
+	created, err := New(NewRequest{IOs: makeIOs(t, 2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	objectID := testObjectID()
+	written, err := created.Layer.writeStripe(WriteStripeRequest{
+		Context: context.Background(), ObjectID: objectID, StripeID: 5, ChunkSize: 8,
+		Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte("metrics"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	initialFiles := []storage.FileKey{
+		{ObjectID: objectID, StripeID: 5, StripeVersion: written.Version, LayoutID: storage.LayoutID{Type: storage.LayoutType(LayoutMirror), DriveCount: 2, Role: storage.ChunkRoleData, Index: 1}},
+		{ObjectID: objectID, StripeID: 5, StripeVersion: written.Version, LayoutID: storage.LayoutID{Type: storage.LayoutType(LayoutMirror), DriveCount: 2, Role: storage.ChunkRoleData, Index: 2}},
+	}
+	queue := attachDistributionMetricsReducerWithInitialFiles(t, created.Layer, initialFiles)
+	waitDistributionMetricsReducer(t, queue)
+	before, err := created.Layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.CacheMemory.ObjectIndexEntries != 1 || before.CacheMemory.StripeIndexEntries != 1 || before.CacheMemory.VersionIndexEntries != 1 {
+		t.Fatalf("initial Distribution indexes = %+v", before.CacheMemory)
+	}
+
+	key := stripeIDKey{objectID: objectID, stripeID: 5}
+	created.Layer.mapMu.RLock()
+	locations := make([]chunkLocation, 0, len(created.Layer.versions[key][written.Version].chunks))
+	for _, location := range created.Layer.versions[key][written.Version].chunks {
+		locations = append(locations, location)
+	}
+	created.Layer.mapMu.RUnlock()
+	if len(locations) != 2 {
+		t.Fatalf("registered chunk locations = %d, want 2", len(locations))
+	}
+	for _, location := range locations {
+		unlockVersion := created.Layer.lockVersion(key, written.Version, true)
+		if _, err := created.Layer.deletePhysicalLocation(context.Background(), objectID, location); err != nil {
+			unlockVersion()
+			t.Fatal(err)
+		}
+		unlockVersion()
+	}
+	waitDistributionMetricsReducer(t, queue)
+	after, err := created.Layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.CacheMemory.ObjectIndexEntries != 0 || after.CacheMemory.StripeIndexEntries != 0 || after.CacheMemory.VersionIndexEntries != 0 {
+		t.Fatalf("Distribution indexes remained after final Stripe removal: %+v", after.CacheMemory)
+	}
+	if after.Stripes.ObjectCount != 0 || after.Stripes.StripeCount != 0 || after.Stripes.RecoverableVersionCount != 0 {
+		t.Fatalf("Stripe aggregates remained after final Stripe removal: %+v", after.Stripes)
+	}
+	created.Layer.mapMu.RLock()
+	_, objectIndexRetained := created.Layer.objects[objectID]
+	created.Layer.mapMu.RUnlock()
+	if objectIndexRetained {
+		t.Fatal("empty Distribution Object index remained after deleting its last current Stripe")
+	}
+}
+
+// MetricsEventContractTest: distribution-chunk-cache-residency-changed
+func TestSetMetricsPublisherSeedsExistingChunkCacheResidency(t *testing.T) {
+	created, err := New(NewRequest{IOs: makeIOs(t, 2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	objectID := testObjectID()
+	written, err := created.Layer.writeStripe(WriteStripeRequest{
+		Context: context.Background(), ObjectID: objectID, StripeID: 8, ChunkSize: 8,
+		Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: []byte("cache"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created.Layer.mapMu.Lock()
+	var wantEntries, wantBytes uint64
+	for no, location := range created.Layer.objects[objectID][8].chunks {
+		location.data = []byte("current-payload")
+		created.Layer.objects[objectID][8].chunks[no] = location
+		wantEntries++
+		wantBytes += uint64(len(location.data))
+	}
+	key := stripeIDKey{objectID: objectID, stripeID: 8}
+	for no, location := range created.Layer.versions[key][written.Version].chunks {
+		location.data = []byte("version-payload")
+		created.Layer.versions[key][written.Version].chunks[no] = location
+		wantEntries++
+		wantBytes += uint64(len(location.data))
+	}
+	created.Layer.mapMu.Unlock()
+
+	queue := attachDistributionMetricsReducer(t, created.Layer)
+	waitDistributionMetricsReducer(t, queue)
+	seeded, err := created.Layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seeded.CacheMemory.CachedChunkCount != wantEntries || seeded.CacheMemory.CachedChunkBytes != wantBytes {
+		t.Fatalf("publisher cache bootstrap = %+v, want entries=%d bytes=%d", seeded.CacheMemory, wantEntries, wantBytes)
+	}
+	if _, err := created.Layer.EvictChunkPayloadCache(EvictChunkPayloadCacheRequest{Context: context.Background()}); err != nil {
+		t.Fatal(err)
+	}
+	waitDistributionMetricsReducer(t, queue)
+	evicted, err := created.Layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if evicted.CacheMemory.CachedChunkCount != 0 || evicted.CacheMemory.CachedChunkBytes != 0 {
+		t.Fatalf("cache aggregate after eviction = %+v", evicted.CacheMemory)
+	}
+}
+
 func TestDeletePhysicalLocationPublishesRemoval(t *testing.T) {
 	ios := makeIOs(t, 2)
 	created, err := New(NewRequest{IOs: ios})
@@ -149,7 +268,11 @@ func TestDeletePhysicalLocationPublishesRemoval(t *testing.T) {
 	}
 	created.Layer.publishObjectMetrics()
 	removedCount := 0
+	cacheRemovalCount := 0
 	for _, event := range publisher.events {
+		if _, ok := event.(metrics.DistributionChunkCacheResidencyChanged); ok {
+			cacheRemovalCount++
+		}
 		if removed, ok := event.(metrics.PhysicalFileRemoved); ok {
 			if removed.FileKey != location.key {
 				t.Fatalf("removed FileKey = %+v, want %+v", removed.FileKey, key)
@@ -159,6 +282,9 @@ func TestDeletePhysicalLocationPublishesRemoval(t *testing.T) {
 	}
 	if removedCount != 1 {
 		t.Fatalf("PhysicalFileRemoved events = %d, want 1 (all events: %d)", removedCount, len(publisher.events))
+	}
+	if cacheRemovalCount != 0 {
+		t.Fatalf("uncached physical deletion emitted %d cache-residency removals", cacheRemovalCount)
 	}
 }
 

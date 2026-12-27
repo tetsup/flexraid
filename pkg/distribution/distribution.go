@@ -326,7 +326,10 @@ func (d *Distribution) selectStripeVersionLocked(key stripeIDKey, watermark stor
 			}
 			delete(stripes, key.stripeID)
 			if len(stripes) == 0 {
-				delete(d.objects, key.objectID)
+				if _, exists := d.objects[key.objectID]; exists {
+					d.enqueueMetricsEvents(metrics.DistributionObjectIndexChanged{ObjectID: key.objectID, Present: false})
+					delete(d.objects, key.objectID)
+				}
 			}
 		}
 	} else {
@@ -519,6 +522,7 @@ func (d *Distribution) SetMetricsPublisher(publisher metrics.Publisher) {
 				d.enqueueVersionState(key.objectID, key.stripeID, versionNo, version, true)
 				for chunk, location := range version.chunks {
 					d.enqueueVersionChunk(key.objectID, key.stripeID, versionNo, chunk, location, true)
+					d.enqueueChunkCacheResidency(key.objectID, key.stripeID, versionNo, chunk, metrics.DistributionChunkCacheVersion, location, true)
 				}
 				for chunk := range version.missing {
 					d.enqueueVersionMissing(key.objectID, key.stripeID, versionNo, chunk, true)
@@ -530,6 +534,9 @@ func (d *Distribution) SetMetricsPublisher(publisher metrics.Publisher) {
 			for stripeID, stripe := range stripes {
 				d.enqueueMetricsEvents(metrics.DistributionCurrentStripeChanged{ObjectID: objectID, StripeID: stripeID, Present: true})
 				d.enqueueStripeClassification(objectID, stripeID, stripe, true)
+				for chunk, location := range stripe.chunks {
+					d.enqueueChunkCacheResidency(objectID, stripeID, stripe.version, chunk, metrics.DistributionChunkCacheCurrent, location, true)
+				}
 			}
 		}
 		for objectID, locations := range d.orphans {

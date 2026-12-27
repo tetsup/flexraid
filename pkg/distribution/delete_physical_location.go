@@ -82,6 +82,10 @@ func (d *Distribution) removeObjectFileLocked(objectID shared.ObjectID, removed 
 			delete(d.objects[objectID], stripeID)
 		}
 	}
+	if stripes, exists := d.objects[objectID]; exists && len(stripes) == 0 {
+		d.enqueueMetricsEvents(metrics.DistributionObjectIndexChanged{ObjectID: objectID, Present: false})
+		delete(d.objects, objectID)
+	}
 	remaining := d.orphans[objectID][:0]
 	removedOrphan := false
 	for _, location := range d.orphans[objectID] {

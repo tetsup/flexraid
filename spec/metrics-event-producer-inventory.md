@@ -1,6 +1,6 @@
 # Metrics イベント発行元・状態遷移インベントリ
 
-この文書はイベント追加関数の呼び出し元単位で網羅性を確認する台帳。行の単位は Go ソース上の発行呼び出し箇所（関数＋呼び出し式）とする。行番号は生成時点の参考値であり、関数名と呼び出し式を主キーとする。
+この文書はイベント追加関数の呼び出し元単位で網羅性を確認する台帳。行の単位は Go ソース上の発行呼び出し箇所（関数＋呼び出し式）とする。行番号は生成時点の参考値であり、関数名と呼び出し式を主キーとする。Distribution Version / Stripe / Orphan / Cache の現行監査判定は Section 18.3 を正とする。
 
 判定:
 - 発行あり・意味確認待ち: 呼び出しは存在するが、状態変更との一対一対応、payload の正確性、Publish 時のロック状態、reducer 反映テストは未確認。
@@ -13,58 +13,55 @@
 
 | 呼び出し元 | 関数 | 呼び出し式 | 初期判定 |
 |---|---|---|---|
-| pkg/distribution/cleanup_physical_version.go:98 | CleanupPhysicalVersion | d.enqueueMetricsEvents(metrics.DistributionOrphanChanged{FileKey: location.key, DriveIndex: location.ioIndex, Present: false}) | 発行あり・意味確認待ち |
-| pkg/distribution/cleanup_physical_version.go:138 | removePhysicalCleanupLocationLocked | d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: versionKey.objectID, StripeID: versionKey.stripeID, Version: versionKey.version, Present: false}) | 発行あり・意味確認待ち |
-| pkg/distribution/delete_object_physical_data.go:53 | deleteObjectPhysicalData | d.enqueueMetricsEvents(metrics.DistributionObjectIndexChanged{ObjectID: objectID, Present: false}) | 発行あり・意味確認待ち |
-| pkg/distribution/delete_object_physical_data.go:59 | deleteObjectPhysicalData | d.enqueueMetricsEvents(metrics.DistributionCurrentStripeChanged{ObjectID: objectID, StripeID: stripeID, Present: false}) | 発行あり・意味確認待ち |
-| pkg/distribution/delete_object_physical_data.go:69 | deleteObjectPhysicalData | d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: objectID, StripeID: key.stripeID, Version: versionID, Present: false}) | 発行あり・意味確認待ち |
-| pkg/distribution/delete_object_physical_data.go:75 | deleteObjectPhysicalData | d.enqueueMetricsEvents(metrics.DistributionOrphanChanged{FileKey: location.key, DriveIndex: location.ioIndex, Present: false}) | 発行あり・意味確認待ち |
-| pkg/distribution/delete_physical_location.go:35 | deletePhysicalLocation | d.enqueueMetricsEvents(metrics.DistributionOrphanChanged{FileKey: location.key, DriveIndex: location.ioIndex, Present: false}) | 発行あり・意味確認待ち |
-| pkg/distribution/delete_physical_location.go:55 | removeObjectFileLocked | d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: objectID, StripeID: key.stripeID, Version: versionNo, Present: false}) | 発行あり・意味確認待ち |
-| pkg/distribution/delete_physical_location.go:72 | removeObjectFileLocked | d.enqueueMetricsEvents(metrics.DistributionCurrentStripeChanged{ObjectID: objectID, StripeID: stripeID, Present: false}) | 発行あり・意味確認待ち |
-| pkg/distribution/distribution.go:284 | selectObjectVersionsLocked | d.enqueueMetricsEvents(metrics.DistributionObjectIndexChanged{ObjectID: objectID, Present: false}) | 発行あり・意味確認待ち |
-| pkg/distribution/distribution.go:287 | selectObjectVersionsLocked | d.enqueueMetricsEvents(metrics.DistributionCurrentStripeChanged{ObjectID: objectID, StripeID: stripeID, Present: false}) | 発行あり・意味確認待ち |
-| pkg/distribution/distribution.go:321 | selectStripeVersionLocked | d.enqueueMetricsEvents(metrics.DistributionCurrentStripeChanged{ObjectID: key.objectID, StripeID: key.stripeID, Present: false}) | 発行あり・意味確認待ち |
-| pkg/distribution/distribution.go:331 | selectStripeVersionLocked | d.enqueueMetricsEvents(metrics.DistributionCurrentStripeChanged{ObjectID: key.objectID, StripeID: key.stripeID, Present: true}) | 発行あり・意味確認待ち |
-| pkg/distribution/distribution.go:334 | selectStripeVersionLocked | d.enqueueMetricsEvents(metrics.DistributionObjectIndexChanged{ObjectID: key.objectID, Present: true}) | 発行あり・意味確認待ち |
-| pkg/distribution/distribution.go:360 | commitStripeSetSelectionLocked | d.enqueueMetricsEvents(metrics.DistributionObjectIndexChanged{ObjectID: objectID, Present: true}) | 発行あり・意味確認待ち |
-| pkg/distribution/distribution.go:368 | commitStripeSetSelectionLocked | d.enqueueMetricsEvents(metrics.DistributionCurrentStripeChanged{ObjectID: objectID, StripeID: stripeID, Present: true}) | 発行あり・意味確認待ち |
-| pkg/distribution/distribution.go:503 | SetMetricsPublisher | d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: key.objectID, StripeID: key.stripeID, Version: version, Present: true}) | 発行あり・意味確認待ち |
-| pkg/distribution/distribution.go:507 | SetMetricsPublisher | d.enqueueMetricsEvents(metrics.DistributionObjectIndexChanged{ObjectID: objectID, Present: true}) | 発行あり・意味確認待ち |
-| pkg/distribution/distribution.go:509 | SetMetricsPublisher | d.enqueueMetricsEvents(metrics.DistributionCurrentStripeChanged{ObjectID: objectID, StripeID: stripeID, Present: true}) | 発行あり・意味確認待ち |
-| pkg/distribution/distribution.go:514 | SetMetricsPublisher | d.enqueueMetricsEvents(metrics.DistributionOrphanChanged{FileKey: location.key, DriveIndex: location.ioIndex, Present: true}) | 発行あり・意味確認待ち |
-| pkg/distribution/distribution.go:520 | SetMetricsPublisher | d.enqueueMetricsEvents(metrics.DistributionStripeLockCountChanged{ObjectID: objectID, Count: d.stripeLockCountByObject[objectID]}) | 発行あり・意味確認待ち |
+| pkg/distribution/cleanup_physical_version.go:98 | CleanupPhysicalVersion | d.enqueueMetricsEvents(metrics.DistributionOrphanChanged{FileKey: location.key, DriveIndex: location.ioIndex, Present: false}) | 監査 PASS: mutation boundary / reducer / seed / 回帰テストを突合 |
+| pkg/distribution/cleanup_physical_version.go:138 | removePhysicalCleanupLocationLocked | d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: versionKey.objectID, StripeID: versionKey.stripeID, Version: versionKey.version, Present: false}) | 監査 PASS: mutation boundary / reducer / seed / 回帰テストを突合 |
+| pkg/distribution/delete_object_physical_data.go:53 | deleteObjectPhysicalData | d.enqueueMetricsEvents(metrics.DistributionObjectIndexChanged{ObjectID: objectID, Present: false}) | 監査 PASS: mutation boundary / reducer / seed / 回帰テストを突合 |
+| pkg/distribution/delete_object_physical_data.go:59 | deleteObjectPhysicalData | d.enqueueMetricsEvents(metrics.DistributionCurrentStripeChanged{ObjectID: objectID, StripeID: stripeID, Present: false}) | 監査 PASS: mutation boundary / reducer / seed / 回帰テストを突合 |
+| pkg/distribution/delete_object_physical_data.go:69 | deleteObjectPhysicalData | d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: objectID, StripeID: key.stripeID, Version: versionID, Present: false}) | 監査 PASS: mutation boundary / reducer / seed / 回帰テストを突合 |
+| pkg/distribution/delete_object_physical_data.go:75 | deleteObjectPhysicalData | d.enqueueMetricsEvents(metrics.DistributionOrphanChanged{FileKey: location.key, DriveIndex: location.ioIndex, Present: false}) | 監査 PASS: mutation boundary / reducer / seed / 回帰テストを突合 |
+| pkg/distribution/delete_physical_location.go:35 | deletePhysicalLocation | d.enqueueMetricsEvents(metrics.DistributionOrphanChanged{FileKey: location.key, DriveIndex: location.ioIndex, Present: false}) | 監査 PASS: mutation boundary / reducer / seed / 回帰テストを突合 |
+| pkg/distribution/delete_physical_location.go:55 | removeObjectFileLocked | d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: objectID, StripeID: key.stripeID, Version: versionNo, Present: false}) | 監査 PASS: mutation boundary / reducer / seed / 回帰テストを突合 |
+| pkg/distribution/delete_physical_location.go:72 | removeObjectFileLocked | d.enqueueMetricsEvents(metrics.DistributionCurrentStripeChanged{ObjectID: objectID, StripeID: stripeID, Present: false}) | 監査 PASS: mutation boundary / reducer / seed / 回帰テストを突合 |
+| pkg/distribution/distribution.go:284 | selectObjectVersionsLocked | d.enqueueMetricsEvents(metrics.DistributionObjectIndexChanged{ObjectID: objectID, Present: false}) | 監査 PASS: mutation boundary / reducer / seed / 回帰テストを突合 |
+| pkg/distribution/distribution.go:287 | selectObjectVersionsLocked | d.enqueueMetricsEvents(metrics.DistributionCurrentStripeChanged{ObjectID: objectID, StripeID: stripeID, Present: false}) | 監査 PASS: mutation boundary / reducer / seed / 回帰テストを突合 |
+| pkg/distribution/distribution.go:321 | selectStripeVersionLocked | d.enqueueMetricsEvents(metrics.DistributionCurrentStripeChanged{ObjectID: key.objectID, StripeID: key.stripeID, Present: false}) | 監査 PASS: mutation boundary / reducer / seed / 回帰テストを突合 |
+| pkg/distribution/distribution.go:331 | selectStripeVersionLocked | d.enqueueMetricsEvents(metrics.DistributionCurrentStripeChanged{ObjectID: key.objectID, StripeID: key.stripeID, Present: true}) | 監査 PASS: mutation boundary / reducer / seed / 回帰テストを突合 |
+| pkg/distribution/distribution.go:334 | selectStripeVersionLocked | d.enqueueMetricsEvents(metrics.DistributionObjectIndexChanged{ObjectID: key.objectID, Present: true}) | 監査 PASS: mutation boundary / reducer / seed / 回帰テストを突合 |
+| pkg/distribution/distribution.go:360 | commitStripeSetSelectionLocked | d.enqueueMetricsEvents(metrics.DistributionObjectIndexChanged{ObjectID: objectID, Present: true}) | 監査 PASS: mutation boundary / reducer / seed / 回帰テストを突合 |
+| pkg/distribution/distribution.go:368 | commitStripeSetSelectionLocked | d.enqueueMetricsEvents(metrics.DistributionCurrentStripeChanged{ObjectID: objectID, StripeID: stripeID, Present: true}) | 監査 PASS: mutation boundary / reducer / seed / 回帰テストを突合 |
+| pkg/distribution/distribution.go:503 | SetMetricsPublisher | d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: key.objectID, StripeID: key.stripeID, Version: version, Present: true}) | 監査 PASS: mutation boundary / reducer / seed / 回帰テストを突合 |
+| pkg/distribution/distribution.go:507 | SetMetricsPublisher | d.enqueueMetricsEvents(metrics.DistributionObjectIndexChanged{ObjectID: objectID, Present: true}) | 監査 PASS: mutation boundary / reducer / seed / 回帰テストを突合 |
+| pkg/distribution/distribution.go:509 | SetMetricsPublisher | d.enqueueMetricsEvents(metrics.DistributionCurrentStripeChanged{ObjectID: objectID, StripeID: stripeID, Present: true}) | 監査 PASS: mutation boundary / reducer / seed / 回帰テストを突合 |
+| pkg/distribution/distribution.go:514 | SetMetricsPublisher | d.enqueueMetricsEvents(metrics.DistributionOrphanChanged{FileKey: location.key, DriveIndex: location.ioIndex, Present: true}) | 監査 PASS: mutation boundary / reducer / seed / 回帰テストを突合 |
+| pkg/distribution/distribution.go:520 | SetMetricsPublisher | d.enqueueMetricsEvents(metrics.DistributionStripeLockCountChanged{ObjectID: objectID, Count: d.stripeLockCountByObject[objectID]}) | 監査 PASS: mutation boundary / reducer / seed / 回帰テストを突合 |
 | pkg/distribution/distribution.go:558 | publishPhysicalFileRemoved | d.enqueueMetricsEvents(metrics.PhysicalFileRemovedMissing{FileKey: location.key}) | 発行あり・意味確認待ち |
 | pkg/distribution/distribution.go:560 | publishPhysicalFileRemoved | d.enqueueMetricsEvents(metrics.PhysicalFileRemoved{FileKey: location.key}) | 発行あり・意味確認待ち |
-| pkg/distribution/locks.go:58 | lockStripe | d.enqueueMetricsEvents(metrics.DistributionStripeLockCountChanged{ObjectID: key.objectID, Count: d.stripeLockCountByObject[key.objectID]}) | 発行あり・意味確認待ち |
-| pkg/distribution/locks.go:78 | lockStripe | d.enqueueMetricsEvents(metrics.DistributionStripeLockCountChanged{ObjectID: key.objectID, Count: d.stripeLockCountByObject[key.objectID]}) | 発行あり・意味確認待ち |
+| pkg/distribution/locks.go:58 | lockStripe | d.enqueueMetricsEvents(metrics.DistributionStripeLockCountChanged{ObjectID: key.objectID, Count: d.stripeLockCountByObject[key.objectID]}) | 監査 PASS: mutation boundary / reducer / seed / 回帰テストを突合 |
+| pkg/distribution/locks.go:78 | lockStripe | d.enqueueMetricsEvents(metrics.DistributionStripeLockCountChanged{ObjectID: key.objectID, Count: d.stripeLockCountByObject[key.objectID]}) | 監査 PASS: mutation boundary / reducer / seed / 回帰テストを突合 |
 | pkg/distribution/metrics.go | captureObjectMetricsLocked | 削除済み | 旧 whole-Object scan / aggregate replacement を撤去 |
 | pkg/distribution/metrics.go:78 | enqueueChunkCacheResidency | d.enqueueMetricsEvents(metrics.DistributionChunkCacheResidencyChanged{ObjectID: objectID, StripeID: stripeID, Version: version, ChunkIndex: uint8(chunk), Source: source, ByteLength: uint64(len(location.data)), Present: present}) | 発行あり・意味確認待ち |
 | pkg/distribution/read_stripe.go:104 | ReadStripe | d.enqueueMetricsEvents(metrics.PhysicalFileMissingConfirmed{FileKey: location.key}) | 発行あり・意味確認待ち |
 | pkg/distribution/read_stripe.go:296 | repairStripe | d.enqueueMetricsEvents(metrics.PhysicalFileRestored{FileKey: fileKey}) | 発行あり・意味確認待ち |
-| pkg/distribution/write_stripe.go:154 | writeStripeLocked | d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: request.ObjectID, StripeID: request.StripeID, Version: version, Present: false}) | 発行あり・意味確認待ち |
-| pkg/distribution/write_stripe.go:191 | writeStripeLocked | d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: request.ObjectID, StripeID: request.StripeID, Version: version, Present: true}) | 発行あり・意味確認待ち |
+| pkg/distribution/write_stripe.go:154 | writeStripeLocked | d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: request.ObjectID, StripeID: request.StripeID, Version: version, Present: false}) | 監査 PASS: mutation boundary / reducer / seed / 回帰テストを突合 |
+| pkg/distribution/write_stripe.go:191 | writeStripeLocked | d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: request.ObjectID, StripeID: request.StripeID, Version: version, Present: true}) | 監査 PASS: mutation boundary / reducer / seed / 回帰テストを突合 |
 | pkg/distribution/write_stripe.go:243 | writeStripeLocked | d.enqueueMetricsEvents(metrics.PhysicalFileCreated{FileKey: writeRequest.request.Key}) | 発行あり・意味確認待ち |
-| pkg/distribution/write_stripe.go:266 | writeStripeLocked | d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: request.ObjectID, StripeID: request.StripeID, Version: version, Present: true}) | 発行あり・意味確認待ち |
+| pkg/distribution/write_stripe.go:266 | writeStripeLocked | d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: request.ObjectID, StripeID: request.StripeID, Version: version, Present: true}) | 監査 PASS: mutation boundary / reducer / seed / 回帰テストを突合 |
 
 
 ## 2. Distribution: enqueueChunkCacheResidency 呼び出し元
 
 | 呼び出し元 | 関数 | 呼び出し式 | 初期判定 |
 |---|---|---|---|
-| pkg/distribution/cleanup_physical_version.go:132 | removePhysicalCleanupLocationLocked | d.enqueueChunkCacheResidency(versionKey.objectID, versionKey.stripeID, versionKey.version, number, metrics.DistributionChunkCacheVersion, existing, false) | 発行あり・意味確認待ち |
-| pkg/distribution/delete_object_physical_data.go:57 | deleteObjectPhysicalData | d.enqueueChunkCacheResidency(objectID, stripeID, stripe.version, chunk, metrics.DistributionChunkCacheCurrent, location, false) | 発行あり・意味確認待ち |
-| pkg/distribution/delete_object_physical_data.go:67 | deleteObjectPhysicalData | d.enqueueChunkCacheResidency(objectID, key.stripeID, versionID, chunk, metrics.DistributionChunkCacheVersion, location, false) | 発行あり・意味確認待ち |
-| pkg/distribution/delete_physical_location.go:48 | removeObjectFileLocked | d.enqueueChunkCacheResidency(objectID, key.stripeID, versionNo, chunk, metrics.DistributionChunkCacheVersion, location, false) | 発行あり・意味確認待ち |
-| pkg/distribution/delete_physical_location.go:67 | removeObjectFileLocked | d.enqueueChunkCacheResidency(objectID, stripeID, stripe.version, chunk, metrics.DistributionChunkCacheCurrent, location, false) | 発行あり・意味確認待ち |
-| pkg/distribution/evict_chunk_payload_cache.go:106 | EvictChunkPayloadCache | d.enqueueChunkCacheResidency(objectID, stripeID, stripe.version, no, metrics.DistributionChunkCacheCurrent, location, false) | 発行あり・意味確認待ち |
-| pkg/distribution/evict_chunk_payload_cache.go:120 | EvictChunkPayloadCache | d.enqueueChunkCacheResidency(key.objectID, key.stripeID, versionID, no, metrics.DistributionChunkCacheVersion, location, false) | 発行あり・意味確認待ち |
-| pkg/distribution/write_stripe.go:152 | writeStripeLocked | d.enqueueChunkCacheResidency(request.ObjectID, request.StripeID, version, chunk, metrics.DistributionChunkCacheVersion, location, false) | 発行あり・意味確認待ち |
-| pkg/distribution/write_stripe.go:188 | writeStripeLocked | d.enqueueChunkCacheResidency(request.ObjectID, request.StripeID, version, chunk, metrics.DistributionChunkCacheVersion, location, false) | 発行あり・意味確認待ち |
-| pkg/distribution/write_stripe.go:263 | writeStripeLocked | d.enqueueChunkCacheResidency(request.ObjectID, request.StripeID, version, chunk, metrics.DistributionChunkCacheVersion, location, false) | 発行あり・意味確認待ち |
-
-
-## 3. Distribution: 旧集計イベントの呼び出し元
+| pkg/distribution/cleanup_physical_version.go:132 | removePhysicalCleanupLocationLocked | d.enqueueChunkCacheResidency(versionKey.objectID, versionKey.stripeID, versionKey.version, number, metrics.DistributionChunkCacheVersion, existing, false) | 監査 PASS: non-nil payload の実在時だけ enqueue。bootstrap seed と eviction を回帰テストで確認 |
+| pkg/distribution/delete_object_physical_data.go:57 | deleteObjectPhysicalData | d.enqueueChunkCacheResidency(objectID, stripeID, stripe.version, chunk, metrics.DistributionChunkCacheCurrent, location, false) | 監査 PASS: non-nil payload の実在時だけ enqueue。bootstrap seed と eviction を回帰テストで確認 |
+| pkg/distribution/delete_object_physical_data.go:67 | deleteObjectPhysicalData | d.enqueueChunkCacheResidency(objectID, key.stripeID, versionID, chunk, metrics.DistributionChunkCacheVersion, location, false) | 監査 PASS: non-nil payload の実在時だけ enqueue。bootstrap seed と eviction を回帰テストで確認 |
+| pkg/distribution/delete_physical_location.go:48 | removeObjectFileLocked | d.enqueueChunkCacheResidency(objectID, key.stripeID, versionNo, chunk, metrics.DistributionChunkCacheVersion, location, false) | 監査 PASS: non-nil payload の実在時だけ enqueue。bootstrap seed と eviction を回帰テストで確認 |
+| pkg/distribution/delete_physical_location.go:67 | removeObjectFileLocked | d.enqueueChunkCacheResidency(objectID, stripeID, stripe.version, chunk, metrics.DistributionChunkCacheCurrent, location, false) | 監査 PASS: non-nil payload の実在時だけ enqueue。bootstrap seed と eviction を回帰テストで確認 |
+| pkg/distribution/evict_chunk_payload_cache.go:106 | EvictChunkPayloadCache | d.enqueueChunkCacheResidency(objectID, stripeID, stripe.version, no, metrics.DistributionChunkCacheCurrent, location, false) | 監査 PASS: non-nil payload の実在時だけ enqueue。bootstrap seed と eviction を回帰テストで確認 |
+| pkg/distribution/evict_chunk_payload_cache.go:120 | EvictChunkPayloadCache | d.enqueueChunkCacheResidency(key.objectID, key.stripeID, versionID, no, metrics.DistributionChunkCacheVersion, location, false) | 監査 PASS: non-nil payload の実在時だけ enqueue。bootstrap seed と eviction を回帰テストで確認 |
+| pkg/distribution/write_stripe.go:152 | writeStripeLocked | d.enqueueChunkCacheResidency(request.ObjectID, request.StripeID, version, chunk, metrics.DistributionChunkCacheVersion, location, false) | 監査 PASS: non-nil payload の実在時だけ enqueue。bootstrap seed と eviction を回帰テストで確認 |
+| pkg/distribution/write_stripe.go:188 | writeStripeLocked | d.enqueueChunkCacheResidency(request.ObjectID, request.StripeID, version, chunk, metrics.DistributionChunkCacheVersion, location, false) | 監査 PASS: non-nil payload の実在時だけ enqueue。bootstrap seed と eviction を回帰テストで確認 |
+| pkg/distribution/write_stripe.go:263 | writeStripeLocked | d.enqueueChunkCacheResidency(request.ObjectID, request.StripeID, version, chunk, metrics.DistributionChunkCacheVersion, location, false) | 監査 PASS: non-nil payload の実在時だけ enqueue。bootstrap seed と eviction を回帰テストで確認 |## 3. Distribution: 旧集計イベントの呼び出し元
 
 | 呼び出し元 | 関数 | 呼び出し式 | 初期判定 |
 |---|---|---|---|
@@ -278,7 +275,7 @@ Directory entry の producer はこの一覧から除外し、Section 24 の ide
 
 ## 16. 状態変更に対して追加が必要なイベント契約
 
-5種類のイベント契約は spec/metrics_domains.cue に定義済みで fixture も追加済み。Go event type / producer / reducer / semantic test は未実装。既存の membership event があることを理由に PASS にしない。
+5種類のイベント契約は spec/metrics_domains.cue の定義に加え、Go event type / producer / reducer / bootstrap seed / semantic test まで実装・検証済み。現行 mutation-site 対応の判定は Section 18.3 を正とする。
 
 | 必要イベント | 発行すべき状態変更箇所 | 最小 payload | reducer が保持・更新するもの |
 |---|---|---|---|
@@ -287,7 +284,7 @@ Directory entry の producer はこの一覧から除外し、Section 24 の ide
 | DistributionVersionMissingChanged | missing map 追加・削除：markChunkMissing、markChunkPresent、repairStripe、removeObjectFileLocked、removePhysicalCleanupLocationLocked | ObjectID, StripeID, Version, ChunkIndex, Missing | MissingChunkIndexes / MissingChunkCount |
 | DistributionVersionClassificationChanged | invalid / recoverable 更新：New、markStripeUnrecoverableLocked、ReadStripe、repairStripe、removeObjectFileLocked、removeWriteStartVersion | ObjectID, StripeID, Version, Invalid, Recoverable | Recoverable / Unrecoverable / Incomplete Version counts |
 | DistributionStripeClassificationChanged | Current Stripe 選択 Version・Corrupted・Recoverable 分類の変更：selectStripeVersionLocked、commitStripeSetSelectionLocked、ReadStripe、repairStripe | ObjectID, StripeID, present, Version, Recoverable, Corrupted | Current Stripe detail と Stripe classification counts |
-| DistributionObjectIndexChanged(Present=false) | selectStripeVersionLocked が最後の Stripe を削除して d.objects の Object key も削除する分岐 | ObjectID, Present=false | ObjectIndexEntries の減算。現状イベントなし |
+| DistributionObjectIndexChanged(Present=false) | selectObjectVersionsLocked の旧 Object map 撤去、selectStripeVersionLocked の最終 Stripe 撤去、removeObjectFileLocked の最終 Current Stripe 撤去、deleteObjectPhysicalData | ObjectID, Present=false | ObjectIndexEntries の減算。removeObjectFileLocked は空 map を残さず ObjectIndexChanged(false) を発行する。回帰テストで reducer aggregate と source map の双方を確認 |
 
 既存の DistributionCurrentStripeChanged は current Stripe map membership 専用。既存 Stripe の選択 Version や分類値の更新を代替しない。DistributionVersionMembershipChanged も Version map membership 専用で、Version detail の内容変更を代替しない。
 
@@ -320,16 +317,15 @@ Directory entry の producer はこの一覧から除外し、Section 24 の ide
 
 ReadStripe の markChunkPresent は物理 read が成功し既存 Missing を解除した事実を検知できる境界。Missing が存在した場合は PhysicalFileRestored も同じ確定境界から発行する。repairStripe の FileKey inventory event は既存 Missing の復旧と新規登録を混同せず、実際の旧 inventory 状態に応じて選択する。
 
-## 18. 未完了の監査項目
+## 18. 監査記録と残件
 
-- Operation / ReadError 以外の上記 producer について、状態変更箇所とイベント発行の順序・条件・payload 値を関数内の分岐単位で照合する。
-- Distribution の全 state write を Version / Current Stripe / Orphan / Cache residency / lock のイベント契約に対応付け、未対応 write をゼロにする。
-- captureObjectMetricsLocked の全呼び出しは差分イベントへ置換し、runtime 経路から撤去済み。
-- startup seed は runtime mutation と分離し、同一の retained record を構築する。
-- Orchestration / IO / Management の全61 Operation wrapper 呼び出し元（Orchestration 26 / IO 7 / Management 28）について、全成功・失敗 exit path で一度だけ event が発行されることを確認済み（下記監査記録）。
-- Operation / ReadError producer について、exactly-once と lock 解放境界を検証する回帰テストを追加。その他 producer の event/reducer 対応テストは別ゲートで継続する。
-- Distribution New の初期 Integrity error 8 branch は pending counter に保持し、SetMetricsPublisher で一度だけ bootstrap event として seed する。
-- publishPhysicalFileRemoved は writeStripeLocked / CleanupPhysicalVersion / deletePhysicalLocation から呼ばれ、内部で Version chunks を走査して Missing/Present を再判定する。呼び出し元で確定した状態を payload として渡す契約に改める。
+- Distribution Version / Stripe / Orphan / Cache / Object index の全 source-map mutation site を関数・分岐単位で照合済み（Section 18.3）。各イベントの reducer effect、bootstrap seed、no-op 条件、実経路テストまで突合した。
+- `d.objects` の最終 Current Stripe 削除時に空 Object map が残る欠落を修正し、ObjectIndexChanged(false) を追加。Source map と reducer の ObjectIndexEntries / StripeIndexEntries がともに0になる回帰テストを追加。
+- SetMetricsPublisher は既存 non-nil chunk payload を Current / Version source 別に cache residency seed する。eviction / physical removal は実際に resident な payload の場合だけ removal event を enqueue する。
+- Runtime の Orphan 追加 mutation は存在せず、New の metadata scan を bootstrap seed する。Cache payload の通常追加 mutation も現行コードには存在せず、ReadStripe の decode bytes はローカルでのみ保持される。従って現状の CachedChunkCount は0が正しい。将来 cache map insertion を追加する場合はその境界で Present=true を発行する。
+- `VersionStateChanged(Present=false)` は Reducer 内でその Version の chunk / missing identity state も cascade delete する。Object 全削除で chunk ごとの削除 event を重複発行しない契約を確認。
+- `publishPhysicalFileRemoved` は呼び出し元で捕捉済みの `chunkLocation.missing` を使い、Version chunks の再走査をしない。
+- Orchestration / IO / Management の全61 Operation wrapper と Distribution の Operation / Chunk / Recovery / Integrity audit は上記のとおり完了。残る全体ゲートは Orchestration Runtime fact producer の mutation-site 突合等。
 - Distribution の catalogued Operation wrapper 13箇所（12 public operation + package-private `writeStripe` test helper）は、開始時 defer による success / error / early-return exactly-once を監査済み。Exported coordination helpers `PrepareWriteStart` / `ObjectWatermark` / `StripeIOIndexes` と `GetMetrics` は CUE operation catalog の対象外であり、operation 計測対象の契約を別途確定する。
 
 ### Operation / ReadError exactly-once audit (2026-12-27)
@@ -353,7 +349,23 @@ ReadStripe の markChunkPresent は物理 read が成功し既存 Missing を解
 
 - Management の public operation wrapper と status / inspection / background dispatch worker wrapper は、admission error・validation error・worker error を含むすべての exit path を開始時登録の completion defer で一度だけ記録する。GetMetrics 自身は Management / IO では対象外。Orchestration.GetMetrics の自己計測は現行契約どおり一回記録するが、全レイヤーでの対象範囲の不一致は Section 19 の別契約課題として残す。
 - Regression tests: IO 全7 operation の nil-context / error completion、Orchestration success + early error exactly-once、OperationCompleted Publish 時の Object lock 解放、ReadErrorObserved の Object lock 解放前保留と解除後 exactly-once、cancel / deadline 除外。
-- Scope: Operation / ReadError と Distribution Operation / Chunk / Recovery / Integrity producer の exactly-once / Publish 境界を監査。その他 Metrics state-fact producer の mutation-site 網羅性は完了扱いにしない。
+- Scope: Operation / ReadError、Distribution Operation / Chunk / Recovery / Integrity、および Distribution Version / Stripe / Orphan / Cache state-fact producer の mutation-site / reducer / bootstrap / test 対応を監査済み。Orchestration Runtime fact producer の網羅監査は未完了。
+
+### Distribution Version / Stripe / Orphan / Cache mutation-site audit (2026-12-27)
+
+| Source state / family | 全 mutation site と event 接続 | Bootstrap / no-op 契約 | 回帰検証 |
+|---|---|---|---|
+| `d.versions` / `versionKeysByObject` membership | `New` は metadata scan 中に構築し、Publisher 接続時に VersionMembershipChanged + VersionStateChanged を seed。`writeStripeLocked` の partial save / replacement / commit は membership add/remove と VersionStateChanged を発行。`removePhysicalCleanupLocationLocked` / `removeObjectFileLocked` / `deleteObjectPhysicalData` は Version record removal を発行。`removeVersionKeyLocked` は空 Version map の reverse index cleanup のみで、Metrics identity は Version membership event が所有。 | `VersionStateChanged(Present=false)` は Reducer 内で該当 Version の chunk / missing identity map も cascade delete するため、Object 全削除時に子ごとの重複 removal event は不要。duplicate membership は reducer no-op。 | write success / partial write / replacement、cleanup / physical delete、Object delete、bootstrap detail の既存 reducer tests。 |
+| Version chunk identity (`version.chunks`) | `New` / `SetMetricsPublisher` bootstrap seed。`writeStripeLocked` partial / committed write で add、retry / replacement で旧 identity remove。`repairStripe` は復旧 chunk add。`removePhysicalCleanupLocationLocked` / `removeObjectFileLocked` は単一 chunk remove。`deleteObjectPhysicalData` は親 VersionState removal による cascade delete。 | identity は ObjectID + StripeID + Version + ChunkIndex。FileKey が同じ repair retry は duplicate no-op。SizeBytes / FileKey replacement は event payload で更新。 | Version detail / RegisteredFileKeys の reducer tests、Read repair、physical removal、bootstrap seed。 |
+| Version missing identity (`version.missing`) | `markChunkMissing` / `markChunkPresent` は set membership が実際に変わる場合だけ発行。`repairStripe` / `removePhysicalCleanupLocationLocked` / `removeObjectFileLocked` は missing entry を削除する境界で発行。全 Version 削除は VersionState false の cascade。 | duplicate missing / absent clear は no-op。物理 read `os.ErrNotExist` の確定と decode failure（missing map を変更しない）を区別。 | recoverable missing / restoration / failed recovery tests、Version Missing detail tests。 |
+| Version classification | `New` の invalid / recoverable finalization は bootstrap state に含める。`writeStripeLocked` の VersionState event は metadata + initial classification を含む。`markStripeUnrecoverableLocked`、`repairStripe` 成功後の recoverable=true、`removeObjectFileLocked`、`removeWriteStartVersion` が分類変更境界。 | `VersionClassificationChanged` は Invalid / Recoverable が変化した時の delta。VersionState false は Version aggregate を cascade remove。 | classification reducer tests、ReadStripe recovery / failure、write-start cleanup tests。 |
+| Current Stripe membership / classification | `selectObjectVersionsLocked` は旧 Object / Stripe selection を clear し、`selectStripeVersionLocked` が再選択。`commitStripeSetSelectionLocked` は Stripe 0 commit 後の対象 Stripe selection を追加 / 置換。`ReadStripe` の corruption と `repairStripe` の corruption clear、`markStripeUnrecoverableLocked`、`removeObjectFileLocked` / `deleteObjectPhysicalData` の削除が分類・membership mutation。 | membership は CurrentStripeChanged、Version / Recoverable / Corrupted は StripeClassificationChanged。Version metadata と Current Stripe classification は別 identity fact。 | selection / write commit / missing & repair / physical delete / Object delete の summary + detail tests。 |
+| `d.objects` Object index | map 作成: `selectStripeVersionLocked`, `commitStripeSetSelectionLocked`; map 削除: `selectObjectVersionsLocked`, `selectStripeVersionLocked`, `removeObjectFileLocked`, `deleteObjectPhysicalData`。最終 Current Stripe 削除時に空 map を残していた `removeObjectFileLocked` を修正し、ObjectIndexChanged(false) と map delete を追加。 | ObjectIndexEntries は map key membership。Current Stripe 0件でも map key を残す状態は作らない。ObjectIndex / CurrentStripe event は各 map transition と一致。 | `TestDeletePhysicalLocationRemovesLastObjectAndStripeIndexes` が source map と reducer aggregate の双方を確認。Object delete / selection tests も維持。 |
+| Orphan identity (`d.orphans`) | append mutation は `New` の ListChunks metadata scan（invalid metadata / duplicate / incompatible entry）だけ。Publisher attach は `(DriveIndex, FileKey)` を seed。remove mutation は `removePhysicalCleanupLocationLocked`, `removeObjectFileLocked`, `deleteObjectPhysicalData`。 | Runtime の orphan add producer は存在しない。削除は source list から identity が実際に見つかった場合だけ OrphanChanged(false)。identity は DriveIndex + FileKey。 | startup orphan seed / cleanup / physical delete / Object delete の reducer detail tests。 |
+| Chunk cache residency (`chunkLocation.data`) | Shared-map payload の現行 runtime insertion site は存在しない。ReadStripe の decode payload はローカル `location` のみ、repair の metadata location は data=nil。`SetMetricsPublisher` は既存 non-nil Current / Version payload を source 別に seed。`EvictChunkPayloadCache`, `removePhysicalCleanupLocationLocked`, `removeObjectFileLocked`, `deleteObjectPhysicalData`, `writeStripeLocked` の removal helper は non-nil payload の場合だけ removal event を enqueue。 | Current / Version source identity は別々に保持。nil payload の removal は event を発行しない。現行 production path では cache count は0。将来の map insertion が導入された場合、その insertion boundary に Present=true を追加する。 | `TestSetMetricsPublisherSeedsExistingChunkCacheResidency` が pre-attach cache seed と eviction を確認。uncached physical delete が cache removal を発行しないことも確認。 |
+| Stripe lock identity count | `lockStripe` の first reference と final release だけで per-Object absolute count を更新。Publisher attach は既存 count を seed。 | 同じ Stripe lock identity の holder / waiter 数ではなく、Object 内の distinct active Stripe lock identity 数を計上。duplicate holder は追加計上しない。 | lock count transition / multi-lock deferral / race tests。 |
+
+**Audit verdict:** 対象 family の既存 mutation site は reducer-owned event / bootstrap seed に接続済み。実装欠落として確認した最終 Object index removal と cache bootstrap seed を修正・テスト済み。Cache の runtime insertion と Orphan の runtime insertion は source mutation 自体が存在しないため、存在しない producer を追加していない。
 
 ## 19. Metrics API 自身の operation event 扱い
 
@@ -440,10 +452,10 @@ Sections 8–14 の呼び出し元一覧を、Metrics event の意味と payload
 
 ### 網羅性の現状判定
 
-- Distribution: Operation / Chunk / Recovery / Integrity event の全 callsite・outcome exactly-once と Publish lock boundary は Section 18 で監査済み。その他の Version / Stripe / Orphan / Cache state-fact producer は mutation-site / payload / reducer / no-op 条件の網羅照合が継続。
+- Distribution: Operation / Chunk / Recovery / Integrity event の全 callsite・outcome exactly-once と Publish lock boundary、および Version / Stripe / Orphan / Cache state-fact producer の mutation-site / payload / reducer / no-op 条件を Section 18 で監査済み。
 - Orchestration / IO / Management: Operation / ReadError producer の全 public wrapper exit path、exactly-once、owner Object lock 解放後の Publish を監査済み（Section 18）。他の runtime fact producer は mutation site と event source の完全突合が残る。
-- Distribution Operation / Chunk / Recovery / Integrity exactly-once は上記監査記録の範囲で PASS。Distribution のその他の state-fact producer の mutation-site / payload / reducer / test 網羅監査は継続。
-- よって Operation / ReadError / Distribution Operation・Chunk・Recovery・Integrity family の監査完了を全 producer 網羅性 PASS と読み替えない。残件は Distribution の他 state-fact family と Orchestration Runtime fact の source-state write / callsite ledger 突合。
+- Distribution Operation / Chunk / Recovery / Integrity exactly-once、および Version / Stripe / Orphan / Cache state-fact mutation-site audit は上記監査記録の範囲で PASS。
+- よって Distribution family の監査完了を全レイヤーの producer 網羅性 PASS と読み替えない。残件は Orchestration Runtime fact の source-state write / callsite ledger 突合。
 
 
 ## 23. Distribution 移行実績と残件
@@ -461,10 +473,10 @@ Sections 8–14 の呼び出し元一覧を、Metrics event の意味と payload
 ### 未完了
 
 - Orchestration runtime はまだ `updateRuntimeSource` / `RuntimeContributionEvent` を使い、producer が source contribution を計算している。source identity facts への移行が必要。
-- Orchestration Stripe Cache / StripeCacheLock / ZeroStripeRange は source mutation 境界の fact event へ移行済み。ZeroStripeRange は Object ごとの range identity set を Reducer が保持し、通常更新時の全 range 再走査を行わない。
-- Cleanup candidate は source 側で候補集合・合計値を再構築し、置換 contribution を発行している。file identity / bytes facts へ分解する必要がある。
-- IO / Management / Orchestration の Operation / ReadError wrapper exactly-once 監査は Section 18 のとおり完了。Distribution のその他 state-fact producer と Orchestration Runtime fact の mutation-site / payload / reducer / test 網羅監査は残る。
-- したがって全レイヤーの producer 網羅性は未完了。Distribution のみ移行済みと判定する。
+- Orchestration Stripe Cache / StripeCacheLock / ZeroStripeRange、DeletionQueue / WritebackQueue、ProtectedObject / InitializationWarning は source mutation 境界の identity fact event へ移行済み。ZeroStripeRange は Object ごとの range identity set を Reducer が保持し、通常更新時の全 range 再走査を行わない。
+- Cleanup candidate は FileKey identity facts に移行済み。Producer / Reducer の FileKey set、Object reverse index、per-key revision、(DriveIndex, Method) group index で差分更新する。
+- IO / Management / Orchestration の Operation / ReadError wrapper exactly-once 監査と Distribution の全対象 state-fact mutation-site 監査は Section 18 のとおり完了。Orchestration Runtime fact の mutation-site / payload / reducer / test 網羅監査は残る。
+- したがって全レイヤーの producer 網羅性は未完了。Distribution の対象 producer family は移行・監査済み、Orchestration Runtime fact は移行途上と判定する。
 
 ## 24. Orchestration mutation / Producer 突合チェックポイント (2026-12-26)
 

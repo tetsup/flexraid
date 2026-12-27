@@ -442,6 +442,36 @@ import "list"
 			detectionPoint: "Chunk operation completion"
 			sourceIdentity: "Distribution.ChunkOperationKind"
 		}
+		"distribution-stripe-lock-count-changed": #MetricsDomainMutation & {
+			eventKind:      "distribution-stripe-lock-count-changed"
+			publisher:      "Distribution.lockStripe first lock identity and final release; SetMetricsPublisher bootstrap seed"
+			detectionPoint: "One distinct Stripe lock identity enters or leaves an Object's active lock set"
+			sourceIdentity: "Distribution.ObjectID+StripeID lock identity"
+		}
+		"distribution-orphan-changed": #MetricsDomainMutation & {
+			eventKind:      "distribution-orphan-changed"
+			publisher:      "Distribution.New metadata scan bootstrap; CleanupPhysicalVersion, deletePhysicalLocation, and deleteObjectPhysicalData removals"
+			detectionPoint: "One (DriveIndex, FileKey) orphan identity enters or leaves the retained orphan inventory"
+			sourceIdentity: "Distribution.DriveIndex+FileKey"
+		}
+		"distribution-current-stripe-changed": #MetricsDomainMutation & {
+			eventKind:      "distribution-current-stripe-changed"
+			publisher:      "Distribution.selectObjectVersionsLocked, selectStripeVersionLocked, commitStripeSetSelectionLocked, removeObjectFileLocked, and deleteObjectPhysicalData; SetMetricsPublisher seed"
+			detectionPoint: "One (ObjectID, StripeID) current selection enters or leaves d.objects"
+			sourceIdentity: "Distribution.ObjectID+StripeID"
+		}
+		"distribution-object-index-changed": #MetricsDomainMutation & {
+			eventKind:      "distribution-object-index-changed"
+			publisher:      "Distribution.selectObjectVersionsLocked, selectStripeVersionLocked, commitStripeSetSelectionLocked, removeObjectFileLocked, and deleteObjectPhysicalData; SetMetricsPublisher seed"
+			detectionPoint: "One Object key enters or leaves d.objects"
+			sourceIdentity: "Distribution.ObjectID"
+		}
+		"distribution-chunk-cache-residency-changed": #MetricsDomainMutation & {
+			eventKind:      "distribution-chunk-cache-residency-changed"
+			publisher:      "SetMetricsPublisher seeds non-nil chunk payloads; EvictChunkPayloadCache and physical removal evict resident payloads"
+			detectionPoint: "One current/version chunk payload becomes or ceases to be resident"
+			sourceIdentity: "Distribution.ObjectID+StripeID+Version+ChunkIndex+Source"
+		}
 
 		"distribution-version-state-changed": #MetricsDomainMutation & {
 			eventKind:      "distribution-version-state-changed"

@@ -58,7 +58,7 @@ flowchart TB
   A --> PH[applyInventoryEvent + version/stripe summary delta]
 ~~~
 
-**現状の重要な境界:** Distribution の summary と IncludeDetails は Version / Chunk / Missing / Stripe fact events から Reducer が保持する状態を参照する。Orchestration の Object map / Header map は identity fact event と Reducer retained set に移行済み。Directory entry は ParentID + Name index を持つ identity fact event に移行済み。Symlink target は ObjectID + target-length fact event に移行済み。cache / queue / protection / warning / cleanup candidate は RuntimeContribution patch が残り、Producer の source-fact 化が未完了。
+**現状の重要な境界:** Distribution の summary と IncludeDetails は Version / Chunk / Missing / Stripe / Orphan / Cache fact events から Reducer が保持する状態を参照する。Orchestration の Object map / Header map、Directory entry、Symlink target、ProtectedObject、InitializationWarning、DeletionQueue / WritebackQueue、Stripe Cache、ZeroStripeRange、CleanupCandidate は identity / source-fact event と Reducer retained set に移行済み。Orchestration の残存 RuntimeMemory source は引き続き RuntimeContribution patch を使い、producer の source-fact 化が未完了。
 
 ## Orchestration.GetMetrics
 
@@ -89,12 +89,12 @@ flowchart TB
 
 | API leaf fields | Reducer state / handler | Event fact | Producer / seed |
 |---|---|---|---|
-| CacheMemory.ObjectIndexEntries | distribution cache object identity set; applyDistributionObjectIndexLocked | ObjectIndexAdded / ObjectIndexRemoved | selectObjectVersionsLocked, selectStripeVersionLocked, commitStripeSetSelectionLocked, deleteObjectPhysicalData; seed: SetMetricsPublisher |
+| CacheMemory.ObjectIndexEntries | distribution cache object identity set; applyDistributionObjectIndexLocked | ObjectIndexAdded / ObjectIndexRemoved | selectObjectVersionsLocked, selectStripeVersionLocked, commitStripeSetSelectionLocked, removeObjectFileLocked (last current Stripe), deleteObjectPhysicalData; seed: SetMetricsPublisher |
 | CacheMemory.StripeIndexEntries | current Stripe identity set; applyDistributionCurrentStripeLocked | CurrentStripeAdded / CurrentStripeRemoved | selectObjectVersionsLocked, selectStripeVersionLocked, commitStripeSetSelectionLocked, deleteObjectPhysicalData, removeObjectFileLocked; seed: SetMetricsPublisher |
 | CacheMemory.VersionIndexEntries | Version identity set; applyDistributionVersionMembershipLocked | VersionAdded / VersionRemoved | writeStripeLocked, removePhysicalCleanupLocationLocked, removeObjectFileLocked, deleteObjectPhysicalData; seed: SetMetricsPublisher |
 | CacheMemory.OrphanChunkEntries; Stripes.OrphanChunkCount; OrphanChunks[]; OrphanChunksByDrive[] | orphan identity map + drive/object aggregates; applyDistributionOrphanLocked | OrphanAdded / OrphanRemoved | CleanupPhysicalVersion, deletePhysicalLocation, deleteObjectPhysicalData; seed: SetMetricsPublisher |
 | CacheMemory.StripeLockEntries | per-Object active lock count; replaceDistributionStripeLockCountLocked | StripeLockAcquired / StripeLockReleased | lockStripe acquire/release; seed: SetMetricsPublisher |
-| CacheMemory.CachedChunkCount / CachedChunkBytes | cache residency identity map; applyDistributionChunkCacheResidencyLocked | CachedChunkEntered / CachedChunkReplaced / CachedChunkEvicted | enqueueChunkCacheResidency callers: writeStripeLocked, removePhysicalCleanupLocationLocked, removeObjectFileLocked, deleteObjectPhysicalData, EvictChunkPayloadCache; seed: SetMetricsPublisher |
+| CacheMemory.CachedChunkCount / CachedChunkBytes | cache residency identity map; applyDistributionChunkCacheResidencyLocked | CachedChunkEntered / CachedChunkReplaced / CachedChunkEvicted | SetMetricsPublisher seeds existing non-nil current/version payloads; removePhysicalCleanupLocationLocked, removeObjectFileLocked, deleteObjectPhysicalData, EvictChunkPayloadCache emit removal only for resident payloads. No production path currently inserts decoded payloads into shared chunk maps; ReadStripe keeps decoded bytes local. |
 | Stripes.ObjectCount / StripeCount | Reducer: Object/Stripe source-reference sets with reference counts | Events: DistributionObjectIndexChanged, DistributionCurrentStripeChanged, DistributionVersionMembershipChanged, DistributionOrphanChanged | Producers: selectObjectVersionsLocked, selectStripeVersionLocked, writeStripeLocked, cleanup/delete mutation sites; reducer changes parent counts only on reference-count 0↔1 |
 | Stripes.RecoverableStripeCount / UnrecoverableStripeCount / CorruptedStripeCount | Reducer: per-Stripe selected/current classification map | Event: DistributionStripeClassificationChanged | Producers: SetMetricsPublisher seed, selectStripeVersionLocked, commitStripeSetSelectionLocked, markStripeUnrecoverableLocked, repairStripe, physical removal; replacement is O(1) per Stripe |
 | Stripes.RecoverableVersionCount / UnrecoverableVersionCount / IncompleteVersionCount / MissingChunkCount | Reducer: per-Version metadata, registered chunk identity map, missing-index set and retained prior classification | Events: DistributionVersionStateChanged, DistributionVersionChunkChanged, DistributionVersionMissingChanged, DistributionVersionClassificationChanged | Producers: writeStripeLocked, markChunkMissing, markChunkPresent, repairStripe, cleanup/delete mutation sites; each event adjusts only the target Version contribution |
@@ -168,15 +168,15 @@ For each API leaf, a complete path requires: source-of-truth field; exact reduce
 The source inventory metrics-event-producer-inventory.md is a callsite ledger, not a dependency graph. Its callsite total must not be interpreted as the number of logical operations or event kinds.
 
 Current confirmed gaps to close before producer implementation:
-1. Distribution Version / Chunk / Missing / Classification detail path is connected and reducer-backed; the old whole-Object replacement path is removed.
-2. Orchestration runtime producers still compute and publish RuntimeContribution patches; replace them with identity/source-fact events. File cache and cleanup candidate paths also still rescan source state.
+1. Distribution Version / Chunk / Missing / Classification / Current Stripe detail path is connected and reducer-backed; the old whole-Object replacement path is removed.
+2. Orchestration RuntimeMemory still has source-computed RuntimeContribution producers. Migrate those remaining source fields to identity/source-fact events; Object/Header/Directory/Symlink/Protection/Warning/Queue/StripeCache/ZeroStripeRange/CleanupCandidate facts are already migrated.
 3. Distribution `captureObjectMetricsLocked` and `DistributionStripeContributionChanged` have been removed. Version and Stripe facts feed reducer-owned retained state; detail responses read that state instead of rescanning Distribution maps. This edge is closed.
-4. Distribution markChunkPresent / markChunkMissing / repairStripe now emit explicit chunk and missing transitions, including restoration vs insertion. This edge is closed.
-5. Distribution selectStripeVersionLocked publishes current selection/classification and final Object index removal when the last Stripe is deleted. This edge is closed.
+4. Distribution markChunkPresent / markChunkMissing / repairStripe emit explicit chunk and missing transitions, including restoration vs insertion. This edge is closed.
+5. Distribution current selection/classification and Object index transitions are emitted by selection/commit and deletion paths. The last-current-Stripe deletion in removeObjectFileLocked removes the empty d.objects key and emits ObjectIndexChanged(Present=false); this edge is closed and tested against reducer aggregates.
 6. New-time integrity errors are retained before publisher connection and seeded on connection. This edge is closed.
 7. Physical-file removal carries known present/missing prior state from the mutation boundary; it does not scan sibling chunks to infer it. This edge is closed.
-8. Orchestration initialization warning resolution and protected-object removal producers need explicit branch-level mapping.
-9. Orchestration / IO / Management producer paths still require complete branch-level payload and lock-boundary audit; Reducer must not call back into source owners.
+8. Orchestration initialization warning resolution and protected-object removal have no runtime mutation sites in the current implementation; the repository-wide mutation search confirmed only bootstrap/add producers. No artificial removal producer is required.
+9. Orchestration / IO / Management Operation and ReadError wrappers have branch-level exactly-once and lock-boundary tests. Remaining producer coverage is Orchestration RuntimeContribution source mutation mapping; Reducer must not call back into source owners.
 
 ## Validation state
 
