@@ -36,12 +36,12 @@ type SetAttrResponse struct{}
 // setattr for path-based operations without an open file description.
 func (layer *Orchestration) SetAttr(request SetAttrRequest) (response SetAttrResponse, err error) {
 	started := time.Now()
+	defer func() { layer.recordOperation("SetAttr", started, err) }()
 	group, lockErr := layer.lockFileObjectsWithModes(request.ObjectID, objectLockShared, objectLockExclusive)
 	if lockErr != nil {
 		return response, lockErr
 	}
 	defer group.Unlock()
-	defer func() { layer.recordOperation("SetAttr", started, err) }()
 	return layer.setAttrLocked(request, group)
 }
 

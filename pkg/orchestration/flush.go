@@ -148,20 +148,21 @@ type FsyncResponse struct{ PersistedStripes uint32 }
 
 func (o *Orchestration) Fsync(r FsyncRequest) (response FsyncResponse, err error) {
 	started := time.Now()
-	group, lockErr := o.lockHandleObject(r.Handle, objectLockExclusive)
-	if lockErr != nil {
-		return response, lockErr
-	}
 	objectID := ""
-	if r.Handle != nil && r.Handle.runtimeFile != nil {
-		objectID = r.Handle.runtimeFile.objectID.String()
-	}
 	defer func() {
 		o.recordOperationWithMetadata("Fsync", started, err, shared.TraceMetadata{ObjectID: objectID})
 		if err != nil && o.logger != nil {
 			o.logger.Error("file fsync failed", "object_id", objectID, "error", err)
 		}
 	}()
+	group, lockErr := o.lockHandleObject(r.Handle, objectLockExclusive)
+	if lockErr != nil {
+		return response, lockErr
+	}
+	if r.Handle != nil && r.Handle.runtimeFile != nil {
+		objectID = r.Handle.runtimeFile.objectID.String()
+	}
+
 	defer group.Unlock()
 	return o.fsyncLocked(r, group)
 }

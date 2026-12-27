@@ -54,12 +54,12 @@ type OpenResponse struct {
 
 func (layer *Orchestration) Open(request OpenRequest) (response OpenResponse, err error) {
 	started := time.Now()
+	defer func() { layer.recordOperation("Open", started, err) }()
 	group, lockErr := layer.lockFileObjects(request.ObjectID, objectLockShared)
 	if lockErr != nil {
 		return response, lockErr
 	}
 	defer group.Unlock()
-	defer func() { layer.recordOperation("Open", started, err) }()
 	return layer.openLocked(request)
 }
 

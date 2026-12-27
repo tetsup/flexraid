@@ -20,12 +20,12 @@ type TruncateResponse struct{}
 
 func (layer *Orchestration) Truncate(request TruncateRequest) (response TruncateResponse, err error) {
 	started := time.Now()
+	defer func() { layer.recordOperation("Truncate", started, err) }()
 	group, lockErr := layer.lockFileObjectsWithModes(request.ObjectID, objectLockShared, objectLockExclusive)
 	if lockErr != nil {
 		return response, lockErr
 	}
 	defer group.Unlock()
-	defer func() { layer.recordOperation("Truncate", started, err) }()
 	return layer.truncateLocked(request, group)
 }
 

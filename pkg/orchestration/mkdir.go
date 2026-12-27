@@ -25,12 +25,12 @@ type MkdirResponse struct {
 // Mkdir creates and persists a Directory before publishing it in its parent.
 func (layer *Orchestration) Mkdir(request MkdirRequest) (response MkdirResponse, err error) {
 	started := time.Now()
+	defer func() { layer.recordOperation("Mkdir", started, err) }()
 	group, lockErr := layer.lockObjects(objectLockMemberRequest{id: request.ParentID, mode: objectLockExclusive})
 	if lockErr != nil {
 		return response, lockErr
 	}
 	defer group.Unlock()
-	defer func() { layer.recordOperation("Mkdir", started, err) }()
 	return layer.mkdirLocked(request, group)
 }
 

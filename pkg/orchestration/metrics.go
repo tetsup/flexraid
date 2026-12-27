@@ -157,9 +157,16 @@ func (layer *Orchestration) updateRuntimeSource(sourceID string, mutationID metr
 	}
 }
 
-// enqueueRuntimeFactEventLocked appends an immutable identity fact while the
-// mutation owner's map lock is still held. The Object lock group drains only after all owner locks are released.
+// enqueueRuntimeFactEventLocked captures an immutable source fact while its
+// mutation owner lock is held. The Object lock group dispatches it after unlock.
 func (layer *Orchestration) enqueueRuntimeFactEventLocked(event metrics.Event) {
+	layer.enqueueRuntimeMetricsEvent(event)
+}
+
+// enqueueRuntimeMetricsEvent appends an immutable event to the FIFO pending
+// queue. Dispatch is coordinated separately so active Object lock groups can
+// defer publication until every owner lock has been released.
+func (layer *Orchestration) enqueueRuntimeMetricsEvent(event metrics.Event) {
 	if layer.metrics == nil || event == nil {
 		return
 	}
@@ -329,10 +336,9 @@ func (layer *Orchestration) recordReadError(objectID shared.ObjectID, err error)
 	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return
 	}
-	errorType := metricErrorType(err)
-	layer.publishMetricsEvent(context.Background(), metrics.ReadErrorObserved{
-		ObjectID: objectID, ErrorType: errorType,
-	})
+	event := metrics.ReadErrorObserved{ObjectID: objectID, ErrorType: metricErrorType(err)}
+	layer.enqueueRuntimeMetricsEvent(event)
+	layer.dispatchPendingRuntimeMetricsEvents()
 }
 
 func metricErrorType(err error) string {

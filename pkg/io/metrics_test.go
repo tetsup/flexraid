@@ -246,3 +246,43 @@ func TestGetMetricsReadsSharedReducerPerDriveAndDeduplicatesFileKeys(t *testing.
 		t.Fatal(err)
 	}
 }
+
+func TestPublicOperationsReportNilContextAsOneFailure(t *testing.T) {
+	layer := newTestLayer(t, t.TempDir())
+	queue := attachIOMetricsReducer(t, layer)
+	key := testFileKey(0)
+
+	if _, err := layer.Read(ReadRequest{Key: key}); err == nil {
+		t.Fatal("Read with nil context succeeded")
+	}
+	if _, err := layer.Write(WriteRequest{Key: key, Data: []byte("data")}); err == nil {
+		t.Fatal("Write with nil context succeeded")
+	}
+	if _, err := layer.Delete(DeleteRequest{Key: key}); err == nil {
+		t.Fatal("Delete with nil context succeeded")
+	}
+	if _, err := layer.ListChunks(ListChunksRequest{Callback: func(ScanEntry) error { return nil }}); err == nil {
+		t.Fatal("ListChunks with nil context succeeded")
+	}
+	if _, err := layer.ScanHeaders(ScanHeadersRequest{Callback: func(ScanEntry) error { return nil }}); err == nil {
+		t.Fatal("ScanHeaders with nil context succeeded")
+	}
+	if _, err := layer.Preserve(PreserveRequest{Key: key}); err == nil {
+		t.Fatal("Preserve with nil context succeeded")
+	}
+	if _, err := layer.Sync(SyncRequest{Key: key}); err == nil {
+		t.Fatal("Sync of missing file succeeded")
+	}
+
+	waitIOMetricsReducer(t, queue)
+	got, err := layer.GetMetrics(GetMetricsRequest{Context: context.Background()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, operation := range metricOperations {
+		value := got.Operations[operation]
+		if value.SuccessCount != 0 || value.FailureCount != 1 || value.Recent.ProcessedCount != 1 || value.Recent.FailureCount != 1 {
+			t.Errorf("%s nil-context metrics = %+v, want exactly one failure", operation, value)
+		}
+	}
+}

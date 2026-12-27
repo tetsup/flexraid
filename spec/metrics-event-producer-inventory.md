@@ -177,99 +177,94 @@ Directory entry の producer はこの一覧から除外し、Section 24 の ide
 
 | 呼び出し元 | 関数 | 呼び出し式 | 初期判定 |
 |---|---|---|---|
-| pkg/orchestration/cleanup.go:70 | cleanup | defer func() { layer.recordOperation("Cleanup", started, err) }() | 発行あり・意味確認待ち |
-| pkg/orchestration/create.go:30 | Create | defer func() { layer.recordOperation("Create", started, err) }() | 発行あり・意味確認待ち |
-| pkg/orchestration/evict_clean_stripe_cache.go:30 | EvictCleanStripeCache | defer func() { layer.recordOperation("EvictCleanStripeCache", started, err) }() | 発行あり・意味確認待ち |
-| pkg/orchestration/flush.go:32 | Flush | defer func() { o.recordOperation("Flush", started, err) }() | 発行あり・意味確認待ち |
-| pkg/orchestration/getattr.go:44 | GetAttr | defer func() { layer.recordOperation("GetAttr", started, err) }() | 発行あり・意味確認待ち |
-| pkg/orchestration/inspect_namespace.go:59 | InspectNamespace | defer func() { layer.recordOperation("InspectNamespace", started, err) }() | 発行あり・意味確認待ち |
-| pkg/orchestration/link.go:42 | Link | layer.recordOperation("Link", started, err) | 発行あり・意味確認待ち |
-| pkg/orchestration/lookup.go:35 | Lookup | defer func() { layer.recordOperation("Lookup", started, err) }() | 発行あり・意味確認待ち |
-| pkg/orchestration/metrics.go:362 | GetMetrics | defer func() { layer.recordOperation("GetMetrics", started, err) }() | 発行あり・意味確認待ち |
-| pkg/orchestration/mkdir.go:34 | Mkdir | defer func() { layer.recordOperation("Mkdir", started, err) }() | 発行あり・意味確認待ち |
-| pkg/orchestration/open.go:62 | Open | defer func() { layer.recordOperation("Open", started, err) }() | 発行あり・意味確認待ち |
-| pkg/orchestration/open.go:149 | Release | defer func() { layer.recordOperation("Release", started, err) }() | 発行あり・意味確認待ち |
-| pkg/orchestration/orchestration.go:35 | SetCleanupPermissionStore | defer func() { layer.recordOperation("SetCleanupPermissionStore", started, err) }() | 発行あり・意味確認待ち |
-| pkg/orchestration/read.go:36 | Read | defer func() { layer.recordOperation("Read", started, err) }() | 発行あり・意味確認待ち |
-| pkg/orchestration/readdir.go:35 | ReadDir | defer func() { layer.recordOperation("ReadDir", started, err) }() | 発行あり・意味確認待ち |
-| pkg/orchestration/readlink.go:33 | ReadLink | defer func() { layer.recordOperation("ReadLink", started, err) }() | 発行あり・意味確認待ち |
-| pkg/orchestration/rename.go:40 | Rename | layer.recordOperation("Rename", started, err) | 発行あり・意味確認待ち |
-| pkg/orchestration/rmdir.go:32 | Rmdir | defer func() { layer.recordOperation("Rmdir", started, err) }() | 発行あり・意味確認待ち |
-| pkg/orchestration/setattr.go:45 | SetAttr | defer func() { layer.recordOperation("SetAttr", started, err) }() | 発行あり・意味確認待ち |
-| pkg/orchestration/statfs.go:38 | StatFs | defer func() { layer.recordOperation("StatFs", started, err) }() | 発行あり・意味確認待ち |
-| pkg/orchestration/symlink.go:37 | Symlink | defer func() { layer.recordOperation("Symlink", started, err) }() | 発行あり・意味確認待ち |
-| pkg/orchestration/truncate.go:29 | Truncate | defer func() { layer.recordOperation("Truncate", started, err) }() | 発行あり・意味確認待ち |
-| pkg/orchestration/unlink.go:32 | Unlink | layer.recordOperation("Unlink", started, err) | 発行あり・意味確認待ち |
-| pkg/orchestration/writeback.go:70 | WritebackNext | defer func() { layer.recordOperation("WritebackNext", started, err) }() | 発行あり・意味確認待ち |
-| pkg/io/delete.go:26 | Delete | layer.recordOperation(OperationDelete, started, err, 0) | 発行あり・意味確認待ち |
-| pkg/io/list_chunks.go:23 | ListChunks | layer.recordOperation(OperationListChunks, started, err, readErrors) | 発行あり・意味確認待ち |
-| pkg/io/preserve.go:32 | Preserve | layer.recordOperation(OperationPreserve, started, err, 0) | 発行あり・意味確認待ち |
-| pkg/io/read.go:27 | Read | layer.recordOperation(OperationRead, started, err, readErrors) | 発行あり・意味確認待ち |
-| pkg/io/scan_headers.go:22 | ScanHeaders | layer.recordOperation(OperationScanHeaders, started, err, readErrors) | 発行あり・意味確認待ち |
-| pkg/io/sync.go:26 | Sync | layer.recordOperation(OperationSync, started, err, 0) | 発行あり・意味確認待ち |
-| pkg/io/write.go:34 | Write | layer.recordOperation(OperationWrite, started, err, 0) | 発行あり・意味確認待ち |
-| pkg/management/evict_clean_stripe_cache.go:20 | EvictCleanStripeCache | defer func() { layer.recordOperation("EvictCleanStripeCache", started, err) }() | 発行あり・意味確認待ち |
-| pkg/management/management.go:203 | Cleanup | defer func() { layer.recordOperation("Cleanup", started, err) }() | 発行あり・意味確認待ち |
-| pkg/management/management.go:218 | Create | defer func() { layer.recordOperation("Create", started, err) }() | 発行あり・意味確認待ち |
-| pkg/management/management.go:233 | Flush | defer func() { layer.recordOperation("Flush", started, err) }() | 発行あり・意味確認待ち |
-| pkg/management/management.go:248 | Fsync | defer func() { layer.recordOperation("Fsync", started, err) }() | 発行あり・意味確認待ち |
-| pkg/management/management.go:263 | GetAttr | defer func() { layer.recordOperation("GetAttr", started, err) }() | 発行あり・意味確認待ち |
-| pkg/management/management.go:278 | Link | defer func() { layer.recordOperation("Link", started, err) }() | 発行あり・意味確認待ち |
-| pkg/management/management.go:293 | Lookup | defer func() { layer.recordOperation("Lookup", started, err) }() | 発行あり・意味確認待ち |
-| pkg/management/management.go:308 | Mkdir | defer func() { layer.recordOperation("Mkdir", started, err) }() | 発行あり・意味確認待ち |
-| pkg/management/management.go:323 | Open | defer func() { layer.recordOperation("Open", started, err) }() | 発行あり・意味確認待ち |
-| pkg/management/management.go:338 | Release | defer func() { layer.recordOperation("Release", started, err) }() | 発行あり・意味確認待ち |
-| pkg/management/management.go:353 | Read | defer func() { layer.recordOperation("Read", started, err) }() | 発行あり・意味確認待ち |
-| pkg/management/management.go:368 | ReadDir | defer func() { layer.recordOperation("ReadDir", started, err) }() | 発行あり・意味確認待ち |
-| pkg/management/management.go:383 | ReadLink | defer func() { layer.recordOperation("ReadLink", started, err) }() | 発行あり・意味確認待ち |
-| pkg/management/management.go:398 | Rename | defer func() { layer.recordOperation("Rename", started, err) }() | 発行あり・意味確認待ち |
-| pkg/management/management.go:413 | Rmdir | defer func() { layer.recordOperation("Rmdir", started, err) }() | 発行あり・意味確認待ち |
-| pkg/management/management.go:428 | SetAttr | defer func() { layer.recordOperation("SetAttr", started, err) }() | 発行あり・意味確認待ち |
-| pkg/management/management.go:443 | StatFs | defer func() { layer.recordOperation("StatFs", started, err) }() | 発行あり・意味確認待ち |
-| pkg/management/management.go:458 | Symlink | defer func() { layer.recordOperation("Symlink", started, err) }() | 発行あり・意味確認待ち |
-| pkg/management/management.go:473 | Truncate | defer func() { layer.recordOperation("Truncate", started, err) }() | 発行あり・意味確認待ち |
-| pkg/management/management.go:488 | Unlink | defer func() { layer.recordOperation("Unlink", started, err) }() | 発行あり・意味確認待ち |
-| pkg/management/management.go:503 | Write | defer func() { layer.recordOperation("Write", started, err) }() | 発行あり・意味確認待ち |
-| pkg/management/orchestration_cleanup_worker.go:38 | RunUnit | defer func() { layer.recordOperation("OrchestrationCleanup", started, err) }() | 発行あり・意味確認待ち |
-| pkg/management/orchestration_writeback_worker.go:46 | RunUnit | defer func() { layer.recordOperation("OrchestrationWriteback", started, err) }() | 発行あり・意味確認待ち |
-| pkg/management/startup.go:270 | nextBackgroundUnit | defer func() { layer.recordOperation("BackgroundDispatch", started, err) }() | 発行あり・意味確認待ち |
-| pkg/management/status.go:140 | GetStatus | defer func() { layer.recordOperation("GetStatus", started, err) }() | 発行あり・意味確認待ち |
-| pkg/management/status.go:184 | GetDetailedStatus | defer func() { layer.recordOperation("GetDetailedStatus", started, err) }() | 発行あり・意味確認待ち |
-| pkg/management/status.go:305 | Inspect | defer func() { layer.recordOperation("Inspect", started, err) }() | 発行あり・意味確認待ち |
-
+| pkg/orchestration/cleanup.go:68 | cleanup | defer func() { layer.recordOperation("Cleanup", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/orchestration/create.go:29 | Create | defer func() { layer.recordOperation("Create", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/orchestration/evict_clean_stripe_cache.go:30 | EvictCleanStripeCache | defer func() { layer.recordOperation("EvictCleanStripeCache", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/orchestration/flush.go:20 | Flush | defer func() { o.recordOperation("Flush", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/orchestration/getattr.go:39 | GetAttr | defer func() { layer.recordOperation("GetAttr", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/orchestration/inspect_namespace.go:54 | InspectNamespace | defer func() { layer.recordOperation("InspectNamespace", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/orchestration/link.go:28 | Link | layer.recordOperation("Link", started, err) | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/orchestration/lookup.go:30 | Lookup | defer func() { layer.recordOperation("Lookup", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/orchestration/metrics.go:394 | GetMetrics | defer func() { layer.recordOperation("GetMetrics", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/orchestration/mkdir.go:28 | Mkdir | defer func() { layer.recordOperation("Mkdir", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/orchestration/open.go:57 | Open | defer func() { layer.recordOperation("Open", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/orchestration/open.go:149 | Release | defer func() { layer.recordOperation("Release", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/orchestration/orchestration.go:35 | SetCleanupPermissionStore | defer func() { layer.recordOperation("SetCleanupPermissionStore", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/orchestration/read.go:30 | Read | defer func() { layer.recordOperation("Read", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/orchestration/readdir.go:30 | ReadDir | defer func() { layer.recordOperation("ReadDir", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/orchestration/readlink.go:28 | ReadLink | defer func() { layer.recordOperation("ReadLink", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/orchestration/rename.go:34 | Rename | layer.recordOperation("Rename", started, err) | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/orchestration/rmdir.go:26 | Rmdir | defer func() { layer.recordOperation("Rmdir", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/orchestration/setattr.go:39 | SetAttr | defer func() { layer.recordOperation("SetAttr", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/orchestration/statfs.go:33 | StatFs | defer func() { layer.recordOperation("StatFs", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/orchestration/symlink.go:31 | Symlink | defer func() { layer.recordOperation("Symlink", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/orchestration/truncate.go:23 | Truncate | defer func() { layer.recordOperation("Truncate", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/orchestration/unlink.go:27 | Unlink | layer.recordOperation("Unlink", started, err) | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/orchestration/writeback.go:90 | WritebackNext | defer func() { layer.recordOperation("WritebackNext", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/io/delete.go:27 | Delete | layer.recordOperation(OperationDelete, started, err, 0) | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/io/list_chunks.go:23 | ListChunks | layer.recordOperation(OperationListChunks, started, err, readErrors) | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/io/preserve.go:32 | Preserve | layer.recordOperation(OperationPreserve, started, err, 0) | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/io/read.go:28 | Read | layer.recordOperation(OperationRead, started, err, readErrors) | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/io/scan_headers.go:22 | ScanHeaders | layer.recordOperation(OperationScanHeaders, started, err, readErrors) | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/io/sync.go:26 | Sync | layer.recordOperation(OperationSync, started, err, 0) | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/io/write.go:35 | Write | layer.recordOperation(OperationWrite, started, err, 0) | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/management/evict_clean_stripe_cache.go:20 | EvictCleanStripeCache | defer func() { layer.recordOperation("EvictCleanStripeCache", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/management/management.go:203 | Cleanup | defer func() { layer.recordOperation("Cleanup", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/management/management.go:218 | Create | defer func() { layer.recordOperation("Create", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/management/management.go:233 | Flush | defer func() { layer.recordOperation("Flush", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/management/management.go:248 | Fsync | defer func() { layer.recordOperation("Fsync", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/management/management.go:263 | GetAttr | defer func() { layer.recordOperation("GetAttr", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/management/management.go:278 | Link | defer func() { layer.recordOperation("Link", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/management/management.go:293 | Lookup | defer func() { layer.recordOperation("Lookup", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/management/management.go:308 | Mkdir | defer func() { layer.recordOperation("Mkdir", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/management/management.go:323 | Open | defer func() { layer.recordOperation("Open", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/management/management.go:338 | Release | defer func() { layer.recordOperation("Release", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/management/management.go:353 | Read | defer func() { layer.recordOperation("Read", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/management/management.go:368 | ReadDir | defer func() { layer.recordOperation("ReadDir", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/management/management.go:383 | ReadLink | defer func() { layer.recordOperation("ReadLink", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/management/management.go:398 | Rename | defer func() { layer.recordOperation("Rename", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/management/management.go:413 | Rmdir | defer func() { layer.recordOperation("Rmdir", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/management/management.go:428 | SetAttr | defer func() { layer.recordOperation("SetAttr", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/management/management.go:443 | StatFs | defer func() { layer.recordOperation("StatFs", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/management/management.go:458 | Symlink | defer func() { layer.recordOperation("Symlink", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/management/management.go:473 | Truncate | defer func() { layer.recordOperation("Truncate", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/management/management.go:488 | Unlink | defer func() { layer.recordOperation("Unlink", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/management/management.go:503 | Write | defer func() { layer.recordOperation("Write", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/management/orchestration_cleanup_worker.go:38 | RunUnit | defer func() { layer.recordOperation("OrchestrationCleanup", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/management/orchestration_writeback_worker.go:46 | RunUnit | defer func() { layer.recordOperation("OrchestrationWriteback", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/management/startup.go:270 | nextBackgroundUnit | defer func() { layer.recordOperation("BackgroundDispatch", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/management/status.go:140 | GetStatus | defer func() { layer.recordOperation("GetStatus", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/management/status.go:184 | GetDetailedStatus | defer func() { layer.recordOperation("GetDetailedStatus", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/management/status.go:305 | Inspect | defer func() { layer.recordOperation("Inspect", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
 
 ## 11. Operation event wrapper (metadata) の呼び出し元
 
 | 呼び出し元 | 関数 | 呼び出し式 | 初期判定 |
 |---|---|---|---|
-| pkg/orchestration/flush.go:167 | Fsync | o.recordOperationWithMetadata("Fsync", started, err, shared.TraceMetadata{ObjectID: objectID}) | 発行あり・意味確認待ち |
-| pkg/orchestration/write.go:32 | Write | layer.recordOperationWithMetadata("Write", started, err, shared.TraceMetadata{ObjectID: request.ObjectID.String()}) | 発行あり・意味確認待ち |
-
+| pkg/orchestration/flush.go:153 | Fsync | o.recordOperationWithMetadata("Fsync", started, err, shared.TraceMetadata{ObjectID: objectID}) | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/orchestration/write.go:31 | Write | layer.recordOperationWithMetadata("Write", started, err, shared.TraceMetadata{ObjectID: request.ObjectID.String()}) | 監査 PASS: success / error / early-return で exactly-once |
 
 ## 12. Orchestration: ReadError event の呼び出し元
 
 | 呼び出し元 | 関数 | 呼び出し式 | 初期判定 |
 |---|---|---|---|
-| pkg/orchestration/validate_stripe_layout.go:83 | readStripeValidatedWithVersion | defer func() { layer.recordReadError(objectID, err) }() | 発行あり・意味確認待ち |
-
+| pkg/orchestration/validate_stripe_layout.go:83 | readStripeValidatedWithVersion | defer func() { layer.recordReadError(objectID, err) }() | 監査 PASS: success / error / early-return で exactly-once |
 
 ## 13. IO: ReadError FileKey event の呼び出し元
 
 | 呼び出し元 | 関数 | 呼び出し式 | 初期判定 |
 |---|---|---|---|
-| pkg/io/list_chunks.go:40 | ListChunks | layer.recordReadErrorFile(OperationListChunks, key) | 発行あり・意味確認待ち |
-| pkg/io/read.go:46 | Read | layer.recordReadErrorFile(OperationRead, request.Key) | 発行あり・意味確認待ち |
-| pkg/io/scan_headers.go:39 | ScanHeaders | layer.recordReadErrorFile(OperationScanHeaders, key) | 発行あり・意味確認待ち |
-
+| pkg/io/list_chunks.go:44 | ListChunks | layer.recordReadErrorFile(OperationListChunks, key) | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/io/read.go:51 | Read | layer.recordReadErrorFile(OperationRead, request.Key) | 監査 PASS: success / error / early-return で exactly-once |
+| pkg/io/scan_headers.go:43 | ScanHeaders | layer.recordReadErrorFile(OperationScanHeaders, key) | 監査 PASS: success / error / early-return で exactly-once |
 
 ## 14. 明示的な publishMetricsEvent 呼び出し元
 
 | 呼び出し元 | 関数 | 呼び出し式 | 初期判定 |
 |---|---|---|---|
 | pkg/distribution/metrics.go:112 | publishObjectMetrics | d.publishMetricsEvent(context.Background(), event) | 発行あり・意味確認待ち |
-| pkg/orchestration/metrics.go:275 | recordOperationWithMetadata | layer.publishMetricsEvent(context.Background(), metrics.OperationCompleted{ | 発行あり・意味確認待ち |
-| pkg/orchestration/metrics.go:291 | recordOperation | layer.publishMetricsEvent(context.Background(), metrics.OperationCompleted{ | 発行あり・意味確認待ち |
-| pkg/orchestration/metrics.go:307 | recordReadError | layer.publishMetricsEvent(context.Background(), metrics.ReadErrorObserved{ | 発行あり・意味確認待ち |
+| pkg/orchestration/metrics.go:299 | recordOperationWithMetadata | layer.publishMetricsEvent(context.Background(), metrics.OperationCompleted{ | 監査 PASS: exactly-once / owner lock 解放後 |
+| pkg/orchestration/metrics.go:319 | recordOperation | layer.publishMetricsEvent(context.Background(), metrics.OperationCompleted{ | 監査 PASS: exactly-once / owner lock 解放後 |
 | pkg/orchestration/unlink.go:51 | Unlink | layer.publishMetricsEvent(request.Context, metrics.NamespaceUnlinked{ObjectID: unlinkedObjectID}) | 発行あり・意味確認待ち |
 
 
@@ -327,16 +322,27 @@ ReadStripe の markChunkPresent は物理 read が成功し既存 Missing を解
 
 ## 18. 未完了の監査項目
 
-- 上記全呼び出し元について、状態変更箇所とイベント発行の順序・条件・payload 値を関数内の分岐単位で照合する。
+- Operation / ReadError 以外の上記 producer について、状態変更箇所とイベント発行の順序・条件・payload 値を関数内の分岐単位で照合する。
 - Distribution の全 state write を Version / Current Stripe / Orphan / Cache residency / lock のイベント契約に対応付け、未対応 write をゼロにする。
 - captureObjectMetricsLocked の全呼び出しは差分イベントへ置換し、runtime 経路から撤去済み。
 - startup seed は runtime mutation と分離し、同一の retained record を構築する。
-- Orchestration / IO / Management の各 wrapper 呼び出し元について、全成功・失敗 exit path で一度だけ event が発行されることを確認する。
-- producer ごとの event/reducer 対応テストを追加し、コメント照合だけでなく reducer の最終値を検証する。
+- Orchestration / IO / Management の全61 Operation wrapper 呼び出し元（Orchestration 26 / IO 7 / Management 28）について、全成功・失敗 exit path で一度だけ event が発行されることを確認済み（下記監査記録）。
+- Operation / ReadError producer について、exactly-once と lock 解放境界を検証する回帰テストを追加。その他 producer の event/reducer 対応テストは別ゲートで継続する。
 - Distribution New の初期 Integrity error 8 箇所は現状 publish されない。初期 error count を bootstrap event として reducer に seed する。
 - publishPhysicalFileRemoved は writeStripeLocked / CleanupPhysicalVersion / deletePhysicalLocation から呼ばれ、内部で Version chunks を走査して Missing/Present を再判定する。呼び出し元で確定した状態を payload として渡す契約に改める。
 - Distribution operation event の early return / error path を含む exactly-once 性は未検証。
- 
+
+### Operation / ReadError exactly-once audit (2026-12-27)
+
+- Orchestration の operation wrapper 26箇所（通常24 + metadata付き2）、IO 7箇所、Management 28箇所、合計61箇所を監査。Orchestration は lock acquisition より前に completion defer を登録する形へ統一。lock acquisition error も一回だけ記録し、正常経路では Object lock group の Unlock 後に Publish する。
+- `Fsync`, `GetAttr`, `Link`, `Rename`, `Unlink`, `InspectNamespace` など、従来 lock 取得後に defer を登録していた wrapper の early-return 欠落を解消。全 wrapper の completion defer を開始直後に登録し、lock 解放 defer はその後に登録することで LIFO により Publish が owner lock 解放後となる。
+- Orchestration ReadError は直接 Publish せず、immutable `ReadErrorObserved` を pending event queue に積み、active Object lock group がなくなった後に FIFO dispatch する。成功・nil error・context canceled / deadline exceeded は発行しない。1 回の `readStripeValidatedWithVersion` の失敗につき 1 event。
+- IO の Read / Write / Delete / ListChunks / ScanHeaders は nil Context を error として返す。以前は nil dereference panic のまま named `err == nil` で completion defer が動き、誤って成功計上する可能性があった。Preserve は既存の nil Context error、Sync は既存の nil Context を Background に置換する契約を維持。
+- IO ReadError FileKey event は Read / ListChunks / ScanHeaders の各 read-failure callback から、失敗した FileKey ごとに一度発行。ListChunks / ScanHeaders の directory walk / metadata error や callback error は content read failure ではないため ReadError に数えず、operation failure のみ記録する。
+- Management の public operation wrapper と status / inspection / background dispatch worker wrapper は、admission error・validation error・worker error を含むすべての exit path を開始時登録の completion defer で一度だけ記録する。GetMetrics 自身は Management / IO では対象外。Orchestration.GetMetrics の自己計測は現行契約どおり一回記録するが、全レイヤーでの対象範囲の不一致は Section 19 の別契約課題として残す。
+- Regression tests: IO 全7 operation の nil-context / error completion、Orchestration success + early error exactly-once、OperationCompleted Publish 時の Object lock 解放、ReadErrorObserved の Object lock 解放前保留と解除後 exactly-once、cancel / deadline 除外。
+- Scope: 本監査は Operation / ReadError producer の exactly-once と Publish 境界。Distribution operation / chunk / recovery / integrity event の全 early-return 監査、および他の Metrics producer の mutation-site 網羅性を完了扱いにはしない。
+
 ## 19. Metrics API 自身の operation event 扱い
 
 | API | 現状 | 判定 |
@@ -398,7 +404,7 @@ Producer は状態変更を所有する関数・分岐であり、Metrics の計
 
 ## 22. Orchestration / IO / Management Producer の payload 契約
 
-Sections 8–14 の呼び出し元一覧を、Metrics event の意味と payload で分類する。各行の関数群は発行境界の候補を示し、各関数内の全 branch / lock / exactly-once 照合は Section 18 の未完了監査として残す。
+Sections 8–14 の呼び出し元一覧を、Metrics event の意味と payload で分類する。Operation / ReadError の wrapper exit path と Publish lock 境界は 2026-12-27 に監査済み（Section 18）。その他の runtime fact producer の全 mutation branch / source identity / payload 照合は別ゲートとして残す。
 
 | Domain / event family | Producer 境界（callsite ledger） | Producer が渡す source facts | Reducer 側の差分・メモ化 |
 |---|---|---|---|
@@ -416,15 +422,16 @@ Sections 8–14 の呼び出し元一覧を、Metrics event の意味と payload
 ### Domain producer の禁止事項
 
 - updateRuntimeSource の callback で RuntimeMemory の counter を直接加減算する設計は、Producer が集計責務を持つため移行対象。Producer は entity fact を発行し、reducer が identity と retained prior value から更新する。
-- recordOperation は operation completion の事実を一度だけ発行する。wrapper は成功・失敗・early return を含む全 exit path で exactly-once になるよう監査する。
+- recordOperation は operation completion の事実を一度だけ発行する。Orchestration / IO / Management の対象 wrapper は成功・失敗・early return を含む全 exit path の exactly-once 監査を完了（Section 18）。Distribution operation event は別途監査する。
 - read-error producer は error を観測した事実と ObjectID / FileKey を送る。Unique count や occurrence count を producer で重複計算しない。
 - BackgroundDispatcher は制御上の正本であるため、診断 Metrics 用 event stream に複製しない。直接 snapshot と reducer-owned diagnostic state を混同しない。
 
 ### 網羅性の現状判定
 
 - Distribution: Sections 1–7 / 15–17 に既存発行 callsite、seed、旧集計呼び出し、主要 state mutation と不足 event を列挙。Section 21 で必要 payload を定義したが、全 branch の payload source / lock boundary / no-op 条件の静的照合は未完了。
-- Orchestration / IO / Management: Sections 8–14 の event emission callsite と本節の payload family を対応付けた。各 callsite 内の全 return path、source identity、immutable capture、Publish 時 lock 状態、exactly-once は未監査。
-- よって、この文書は producer callsite の既知一覧と event 契約を明確化した段階であり、全 source-state write の網羅監査完了とはまだ判定しない。残件は source write の列挙と callsite ledger の突合でゼロにする。
+- Orchestration / IO / Management: Operation / ReadError producer の全 public wrapper exit path、exactly-once、owner Object lock 解放後の Publish を監査済み（Section 18）。他の runtime fact producer は mutation site と event source の完全突合が残る。
+- Distribution: Operation / Chunk / Recovery / Integrity event の early-return / error path exactly-once は未監査。
+- よって Operation / ReadError family の監査完了を全 producer 網羅性 PASS と読み替えない。残件は Distribution operation event と他 family の source-state write / callsite ledger 突合。
 
 
 ## 23. Distribution 移行実績と残件
@@ -444,7 +451,7 @@ Sections 8–14 の呼び出し元一覧を、Metrics event の意味と payload
 - Orchestration runtime はまだ `updateRuntimeSource` / `RuntimeContributionEvent` を使い、producer が source contribution を計算している。source identity facts への移行が必要。
 - Orchestration Stripe Cache / StripeCacheLock / ZeroStripeRange は source mutation 境界の fact event へ移行済み。ZeroStripeRange は Object ごとの range identity set を Reducer が保持し、通常更新時の全 range 再走査を行わない。
 - Cleanup candidate は source 側で候補集合・合計値を再構築し、置換 contribution を発行している。file identity / bytes facts へ分解する必要がある。
-- IO / Management の operation event と read-error event は個別発行だが、全 public wrapper の success / error / early-return exactly-once 監査が残る。
+- IO / Management / Orchestration の Operation / ReadError wrapper exactly-once 監査は Section 18 のとおり完了。Distribution operation event の early-return / error path と、他 Metrics producer の mutation-site 網羅監査は残る。
 - したがって全レイヤーの producer 網羅性は未完了。Distribution のみ移行済みと判定する。
 
 ## 24. Orchestration mutation / Producer 突合チェックポイント (2026-12-26)

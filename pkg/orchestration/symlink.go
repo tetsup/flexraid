@@ -28,12 +28,12 @@ type SymlinkResponse struct {
 // namespace entry only after all target-data stripes have been persisted.
 func (layer *Orchestration) Symlink(request SymlinkRequest) (response SymlinkResponse, err error) {
 	started := time.Now()
+	defer func() { layer.recordOperation("Symlink", started, err) }()
 	group, lockErr := layer.lockObjects(objectLockMemberRequest{id: request.ParentID, mode: objectLockExclusive})
 	if lockErr != nil {
 		return response, lockErr
 	}
 	defer group.Unlock()
-	defer func() { layer.recordOperation("Symlink", started, err) }()
 	return layer.symlinkLocked(request, group)
 }
 

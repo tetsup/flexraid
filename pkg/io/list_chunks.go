@@ -26,6 +26,10 @@ func (layer *IO) ListChunks(request ListChunksRequest) (response ListChunksRespo
 	if request.Callback == nil {
 		return response, errors.New("list chunks callback is nil")
 	}
+	if request.Context == nil {
+		err = errors.New("context is required")
+		return response, err
+	}
 	if err = request.Context.Err(); err != nil {
 		return response, err
 	}

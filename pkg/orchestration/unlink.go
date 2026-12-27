@@ -23,11 +23,6 @@ type UnlinkResponse struct{}
 // are kept in separate internal functions.
 func (layer *Orchestration) Unlink(request UnlinkRequest) (response UnlinkResponse, err error) {
 	started := time.Now()
-	group, lockErr := layer.lockNamespaceEntries(objectLockExclusive, true, namespaceLockEntry{parentID: request.ParentID, name: request.Name})
-	if lockErr != nil {
-		return response, lockErr
-	}
-	defer group.Unlock()
 	defer func() {
 		layer.recordOperation("Unlink", started, err)
 		if err != nil {
@@ -36,6 +31,12 @@ func (layer *Orchestration) Unlink(request UnlinkRequest) (response UnlinkRespon
 			}
 		}
 	}()
+	group, lockErr := layer.lockNamespaceEntries(objectLockExclusive, true, namespaceLockEntry{parentID: request.ParentID, name: request.Name})
+	if lockErr != nil {
+		return response, lockErr
+	}
+	defer group.Unlock()
+
 	parentBefore := layer.getObject(request.ParentID)
 	var unlinkedObjectID shared.ObjectID
 	if parentBefore != nil {

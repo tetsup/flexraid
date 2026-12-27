@@ -514,3 +514,87 @@ func TestObjectAndHeaderMembershipPublishIdentityFactsOnlyForTransitions(t *test
 		}
 	}
 }
+
+func TestPublicOperationMetricsPublishExactlyOnceAfterObjectUnlock(t *testing.T) {
+	fixture := newNamespaceFixture(t)
+	object := fixture.layer.objects[fixture.rootID]
+	publisher := &lockCheckingMetricsPublisher{}
+	publisher.check = func() error {
+		if !object.mu.TryLock() {
+			return fmt.Errorf("Object lock held during OperationCompleted Publish")
+		}
+		object.mu.Unlock()
+		return nil
+	}
+	fixture.layer.metrics = newRuntimeMetricsSources()
+	fixture.layer.metricsPublisher = publisher
+
+	if _, err := fixture.layer.GetAttr(GetAttrRequest{Context: context.Background(), ObjectID: fixture.rootID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.layer.Fsync(FsyncRequest{}); err == nil {
+		t.Fatal("Fsync with nil handle succeeded")
+	}
+
+	events := publisher.snapshot()
+	if len(events) != 2 {
+		t.Fatalf("published %d operation events, want exactly 2: %#v", len(events), events)
+	}
+	first, ok := events[0].(metrics.OperationCompleted)
+	if !ok || first.Name != metrics.OperationGetAttr || !first.Success {
+		t.Fatalf("GetAttr event = %#v", events[0])
+	}
+	second, ok := events[1].(metrics.OperationCompleted)
+	if !ok || second.Name != metrics.OperationFsync || second.Success || second.ErrorType == "" {
+		t.Fatalf("Fsync failure event = %#v", events[1])
+	}
+}
+
+func TestReadErrorEventWaitsForObjectLockReleaseAndPublishesOnce(t *testing.T) {
+	fixture := newNamespaceFixture(t)
+	created, err := fixture.layer.Create(CreateRequest{Context: context.Background(), ParentID: fixture.rootID, Name: "read-error"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publisher := &lockCheckingMetricsPublisher{}
+	object := fixture.layer.objects[created.ObjectID]
+	publisher.check = func() error {
+		if !object.mu.TryLock() {
+			return fmt.Errorf("Object lock held during ReadErrorObserved Publish")
+		}
+		object.mu.Unlock()
+		return nil
+	}
+	fixture.layer.metrics = newRuntimeMetricsSources()
+	fixture.layer.metricsPublisher = publisher
+
+	group, err := fixture.layer.lockObjects(objectLockMemberRequest{id: created.ObjectID, mode: objectLockExclusive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := object.file.header
+	geometry, err := geometryFor(header, 0)
+	if err != nil {
+		group.Unlock()
+		t.Fatal(err)
+	}
+	missingID := testID("62345678-9abc-4def-8abc-1234567890ab")
+	if _, _, _, err := fixture.layer.readStripeValidatedWithVersion(context.Background(), missingID, header, geometry); err == nil {
+		group.Unlock()
+		t.Fatal("read of missing Object unexpectedly succeeded")
+	}
+	if events := publisher.snapshot(); len(events) != 0 {
+		group.Unlock()
+		t.Fatalf("ReadError published while Object lock was held: %#v", events)
+	}
+	group.Unlock()
+
+	events := publisher.snapshot()
+	if len(events) != 1 {
+		t.Fatalf("published %d ReadError events, want exactly 1: %#v", len(events), events)
+	}
+	readError, ok := events[0].(metrics.ReadErrorObserved)
+	if !ok || readError.ObjectID != missingID || readError.ErrorType == "" {
+		t.Fatalf("ReadError event = %#v", events[0])
+	}
+}

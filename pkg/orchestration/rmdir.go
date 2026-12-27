@@ -23,12 +23,12 @@ type RmdirResponse struct{}
 // persisting a separate link-count field.
 func (layer *Orchestration) Rmdir(request RmdirRequest) (response RmdirResponse, err error) {
 	started := time.Now()
+	defer func() { layer.recordOperation("Rmdir", started, err) }()
 	group, lockErr := layer.lockNamespaceEntries(objectLockExclusive, false, namespaceLockEntry{parentID: request.ParentID, name: request.Name})
 	if lockErr != nil {
 		return response, lockErr
 	}
 	defer group.Unlock()
-	defer func() { layer.recordOperation("Rmdir", started, err) }()
 	response, err = layer.rmdirLocked(request, group)
 	if err != nil {
 		return response, err

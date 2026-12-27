@@ -24,6 +24,14 @@ type LinkResponse struct {
 // Link creates a namespace entry that directly references the source File data object.
 func (layer *Orchestration) Link(request LinkRequest) (response LinkResponse, err error) {
 	started := time.Now()
+	defer func() {
+		layer.recordOperation("Link", started, err)
+		if err != nil {
+			if layer.logger != nil {
+				layer.logger.Error("namespace link creation failed", "source_id", request.SourceID.String(), "parent_id", request.ParentID.String(), "name", request.Name, "error", err)
+			}
+		}
+	}()
 	requests := []objectLockMemberRequest{{id: request.ParentID, mode: objectLockExclusive}, {id: request.SourceID, mode: objectLockShared}}
 	if source := layer.getObject(request.SourceID); source != nil {
 		source.mu.RLock()
@@ -37,14 +45,7 @@ func (layer *Orchestration) Link(request LinkRequest) (response LinkResponse, er
 		return response, lockErr
 	}
 	defer group.Unlock()
-	defer func() {
-		layer.recordOperation("Link", started, err)
-		if err != nil {
-			if layer.logger != nil {
-				layer.logger.Error("namespace link creation failed", "source_id", request.SourceID.String(), "parent_id", request.ParentID.String(), "name", request.Name, "error", err)
-			}
-		}
-	}()
+
 	response, err = layer.linkLocked(request)
 	if err != nil {
 		return response, err

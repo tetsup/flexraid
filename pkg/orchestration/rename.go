@@ -30,11 +30,6 @@ type RenameResponse struct {
 // and are not crash-atomic across multiple objects.
 func (layer *Orchestration) Rename(request RenameRequest) (response RenameResponse, err error) {
 	started := time.Now()
-	group, lockErr := layer.lockRenameEntries(request.SourceParentID, request.SourceName, request.DestinationParentID, request.DestinationName)
-	if lockErr != nil {
-		return response, lockErr
-	}
-	defer group.Unlock()
 	defer func() {
 		layer.recordOperation("Rename", started, err)
 		if err != nil {
@@ -43,6 +38,12 @@ func (layer *Orchestration) Rename(request RenameRequest) (response RenameRespon
 			}
 		}
 	}()
+	group, lockErr := layer.lockRenameEntries(request.SourceParentID, request.SourceName, request.DestinationParentID, request.DestinationName)
+	if lockErr != nil {
+		return response, lockErr
+	}
+	defer group.Unlock()
+
 	response, err = layer.renameLocked(request, group)
 	if err != nil || !response.Changed {
 		return response, err

@@ -25,6 +25,10 @@ func (layer *IO) ScanHeaders(req ScanHeadersRequest) (res ScanHeadersResponse, e
 	if req.Callback == nil {
 		return res, errors.New("scan headers callback is nil")
 	}
+	if req.Context == nil {
+		err = errors.New("context is required")
+		return res, err
+	}
 	if err = req.Context.Err(); err != nil {
 		return res, err
 	}

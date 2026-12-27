@@ -2,6 +2,7 @@ package io
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -37,6 +38,10 @@ func (layer *IO) Write(request WriteRequest) (response WriteResponse, err error)
 			"bytes", response.BytesWritten)
 	}()
 
+	if request.Context == nil {
+		err = errors.New("context is required")
+		return response, err
+	}
 	if err = request.Context.Err(); err != nil {
 		return response, err
 	}

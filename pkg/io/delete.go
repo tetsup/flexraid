@@ -2,6 +2,7 @@ package io
 
 import (
 	"context"
+	"errors"
 	"os"
 	"time"
 
@@ -29,6 +30,10 @@ func (layer *IO) Delete(request DeleteRequest) (response DeleteResponse, err err
 			"deleted", response.Deleted)
 	}()
 
+	if request.Context == nil {
+		err = errors.New("context is required")
+		return response, err
+	}
 	if err = request.Context.Err(); err != nil {
 		return response, err
 	}
