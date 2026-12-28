@@ -334,12 +334,12 @@ func (layer *Orchestration) GetMetrics(request GetMetricsRequest) (response GetM
 		return response, nil
 	}
 	snapshotReader, ok := layer.metricsPublisher.(interface {
-		GetSnapshot() (metrics.MetricsSnapshot, error)
+		GetOrchestrationSnapshot() (metrics.OrchestrationMetricsSnapshot, error)
 	})
 	if !ok {
 		return response, fmt.Errorf("metrics event reducer does not expose diagnostics")
 	}
-	snapshot, snapshotErr := snapshotReader.GetSnapshot()
+	snapshot, snapshotErr := snapshotReader.GetOrchestrationSnapshot()
 	if snapshotErr != nil {
 		return response, snapshotErr
 	}

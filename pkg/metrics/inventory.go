@@ -1633,6 +1633,16 @@ type DistributionStripeAggregate struct {
 	OrphanChunkCount          uint64
 }
 
+// OrchestrationMetricsSnapshot contains only the fields returned by the
+// detailed Orchestration GetMetrics API. It deliberately excludes unrelated
+// domain and Distribution diagnostics.
+type OrchestrationMetricsSnapshot struct {
+	Runtime           RuntimeAggregate
+	CleanupCandidates []CleanupCandidate
+	Operations        map[OperationName]OperationMetrics
+	ReadErrors        ReadErrorMetrics
+}
+
 type MetricsSnapshot struct {
 	Inventory                    InventoryMetrics
 	Runtime                      RuntimeAggregate
@@ -3451,6 +3461,49 @@ func cleanupCandidateGroupSnapshot(groups map[cleanupCandidateGroupKey]CleanupCa
 		return result[a].Method < result[b].Method
 	})
 	return result
+}
+
+// GetOrchestrationSnapshot returns only the state consumed by the detailed
+// Orchestration GetMetrics response. Copy work is limited to those returned
+// fields; unrelated IO and Distribution diagnostics are not traversed.
+func (i *Inventory) GetOrchestrationSnapshot() (OrchestrationMetricsSnapshot, error) {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	if !i.ready {
+		return OrchestrationMetricsSnapshot{}, ErrInventoryNotInitialized
+	}
+	result := OrchestrationMetricsSnapshot{
+		Runtime:           i.runtimeAggregate,
+		CleanupCandidates: cleanupCandidateGroupSnapshot(i.cleanupCandidateGroups),
+		Operations:        make(map[OperationName]OperationMetrics, len(i.operations)),
+	}
+	for name, state := range i.operations {
+		recent := state.recent
+		recent.ErrorTypes = cloneCounts(state.recent.ErrorTypes)
+		result.Operations[name] = OperationMetrics{
+			SuccessCount:  state.successCount,
+			FailureCount:  state.failureCount,
+			TotalDuration: state.totalDuration,
+			Recent:        recent,
+		}
+	}
+	result.ReadErrors = ReadErrorMetrics{
+		OccurrenceCount:   i.readErrorOccurrences,
+		UniqueObjectCount: uint64(len(i.readErrorObjects)),
+		Recent: RecentReadErrorMetrics{
+			OccurrenceCount:   uint64(i.readErrorCount),
+			UniqueObjectCount: uint64(len(i.recentReadErrorObjects)),
+			ErrorTypes:        cloneCounts(i.recentReadErrorTypes),
+		},
+		ByObject: make([]ObjectReadErrorMetrics, 0, len(i.readErrorObjects)),
+	}
+	for objectID, count := range i.readErrorObjects {
+		result.ReadErrors.ByObject = append(result.ReadErrors.ByObject, ObjectReadErrorMetrics{ObjectID: objectID, OccurrenceCount: count})
+	}
+	sort.Slice(result.ReadErrors.ByObject, func(a, b int) bool {
+		return result.ReadErrors.ByObject[a].ObjectID.String() < result.ReadErrors.ByObject[b].ObjectID.String()
+	})
+	return result, nil
 }
 
 // GetSnapshot returns retained gauges and copied diagnostic data.

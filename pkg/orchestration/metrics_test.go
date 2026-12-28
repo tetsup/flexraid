@@ -229,7 +229,7 @@ func TestOrchestrationMetricsRecentWindowIsBounded(t *testing.T) {
 	if err := queue.WaitIdle(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := queue.GetSnapshot()
+	snapshot, err := queue.GetOrchestrationSnapshot()
 	if err != nil {
 		t.Fatal(err)
 	}

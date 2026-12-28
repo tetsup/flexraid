@@ -234,6 +234,11 @@ func (q *EventQueue) InitializeRuntimeState(contributions []RuntimeContribution)
 	return q.inventory.InitializeRuntimeState(contributions)
 }
 
+// GetOrchestrationSnapshot returns only the fields consumed by Orchestration.
+func (q *EventQueue) GetOrchestrationSnapshot() (OrchestrationMetricsSnapshot, error) {
+	return q.inventory.GetOrchestrationSnapshot()
+}
+
 // GetSnapshot returns the reducer's retained aggregate and copied diagnostics.
 func (q *EventQueue) GetSnapshot() (MetricsSnapshot, error) {
 	return q.inventory.GetSnapshot()
