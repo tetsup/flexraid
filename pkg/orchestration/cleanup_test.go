@@ -42,6 +42,55 @@ func physicalFileCounts(t *testing.T, ios []*physicalio.IO) []int {
 	return counts
 }
 
+func assertObjectStripeVersions(t *testing.T, ioLayer *physicalio.IO, objectID shared.ObjectID, want map[storage.StripeID]map[storage.StripeVersion]struct{}) {
+	t.Helper()
+	got := make(map[storage.StripeID]map[storage.StripeVersion]struct{})
+	_, err := ioLayer.ListChunks(physicalio.ListChunksRequest{Context: context.Background(), Callback: func(entry physicalio.ScanEntry) error {
+		if entry.Key.ObjectID != objectID {
+			return nil
+		}
+		if got[entry.Key.StripeID] == nil {
+			got[entry.Key.StripeID] = make(map[storage.StripeVersion]struct{})
+		}
+		got[entry.Key.StripeID][entry.Key.StripeVersion] = struct{}{}
+		return nil
+	}})
+	if err != nil {
+		t.Fatalf("list Object %s physical chunks: %v", objectID, err)
+	}
+	if len(got) != len(want) {
+		t.Fatalf("remaining Stripe IDs = %v, want %v", got, want)
+	}
+	for stripeID, versions := range want {
+		actual := got[stripeID]
+		if len(actual) != len(versions) {
+			t.Fatalf("remaining versions for Stripe %d = %v, want %v", stripeID, actual, versions)
+		}
+		for version := range versions {
+			if _, exists := actual[version]; !exists {
+				t.Fatalf("Stripe %d Version %d was removed or missing; remaining=%v", stripeID, version, actual)
+			}
+		}
+	}
+}
+
+func assertObjectStripeVersionCount(t *testing.T, ioLayer *physicalio.IO, objectID shared.ObjectID, stripeID storage.StripeID, want int) {
+	t.Helper()
+	versions := make(map[storage.StripeVersion]struct{})
+	_, err := ioLayer.ListChunks(physicalio.ListChunksRequest{Context: context.Background(), Callback: func(entry physicalio.ScanEntry) error {
+		if entry.Key.ObjectID == objectID && entry.Key.StripeID == stripeID {
+			versions[entry.Key.StripeVersion] = struct{}{}
+		}
+		return nil
+	}})
+	if err != nil {
+		t.Fatalf("list Object %s Stripe %d physical chunks: %v", objectID, stripeID, err)
+	}
+	if len(versions) != want {
+		t.Fatalf("remaining versions for Stripe %d = %v, want %d versions", stripeID, versions, want)
+	}
+}
+
 func assertPhysicalFileCounts(t *testing.T, ios []*physicalio.IO, want []int) {
 	t.Helper()
 	if len(ios) != len(want) {
@@ -109,7 +158,11 @@ func TestStartupRebuildsDeletionQueueAndCleanupDeletesObject(t *testing.T) {
 	})
 	writeCommittedStripesForTest(t, initial.Layer, deletedID, 1,
 		distribution.WriteStripeRequest{Context: ctx, ObjectID: deletedID, StripeID: 0, ChunkSize: 4096, Layout: layout, IOIndexes: []int{0, 1}, Data: headerData},
-		distribution.WriteStripeRequest{Context: ctx, ObjectID: deletedID, StripeID: 1, ChunkSize: 4096, Layout: layout, IOIndexes: []int{0, 1}, Data: []byte("payload")},
+		distribution.WriteStripeRequest{Context: ctx, ObjectID: deletedID, StripeID: 1, ChunkSize: 4096, Layout: layout, IOIndexes: []int{0, 1}, Data: []byte("old-payload")},
+	)
+	writeCommittedStripesForTest(t, initial.Layer, deletedID, 2,
+		distribution.WriteStripeRequest{Context: ctx, ObjectID: deletedID, StripeID: 0, ChunkSize: 4096, Layout: layout, IOIndexes: []int{0, 1}, Data: headerData},
+		distribution.WriteStripeRequest{Context: ctx, ObjectID: deletedID, StripeID: 1, ChunkSize: 4096, Layout: layout, IOIndexes: []int{0, 1}, Data: []byte("latest-payload")},
 	)
 	restarted, err := distribution.New(distribution.NewRequest{IOs: ios})
 	if err != nil {
@@ -151,8 +204,13 @@ func TestStartupRebuildsDeletionQueueAndCleanupDeletesObject(t *testing.T) {
 	if openHandleCleanup.DeletedObjects != 0 || openHandleCleanup.SkippedObjects != 1 {
 		t.Fatalf("cleanup with an open handle = %+v; want the Object to be skipped", openHandleCleanup)
 	}
-	assertPhysicalFileCounts(t, ios, []int{3, 3})
+	assertPhysicalFileCounts(t, ios, []int{5, 5})
 	file.openCount = 0
+	objectLock, lockErr := started.Layer.lockObjects(objectLockMemberRequest{id: deletedID, mode: objectLockExclusive})
+	if lockErr != nil {
+		t.Fatal(lockErr)
+	}
+	defer objectLock.Unlock()
 	cacheLock := stripeCacheLock(file, 0)
 	file.mu.Lock()
 	cacheLock.Lock()
@@ -162,7 +220,7 @@ func TestStartupRebuildsDeletionQueueAndCleanupDeletesObject(t *testing.T) {
 	var cleanupErr error
 	go func() {
 		close(cleanupStarted)
-		cleaned, cleanupErr = started.Layer.Cleanup(CleanupRequest{Context: ctx})
+		cleaned, cleanupErr = started.Layer.Cleanup(CleanupRequest{Context: ctx, MaxUnits: 1})
 		close(cleanupDone)
 	}()
 	<-cleanupStarted
@@ -174,21 +232,49 @@ func TestStartupRebuildsDeletionQueueAndCleanupDeletesObject(t *testing.T) {
 	file.mu.Unlock()
 	select {
 	case <-cleanupDone:
-		t.Fatal("cleanup completed while the Stripe Cache lock was held")
-	case <-time.After(20 * time.Millisecond):
+	case <-time.After(time.Second):
+		t.Fatal("cleanup waited for the Object or Stripe Cache lock despite zero open handles")
 	}
 	cacheLock.Unlock()
-	select {
-	case <-cleanupDone:
-	case <-time.After(time.Second):
-		t.Fatal("cleanup did not resume after the Stripe Cache lock was released")
-	}
 	if cleanupErr != nil {
 		t.Fatal(cleanupErr)
 	}
-	if cleaned.DeletedObjects != 1 {
-		t.Fatalf("deleted objects=%d", cleaned.DeletedObjects)
+	if cleaned.DeletedObjects != 0 || cleaned.ProcessedUnits != 1 || !cleaned.MoreWork {
+		t.Fatalf("first version cleanup = %+v; want one completed version and remaining work", cleaned)
 	}
+	assertPhysicalFileCounts(t, ios, []int{4, 4})
+	assertObjectStripeVersionCount(t, ios[0], deletedID, 0, 2)
+	assertObjectStripeVersionCount(t, ios[0], deletedID, 1, 1)
+	second, err := started.Layer.Cleanup(CleanupRequest{Context: ctx, MaxUnits: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.DeletedObjects != 0 || second.ProcessedUnits != 1 || !second.MoreWork {
+		t.Fatalf("second version cleanup = %+v; want one completed version and remaining work", second)
+	}
+	assertPhysicalFileCounts(t, ios, []int{3, 3})
+	assertObjectStripeVersions(t, ios[0], deletedID, map[storage.StripeID]map[storage.StripeVersion]struct{}{
+		0: {1: {}, 2: {}},
+	})
+	third, err := started.Layer.Cleanup(CleanupRequest{Context: ctx, MaxUnits: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if third.DeletedObjects != 0 || third.ProcessedUnits != 1 || !third.MoreWork {
+		t.Fatalf("third version cleanup = %+v; want one completed version and remaining work", third)
+	}
+	assertPhysicalFileCounts(t, ios, []int{2, 2})
+	assertObjectStripeVersions(t, ios[0], deletedID, map[storage.StripeID]map[storage.StripeVersion]struct{}{
+		0: {2: {}},
+	})
+	fourth, err := started.Layer.Cleanup(CleanupRequest{Context: ctx, MaxUnits: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fourth.DeletedObjects != 1 || fourth.ProcessedUnits != 1 || fourth.MoreWork {
+		t.Fatalf("final version cleanup = %+v; want Object finalization", fourth)
+	}
+	assertObjectStripeVersions(t, ios[0], deletedID, nil)
 	objects, err := restarted.Layer.ListObjects(distribution.ListObjectsRequest{Context: ctx})
 	if err != nil {
 		t.Fatal(err)

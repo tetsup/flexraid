@@ -115,87 +115,92 @@ func (layer *Orchestration) cleanupLocked(request CleanupRequest) (response Clea
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i].String() < ids[j].String() })
 
-	for index, objectID := range ids {
-		if remainingUnits == 0 && request.MaxUnits > 0 {
-			response.MoreWork = true
-			break
-		}
-		if err = ctx.Err(); err != nil {
-			return response, err
-		}
-		result, skipped, deleteErr := layer.deleteObjectForCleanup(ctx, objectID)
-		response.ProcessedUnits++
-		if remainingUnits > 0 {
-			remainingUnits--
-		}
-		if skipped {
-			response.SkippedObjects++
-			if request.MaxUnits > 0 && index+1 < len(ids) && remainingUnits == 0 {
+	for _, objectID := range ids {
+		for {
+			if remainingUnits == 0 && request.MaxUnits > 0 {
 				response.MoreWork = true
+				return response, nil
+			}
+			if err = ctx.Err(); err != nil {
+				return response, err
+			}
+			result, skipped, deleteErr := layer.deleteObjectForCleanup(ctx, objectID)
+			response.ProcessedUnits++
+			if remainingUnits > 0 {
+				remainingUnits--
+			}
+			if skipped {
+				response.SkippedObjects++
 				break
 			}
-			continue
-		}
-		if deleteErr != nil {
-			return response, deleteErr
-		}
-		response.DeletedFiles += result.DeletedFiles
-		response.DeletedObjects++
-		if request.MaxUnits > 0 && index+1 < len(ids) && remainingUnits == 0 {
-			response.MoreWork = true
+			if deleteErr != nil {
+				return response, deleteErr
+			}
+			response.DeletedFiles += result.DeletedFiles
+			if result.MoreWork {
+				if request.MaxUnits > 0 && remainingUnits == 0 {
+					response.MoreWork = true
+					return response, nil
+				}
+				continue
+			}
+			response.DeletedObjects++
 			break
 		}
 	}
+
 	return response, nil
 }
 
 func (layer *Orchestration) deleteObjectForCleanup(ctx context.Context, objectID shared.ObjectID) (distribution.DeleteObjectResponse, bool, error) {
-	group, lockErr := layer.lockObjects(objectLockMemberRequest{id: objectID, mode: objectLockExclusive})
-	if lockErr != nil {
-		return distribution.DeleteObjectResponse{}, false, lockErr
-	}
-	defer group.Unlock()
 	object := layer.getObject(objectID)
-	if object == nil {
-		return distribution.DeleteObjectResponse{}, true, nil
-	}
-	if object.file != nil {
+	if object != nil && object.file != nil {
 		file := object.file
 		file.mu.Lock()
-		defer file.mu.Unlock()
-		stripeIDs := make([]uint64, 0, len(file.stripeCache))
-		for stripeID := range file.stripeCache {
-			stripeIDs = append(stripeIDs, stripeID)
-		}
-		stripeUnlocks := lockStripeCacheIDs(file, stripeIDs, true, group)
-		defer unlockStripeCacheIDs(stripeUnlocks)
-		if file.openCount > 0 {
+		open := file.openCount > 0
+		file.mu.Unlock()
+		if open {
 			return distribution.DeleteObjectResponse{}, true, nil
 		}
 	}
 
-	locations, err := layer.distribution.ObjectDriveIndexes(distribution.ObjectDriveIndexesRequest{Context: ctx, ObjectID: objectID})
+	plan, err := layer.distribution.NextObjectDeleteVersion(distribution.NextObjectDeleteVersionRequest{Context: ctx, ObjectID: objectID})
 	if err != nil {
 		return distribution.DeleteObjectResponse{}, false, err
 	}
-	var permissions []shared.DriveCleanupPermission
-	if layer.cleanupPermissionStore != nil {
-		permissions = layer.cleanupPermissionStore.Snapshot().Drives
+	if !plan.Exists {
+		result, deleteErr := layer.distribution.DeleteObject(distribution.DeleteObjectRequest{Context: ctx, ObjectID: objectID})
+		if deleteErr != nil {
+			return result, false, deleteErr
+		}
+		layer.removeCleanupCandidates(layer.snapshotCleanupCandidatesForObject(objectID))
+		layer.removeDeletion(objectID)
+		layer.deleteHeader(objectID)
+		layer.deleteObject(objectID)
+		return result, false, nil
 	}
-	if len(locations.IOIndexes) == 0 {
-		return distribution.DeleteObjectResponse{}, true, nil
-	}
-	for _, drive := range locations.IOIndexes {
-		if drive < 0 || drive >= len(permissions) || !permissions[drive].DeleteLogicalObjectsAllowed {
-			return distribution.DeleteObjectResponse{}, true, nil
+	if len(plan.IOIndexes) != 0 {
+		var permissions []shared.DriveCleanupPermission
+		if layer.cleanupPermissionStore != nil {
+			permissions = layer.cleanupPermissionStore.Snapshot().Drives
+		}
+		for _, drive := range plan.IOIndexes {
+			if drive < 0 || drive >= len(permissions) || !permissions[drive].DeleteLogicalObjectsAllowed {
+				return distribution.DeleteObjectResponse{}, true, nil
+			}
 		}
 	}
 
-	result, err := layer.distribution.DeleteObject(distribution.DeleteObjectRequest{Context: ctx, ObjectID: objectID})
+	result, err := layer.distribution.DeleteObjectVersion(distribution.DeleteObjectVersionRequest{
+		Context: ctx, ObjectID: objectID, StripeID: plan.StripeID, Version: plan.Version,
+	})
 	if err != nil {
 		return result, false, err
 	}
-	layer.removeCleanupCandidatesForObjectLocked(objectID, group)
+	if result.MoreWork {
+		return result, false, nil
+	}
+	layer.removeCleanupCandidates(layer.snapshotCleanupCandidatesForObject(objectID))
 	layer.removeDeletion(objectID)
 	layer.deleteHeader(objectID)
 	layer.deleteObject(objectID)

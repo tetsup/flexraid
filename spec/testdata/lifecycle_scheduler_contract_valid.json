@@ -20,7 +20,7 @@
     "backgroundMayStartAfterExclusiveClosure": false,
     "foregroundStartsDuringBackgroundUnit": true,
     "exclusiveWaitsForActiveBackgroundUnit": true,
-    "orchestrationCleanupUnit": "ObjectIDPhysicalVersionCandidatesOrLogicalDeletedObject",
+    "orchestrationCleanupUnit": "ObjectIDPhysicalVersionCandidatesOrOneDeletedObjectStripeVersion",
     "maintenanceWorkUnit": "ProviderMinimumSafeUnit",
     "exclusiveWaitsForActiveForeground": true,
     "acceptedForegroundAfterClosure": "DrainBeforeExclusiveUnit",

@@ -178,8 +178,7 @@ dependency is explicit and is not inferred from data ownership alone.
 `#LockAcquisitionOrder` checks new acquisitions against locks still held:
 within one domain, acquire parent / higher-priority locks first, then lower
 layers, with ascending keys within a layer. A child lock may be acquired alone
-when its parent is not held; Orchestration Cleanup acquires the Object lock first and then Distribution
-acquires only the target Version lock for physical access. After a partial release, supply the remaining held
+when its parent is not held; Orchestration candidate classification may hold an Object lock; deleted-Object physical cleanup does not. Distribution acquires only the selected Stripe Version lock for each deletion unit. After a partial release, supply the remaining held
 locks before validating reacquisition. `#LockReleaseOrder` checks the inverse
 order and prevents releasing a parent while a held child remains; sibling
 locks may be released separately.
@@ -538,11 +537,13 @@ lock acquisition procedures, or physical I/O operations.
   `IOIndex + ObjectID + StripeID + Version + Method`; it intentionally does not
   snapshot the physical file list.
 - `#DeletedObjectCleanupEligibility` requires a readable Deleted Header, no
-  open handles, and `DeleteLogicalObjectsAllowed` on every Drive containing the Object's
+  open handles, and `DeleteLogicalObjectsAllowed` on every Drive containing the selected Version's
   physical data. A Deleted Header takes precedence over per-Object Namespace
   validation; Namespace-protected undeleted Objects are not reclaimed. Drive
-  permissions are evaluated from the snapshot used when that ObjectID is
-  selected for processing.
+  permissions are evaluated against only the selected Version's drives. Logical Object
+  deletion is split into one `(StripeID, StripeVersion)` per unit; the Object
+  remains queued until all versions are removed. Orchestration does not acquire Object / Stripe Cache locks for deleted-Object
+  physical I/O; Distribution holds only the selected Version lock.
 - `#StripeRecoveryState` describes a read observation containing only Chunks
   that were successfully read and validated. It distinguishes Healthy,
   Degraded, ReconstructionRequired, and Unrecoverable states, and whether repair
@@ -799,8 +800,7 @@ permanently.
 After an Exclusive queue drains and Lifecycle returns to Ready, normal admission
 reopens.
 
-Orchestration Cleanup uses one ObjectID's physical Version candidate group or
-one logical-deletion Object as its safe unit. Management MaintenanceExecutor
+Orchestration Cleanup uses one physical Version candidate or exactly one `(StripeID, StripeVersion)` of a logically deleted Object as its safe unit. A deleted Object remains queued between Version units. Management MaintenanceExecutor
 uses the Provider's minimum safe unit. Both release and reacquire the same
 Background permit between units. Continuous Foreground demand may starve
 Background work by design; Background work must not delay a waiting Foreground

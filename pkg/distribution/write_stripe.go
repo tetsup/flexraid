@@ -186,7 +186,6 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 			if versions == nil {
 				versions = make(map[storage.StripeVersion]*versionInfo)
 				d.versions[key] = versions
-				d.addVersionKeyLocked(key)
 			}
 			if existing := versions[version]; existing != nil {
 				for chunk, location := range existing.chunks {
@@ -197,6 +196,7 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 					d.enqueueVersionMissing(request.ObjectID, request.StripeID, version, chunk, false)
 				}
 			} else {
+				d.addVersionKeyLocked(versionIDKey{stripeIDKey: key, version: version})
 				d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: request.ObjectID, StripeID: request.StripeID, Version: version, Present: true})
 			}
 			partial := &versionInfo{method: method, chunkSize: request.ChunkSize, totalLength: uint64(len(request.Data)), hasTotalLength: true, chunks: cloneChunks(written), recoverable: false}
@@ -269,7 +269,6 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 	if versions == nil {
 		versions = make(map[storage.StripeVersion]*versionInfo)
 		d.versions[key] = versions
-		d.addVersionKeyLocked(key)
 	}
 	if existing := versions[version]; existing != nil {
 		for chunk, location := range existing.chunks {
@@ -280,6 +279,7 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 			d.enqueueVersionMissing(request.ObjectID, request.StripeID, version, chunk, false)
 		}
 	} else {
+		d.addVersionKeyLocked(versionIDKey{stripeIDKey: key, version: version})
 		d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: request.ObjectID, StripeID: request.StripeID, Version: version, Present: true})
 	}
 	committedVersion := &versionInfo{method: method, chunkSize: request.ChunkSize, totalLength: uint64(len(request.Data)), hasTotalLength: true, chunks: cloneChunks(written), recoverable: true}

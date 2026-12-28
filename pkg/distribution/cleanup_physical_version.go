@@ -142,11 +142,11 @@ func (d *Distribution) removePhysicalCleanupLocationLocked(versionKey versionIDK
 				d.enqueueVersionState(versionKey.objectID, versionKey.stripeID, versionKey.version, version, false)
 				d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: versionKey.objectID, StripeID: versionKey.stripeID, Version: versionKey.version, Present: false})
 				delete(versions, versionKey.version)
+				d.removeVersionKeyLocked(versionKey)
 			}
 		}
 		if len(versions) == 0 {
 			delete(d.versions, versionKey.stripeIDKey)
-			d.removeVersionKeyLocked(versionKey.stripeIDKey)
 		}
 	}
 	remaining := d.orphans[versionKey.objectID][:0]

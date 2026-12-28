@@ -38,30 +38,27 @@
       {
         "package": "pkg/distribution",
         "name": "Distribution.DeleteObject",
+        "locks": [],
+        "note": "Compatibility wrapper that repeatedly invokes DeleteObjectVersion; each physical deletion iteration locks exactly one Stripe Version.",
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.DeleteObjectVersion",
         "locks": [
-          {
-            "scope": "Object",
-            "objectSelector": "request.ObjectID",
-            "stripeSelector": null,
-            "versionSelector": null,
-            "mode": "exclusive",
-            "acquiredBy": "Caller",
-            "lifetime": "CallerScope",
-            "protectedData": "HeaderAndNamespace"
-          },
           {
             "scope": "Version",
             "objectSelector": "request.ObjectID",
-            "stripeSelector": "each physical StripeID for the Object",
-            "versionSelector": "each physical Version for the Object",
+            "stripeSelector": "request.StripeID",
+            "versionSelector": "request.Version",
             "mode": "exclusive",
             "acquiredBy": "Distribution",
             "lifetime": "PhysicalAccess",
             "protectedData": "PersistedVersionData"
           }
         ],
-        "note": "The caller holds the Object lock. Distribution acquires all physical Version locks inside deleteObjectPhysicalData and retains them through physical deletion, per-file index updates, and final Object metadata removal.",
-        "delegatesTo": null
+        "delegatesTo": null,
+        "note": "Deletes all physical files for exactly the requested (ObjectID, StripeID, StripeVersion), holding only that Version lock across physical I/O and index updates."
       },
       {
         "package": "pkg/distribution",
@@ -137,6 +134,13 @@
         ],
         "delegatesTo": null,
         "note": "Caller holds the Object shared lock so the all-Stripe metadata snapshot cannot overlap an Object-wide commit or layout change."
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.NextObjectDeleteVersion",
+        "locks": [],
+        "delegatesTo": null,
+        "note": "Read-only selection snapshot for one pending Stripe Version and only its required IO indexes; it does not retain a Distribution lock after returning."
       },
       {
         "package": "pkg/distribution",
@@ -1112,30 +1116,8 @@
       {
         "package": "pkg/orchestration",
         "name": "Orchestration.Cleanup",
-        "locks": [
-          {
-            "scope": "Object",
-            "objectSelector": "each Object whose physical Versions or logical Object data may be cleaned",
-            "stripeSelector": null,
-            "versionSelector": null,
-            "mode": "exclusive",
-            "acquiredBy": "Orchestration",
-            "lifetime": "CommitBoundary",
-            "protectedData": "HeaderAndNamespace"
-          },
-          {
-            "scope": "Stripe",
-            "objectSelector": "backing runtimeFile for each deleted ObjectID, when present",
-            "stripeSelector": "all cached StripeIDs on the backing runtimeFile",
-            "versionSelector": null,
-            "mode": "exclusive",
-            "acquiredBy": "Orchestration",
-            "lifetime": "CommitBoundary",
-            "protectedData": "RuntimeStripeCache",
-            "condition": "only for logical Object deletion when a backing runtimeFile exists; physical Version cleanup does not acquire Stripe Cache locks"
-          }
-        ],
-        "note": "Orchestration processes one Object at a time. It holds the Object exclusive lock while reading the cached Stripe 0 watermark, classifying and selecting Cleanup targets, and waiting for Distribution physical operations to complete. For logical Object deletion with a backing runtimeFile, it additionally holds all cached Stripe Cache locks. Distribution owns the target Version locks.",
+        "locks": [],
+        "note": "Cleanup does not hold an Object lock during logical-Object physical deletion. It checks openHandleCount under runtimeFile.mu, releases that mutex, then delegates one Stripe Version per safe unit. Distribution owns the selected Version lock across physical I/O.",
         "delegatesTo": null
       },
       {

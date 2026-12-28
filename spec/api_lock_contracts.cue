@@ -173,8 +173,10 @@ package spec
 	let cleanupVersionLocks = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.CleanupPhysicalVersion" for _, l in c.locks if l.scope == "Version" && l.mode == "exclusive" {true}]
 	let cleanupInventoryLockCounts = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.ListObjectPhysicalVersions" {len(c.locks)}]
 	let cleanupExecutionLockCounts = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.CleanupPhysicalVersion" {len(c.locks)}]
-	let orchestrationCleanupObjectLocks = [for _, c in contracts if c.package == "pkg/orchestration" && c.name == "Orchestration.Cleanup" for _, l in c.locks if l.scope == "Object" && l.acquiredBy == "Orchestration" && l.mode == "exclusive" && l.lifetime == "CommitBoundary" {true}]
-	let distributionCleanupCallerObjectLocks = [for _, c in contracts if c.package == "pkg/distribution" && (c.name == "Distribution.ListObjectPhysicalVersions" || c.name == "Distribution.CleanupPhysicalVersion") for _, l in c.locks if l.scope == "Object" && l.acquiredBy == "Caller" && l.mode == "exclusive" {true}]
+	let deletedObjectVersionLocks = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.DeleteObjectVersion" for _, l in c.locks if l.scope == "Version" && l.acquiredBy == "Distribution" && l.mode == "exclusive" && l.lifetime == "PhysicalAccess" {true}]
+	let deletedObjectOtherLocks = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.DeleteObjectVersion" for _, l in c.locks if l.scope != "Version" {true}]
+	let deletedObjectPlanLocks = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.NextObjectDeleteVersion" for _, l in c.locks {true}]
+	let orchestrationCleanupLocks = [for _, c in contracts if c.package == "pkg/orchestration" && c.name == "Orchestration.Cleanup" for _, l in c.locks {true}]
 	let writeStartObjectLocks = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.PrepareWriteStart" for _, l in c.locks if l.scope == "Object" && l.acquiredBy == "Caller" && l.mode == "exclusive" {true}]
 	let writeStartVersionLocks = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.PrepareWriteStart" for _, l in c.locks if l.scope == "Version" && l.mode == "exclusive" {true}]
 	let writeStartStripeLocks = [for _, c in contracts if c.package == "pkg/distribution" && c.name == "Distribution.PrepareWriteStart" for _, l in c.locks if l.scope == "Stripe" {true}]
@@ -190,7 +192,7 @@ package spec
 	_distribution_read_locks_selected_version: len(distReadStripeLocks) == 1 && len(distReadVersionLocks) == 1
 	placementRead: #DistributionStripePlacementRead & {contracts: contracts}
 	_cleanup_requires_stable_object_and_target_version: len(cleanupObjectLocks) == 2 && len(cleanupVersionLocks) == 1 && len(cleanupInventoryLockCounts) == 1 && len([for _, size in cleanupInventoryLockCounts if size != 1 {true}]) == 0 && len(cleanupExecutionLockCounts) == 1 && len([for _, size in cleanupExecutionLockCounts if size != 2 {true}]) == 0
-	_orchestration_cleanup_holds_object_through_physical_completion: len(orchestrationCleanupObjectLocks) == 1 && len(distributionCleanupCallerObjectLocks) == 2
+	_deleted_object_cleanup_is_version_scoped: len(orchestrationCleanupLocks) == 0 && len(deletedObjectVersionLocks) == 1 && len(deletedObjectOtherLocks) == 0 && len(deletedObjectPlanLocks) == 0
 	_write_start_requires_object_and_candidate_versions:             len(writeStartObjectLocks) == 1 && len(writeStartVersionLocks) == 1 && len(writeStartStripeLocks) == 0
 	duplicateAPICount:                                               len(duplicateAPIs) & 0
 	missingAPICount:                                                 len(missingAPIs) & 0

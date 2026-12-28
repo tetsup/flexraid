@@ -40,7 +40,7 @@ type Distribution struct {
 	metricsPendingEvents    []metrics.Event
 	metricsDispatching      bool
 	activeMetricsLockRefs   uint64 // Protected by metricsEventsMu; includes Stripe / Version lock holders and waiters.
-	versionKeysByObject     map[shared.ObjectID]map[stripeIDKey]struct{}
+	versionKeysByObject     map[shared.ObjectID]map[versionIDKey]struct{}
 	stripeLockCountByObject map[shared.ObjectID]uint64
 	orphans                 map[shared.ObjectID][]chunkLocation
 }
@@ -100,7 +100,7 @@ func New(request NewRequest) (NewResponse, error) {
 		objects:    make(map[shared.ObjectID]map[storage.StripeID]*stripeInfo),
 		versions:   make(map[stripeIDKey]map[storage.StripeVersion]*versionInfo),
 		watermarks: make(map[shared.ObjectID]storage.StripeVersion), failedObjects: make(map[shared.ObjectID]struct{}),
-		orphans: make(map[shared.ObjectID][]chunkLocation), versionKeysByObject: make(map[shared.ObjectID]map[stripeIDKey]struct{}), stripeLockCountByObject: make(map[shared.ObjectID]uint64)}
+		orphans: make(map[shared.ObjectID][]chunkLocation), versionKeysByObject: make(map[shared.ObjectID]map[versionIDKey]struct{}), stripeLockCountByObject: make(map[shared.ObjectID]uint64)}
 	usable := 0
 	for index, layer := range d.ios {
 		scanResult, err := layer.ListChunks(physicalio.ListChunksRequest{Context: ctx, MetadataOnly: true, Callback: func(entry physicalio.ScanEntry) error {
@@ -127,12 +127,12 @@ func New(request NewRequest) (NewResponse, error) {
 			if versions == nil {
 				versions = make(map[storage.StripeVersion]*versionInfo)
 				d.versions[key] = versions
-				d.addVersionKeyLocked(key)
 			}
 			version := versions[entry.Key.StripeVersion]
 			if version == nil {
 				version = &versionInfo{method: method, chunks: make(map[chunkNo]chunkLocation)}
 				versions[entry.Key.StripeVersion] = version
+				d.addVersionKeyLocked(versionIDKey{stripeIDKey: key, version: entry.Key.StripeVersion})
 			}
 			if version.method != method {
 				version.invalid = true
@@ -243,18 +243,18 @@ func versionMetadataRecoverable(version *versionInfo) bool {
 	}
 }
 
-func (d *Distribution) addVersionKeyLocked(key stripeIDKey) {
+func (d *Distribution) addVersionKeyLocked(key versionIDKey) {
 	if d.versionKeysByObject == nil {
-		d.versionKeysByObject = make(map[shared.ObjectID]map[stripeIDKey]struct{})
+		d.versionKeysByObject = make(map[shared.ObjectID]map[versionIDKey]struct{})
 	}
 	keys := d.versionKeysByObject[key.objectID]
 	if keys == nil {
-		keys = make(map[stripeIDKey]struct{})
+		keys = make(map[versionIDKey]struct{})
 		d.versionKeysByObject[key.objectID] = keys
 	}
 	keys[key] = struct{}{}
 }
-func (d *Distribution) removeVersionKeyLocked(key stripeIDKey) {
+func (d *Distribution) removeVersionKeyLocked(key versionIDKey) {
 	keys := d.versionKeysByObject[key.objectID]
 	delete(keys, key)
 	if len(keys) == 0 {
@@ -290,7 +290,11 @@ func (d *Distribution) selectObjectVersionsLocked(objectID shared.ObjectID) {
 		d.enqueueStripeState(objectID, stripeID, stripe, false)
 	}
 	delete(d.objects, objectID)
-	for key := range d.versionKeysByObject[objectID] {
+	stripeKeys := make(map[stripeIDKey]struct{})
+	for versionKey := range d.versionKeysByObject[objectID] {
+		stripeKeys[versionKey.stripeIDKey] = struct{}{}
+	}
+	for key := range stripeKeys {
 		d.selectStripeVersionLocked(key, watermark, hasWatermark)
 	}
 }
