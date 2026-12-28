@@ -621,12 +621,12 @@ func TestSetDistributionConnectsExistingOrchestrationGetMetricsToReducer(t *test
 	if err := layer.metricsQueue.WaitIdle(ctx); err != nil {
 		t.Fatal(err)
 	}
-	// The next read must retain the first GetMetrics operation as a reducer event.
+	// Snapshot reads must not feed back into the operation counters.
 	retained, err := root.Layer.GetMetrics(orchestration.GetMetricsRequest{Context: ctx})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if retained.Operations["GetMetrics"].SuccessCount == 0 {
-		t.Fatalf("GetMetrics operation was not reduced: %+v", retained.Operations)
+	if _, exists := retained.Operations["GetMetrics"]; exists {
+		t.Fatalf("GetMetrics was incorrectly counted as an operation: %+v", retained.Operations)
 	}
 }

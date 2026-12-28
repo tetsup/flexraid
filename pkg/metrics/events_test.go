@@ -138,10 +138,10 @@ func TestOperationEventContract(t *testing.T) {
 		OperationRmdir, OperationRename, OperationLookup, OperationGetAttr, OperationReadDir,
 		OperationOpen, OperationRelease, OperationRead, OperationWrite, OperationTruncate,
 		OperationSetAttr, OperationReadLink, OperationFlush, OperationFsync, OperationStatFs,
-		OperationCleanup, OperationInspectNamespace, OperationGetMetrics, OperationStartCleanupWorker,
+		OperationCleanup, OperationInspectNamespace, OperationStartCleanupWorker,
 		OperationStopCleanupWorker, OperationSetCleanupPermissionStore, OperationWritebackNext,
 		OperationEvictCleanStripeCache,
-	}), 28; got != want {
+	}), 27; got != want {
 		t.Fatalf("operation name count = %d, want %d", got, want)
 	}
 

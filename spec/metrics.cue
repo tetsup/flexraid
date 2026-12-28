@@ -842,7 +842,7 @@ import "list"
 #MetricsOperationName: "Create" | "Mkdir" | "Symlink" | "Link" | "Unlink" | "Rmdir" | "Rename" |
 	"Lookup" | "GetAttr" | "ReadDir" | "Open" | "Release" | "Read" | "Write" |
 	"Truncate" | "SetAttr" | "ReadLink" | "Flush" | "Fsync" | "StatFs" | "Cleanup" |
-	"InspectNamespace" | "GetMetrics" | "StartCleanupWorker" | "StopCleanupWorker" |
+	"InspectNamespace" | "StartCleanupWorker" | "StopCleanupWorker" |
 	"SetCleanupPermissionStore" | "WritebackNext" | "EvictCleanStripeCache"
 
 #MetricsOperationEvent: close({

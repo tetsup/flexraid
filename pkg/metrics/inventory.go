@@ -1655,7 +1655,7 @@ func allOperationNames() []OperationName {
 		OperationRmdir, OperationRename, OperationLookup, OperationGetAttr, OperationReadDir,
 		OperationOpen, OperationRelease, OperationRead, OperationWrite, OperationTruncate,
 		OperationSetAttr, OperationReadLink, OperationFlush, OperationFsync, OperationStatFs,
-		OperationCleanup, OperationInspectNamespace, OperationGetMetrics, OperationStartCleanupWorker,
+		OperationCleanup, OperationInspectNamespace, OperationStartCleanupWorker,
 		OperationStopCleanupWorker, OperationSetCleanupPermissionStore, OperationWritebackNext,
 		OperationEvictCleanStripeCache,
 	}

@@ -941,7 +941,6 @@ const (
 	OperationStatFs                    OperationName = "StatFs"
 	OperationCleanup                   OperationName = "Cleanup"
 	OperationInspectNamespace          OperationName = "InspectNamespace"
-	OperationGetMetrics                OperationName = "GetMetrics"
 	OperationStartCleanupWorker        OperationName = "StartCleanupWorker"
 	OperationStopCleanupWorker         OperationName = "StopCleanupWorker"
 	OperationSetCleanupPermissionStore OperationName = "SetCleanupPermissionStore"
@@ -979,7 +978,7 @@ func validOperationName(name OperationName) bool {
 		OperationRmdir, OperationRename, OperationLookup, OperationGetAttr, OperationReadDir,
 		OperationOpen, OperationRelease, OperationRead, OperationWrite, OperationTruncate,
 		OperationSetAttr, OperationReadLink, OperationFlush, OperationFsync, OperationStatFs,
-		OperationCleanup, OperationInspectNamespace, OperationGetMetrics, OperationStartCleanupWorker,
+		OperationCleanup, OperationInspectNamespace, OperationStartCleanupWorker,
 		OperationStopCleanupWorker, OperationSetCleanupPermissionStore, OperationWritebackNext,
 		OperationEvictCleanStripeCache:
 		return true

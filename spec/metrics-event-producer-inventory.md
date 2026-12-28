@@ -185,7 +185,6 @@ Bootstrap snapshot は `RuntimeContribution` に各 identity collection を含�
 | pkg/orchestration/inspect_namespace.go:54 | InspectNamespace | defer func() { layer.recordOperation("InspectNamespace", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
 | pkg/orchestration/link.go:28 | Link | layer.recordOperation("Link", started, err) | 監査 PASS: success / error / early-return で exactly-once |
 | pkg/orchestration/lookup.go:30 | Lookup | defer func() { layer.recordOperation("Lookup", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
-| pkg/orchestration/metrics.go:394 | GetMetrics | defer func() { layer.recordOperation("GetMetrics", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
 | pkg/orchestration/mkdir.go:28 | Mkdir | defer func() { layer.recordOperation("Mkdir", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
 | pkg/orchestration/open.go:57 | Open | defer func() { layer.recordOperation("Open", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
 | pkg/orchestration/open.go:149 | Release | defer func() { layer.recordOperation("Release", started, err) }() | 監査 PASS: success / error / early-return で exactly-once |
@@ -350,7 +349,7 @@ ReadStripe の markChunkPresent は物理 read が成功し既存 Missing を解
 - Regression tests verify successful recovery (Integrity=1, Recovery success=1), failed reconstruction (Integrity=1, Recovery failure=1), physical Chunk attempt success/failure counts, all catalogued Operation early returns, Publish outside Distribution locks, and deferral until all concurrent Stripe / Version locks release.
 - Contract boundary: `PrepareWriteStart`, `ObjectWatermark`, `StripeIOIndexes` are exported coordination helpers but are not present in `#MetricsDistributionOperationName`; `GetMetrics` is a snapshot API. They are intentionally not included in the 13 Operation completion wrappers pending an explicit API metrics contract decision.
 
-- Management の public operation wrapper と status / inspection / background dispatch worker wrapper は、admission error・validation error・worker error を含むすべての exit path を開始時登録の completion defer で一度だけ記録する。GetMetrics 自身は Management / IO では対象外。Orchestration.GetMetrics の自己計測は現行契約どおり一回記録するが、全レイヤーでの対象範囲の不一致は Section 19 の別契約課題として残す。
+- Management の public operation wrapper と status / inspection / background dispatch worker wrapper は、admission error・validation error・worker error を含むすべての exit path を開始時登録の completion defer で一度だけ記録する。GetMetrics 自身は全レイヤーで operation 計測対象外とする。Orchestration.GetMetrics は snapshot を読むだけで OperationCompleted を発行しない。
 - Regression tests: IO 全7 operation の nil-context / error completion、Orchestration success + early error exactly-once、OperationCompleted Publish 時の Object lock 解放、ReadErrorObserved の Object lock 解放前保留と解除後 exactly-once、cancel / deadline 除外。
 - Scope: Operation / ReadError、Distribution Operation / Chunk / Recovery / Integrity、および Distribution Version / Stripe / Orphan / Cache state-fact producer の mutation-site / reducer / bootstrap / test 対応を監査済み。Orchestration Runtime fact producer の網羅監査も完了（2026-12-28）。`RuntimeContribution` は bootstrap container のみ。
 
@@ -372,14 +371,8 @@ ReadStripe の markChunkPresent は物理 read が成功し既存 Missing を解
 
 ## 19. Metrics API 自身の operation event 扱い
 
-| API | 現状 | 判定 |
-|---|---|---|
-| Distribution.GetMetrics | operation event wrapper なし | GetMetrics 自身を診断対象外とするか契約確認待ち |
-| IO.GetMetrics | operation event なし。実装コメントで観測自体をカウンター対象外としている | 明示的な除外候補 |
-| Orchestration.GetMetrics | recordOperation("GetMetrics") を発行 | IO / Management / Distribution と扱いが不一致 |
-| Management.GetMetrics | operation event wrapper なし | GetMetrics 自身を診断対象外とするか契約確認待 |
+`GetMetrics` は全レイヤーで operation 計測対象外とする。Metrics の読み取りが自身の Operation 集計を更新する feedback loop を作らないため、snapshot API は `OperationCompleted` を発行しない。Orchestration の Operation catalog / Go enum / CUE 契約にも `GetMetrics` を含めない。
 
-GetMetrics の自己計測は reducer snapshot の値を変える可能性があるため、全レイヤーで一貫して除外するか別の外部観測経路に分離する。現状は Orchestration のみ自己計測されるため、仕様確定まで網羅済み扱いにしない。
 ## 20. Producer / Reducer 責務契約（必須）
 
 Producer は状態変更を所有する関数・分岐であり、Metrics の計算担当ではない。Producer が行ってよいのは、変更境界で既に所有している事実を immutable な event payload に写し取って発行することだけ。

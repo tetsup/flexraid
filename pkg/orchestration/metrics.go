@@ -311,8 +311,6 @@ func runtimeMetricsFromAggregate(runtime metrics.RuntimeAggregate) RuntimeMemory
 }
 
 func (layer *Orchestration) GetMetrics(request GetMetricsRequest) (response GetMetricsResponse, err error) {
-	started := time.Now()
-	defer func() { layer.recordOperation("GetMetrics", started, err) }()
 	if request.Context == nil {
 		return response, fmt.Errorf("context is required")
 	}

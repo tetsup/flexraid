@@ -58,6 +58,9 @@ func TestGetMetricsTracksLogicalOperationsAndReadErrors(t *testing.T) {
 		got.Operations["Lookup"].Recent.ProcessedCount != 2 {
 		t.Fatalf("Lookup operation metrics = %+v", got.Operations["Lookup"])
 	}
+	if _, exists := got.Operations["GetMetrics"]; exists {
+		t.Fatal("GetMetrics must not be included in operation metrics")
+	}
 	if got.ReadErrors.OccurrenceCount != 3 || got.ReadErrors.UniqueObjectCount != 2 ||
 		len(got.ReadErrors.ByObject) != 2 || got.ReadErrors.Recent.OccurrenceCount != 3 ||
 		got.ReadErrors.Recent.UniqueObjectCount != 2 {
@@ -77,6 +80,9 @@ func TestGetMetricsTracksLogicalOperationsAndReadErrors(t *testing.T) {
 	}
 	if next.Operations["Create"].SuccessCount != 1 || next.ReadErrors.ByObject[0].OccurrenceCount == 999 {
 		t.Fatalf("GetMetrics returned aliased state: %+v", next)
+	}
+	if _, exists := next.Operations["GetMetrics"]; exists {
+		t.Fatal("repeated GetMetrics calls must not create operation metrics")
 	}
 }
 
