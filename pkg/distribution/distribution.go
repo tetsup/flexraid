@@ -2,7 +2,6 @@ package distribution
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -56,22 +55,19 @@ type stripeInfo struct {
 	corrupted bool
 }
 type versionInfo struct {
-	method         distributionMethod
-	chunkSize      uint32
-	totalLength    uint64
-	hasTotalLength bool
-	invalid        bool
-	chunks         map[chunkNo]chunkLocation
-	missing        map[chunkNo]struct{}
-	recoverable    bool
+	method      distributionMethod
+	chunkSize   uint32
+	invalid     bool
+	chunks      map[chunkNo]chunkLocation
+	missing     map[chunkNo]struct{}
+	recoverable bool
 }
 type chunkLocation struct {
-	ioIndex     int
-	key         storage.FileKey
-	data        []byte
-	totalLength uint64
-	sizeBytes   uint64
-	missing     bool
+	ioIndex   int
+	key       storage.FileKey
+	data      []byte
+	sizeBytes uint64
+	missing   bool
 }
 
 func New(request NewRequest) (NewResponse, error) {
@@ -115,13 +111,7 @@ func New(request NewRequest) (NewResponse, error) {
 				d.orphans[entry.Key.ObjectID] = append(d.orphans[entry.Key.ObjectID], chunkLocation{ioIndex: index, key: entry.Key, sizeBytes: entry.SizeBytes})
 				return nil
 			}
-			if len(entry.Data) != 8 || entry.SizeBytes < 8 {
-				d.recordIntegrityError()
-				d.orphans[entry.Key.ObjectID] = append(d.orphans[entry.Key.ObjectID], chunkLocation{ioIndex: index, key: entry.Key, sizeBytes: entry.SizeBytes})
-				return nil
-			}
-			total := binary.BigEndian.Uint64(entry.Data)
-			payloadSize := entry.SizeBytes - 8
+			payloadSize := entry.SizeBytes
 			key := stripeIDKey{objectID: entry.Key.ObjectID, stripeID: entry.Key.StripeID}
 			versions := d.versions[key]
 			if versions == nil {
@@ -146,26 +136,14 @@ func New(request NewRequest) (NewResponse, error) {
 				d.orphans[entry.Key.ObjectID] = append(d.orphans[entry.Key.ObjectID], chunkLocation{ioIndex: index, key: entry.Key, sizeBytes: entry.SizeBytes})
 				return nil
 			}
-			if version.hasTotalLength && version.totalLength != total {
+			version.chunks[no] = chunkLocation{ioIndex: index, key: entry.Key, sizeBytes: entry.SizeBytes}
+			if payloadSize > uint64(^uint32(0)) {
 				version.invalid = true
 				d.recordIntegrityError()
 				return nil
 			}
-			version.totalLength, version.hasTotalLength = total, true
-			version.chunks[no] = chunkLocation{ioIndex: index, key: entry.Key, totalLength: total, sizeBytes: entry.SizeBytes}
-			if method.distributionType == distributionParity {
-				if payloadSize > uint64(^uint32(0)) {
-					version.invalid = true
-					d.recordIntegrityError()
-					return nil
-				}
-				if version.chunkSize == 0 {
-					version.chunkSize = uint32(payloadSize)
-				} else if version.chunkSize != uint32(payloadSize) {
-					version.invalid = true
-					d.recordIntegrityError()
-					return nil
-				}
+			if uint32(payloadSize) > version.chunkSize {
+				version.chunkSize = uint32(payloadSize)
 			}
 			return nil
 		}})
@@ -202,15 +180,12 @@ func New(request NewRequest) (NewResponse, error) {
 }
 
 func versionMetadataRecoverable(version *versionInfo) bool {
-	if version == nil || version.invalid || !version.hasTotalLength {
+	if version == nil || version.invalid {
 		return false
 	}
 	dataCount, parityCount := 0, 0
 	for no, location := range version.chunks {
-		if location.sizeBytes < 8 {
-			return false
-		}
-		payloadSize := location.sizeBytes - 8
+		payloadSize := location.sizeBytes
 		if no.isParity() {
 			if version.method.distributionType != distributionParity || no.index() >= version.method.numParities {
 				return false
@@ -223,18 +198,18 @@ func versionMetadataRecoverable(version *versionInfo) bool {
 			dataCount++
 		}
 		if version.method.distributionType == distributionMirror {
-			if no.isParity() || payloadSize != version.totalLength {
+			if no.isParity() || payloadSize > uint64(version.chunkSize) {
 				return false
 			}
-		} else if payloadSize != uint64(version.chunkSize) {
+		} else if payloadSize > uint64(version.chunkSize) {
 			return false
 		}
 	}
 	switch version.method.distributionType {
 	case distributionMirror:
-		return dataCount > 0 && parityCount == 0
+		return version.chunkSize > 0 && dataCount > 0 && parityCount == 0
 	case distributionParity:
-		if version.chunkSize == 0 || version.totalLength > uint64(version.chunkSize)*uint64(version.method.numChunks) || parityCount > 1 {
+		if version.chunkSize == 0 || parityCount > 1 {
 			return false
 		}
 		return dataCount == int(version.method.numChunks) || (dataCount == int(version.method.numChunks)-1 && parityCount == 1)
@@ -433,18 +408,6 @@ func layoutFor(method distributionMethod, no chunkNo) storage.LayoutID {
 		typ = storage.LayoutType(LayoutParity)
 	}
 	return storage.LayoutID{Type: typ, DriveCount: count, Role: role, Index: index}
-}
-func encodeChunk(total uint64, data []byte) []byte {
-	result := make([]byte, 8+len(data))
-	binary.BigEndian.PutUint64(result[:8], total)
-	copy(result[8:], data)
-	return result
-}
-func decodeChunk(data []byte) (uint64, []byte, error) {
-	if len(data) < 8 {
-		return 0, nil, errInvalidChunk
-	}
-	return binary.BigEndian.Uint64(data[:8]), append([]byte(nil), data[8:]...), nil
 }
 func cloneChunks(source map[chunkNo]chunkLocation) map[chunkNo]chunkLocation {
 	result := make(map[chunkNo]chunkLocation, len(source))

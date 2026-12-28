@@ -538,8 +538,8 @@ func TestReadStripeRecoveryAndIntegrityEventsAreExactlyOnce(t *testing.T) {
 	if got.IntegrityErrorCount != 1 || got.RecoveryCount != 1 || got.RecoveryFailureCount != 0 {
 		t.Fatalf("recovery/integrity metrics = integrity:%d recovery:%d failures:%d; want 1/1/0", got.IntegrityErrorCount, got.RecoveryCount, got.RecoveryFailureCount)
 	}
-	if got.Chunks.Read.SuccessCount != 1 || got.Chunks.Read.FailureCount != 0 || got.Chunks.Delete.SuccessCount != 0 || got.Chunks.Write.SuccessCount != 1 || got.Chunks.Write.FailureCount != 0 {
-		t.Fatalf("physical chunk attempts were not counted once: %+v", got.Chunks)
+	if got.Chunks.Read.SuccessCount != 2 || got.Chunks.Read.FailureCount != 0 || got.Chunks.Delete.SuccessCount != 1 || got.Chunks.Write.SuccessCount != 1 || got.Chunks.Write.FailureCount != 0 {
+		t.Fatalf("physical chunk attempts did not match the two replicas read and one corrupt replica replaced: %+v", got.Chunks)
 	}
 }
 

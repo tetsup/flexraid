@@ -72,7 +72,6 @@ type distributionVersionState struct {
 	layoutType  string
 	numChunks   uint8
 	chunkSize   uint32
-	totalLength uint64
 	expected    uint64
 	registered  uint64
 	missing     uint64
@@ -2966,7 +2965,6 @@ func (i *Inventory) applyDistributionVersionStateLocked(event DistributionVersio
 	state.layoutType = event.LayoutType
 	state.numChunks = event.NumChunks
 	state.chunkSize = event.ChunkSize
-	state.totalLength = event.TotalLength
 	state.expected = uint64(event.ExpectedChunkCount)
 	state.invalid = event.Invalid
 	state.recoverable = event.Recoverable && !event.Invalid
@@ -3591,7 +3589,6 @@ type DistributionVersionMetrics struct {
 	LayoutType          string
 	NumChunks           uint8
 	ChunkSize           uint32
-	TotalLength         uint64
 	ExpectedChunkCount  uint64
 	PresentChunkCount   uint64
 	RegisteredFileKeys  []storage.FileKey
@@ -4094,7 +4091,7 @@ func (i *Inventory) GetDistributionDetails() (DistributionDetails, error) {
 		stripeIDs[identity.objectID][identity.stripeID] = struct{}{}
 		entry := DistributionVersionMetrics{
 			StripeID: identity.stripeID, Version: identity.version, LayoutType: state.layoutType,
-			NumChunks: state.numChunks, ChunkSize: state.chunkSize, TotalLength: state.totalLength,
+			NumChunks: state.numChunks, ChunkSize: state.chunkSize,
 			ExpectedChunkCount: state.expected, PresentChunkCount: state.registered,
 			Invalid: state.invalid, Recoverable: state.recoverable,
 		}

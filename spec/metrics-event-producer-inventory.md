@@ -281,7 +281,7 @@ Bootstrap snapshot は `RuntimeContribution` に各 identity collection を含�
 
 | 必要イベント | 発行すべき状態変更箇所 | 最小 payload | reducer が保持・更新するもの |
 |---|---|---|---|
-| DistributionVersionStateChanged | Version record の新規作成・置換・削除：writeStripeLocked、removePhysicalCleanupLocationLocked、removeWriteStartVersion、New seed | ObjectID, StripeID, Version, layoutType, numChunks, ChunkSize, TotalLength, ExpectedChunkCount, Invalid, Recoverable, Present | Version detail と Version summary |
+| DistributionVersionStateChanged | Version record の新規作成・置換・削除：writeStripeLocked、removePhysicalCleanupLocationLocked、removeWriteStartVersion、New seed | ObjectID, StripeID, Version, layoutType, numChunks, ChunkSize, ExpectedChunkCount, Invalid, Recoverable, Present | Version detail と Version summary |
 | DistributionVersionChunkChanged | Version chunks map 追加・削除：writeStripeLocked、repairStripe、removeObjectFileLocked、removePhysicalCleanupLocationLocked、deleteObjectPhysicalData | ObjectID, StripeID, Version, ChunkIndex, FileKey, Present, SizeBytes | RegisteredFileKeys / PresentChunkCount |
 | DistributionVersionMissingChanged | missing map 追加・削除：markChunkMissing、markChunkPresent、repairStripe、removeObjectFileLocked、removePhysicalCleanupLocationLocked | ObjectID, StripeID, Version, ChunkIndex, Missing | MissingChunkIndexes / MissingChunkCount |
 | DistributionVersionClassificationChanged | invalid / recoverable 更新：New、markStripeUnrecoverableLocked、ReadStripe、repairStripe、removeObjectFileLocked、removeWriteStartVersion | ObjectID, StripeID, Version, Invalid, Recoverable | Recoverable / Unrecoverable / Incomplete Version counts |
@@ -398,7 +398,7 @@ Producer は状態変更を所有する関数・分岐であり、Metrics の計
 | Producer（所有関数・分岐） | 変更する source state | Producer が送る事実 / payload（計算値は禁止） | Reducer の保持構造・更新 |
 |---|---|---|---|
 | writeStripeLocked: 既存 Version の破棄 | Version record / chunks / missing を削除 | VersionRemoved(ObjectID, StripeID, Version); 各 ChunkRemoved(ChunkIndex, FileKey, SizeBytes); 各 MissingCleared(ChunkIndex) | Version identity map、chunk map、missing set、親集計 |
-| writeStripeLocked: 部分書込 Version 作成・chunk 登録 | Version metadata と書込済み chunk を追加 | VersionAdded(identity, Layout, ChunkSize, TotalLength, ExpectedChunkCount, Invalid, Recoverable, Present); ChunkAdded(identity, ChunkIndex, FileKey, SizeBytes) を chunk ごと | Version record、chunk identity map、present/missing 集合 |
+| writeStripeLocked: 部分書込 Version 作成・chunk 登録 | Version metadata と書込済み chunk を追加 | VersionAdded(identity, Layout, ChunkSize, ExpectedChunkCount, Invalid, Recoverable, Present); ChunkAdded(identity, ChunkIndex, FileKey, SizeBytes) を chunk ごと | Version record、chunk identity map、present/missing 集合 |
 | writeStripeLocked: Version 確定・Stripe 選択 | Recoverable / Current / selection を変更 | VersionClassificationReplaced(identity, Invalid, Recoverable); CurrentVersionSelected(identity, Version); 選択解除も明示 | Version prior classification、Stripe current Version、Stripe classification |
 | selectObjectVersionsLocked / selectStripeVersionLocked / commitStripeSetSelectionLocked | Current Stripe / Object index の選択集合を変更 | CurrentStripeAdded/Removed(identity); CurrentVersionSelected/Deselected(identity, Version); ObjectIndexAdded/Removed(ObjectID) は実際の map membership 変更時のみ | Object/Stripe identity sets、current Version map、参照数 |
 | markChunkMissing | Version.missing に index を追加 | ChunkBecameMissing(identity, ChunkIndex, FileKey) | Version missing-index set、MissingChunkCount |

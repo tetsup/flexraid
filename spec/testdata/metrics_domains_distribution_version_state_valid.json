@@ -7,7 +7,6 @@
     "layoutType": "M",
     "numChunks": 2,
     "chunkSize": 4096,
-    "totalLength": 8192,
     "expectedChunkCount": 2,
     "invalid": false,
     "recoverable": true,

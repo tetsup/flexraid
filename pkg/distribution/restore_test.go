@@ -208,11 +208,6 @@ func TestValidateChunks(t *testing.T) {
 			chunks[1].stripeKey.stripeVersion++
 			return chunks
 		}(), method: method, wantErr: true},
-		{name: "mixed total lengths", chunks: func() []chunkDataWithInfo {
-			chunks := append([]chunkDataWithInfo(nil), valid...)
-			chunks[1].totalLength++
-			return chunks
-		}(), method: method, wantErr: true},
 		{name: "mixed distribution methods", chunks: func() []chunkDataWithInfo {
 			chunks := append([]chunkDataWithInfo(nil), valid...)
 			chunks[1].distributionMethod.numChunks++
@@ -455,18 +450,16 @@ func TestRestoreParity(t *testing.T) {
 	}
 }
 
-func TestRestoreParityTrimsToTotalLength(t *testing.T) {
+func TestRestoreParityReturnsFullStripeGeometry(t *testing.T) {
 	method := distributionMethod{distributionType: distributionParity, numChunks: 2, numParities: 1}
 	chunks := testChunks(method, map[chunkNo][]byte{0: []byte("abc"), 1: []byte("def")})
-	chunks[0].totalLength = 5
-	chunks[1].totalLength = 5
 
 	got, err := restoreParity(chunks, method)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(got, []byte("abcde")) {
-		t.Fatalf("got %q, want %q", got, []byte("abcde"))
+	if !bytes.Equal(got, []byte("abcdef")) {
+		t.Fatalf("got %q, want full stripe data %q", got, []byte("abcdef"))
 	}
 }
 

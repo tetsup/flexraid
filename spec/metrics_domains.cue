@@ -164,7 +164,6 @@ import "list"
 	layoutType:          "M" | "P"
 	numChunks:           int & >=1 & <=9
 	chunkSize:           int & >=0
-	totalLength:         int & >=0
 	expectedChunkCount:  int & >=1 & <=9
 	invalid:             bool
 	recoverable:         bool
@@ -375,7 +374,6 @@ import "list"
 		layoutType: "M" | "P"
 		numChunks: int & >=1 & <=9
 		chunkSize: int & >=0
-		totalLength: int & >=0
 		expectedChunkCount: int & >=1 & <=9
 		registeredFileKeys: [...string & !=""]
 		missingChunkIndexes: [...int & >=0 & <=255]

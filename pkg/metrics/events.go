@@ -391,7 +391,6 @@ type DistributionVersionStateChanged struct {
 	LayoutType         string
 	NumChunks          uint8
 	ChunkSize          uint32
-	TotalLength        uint64
 	ExpectedChunkCount uint8
 	Invalid            bool
 	Recoverable        bool

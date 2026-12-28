@@ -59,6 +59,34 @@ func TestWriteReadMirrorAndRestart(t *testing.T) {
 	}
 }
 
+func TestWriteStripeStoresRawChunkPayloadWithoutLengthPrefix(t *testing.T) {
+	ctx := context.Background()
+	ios := makeIOs(t, 2)
+	created, err := New(NewRequest{IOs: ios})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := bytes.Repeat([]byte{0x5a}, 4096)
+	written, err := created.Layer.writeStripe(WriteStripeRequest{
+		Context: ctx, ObjectID: testObjectID(), StripeID: 0, ChunkSize: 4096,
+		Layout: Layout{Type: LayoutMirror, NumChunks: 2}, IOIndexes: []int{0, 1}, Data: data,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index := 0; index < 2; index++ {
+		key := storage.FileKey{ObjectID: testObjectID(), StripeVersion: written.Version, StripeID: 0,
+			LayoutID: storage.LayoutID{Type: storage.LayoutType(LayoutMirror), DriveCount: 2, Role: storage.ChunkRoleData, Index: uint8(index + 1)}}
+		physical, readErr := ios[index].Read(physicalio.ReadRequest{Context: ctx, Key: key})
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if len(physical.Data) != 4096 || !bytes.Equal(physical.Data, data) {
+			t.Fatalf("physical Chunk %d has %d bytes, want exactly 4096 raw payload bytes", index, len(physical.Data))
+		}
+	}
+}
+
 func TestWriteReadParityAndRepairCorruptChunk(t *testing.T) {
 	ctx := context.Background()
 	ios := makeIOs(t, 5)
@@ -104,8 +132,9 @@ func TestWriteReadParityAndRepairCorruptChunk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := decodeChunk(repaired.Data); err != nil {
-		t.Fatal(err)
+	wantChunks := splitStripeWithSize(data, 3, 4)
+	if !bytes.Equal(repaired.Data, wantChunks[1]) {
+		t.Fatalf("repaired physical chunk = %q, want raw payload %q", repaired.Data, wantChunks[1])
 	}
 }
 

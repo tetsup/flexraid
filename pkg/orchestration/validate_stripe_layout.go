@@ -7,6 +7,7 @@ import (
 
 	"github.com/tetsup/flexraid/pkg/distribution"
 	"github.com/tetsup/flexraid/pkg/shared"
+	cfg "github.com/tetsup/flexraid/pkg/shared/config"
 	"github.com/tetsup/flexraid/pkg/storage"
 )
 
@@ -100,5 +101,22 @@ func (layer *Orchestration) readStripeValidatedWithVersion(ctx context.Context, 
 	if err != nil {
 		return nil, 0, false, err
 	}
-	return stripe.Data, stripe.Version, stripe.Repaired, nil
+	logicalLength := uint64(0)
+	if geometry.StripeID == 0 {
+		logicalLength = cfg.HeaderReservedSize
+		if remaining := h.Size; remaining < geometry.Capacity {
+			logicalLength += remaining
+		} else {
+			logicalLength += geometry.Capacity
+		}
+	} else if geometry.FileOffset < h.Size {
+		logicalLength = h.Size - geometry.FileOffset
+		if logicalLength > geometry.Capacity {
+			logicalLength = geometry.Capacity
+		}
+	}
+	if logicalLength > uint64(len(stripe.Data)) {
+		return nil, 0, false, fmt.Errorf("%w: stripe %d restored %d bytes, header requires %d", distribution.ErrDataCorrupted, geometry.StripeID, len(stripe.Data), logicalLength)
+	}
+	return stripe.Data[:int(logicalLength)], stripe.Version, stripe.Repaired, nil
 }

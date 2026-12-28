@@ -115,6 +115,17 @@ func TestStripeCacheReadUsesDistributionOnlyOnCacheMiss(t *testing.T) {
 	if len(first) != int(geometry.Capacity) {
 		t.Fatalf("first read returned %d bytes, want %d", len(first), geometry.Capacity)
 	}
+	lastGeometry, err := geometryFor(file.header, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lastStripe, err := fixture.layer.getStripeData(context.Background(), file, lastGeometry)
+	if err != nil {
+		t.Fatalf("partial final Stripe cache miss: %v", err)
+	}
+	if len(lastStripe) != 777 {
+		t.Fatalf("final Stripe cache retained %d bytes, want Header-derived logical length 777", len(lastStripe))
+	}
 	waitForMetricsEvents(t, fixture.layer)
 	metricsAfterMiss := distributionOperationsForTest(t, fixture.layer)
 	readCount := metricsAfterMiss["ReadStripe"].SuccessCount

@@ -10,7 +10,7 @@ import (
 
 type ListChunksRequest struct {
 	Context      context.Context
-	MetadataOnly bool // Return only the encoded length prefix and file size.
+	MetadataOnly bool // Return file metadata without reading payload bytes.
 	Callback     func(ScanEntry) error
 }
 type ListChunksResponse struct{ Entries int }

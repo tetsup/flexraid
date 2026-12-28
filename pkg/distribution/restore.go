@@ -45,16 +45,12 @@ func validateDistributionMethod(method distributionMethod) error {
 
 func validateChunks(chunks []chunkDataWithInfo, method distributionMethod) (map[chunkNo][]byte, error) {
 	var key stripeKeyInfo
-	var totalLength uint64
 	result := make(map[chunkNo][]byte, len(chunks))
 	for i, chunk := range chunks {
 		if i == 0 {
 			key = chunk.stripeKey
-			totalLength = chunk.totalLength
 		} else if chunk.stripeKey != key {
 			return nil, fmt.Errorf("%w: mixed stripe versions", errInvalidChunk)
-		} else if chunk.totalLength != totalLength {
-			return nil, fmt.Errorf("%w: inconsistent stripe lengths", errInvalidChunk)
 		}
 		if chunk.distributionMethod != method {
 			return nil, fmt.Errorf("%w: mixed distribution methods", errInvalidChunk)
@@ -140,9 +136,6 @@ func restoreParity(chunks []chunkDataWithInfo, method distributionMethod) ([]byt
 	// Parity is used only to reconstruct an unavailable data chunk.
 	// When all data chunks are present, its contents are not checked.
 	result := combineStripe(data)
-	if totalLength := chunks[0].totalLength; totalLength > 0 && totalLength < uint64(len(result)) {
-		result = result[:totalLength]
-	}
 	return result, nil
 }
 

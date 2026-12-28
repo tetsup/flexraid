@@ -16,6 +16,8 @@ type WriteRequest struct {
 	Context context.Context
 	Key     storage.FileKey
 	Data    []byte
+	// Sparse represents an all-zero file payload using only its logical length.
+	Sparse bool
 	// SparseTailOffset stores the prefix normally and represents the remaining
 	// all-zero tail with file truncation instead of writing every zero byte.
 	// Zero disables sparse-tail handling.
@@ -65,7 +67,9 @@ func (layer *IO) Write(request WriteRequest) (response WriteResponse, err error)
 		return response, err
 	}
 	writeData := request.Data
-	if request.SparseTailOffset > 0 {
+	if request.Sparse {
+		writeData = nil
+	} else if request.SparseTailOffset > 0 {
 		if request.SparseTailOffset > len(request.Data) || !allZero(request.Data[request.SparseTailOffset:]) {
 			_ = file.Close()
 			_ = os.Remove(path)
@@ -79,7 +83,7 @@ func (layer *IO) Write(request WriteRequest) (response WriteResponse, err error)
 	if writeErr == nil && written != len(writeData) {
 		writeErr = io.ErrShortWrite
 	}
-	if writeErr == nil && request.SparseTailOffset > 0 {
+	if writeErr == nil && (request.Sparse || request.SparseTailOffset > 0) {
 		writeErr = file.Truncate(int64(len(request.Data)))
 	}
 	if writeErr == nil && request.Sync {

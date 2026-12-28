@@ -1082,6 +1082,20 @@ run_case \
   "spec/physical_layout.cue"
 
 run_case \
+  "distribution-physical-chunk-file-raw-payload-valid" \
+  "spec/physical_chunk.cue" \
+  "spec/testdata/distribution_physical_chunk_file_raw_payload_valid.json" \
+  "chunkFile: #PhysicalChunkFile" \
+  "pass"
+
+run_case \
+  "distribution-physical-chunk-file-prefix-invalid" \
+  "spec/physical_chunk.cue" \
+  "spec/testdata/distribution_physical_chunk_file_prefix_invalid.json" \
+  "chunkFile: #PhysicalChunkFile" \
+  "reject"
+
+run_case \
   "physical-layout-mirror-drive-count-invalid" \
   "spec/physical_layout.cue" \
   "spec/testdata/physical_layout_mirror_drive_count_invalid.json" \

@@ -199,7 +199,7 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 				d.addVersionKeyLocked(versionIDKey{stripeIDKey: key, version: version})
 				d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: request.ObjectID, StripeID: request.StripeID, Version: version, Present: true})
 			}
-			partial := &versionInfo{method: method, chunkSize: request.ChunkSize, totalLength: uint64(len(request.Data)), hasTotalLength: true, chunks: cloneChunks(written), recoverable: false}
+			partial := &versionInfo{method: method, chunkSize: request.ChunkSize, chunks: cloneChunks(written), recoverable: false}
 			versions[version] = partial
 			d.enqueueVersionState(request.ObjectID, request.StripeID, version, partial, true)
 			for chunk, location := range written {
@@ -220,17 +220,12 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 			ioIndex = request.IOIndexes[int(method.numChunks)]
 		}
 		fileKey := storage.FileKey{ObjectID: request.ObjectID, StripeVersion: version, LayoutID: layoutFor(method, no), StripeID: request.StripeID}
-		finishEncode := d.startTraceSpan("ChunkEncode")
-		encoded := encodeChunk(uint64(len(request.Data)), chunks[no])
-		finishEncode(nil)
-		sparseTailOffset := 0
-		if allZeroBytes(chunks[no]) {
-			sparseTailOffset = 8 // Preserve the encoded logical length; the payload is all zeroes.
-		}
+		encoded := chunks[no]
+		sparse := len(encoded) > 0 && allZeroBytes(chunks[no])
 		writeRequests[index] = chunkWriteRequest{
 			chunk:   no,
 			ioIndex: ioIndex,
-			request: physicalio.WriteRequest{Context: request.Context, Key: fileKey, Data: encoded, SparseTailOffset: sparseTailOffset, Sync: request.Sync},
+			request: physicalio.WriteRequest{Context: request.Context, Key: fileKey, Data: encoded, Sparse: sparse, Sync: request.Sync},
 		}
 	}
 	writeResults := writeChunksConcurrently(writeRequests, func(writeRequest chunkWriteRequest) error {
@@ -248,10 +243,9 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 			continue
 		}
 		written[writeRequest.chunk] = chunkLocation{
-			ioIndex:     writeRequest.ioIndex,
-			key:         writeRequest.request.Key,
-			totalLength: uint64(len(request.Data)),
-			sizeBytes:   uint64(len(writeRequest.request.Data)),
+			ioIndex:   writeRequest.ioIndex,
+			key:       writeRequest.request.Key,
+			sizeBytes: uint64(len(writeRequest.request.Data)),
 		}
 		d.enqueueMetricsEvents(metrics.PhysicalFileCreated{FileKey: writeRequest.request.Key})
 		response.WrittenChunks++
@@ -282,7 +276,7 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 		d.addVersionKeyLocked(versionIDKey{stripeIDKey: key, version: version})
 		d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: request.ObjectID, StripeID: request.StripeID, Version: version, Present: true})
 	}
-	committedVersion := &versionInfo{method: method, chunkSize: request.ChunkSize, totalLength: uint64(len(request.Data)), hasTotalLength: true, chunks: cloneChunks(written), recoverable: true}
+	committedVersion := &versionInfo{method: method, chunkSize: request.ChunkSize, chunks: cloneChunks(written), recoverable: true}
 	versions[version] = committedVersion
 	d.enqueueVersionState(request.ObjectID, request.StripeID, version, committedVersion, true)
 	for chunk, location := range written {

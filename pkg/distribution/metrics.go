@@ -24,7 +24,7 @@ func (d *Distribution) enqueueVersionState(objectID shared.ObjectID, stripeID st
 	}
 	d.enqueueMetricsEvents(metrics.DistributionVersionStateChanged{
 		ObjectID: objectID, StripeID: stripeID, Version: version, LayoutType: layoutType,
-		NumChunks: info.method.numChunks, ChunkSize: info.chunkSize, TotalLength: info.totalLength,
+		NumChunks: info.method.numChunks, ChunkSize: info.chunkSize,
 		ExpectedChunkCount: expected, Invalid: info.invalid, Recoverable: info.recoverable, Present: present,
 	})
 }

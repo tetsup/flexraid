@@ -16,13 +16,12 @@ func main() {
 	mountpoint := flag.String("mount", "", "mountpoint")
 	logical := flag.Uint64("logical-bytes", 16<<40, "reported logical capacity")
 	retained := flag.Uint64("retained-bytes", 2<<30, "maximum retained file data (0 discards all file contents)")
-	preservePrefix := flag.Uint64("preserve-prefix-bytes", 0, "preserve this many leading bytes per file outside the payload retention limit")
 	flag.Parse()
 	if *mountpoint == "" {
 		fmt.Fprintln(os.Stderr, "--mount is required")
 		os.Exit(2)
 	}
-	simulated, err := testfs.New(testfs.Config{LogicalBytes: *logical, RetainedBytes: *retained, PreservePrefixBytes: *preservePrefix})
+	simulated, err := testfs.New(testfs.Config{LogicalBytes: *logical, RetainedBytes: *retained})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)

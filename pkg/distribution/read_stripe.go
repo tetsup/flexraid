@@ -106,18 +106,34 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 				missing = append(missing, no)
 				continue
 			}
-			finishDecode := d.startTraceSpan("ChunkDecode")
-			total, payload, decodeErr := decodeChunk(read.Data)
-			finishDecode(decodeErr)
-			if decodeErr != nil {
+			payload := read.Data
+			if info.method.distributionType == distributionParity && len(payload) != int(request.ChunkSize) {
 				d.recordIntegrityError()
 				missing = append(missing, no)
 				continue
 			}
-			location.data, location.totalLength = payload, total
+			location.data = payload
 			d.markChunkPresent(key, info.version, no)
 		}
-		chunks = append(chunks, chunkDataWithInfo{stripeKey: stripeKey, distributionMethod: info.method, chunkNo: no, data: location.data, totalLength: location.totalLength})
+		chunks = append(chunks, chunkDataWithInfo{stripeKey: stripeKey, distributionMethod: info.method, chunkNo: no, data: location.data})
+	}
+	if info.method.distributionType == distributionMirror {
+		maxPayloadSize := 0
+		for _, chunk := range chunks {
+			if len(chunk.data) > maxPayloadSize {
+				maxPayloadSize = len(chunk.data)
+			}
+		}
+		validChunks := chunks[:0]
+		for _, chunk := range chunks {
+			if len(chunk.data) != maxPayloadSize {
+				d.recordIntegrityError()
+				missing = append(missing, chunk.chunkNo)
+				continue
+			}
+			validChunks = append(validChunks, chunk)
+		}
+		chunks = validChunks
 	}
 	for _, chunk := range chunks {
 		if info.method.distributionType == distributionParity && len(chunk.data) != int(request.ChunkSize) {
@@ -295,13 +311,10 @@ func (d *Distribution) repairStripe(request ReadStripeRequest, info *stripeInfo,
 		for next < len(request.RepairIOIndexes) {
 			index := request.RepairIOIndexes[next]
 			next++
-			finishEncode := d.startTraceSpan("ChunkEncode")
-			encoded := encodeChunk(uint64(len(data)), payload)
-			finishEncode(nil)
-			_, err := d.ios[index].Write(physicalio.WriteRequest{Context: request.Context, Key: fileKey, Data: encoded})
+			_, err := d.ios[index].Write(physicalio.WriteRequest{Context: request.Context, Key: fileKey, Data: payload})
 			d.recordChunkOperation("Write", err)
 			if err == nil {
-				location := chunkLocation{ioIndex: index, key: fileKey, totalLength: uint64(len(data)), sizeBytes: uint64(len(encodeChunk(uint64(len(data)), payload)))}
+				location := chunkLocation{ioIndex: index, key: fileKey, sizeBytes: uint64(len(payload))}
 				d.mapMu.RLock()
 				wasMissing := false
 				stripeKey := stripeIDKey{objectID: request.ObjectID, stripeID: request.StripeID}

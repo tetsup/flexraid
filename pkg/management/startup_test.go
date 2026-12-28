@@ -462,7 +462,7 @@ func TestInspectOrphanChunkCountUsesPerDriveAggregateOnce(t *testing.T) {
 	for index, ioLayer := range ioLayers {
 		key := storage.FileKey{
 			ObjectID: objectID, StripeVersion: 1, StripeID: storage.StripeID(index + 1),
-			LayoutID: storage.LayoutID{Type: 'M', DriveCount: 2, Role: storage.ChunkRoleData, Index: uint8(index + 1)},
+			LayoutID: storage.LayoutID{Type: 'M', DriveCount: 2, Role: storage.ChunkRoleParity, Index: uint8(index + 1)},
 		}
 		// A malformed physical chunk is retained as one orphan during the
 		// Distribution inventory scan.
