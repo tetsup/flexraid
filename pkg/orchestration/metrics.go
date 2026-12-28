@@ -448,3 +448,17 @@ func (layer *Orchestration) enqueueZeroStripeRangeMutation(file *runtimeFile, it
 		layer.enqueueRuntimeFactEventLocked(event)
 	}
 }
+
+// MetricsMutation: namespace-object-state-changed
+func (layer *Orchestration) enqueueNamespaceOpenCount(value header, openCount uint64) {
+	state := metrics.NamespaceObjectState{ObjectID: value.ObjectID, Kind: value.Kind, Name: value.Name, Mode: value.Mode, UID: value.UID, GID: value.GID, Size: value.Size, OpenCount: openCount, OpenCountKnown: true, Deleted: value.Deleted, Atime: value.Atime, Mtime: value.Mtime, Ctime: value.Ctime, Present: true}
+	if value.ParentID != nil {
+		state.ParentID = *value.ParentID
+		state.HasParent = true
+	}
+	if value.TargetID != nil {
+		state.TargetID = *value.TargetID
+		state.HasTarget = true
+	}
+	layer.enqueueRuntimeFactEventLocked(metrics.OrchestrationNamespaceObjectChanged{Object: state})
+}

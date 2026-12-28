@@ -133,7 +133,10 @@ func (layer *Orchestration) openLocked(request OpenRequest) (response OpenRespon
 	}
 	object.file.mu.Lock()
 	object.file.openCount++
+	openCount := object.file.openCount
+	fileHeader := object.file.header
 	object.file.mu.Unlock()
+	layer.enqueueNamespaceOpenCount(fileHeader, openCount)
 	return OpenResponse{Handle: handle}, nil
 }
 
@@ -184,7 +187,11 @@ func (layer *Orchestration) releaseLocked(request ReleaseRequest) (response Rele
 		if file.openCount > 0 {
 			file.openCount--
 		}
+		openCount := file.openCount
+		header := file.header
 		file.mu.Unlock()
+		layer.enqueueNamespaceOpenCount(header, openCount)
+		layer.dispatchPendingRuntimeMetricsEvents()
 	} else {
 		// Never wait for an Object lock while holding runtimeFile.mu. Recheck
 		// the last-handle condition after acquiring the Object lock because
@@ -199,11 +206,14 @@ func (layer *Orchestration) releaseLocked(request ReleaseRequest) (response Rele
 		if file.openCount > 0 {
 			file.openCount--
 		}
+		openCount := file.openCount
+		header := file.header
 		shouldEnqueue := file.openCount == 0 && file.header.Deleted
 		if shouldEnqueue {
 			layer.enqueueDeletion(file.objectID)
 		}
 		file.mu.Unlock()
+		layer.enqueueNamespaceOpenCount(header, openCount)
 	}
 
 	if layer.logger != nil {

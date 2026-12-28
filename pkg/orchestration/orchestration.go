@@ -186,6 +186,7 @@ func captureStripeCacheIdentitySnapshot(objects map[shared.ObjectID]*runtimeObje
 }
 
 // SetMetricsPublisher connects Orchestration runtime facts to the Metrics queue and bootstraps the unified initial state.
+// MetricsMutation: namespace-object-state-changed
 func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) error {
 	if layer.metrics == nil {
 		layer.metricsPublisher = publisher
@@ -269,10 +270,34 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 		return initializationWarnings[i].Reason < initializationWarnings[j].Reason
 	})
 	namespaceObjectIDs := make([]shared.ObjectID, 0, len(objects))
-	for objectID := range objects {
+	namespaceObjectStates := make([]metrics.NamespaceObjectState, 0, len(objects))
+	for objectID, object := range objects {
 		namespaceObjectIDs = append(namespaceObjectIDs, objectID)
+		if object == nil {
+			continue
+		}
+		h := object.header
+		var openCount uint64
+		if object.file != nil {
+			object.file.mu.RLock()
+			openCount = object.file.openCount
+			object.file.mu.RUnlock()
+		}
+		state := metrics.NamespaceObjectState{ObjectID: objectID, Kind: h.Kind, Name: h.Name, Mode: h.Mode, UID: h.UID, GID: h.GID, Size: h.Size, OpenCount: openCount, OpenCountKnown: true, Deleted: h.Deleted, Atime: h.Atime, Mtime: h.Mtime, Ctime: h.Ctime, Present: true}
+		if h.ParentID != nil {
+			state.ParentID = *h.ParentID
+			state.HasParent = true
+		}
+		if h.TargetID != nil {
+			state.TargetID = *h.TargetID
+			state.HasTarget = true
+		}
+		namespaceObjectStates = append(namespaceObjectStates, state)
 	}
 	sort.Slice(namespaceObjectIDs, func(i, j int) bool { return namespaceObjectIDs[i].String() < namespaceObjectIDs[j].String() })
+	sort.Slice(namespaceObjectStates, func(i, j int) bool {
+		return namespaceObjectStates[i].ObjectID.String() < namespaceObjectStates[j].ObjectID.String()
+	})
 	directoryEntries, snapshotErr := snapshotDirectoryEntries(objects)
 	if snapshotErr != nil {
 		layer.metrics.mu.Lock()
@@ -314,6 +339,7 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 			if sourceID == "namespace" {
 				contribution.NamespaceIdentitySnapshotComplete = true
 				contribution.NamespaceObjectIDs = append([]shared.ObjectID(nil), namespaceObjectIDs...)
+				contribution.NamespaceObjects = append([]metrics.NamespaceObjectState(nil), namespaceObjectStates...)
 				contribution.HeaderIndexObjectIDs = append([]shared.ObjectID(nil), headerIndexObjectIDs...)
 				contribution.DirectoryEntries = append([]metrics.DirectoryEntryIdentity(nil), directoryEntries...)
 				contribution.SymlinkTargets = append([]metrics.SymlinkTargetIdentity(nil), symlinkTargets...)

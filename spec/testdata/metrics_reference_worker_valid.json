@@ -1,0 +1,19 @@
+{
+  "event": {
+    "eventKind": "background-worker-state-changed",
+    "id": "cleanup",
+    "basePriority": 200,
+    "effectivePriority": 150,
+    "deferredToTail": false,
+    "runCount": 3,
+    "completedUnits": 2,
+    "noWorkCount": 1,
+    "failureCount": 0,
+    "consecutiveFailures": 0,
+    "totalDuration": 1000000,
+    "lastDuration": 1000,
+    "lastRunAt": "2026-12-28T00:00:00Z",
+    "lastError": "",
+    "present": true
+  }
+}

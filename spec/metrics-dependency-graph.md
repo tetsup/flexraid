@@ -66,13 +66,13 @@ flowchart TB
 
 | Management command | Reducer fields copied | Excluded fields |
 |---|---|---|
-| `Management.GetMetrics` | Management operation counters | Runtime, Distribution, IO, Cleanup details, ReadErrors |
+| `Management.GetMetrics` | Management operation counters; reducer-retained BackgroundWorker reference states | Runtime, Distribution, IO, Cleanup details, ReadErrors |
 | `Management.GetStatus` | Management operation counters; Distribution integrity and recovery-failure counters | Distribution operation/chunk maps, runtime, IO, all detail identities |
-| `Management.GetDetailedStatus` | Management operations; Distribution summary; Runtime CleanupCandidate count; configured Drive IO operations and cross-drive aggregate | Cleanup candidate identities, Distribution details, Orchestration Operations / ReadErrors |
-| `Management.Inspect` | DetailedStatus scope plus Cleanup candidate identities and Distribution Object/Stripe/Version/Orphan details | Unrelated Runtime/IO/Distribution diagnostic domains |
+| `Management.GetDetailedStatus` | Management operations; Distribution summary; Runtime CleanupCandidate count; configured Drive IO operations and cross-drive aggregate; reducer-retained Device observations / physical Capacity aggregate / LogicalCapacity projection / DriveControlState references | Cleanup candidate identities, Distribution details, Orchestration Operations / ReadErrors |
+| `Management.Inspect` | DetailedStatus scope plus Cleanup candidate identities, Distribution Object/Stripe/Version/Orphan details, and reducer-retained Namespace Object facts | Unrelated Runtime/IO/Distribution diagnostic domains |
 | Runtime metrics RPC | Runtime aggregate and Distribution cache aggregate | Operation histories, IO, Cleanup detail, Distribution detail |
 
-The command query checks cancellation and copies only the selected retained reducer domains. Management performs response projection and joins Drive names / device observations, but does not reaggregate diagnostic counters.
+The command query checks cancellation and copies only the selected retained reducer domains. Management performs response projection and joins configured Drive names, but does not query IO / Orchestration / Dispatcher for monitoring reference state or reaggregate diagnostic counters. Device / physical Capacity / DriveControlState / Worker / Namespace facts are event-maintained in Metrics. Logical free capacity is projected by Metrics from the command-selected retained per-drive capacity vector; Management does not call IO / Orchestration for monitoring snapshots.
 
 ## Orchestration retained source facts (Runtime metrics / Cleanup projections)
 
@@ -138,7 +138,7 @@ The command query checks cancellation and copies only the selected retained redu
 | API leaf fields | Reducer state / handler | Event fact | Producer |
 |---|---|---|---|
 | Operations[name].SuccessCount / FailureCount / TotalDuration / Recent.* | domainOperations[Management, name]; applyDomainOperationLocked → domainOperationState.apply | OperationCompleted(success/failure, duration) | Management recordOperation called by public management operation wrappers |
-| BackgroundWorkers[].{ID,BasePriority,EffectivePriority,DeferredToTail,RunCount,CompletedUnits,NoWorkCount,FailureCount,ConsecutiveFailures,TotalDuration,LastDuration,LastRunAt,LastError} | BackgroundDispatcher authoritative runtime state; Metrics() | no Metrics event / no diagnostic reducer | dispatcher worker lifecycle and scheduling methods; intentional direct control-state read |
+| BackgroundWorkers[].{ID,BasePriority,EffectivePriority,DeferredToTail,RunCount,CompletedUnits,NoWorkCount,FailureCount,ConsecutiveFailures,TotalDuration,LastDuration,LastRunAt,LastError} | Metrics reducer `backgroundWorkerStates` | `BackgroundWorkerStateChanged` | Dispatcher Register / priority transition / RunUnit completion; event emitted after dispatcher lock release |
 
 ## Shared reducer handler → source event → emitter wrapper
 

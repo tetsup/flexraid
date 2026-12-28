@@ -2054,6 +2054,34 @@ run_case \
   "pass"
 
 run_case \
+  "metrics-reference-namespace-object-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_reference_namespace_object_valid.json" \
+  "event: #MetricsQueuedEvent" \
+  "pass"
+
+run_case \
+  "metrics-reference-worker-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_reference_worker_valid.json" \
+  "event: #MetricsQueuedEvent" \
+  "pass"
+
+run_case \
+  "metrics-reference-drive-observation-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_reference_drive_observation_valid.json" \
+  "event: #MetricsQueuedEvent" \
+  "pass"
+
+run_case \
+  "metrics-reference-drive-control-valid" \
+  "spec/metrics.cue" \
+  "spec/testdata/metrics_reference_drive_control_valid.json" \
+  "event: #MetricsQueuedEvent" \
+  "pass"
+
+run_case \
   "metrics-get-metrics-state-valid" \
   "spec/metrics.cue" \
   "spec/testdata/metrics_get_metrics_state_valid.json" \

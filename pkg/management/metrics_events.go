@@ -26,25 +26,27 @@ func (layer *Management) initializeMetricsQueue(distributed *distribution.Distri
 		layer.metricsQueue = queue
 		go queue.Run(context.Background())
 	}
-	if distributed == nil || layer.metricsDistributionInitialized {
-		return nil
-	}
-
-	initialFileKeys, err := distributed.GetMetricsBootstrapFileKeys(context.Background())
-	if err != nil {
-		return fmt.Errorf("read Distribution bootstrap FileKeys: %w", err)
-	}
-	fileKeys := make(map[storage.FileKey]struct{}, len(initialFileKeys))
-	for _, key := range initialFileKeys {
-		fileKeys[key] = struct{}{}
-	}
-	for key := range fileKeys {
-		if err := layer.metricsQueue.Publish(context.Background(), metrics.PhysicalFileCreated{FileKey: key}); err != nil {
-			return fmt.Errorf("seed physical FileKey: %w", err)
+	if distributed != nil && !layer.metricsDistributionInitialized {
+		initialFileKeys, err := distributed.GetMetricsBootstrapFileKeys(context.Background())
+		if err != nil {
+			return fmt.Errorf("read Distribution bootstrap FileKeys: %w", err)
 		}
+		fileKeys := make(map[storage.FileKey]struct{}, len(initialFileKeys))
+		for _, key := range initialFileKeys {
+			fileKeys[key] = struct{}{}
+		}
+		for key := range fileKeys {
+			if err := layer.metricsQueue.Publish(context.Background(), metrics.PhysicalFileCreated{FileKey: key}); err != nil {
+				return fmt.Errorf("seed physical FileKey: %w", err)
+			}
+		}
+		distributed.SetMetricsPublisher(layer.metricsQueue)
+		layer.metricsDistributionInitialized = true
 	}
-	distributed.SetMetricsPublisher(layer.metricsQueue)
 	for index, ioLayer := range layer.ios {
+		if ioLayer == nil {
+			continue
+		}
 		driveID := fmt.Sprintf("drive-%d", index)
 		if index < len(layer.driveOrder) {
 			driveID = layer.driveOrder[index]
@@ -54,6 +56,5 @@ func (layer *Management) initializeMetricsQueue(distributed *distribution.Distri
 	if err := layer.metricsQueue.WaitIdle(context.Background()); err != nil {
 		return fmt.Errorf("apply initial layer Metrics events: %w", err)
 	}
-	layer.metricsDistributionInitialized = true
 	return nil
 }

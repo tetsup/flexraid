@@ -630,6 +630,7 @@ func (layer *Orchestration) setRoot(object *runtimeObject) {
 }
 
 // [OrchestrationMapSynchronization]
+// MetricsMutation: namespace-object-state-changed
 func (layer *Orchestration) putHeader(id shared.ObjectID, value header) {
 	layer.headerMapMu.Lock()
 	_, existed := layer.headers[id]
@@ -640,6 +641,16 @@ func (layer *Orchestration) putHeader(id shared.ObjectID, value header) {
 	if !existed {
 		layer.enqueueRuntimeFactEventLocked(metrics.OrchestrationHeaderMembershipChanged{ObjectID: id, Present: true})
 	}
+	object := metrics.NamespaceObjectState{ObjectID: id, Kind: value.Kind, Name: value.Name, Mode: value.Mode, UID: value.UID, GID: value.GID, Size: value.Size, Deleted: value.Deleted, Atime: value.Atime, Mtime: value.Mtime, Ctime: value.Ctime, Present: true}
+	if value.ParentID != nil {
+		object.ParentID = *value.ParentID
+		object.HasParent = true
+	}
+	if value.TargetID != nil {
+		object.TargetID = *value.TargetID
+		object.HasTarget = true
+	}
+	layer.enqueueRuntimeFactEventLocked(metrics.OrchestrationNamespaceObjectChanged{Object: object})
 	layer.headerMapMu.Unlock()
 }
 func (layer *Orchestration) headerCount() int {
@@ -653,6 +664,7 @@ func (layer *Orchestration) deleteHeader(id shared.ObjectID) {
 	delete(layer.headers, id)
 	if existed {
 		layer.enqueueRuntimeFactEventLocked(metrics.OrchestrationHeaderMembershipChanged{ObjectID: id, Present: false})
+		layer.enqueueRuntimeFactEventLocked(metrics.OrchestrationNamespaceObjectChanged{Object: metrics.NamespaceObjectState{ObjectID: id, Present: false}})
 	}
 	layer.headerMapMu.Unlock()
 }

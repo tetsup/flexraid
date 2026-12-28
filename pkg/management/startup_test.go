@@ -431,8 +431,11 @@ func TestInspectIncludesLogicalNamespaceSnapshot(t *testing.T) {
 	if !audit.NamespaceAvailable {
 		t.Fatalf("namespace snapshot unavailable: %s", audit.NamespaceError)
 	}
-	if !audit.LogicalCapacityAvailable {
-		t.Fatalf("logical capacity unavailable: %s", audit.LogicalCapacityError)
+	if audit.LogicalCapacityAvailable || audit.LogicalCapacityError == "" {
+		t.Fatalf("logical capacity must be explicitly unavailable without device observations: %+v", audit)
+	}
+	if audit.Drives[0].CapacityAvailable || audit.CapacityDriveCount != 0 {
+		t.Fatalf("Metrics capacity must not fabricate device observations: %+v count=%d", audit.Drives[0], audit.CapacityDriveCount)
 	}
 	if !audit.Drives[0].CleanupPermissionsAvailable {
 		t.Fatalf("cleanup policy unavailable: %+v", audit.Drives[0])

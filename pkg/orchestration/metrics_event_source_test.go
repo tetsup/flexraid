@@ -340,6 +340,18 @@ func TestMetricsBootstrapCutDoesNotLoseOrDoubleCountConcurrentDirectoryEntries(t
 	if got.RuntimeMemory.NamespaceObjectCount != creates+1 {
 		t.Fatalf("NamespaceObjectCount after bootstrap cut = %d, want %d", got.RuntimeMemory.NamespaceObjectCount, creates+1)
 	}
+	inspection, err := queue.GetMetrics(metrics.MetricsQuery{Context: context.Background(), Command: metrics.MetricsCommandInspect})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inspection.Namespace.RootID != fixture.rootID || len(inspection.Namespace.Objects) != creates+1 {
+		t.Fatalf("Namespace source facts after bootstrap cut = root %s, objects %d; want root %s, objects %d", inspection.Namespace.RootID, len(inspection.Namespace.Objects), fixture.rootID, creates+1)
+	}
+	for _, object := range inspection.Namespace.Objects {
+		if object.ObjectID != fixture.rootID && !object.Reachable {
+			t.Fatalf("created Namespace object is not reachable in Metrics snapshot: %+v", object)
+		}
+	}
 }
 
 func TestConcurrentDirectoryEntryFactsRemainOrderedInReducer(t *testing.T) {
@@ -486,8 +498,8 @@ func TestObjectAndHeaderMembershipPublishIdentityFactsOnlyForTransitions(t *test
 	group.Unlock()
 
 	events := publisher.snapshot()
-	if len(events) != 4 {
-		t.Fatalf("published %d events, want four identity transitions: %#v", len(events), events)
+	if len(events) != 7 {
+		t.Fatalf("published %d events, want four membership and three namespace source-fact transitions: %#v", len(events), events)
 	}
 	want := []struct {
 		objectID shared.ObjectID
@@ -496,7 +508,9 @@ func TestObjectAndHeaderMembershipPublishIdentityFactsOnlyForTransitions(t *test
 	}{
 		{objectID, true, false}, {objectID, false, false}, {headerID, true, true}, {headerID, false, true},
 	}
-	for index, expected := range want {
+	positions := []int{0, 1, 2, 5}
+	for wantIndex, expected := range want {
+		index := positions[wantIndex]
 		if expected.header {
 			event, ok := events[index].(metrics.OrchestrationHeaderMembershipChanged)
 			if !ok || event.ObjectID != expected.objectID || event.Present != expected.present {
@@ -507,6 +521,11 @@ func TestObjectAndHeaderMembershipPublishIdentityFactsOnlyForTransitions(t *test
 			if !ok || event.ObjectID != expected.objectID || event.Present != expected.present {
 				t.Fatalf("event[%d] = %#v", index, events[index])
 			}
+		}
+	}
+	for _, index := range []int{3, 4, 6} {
+		if _, ok := events[index].(metrics.OrchestrationNamespaceObjectChanged); !ok {
+			t.Fatalf("event[%d] = %#v; want namespace object source fact", index, events[index])
 		}
 	}
 }

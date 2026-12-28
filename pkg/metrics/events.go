@@ -88,6 +88,14 @@ const (
 	EventDistributionVersionClassificationChanged EventKind = "distribution-version-classification-changed"
 	// MetricsEventKind: distribution-stripe-state-changed
 	EventDistributionStripeStateChanged EventKind = "distribution-stripe-state-changed"
+	// MetricsEventKind: background-worker-state-changed
+	EventBackgroundWorkerStateChanged EventKind = "background-worker-state-changed"
+	// MetricsEventKind: drive-observation-changed
+	EventDriveObservationChanged EventKind = "drive-observation-changed"
+	// MetricsEventKind: orchestration-namespace-object-changed
+	EventOrchestrationNamespaceObjectChanged EventKind = "orchestration-namespace-object-changed"
+	// MetricsEventKind: drive-control-reference-changed
+	EventDriveControlReferenceChanged EventKind = "drive-control-reference-changed"
 )
 
 type DiagnosticDomain string

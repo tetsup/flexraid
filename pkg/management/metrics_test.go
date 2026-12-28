@@ -23,6 +23,19 @@ func attachManagementMetricsReducer(t *testing.T, layer *Management) *metrics.Ev
 	}
 	go queue.Run(context.Background())
 	layer.metricsQueue = queue
+	layer.backgroundDispatcher.SetMetricsPublisher(queue)
+	for _, wwn := range layer.driveOrder {
+		config := layer.drives[wwn]
+		policy := shared.DriveCleanupPermission{DeleteDeprecatedVersionsAllowed: config.CleanupDeleteDeprecatedVersionsAllowed, PreserveAbnormalDataAllowed: config.CleanupPreserveAbnormalDataAllowed, DeleteLogicalObjectsAllowed: config.CleanupDeleteLogicalObjectsAllowed}
+		state := DriveControlState{Observation: DriveRuntimeObservation{WWN: wwn}, OperationalState: DriveOperationalUnavailable, SMARTHealthAssessment: "Unknown"}
+		applyDriveCleanupPolicy(&state, policy)
+		layer.storeDriveControlState(wwn, state)
+	}
+	for index, ioLayer := range layer.ios {
+		if ioLayer != nil && index < len(layer.driveOrder) {
+			ioLayer.SetMetricsPublisher(queue, layer.driveOrder[index])
+		}
+	}
 	t.Cleanup(func() {
 		queue.Close()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

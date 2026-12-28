@@ -61,6 +61,7 @@ type RuntimeContribution struct {
 	StripeCacheLockIdentities         []StripeCacheLockIdentity
 	CleanupCandidateFiles             []CleanupCandidateFileIdentity
 	NamespaceObjectIDs                []shared.ObjectID
+	NamespaceObjects                  []NamespaceObjectState
 	HeaderIndexObjectIDs              []shared.ObjectID
 	DirectoryEntries                  []DirectoryEntryIdentity
 	SymlinkTargets                    []SymlinkTargetIdentity

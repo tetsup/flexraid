@@ -1,0 +1,12 @@
+{
+  "event": {
+    "eventKind": "drive-control-reference-changed",
+    "wwn": "wwn-a",
+    "operationalState": "Available",
+    "placementAvailableBytes": 1024,
+    "smartHealthAssessment": "Healthy",
+    "deleteDeprecatedVersionsAllowed": true,
+    "preserveAbnormalDataAllowed": false,
+    "deleteLogicalObjectsAllowed": true
+  }
+}

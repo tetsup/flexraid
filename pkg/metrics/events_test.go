@@ -352,7 +352,7 @@ func TestRuntimeValueAndReducerRecordFieldCoverage(t *testing.T) {
 		{
 			name:   "RuntimeContribution",
 			typeOf: reflect.TypeOf(RuntimeContribution{}),
-			want:   []string{"sourceID", "values", "stripeCacheEntries", "stripeCacheLockIdentities", "cleanupCandidateFiles", "namespaceObjectIDs", "headerIndexObjectIDs", "directoryEntries", "symlinkTargets", "protectedObjectIDs", "initializationWarnings", "deletionQueueObjectIDs", "writebackQueueEntries", "zeroStripeRanges", "namespaceIdentitySnapshotComplete"},
+			want:   []string{"sourceID", "values", "stripeCacheEntries", "stripeCacheLockIdentities", "cleanupCandidateFiles", "namespaceObjectIDs", "namespaceObjects", "headerIndexObjectIDs", "directoryEntries", "symlinkTargets", "protectedObjectIDs", "initializationWarnings", "deletionQueueObjectIDs", "writebackQueueEntries", "zeroStripeRanges", "namespaceIdentitySnapshotComplete"},
 		},
 
 		{

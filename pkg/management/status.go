@@ -217,17 +217,12 @@ func (layer *Management) GetDetailedStatus(request GetDetailedStatusRequest) (re
 	}
 	if orchestrationLayer != nil {
 		result.CleanupCandidateCount = metricsSnapshot.CleanupCandidateCount
-		statfs, statErr := orchestrationLayer.StatFs(orchestration.StatFsRequest{Context: request.Context})
-		if statErr != nil {
-			result.LogicalCapacityError = statErr.Error()
-		} else {
-			result.LogicalFreeBytes = statfs.Bavail * statfs.Bsize
-			result.LogicalCapacityAvailable = true
-		}
+		result.LogicalFreeBytes = metricsSnapshot.LogicalFreeBytes
+		result.LogicalCapacityAvailable = metricsSnapshot.LogicalCapacityAvailable
+		result.LogicalCapacityError = metricsSnapshot.LogicalCapacityError
 	} else {
 		result.LogicalCapacityError = "Orchestration layer is not initialized"
 	}
-	permissionSnapshot := layer.cleanupPermissionStore.Snapshot()
 	for index, wwn := range layer.driveOrder {
 		if err := request.Context.Err(); err != nil {
 			return GetDetailedStatusResponse{}, err
@@ -240,43 +235,41 @@ func (layer *Management) GetDetailedStatus(request GetDetailedStatusRequest) (re
 				break
 			}
 		}
-		if index < len(permissionSnapshot.Drives) {
-			drive.CleanupPermissions = permissionSnapshot.Drives[index]
+		controlReference, hasControlReference := metricsSnapshot.DriveControlReferences[wwn]
+		if hasControlReference {
+			drive.CleanupPermissions = shared.DriveCleanupPermission{DeleteDeprecatedVersionsAllowed: controlReference.DeleteDeprecatedVersionsAllowed, PreserveAbnormalDataAllowed: controlReference.PreserveAbnormalDataAllowed, DeleteLogicalObjectsAllowed: controlReference.DeleteLogicalObjectsAllowed}
 			drive.CleanupPermissionsAvailable = true
 		}
-		if index < len(ios) && ios[index] != nil {
-			device, deviceErr := ios[index].GetDeviceStatus(physicalio.GetDeviceStatusRequest{Context: request.Context})
-			if ctxErr := request.Context.Err(); ctxErr != nil {
-				return GetDetailedStatusResponse{}, ctxErr
-			}
-			if deviceErr != nil {
-				drive.DeviceStatusError = deviceErr.Error()
-				drive.DeviceIdentityError = deviceErr.Error()
-				drive.CapacityError = deviceErr.Error()
-			} else {
-				drive.Device = device.Status
-				drive.DeviceStatusAvailable = device.Status.DeviceStatusAvailable
-				drive.DeviceStatusError = device.Status.DeviceStatusError
-				drive.DevicePath = device.Status.DevicePath
-				drive.DeviceIdentityAvailable = device.Status.DeviceIdentityAvailable
-				drive.DeviceIdentityError = device.Status.DeviceIdentityError
-				drive.Capacity = device.Status.Capacity
-				drive.CapacityAvailable = device.Status.CapacityAvailable
-				drive.CapacityError = device.Status.CapacityError
-				drive.CapacitySource = device.Status.CapacitySource
-				drive.CapacityRetrievedAt = device.Status.CapacityRetrievedAt
-			}
-			driveID := layer.driveOrder[index]
-			drive.IOMetrics = ioMetricsFromReducer(metricsSnapshot.IOByDrive[driveID])
+		if observation, exists := metricsSnapshot.DriveObservations[wwn]; exists {
+			drive.Device = deviceStatusFromMetrics(observation)
+			drive.DeviceStatusAvailable = observation.DeviceStatusAvailable
+			drive.DeviceStatusError = observation.DeviceStatusError
+			drive.DevicePath = observation.DevicePath
+			drive.DeviceIdentityAvailable = observation.DeviceIdentityAvailable
+			drive.DeviceIdentityError = observation.DeviceIdentityError
+			drive.Capacity = observation.Capacity
+			drive.CapacityAvailable = observation.CapacityAvailable
+			drive.CapacityError = observation.CapacityError
+			drive.CapacitySource = observation.CapacitySource
+			drive.CapacityRetrievedAt = observation.CapacityRetrievedAt
+			drive.IOMetrics = ioMetricsFromReducer(metricsSnapshot.IOByDrive[wwn])
 			drive.IOMetricsAvailable = true
 		} else {
-			drive.DeviceStatusError = "I/O device status source is not configured for this drive"
+			drive.DeviceStatusError = "No device observation has been published to Metrics"
 			drive.DeviceIdentityError = drive.DeviceStatusError
 			drive.CapacityError = drive.DeviceStatusError
-			drive.IOMetricsError = "I/O metrics source is not configured for this drive"
+			if index < len(ios) && ios[index] != nil {
+				drive.IOMetrics = ioMetricsFromReducer(metricsSnapshot.IOByDrive[wwn])
+				drive.IOMetricsAvailable = true
+			} else {
+				drive.IOMetricsError = "I/O metrics source is not configured for this drive"
+			}
 		}
-		drive.ControlState = deriveDriveControlState(wwn, drive.Device, drive.CleanupPermissions)
-		layer.storeDriveControlState(wwn, drive.ControlState)
+		if hasControlReference {
+			drive.ControlState = driveControlStateFromMetrics(wwn, drive.Device, controlReference)
+		} else {
+			drive.ControlState = DriveControlState{Observation: DriveRuntimeObservation{WWN: wwn}, OperationalState: DriveOperationalUnavailable, SMARTHealthAssessment: "Unknown"}
+		}
 		if !drive.DeviceIdentityAvailable || !drive.CapacityAvailable || !drive.IOMetricsAvailable {
 			if result.Status.Level == StatusHealthy {
 				result.Status.Level = StatusDegraded
@@ -285,7 +278,7 @@ func (layer *Management) GetDetailedStatus(request GetDetailedStatusRequest) (re
 		result.Drives = append(result.Drives, drive)
 	}
 	result.IOMetricsAggregate = ioMetricsFromReducer(metricsSnapshot.IOAggregate)
-	result.CapacityAggregate, result.CapacityDriveCount = aggregateCapacity(result.Drives)
+	result.CapacityAggregate, result.CapacityDriveCount = metricsSnapshot.CapacityAggregate, metricsSnapshot.CapacityDriveCount
 	return result, nil
 }
 
@@ -326,23 +319,13 @@ func (layer *Management) Inspect(request InspectRequest) (response InspectRespon
 	if layer.Phase() == LifecycleReady && ((!layer.disableCleanupWorker && !result.CleanupWorkersStarted) || !result.DistributionAvailable) {
 		result.Status.Level = StatusDegraded
 	}
-	permissionSnapshot := layer.cleanupPermissionStore.Snapshot()
 	if orchestrationLayer != nil {
 		result.CleanupCandidates = cleanupCandidatesFromMetrics(metricsSnapshot.CleanupCandidates)
-		namespace, namespaceErr := orchestrationLayer.InspectNamespace(orchestration.InspectNamespaceRequest{Context: request.Context})
-		if namespaceErr != nil {
-			result.NamespaceError = namespaceErr.Error()
-		} else {
-			result.Namespace = namespace
-			result.NamespaceAvailable = true
-		}
-		statfs, statErr := orchestrationLayer.StatFs(orchestration.StatFsRequest{Context: request.Context})
-		if statErr != nil {
-			result.LogicalCapacityError = statErr.Error()
-		} else {
-			result.LogicalFreeBytes = statfs.Bavail * statfs.Bsize
-			result.LogicalCapacityAvailable = true
-		}
+		result.Namespace = namespaceFromMetrics(metricsSnapshot.Namespace)
+		result.NamespaceAvailable = true
+		result.LogicalFreeBytes = metricsSnapshot.LogicalFreeBytes
+		result.LogicalCapacityAvailable = metricsSnapshot.LogicalCapacityAvailable
+		result.LogicalCapacityError = metricsSnapshot.LogicalCapacityError
 	} else {
 		result.NamespaceError = "Orchestration layer is not initialized"
 		result.LogicalCapacityError = result.NamespaceError
@@ -359,72 +342,47 @@ func (layer *Management) Inspect(request InspectRequest) (response InspectRespon
 				break
 			}
 		}
-		if index < len(permissionSnapshot.Drives) {
-			drive.CleanupPermissions = permissionSnapshot.Drives[index]
+		controlReference, hasControlReference := metricsSnapshot.DriveControlReferences[wwn]
+		if hasControlReference {
+			drive.CleanupPermissions = shared.DriveCleanupPermission{DeleteDeprecatedVersionsAllowed: controlReference.DeleteDeprecatedVersionsAllowed, PreserveAbnormalDataAllowed: controlReference.PreserveAbnormalDataAllowed, DeleteLogicalObjectsAllowed: controlReference.DeleteLogicalObjectsAllowed}
 			drive.CleanupPermissionsAvailable = true
 		}
-		if index < len(ios) && ios[index] != nil {
-			device, deviceErr := ios[index].GetDeviceStatus(physicalio.GetDeviceStatusRequest{Context: request.Context})
-			if ctxErr := request.Context.Err(); ctxErr != nil {
-				return InspectResponse{}, ctxErr
-			}
-			if deviceErr != nil {
-				drive.DeviceStatusError = deviceErr.Error()
-				drive.DeviceIdentityError = deviceErr.Error()
-				drive.CapacityError = deviceErr.Error()
-			} else {
-				drive.Device = device.Status
-				drive.DeviceStatusAvailable = device.Status.DeviceStatusAvailable
-				drive.DeviceStatusError = device.Status.DeviceStatusError
-				drive.DevicePath = device.Status.DevicePath
-				drive.DeviceIdentityAvailable = device.Status.DeviceIdentityAvailable
-				drive.DeviceIdentityError = device.Status.DeviceIdentityError
-				drive.Capacity = device.Status.Capacity
-				drive.CapacityAvailable = device.Status.CapacityAvailable
-				drive.CapacityError = device.Status.CapacityError
-				drive.CapacitySource = device.Status.CapacitySource
-				drive.CapacityRetrievedAt = device.Status.CapacityRetrievedAt
-			}
-			driveID := layer.driveOrder[index]
-			drive.IOMetrics = ioMetricsFromReducer(metricsSnapshot.IOByDrive[driveID])
+		if observation, exists := metricsSnapshot.DriveObservations[wwn]; exists {
+			drive.Device = deviceStatusFromMetrics(observation)
+			drive.DeviceStatusAvailable = observation.DeviceStatusAvailable
+			drive.DeviceStatusError = observation.DeviceStatusError
+			drive.DevicePath = observation.DevicePath
+			drive.DeviceIdentityAvailable = observation.DeviceIdentityAvailable
+			drive.DeviceIdentityError = observation.DeviceIdentityError
+			drive.Capacity = observation.Capacity
+			drive.CapacityAvailable = observation.CapacityAvailable
+			drive.CapacityError = observation.CapacityError
+			drive.CapacitySource = observation.CapacitySource
+			drive.CapacityRetrievedAt = observation.CapacityRetrievedAt
+			drive.IOMetrics = ioMetricsFromReducer(metricsSnapshot.IOByDrive[wwn])
 			drive.IOMetricsAvailable = true
 		} else {
-			drive.DeviceStatusError = "I/O device status source is not configured for this drive"
+			drive.DeviceStatusError = "No device observation has been published to Metrics"
 			drive.DeviceIdentityError = drive.DeviceStatusError
 			drive.CapacityError = drive.DeviceStatusError
-			drive.IOMetricsError = "I/O metrics source is not configured for this drive"
+			if index < len(ios) && ios[index] != nil {
+				drive.IOMetrics = ioMetricsFromReducer(metricsSnapshot.IOByDrive[wwn])
+				drive.IOMetricsAvailable = true
+			} else {
+				drive.IOMetricsError = "I/O metrics source is not configured for this drive"
+			}
 		}
-		drive.ControlState = deriveDriveControlState(wwn, drive.Device, drive.CleanupPermissions)
-		layer.storeDriveControlState(wwn, drive.ControlState)
+		if hasControlReference {
+			drive.ControlState = driveControlStateFromMetrics(wwn, drive.Device, controlReference)
+		} else {
+			drive.ControlState = DriveControlState{Observation: DriveRuntimeObservation{WWN: wwn}, OperationalState: DriveOperationalUnavailable, SMARTHealthAssessment: "Unknown"}
+		}
 		result.Drives = append(result.Drives, drive)
 		if (!drive.DeviceIdentityAvailable || !drive.CapacityAvailable || !drive.IOMetricsAvailable) && result.Status.Level == StatusHealthy {
 			result.Status.Level = StatusDegraded
 		}
 	}
 	result.IOMetricsAggregate = ioMetricsFromReducer(metricsSnapshot.IOAggregate)
-	result.CapacityAggregate, result.CapacityDriveCount = aggregateCapacity(result.Drives)
+	result.CapacityAggregate, result.CapacityDriveCount = metricsSnapshot.CapacityAggregate, metricsSnapshot.CapacityDriveCount
 	return result, nil
-}
-
-func aggregateCapacity(drives []DriveMonitoringStatus) (shared.Capacity, uint64) {
-	var result shared.Capacity
-	var count uint64
-	for _, drive := range drives {
-		if !drive.CapacityAvailable {
-			continue
-		}
-		result.TotalBytes = saturatingAddBytes(result.TotalBytes, drive.Capacity.TotalBytes)
-		result.FreeBytes = saturatingAddBytes(result.FreeBytes, drive.Capacity.FreeBytes)
-		result.AvailableBytes = saturatingAddBytes(result.AvailableBytes, drive.Capacity.AvailableBytes)
-		count++
-	}
-	return result, count
-}
-
-func saturatingAddBytes(a, b uint64) uint64 {
-	const maxUint64 = ^uint64(0)
-	if maxUint64-a < b {
-		return maxUint64
-	}
-	return a + b
 }

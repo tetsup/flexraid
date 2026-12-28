@@ -51,4 +51,10 @@ func (layer *IO) SetMetricsPublisher(publisher metrics.Publisher, driveID string
 	}
 	layer.metricsPublisher, layer.metricsDriveID = publisher, driveID
 	layer.metricsMu.Unlock()
+	if publisher != nil && layer.device != nil {
+		layer.device.mu.RLock()
+		status := cloneDeviceStatus(layer.device.status)
+		layer.device.mu.RUnlock()
+		layer.publishDeviceObservation(status)
+	}
 }

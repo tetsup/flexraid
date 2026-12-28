@@ -132,7 +132,7 @@ func TestManagementCleanupDrainsAllLogicalKindsBeforeMaintenance(t *testing.T) {
 			break
 		}
 		if time.Now().After(cleanupDeadline) {
-			t.Fatalf("Cleanup queues did not drain: deletion=%d candidates=%d; background=%+v", runtime.Runtime.DeletionQueueEntries, len(inspection.CleanupCandidates), layer.backgroundDispatcher.Metrics())
+			t.Fatalf("Cleanup queues did not drain: deletion=%d candidates=%d; background=%+v", runtime.Runtime.DeletionQueueEntries, len(inspection.CleanupCandidates), layer.backgroundDispatcher.snapshotWorkerState())
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -162,7 +162,7 @@ func TestManagementCleanupDrainsAllLogicalKindsBeforeMaintenance(t *testing.T) {
 			return true, fmt.Errorf("inspect root Directory: %w", inventoryErr)
 		}
 		if len(rootInventory.Versions) != 1 || rootInventory.Versions[0].StripeID != 0 {
-			return true, fmt.Errorf("root Directory physical history = %+v; want only its latest Stripe 0 version; background=%+v", rootInventory.Versions, layer.backgroundDispatcher.Metrics())
+			return true, fmt.Errorf("root Directory physical history = %+v; want only its latest Stripe 0 version; background=%+v", rootInventory.Versions, layer.backgroundDispatcher.snapshotWorkerState())
 		}
 		if _, err := layer.orchestration.GetAttr(orchestration.GetAttrRequest{Context: ctx, ObjectID: target.ObjectID}); err != nil {
 			return true, fmt.Errorf("HardLink backing File was not retained: %w", err)

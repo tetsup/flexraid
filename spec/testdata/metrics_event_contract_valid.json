@@ -1,6 +1,6 @@
 {
   "contract": {
-    "runtimeMutationCount": 10,
+    "runtimeMutationCount": 14,
     "inventoryMutationCount": 6,
     "queuedEventKinds": [
       "orchestration-object-membership-changed",
@@ -12,6 +12,11 @@
       "orchestration-writeback-queue-entry-changed",
       "orchestration-protected-object-changed",
       "orchestration-initialization-warning-changed",
+      "orchestration-namespace-object-changed",
+      "background-worker-state-changed",
+      "drive-observation-changed",
+      "drive-control-reference-changed",
+      "distribution-object-index-changed",
       "physical-file-created",
       "physical-file-removed-present",
       "physical-file-removed-missing",
@@ -48,6 +53,9 @@
     "eventEnvelope": "ID+BaseRevision+TargetRevision+Event",
     "eventIDOwner": "Metrics.EventQueue",
     "operationEventSource": "Orchestration.recordOperation and recordOperationWithMetadata",
-    "readErrorEventSource": "Orchestration.recordReadError"
+    "readErrorEventSource": "Orchestration.recordReadError",
+    "referenceStateEvents": "DeviceObservation+CapacityAggregate+LogicalCapacityProjection+DriveControlReference+BackgroundWorker+NamespaceObjectFacts",
+    "referenceStateOwner": "Metrics.EventReducer",
+    "controlAuthority": "SourceLayer"
   }
 }

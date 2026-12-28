@@ -1,0 +1,78 @@
+{
+  "event": {
+    "eventKind": "drive-observation-changed",
+    "observation": {
+      "driveID": "wwn-a",
+      "wwn": "wwn-a",
+      "deviceStatusAvailable": true,
+      "deviceStatusError": "",
+      "deviceIdentityAvailable": true,
+      "deviceIdentityError": "",
+      "capacity": {
+        "totalBytes": 4096,
+        "freeBytes": 2048,
+        "availableBytes": 1024
+      },
+      "capacityAvailable": true,
+      "capacityError": "",
+      "capacitySource": "statfs",
+      "capacityRetrievedAt": "2026-12-28T00:00:00Z",
+      "mountpoint": "/mnt/a",
+      "devicePath": "/dev/a",
+      "model": {
+        "value": "model",
+        "state": "supported",
+        "source": "probe",
+        "updatedAt": "2026-12-28T00:00:00Z",
+        "error": ""
+      },
+      "mediaType": {
+        "value": "SSD",
+        "state": "supported",
+        "source": "probe",
+        "updatedAt": "2026-12-28T00:00:00Z",
+        "error": ""
+      },
+      "hasSpindle": {
+        "value": false,
+        "state": "supported",
+        "source": "probe",
+        "updatedAt": "2026-12-28T00:00:00Z",
+        "error": ""
+      },
+      "smartHealth": {
+        "value": "passed",
+        "state": "supported",
+        "source": "probe",
+        "updatedAt": "2026-12-28T00:00:00Z",
+        "error": ""
+      },
+      "temperatureC": {
+        "value": 32.5,
+        "state": "supported",
+        "source": "probe",
+        "updatedAt": "2026-12-28T00:00:00Z",
+        "error": ""
+      },
+      "spinState": {
+        "value": "active",
+        "state": "supported",
+        "source": "probe",
+        "updatedAt": "2026-12-28T00:00:00Z",
+        "error": ""
+      },
+      "powerState": {
+        "value": "active",
+        "state": "supported",
+        "source": "probe",
+        "updatedAt": "2026-12-28T00:00:00Z",
+        "error": ""
+      },
+      "smartHealthProbeAvailable": true,
+      "temperatureProbeAvailable": true,
+      "spinStateProbeAvailable": true,
+      "powerStateProbeAvailable": true,
+      "present": true
+    }
+  }
+}

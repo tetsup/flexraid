@@ -29,7 +29,7 @@ import "list"
 	"stripeCacheLockEntries" | "deletionQueueEntries" | "cleanupCandidateCount" |
 	"cleanupCandidateFileCount" | "cleanupCandidateFileBytes" | "cleanupCandidateReclaimableBytes" |
 	"writebackQueueEntries" | "protectedObjectEntries" | "initializationWarnings" |
-	"recoverableMissingFiles" | "unrecoverableMissingFiles"
+	"recoverableMissingFiles" | "unrecoverableMissingFiles" | "backgroundWorkerStates" | "driveObservations" | "driveCapacityAggregate" | "driveControlReferences" | "namespaceObjectDetails"
 
 #MetricsRuntimeValues: close({
 	namespaceObjectCount:             int & >=0
@@ -73,12 +73,34 @@ import "list"
 	_reasonLength: len(reason) <= 1024
 })
 
+#MetricsNamespaceObjectState: close({
+	objectID: string & !=""
+	parentID?: string & !=""
+	hasParent: bool
+	targetID?: string & !=""
+	hasTarget: bool
+	kind: int & >=1 & <=4
+	name: string
+	mode: uint32
+	uid: uint32
+	gid: uint32
+	size: uint64
+	openCount: uint64
+	openCountKnown: bool
+	deleted: bool
+	atime: string
+	mtime: string
+	ctime: string
+	present: bool
+})
+
 #MetricsContribution: close({
 	sourceID: string & !=""
 	values:   #MetricsRuntimeValues
 	cleanupCandidateFiles?: [...#MetricsCleanupCandidateFileIdentity]
 	// Namespace bootstrap retains independent Object map, Header index and Directory entry identities.
 	namespaceObjectIDs: [...string]
+	namespaceObjects: [...#MetricsNamespaceObjectState]
 	headerIndexObjectIDs: [...string]
 	directoryEntries: [...#MetricsDirectoryEntryIdentity]
 	symlinkTargets: [...#MetricsSymlinkTargetIdentity]
@@ -102,10 +124,10 @@ import "list"
 	lazyEvaluation:              bool & false
 	initializationMayTraverse:   bool & true
 	commandScopes: close({
-		management:     ["management.operations"]
+		management:     ["management.operations", "management.backgroundWorkers"]
 		status:         ["management.operations", "distribution.integrityErrors", "distribution.recoveryFailures"]
-		detailedStatus: ["management.operations", "distribution.summary", "runtime.cleanupCandidateCount", "io.driveOperations", "io.aggregateOperations"]
-		inspect:        ["management.operations", "distribution.summary", "runtime.cleanupCandidateCount", "io.driveOperations", "io.aggregateOperations", "orchestration.cleanupCandidates", "distribution.details"]
+		detailedStatus: ["management.operations", "distribution.summary", "runtime.cleanupCandidateCount", "io.driveOperations", "io.aggregateOperations", "device.driveObservations", "device.capacityAggregate", "device.logicalCapacityProjection", "management.driveControlReferences"]
+		inspect:        ["management.operations", "distribution.summary", "runtime.cleanupCandidateCount", "io.driveOperations", "io.aggregateOperations", "device.driveObservations", "device.capacityAggregate", "device.logicalCapacityProjection", "management.driveControlReferences", "orchestration.namespaceObjectDetails", "orchestration.cleanupCandidates", "distribution.details"]
 		runtimeMetrics: ["runtime.aggregate", "distribution.cacheAggregate"]
 	})
 })
@@ -193,7 +215,7 @@ import "list"
 			}
 		}
 		if item.sourceID != "namespace" {
-			_nonNamespaceIdentityArraysEmpty: true & (len(item.namespaceObjectIDs) == 0 && len(item.headerIndexObjectIDs) == 0 && len(item.directoryEntries) == 0 && len(item.symlinkTargets) == 0 && len(item.protectedObjectIDs) == 0 && len(item.initializationWarnings) == 0)
+			_nonNamespaceIdentityArraysEmpty: true & (len(item.namespaceObjectIDs) == 0 && len(item.namespaceObjects) == 0 && len(item.headerIndexObjectIDs) == 0 && len(item.directoryEntries) == 0 && len(item.symlinkTargets) == 0 && len(item.protectedObjectIDs) == 0 && len(item.initializationWarnings) == 0)
 			_nonNamespaceIdentityAggregatesZero: true & (item.values.namespaceObjectCount == 0 && item.values.headerIndexEntries == 0 && item.values.directoryEntryCount == 0 && item.values.symlinkTargetBytes == 0 && item.values.protectedObjectEntries == 0 && item.values.initializationWarnings == 0)
 		}
 	}
@@ -279,7 +301,7 @@ import "list"
 			}
 		}
 		if item.sourceID != "namespace" {
-			_nonNamespaceIdentityArraysEmpty: true & (len(item.namespaceObjectIDs) == 0 && len(item.headerIndexObjectIDs) == 0 && len(item.directoryEntries) == 0 && len(item.symlinkTargets) == 0 && len(item.protectedObjectIDs) == 0 && len(item.initializationWarnings) == 0)
+			_nonNamespaceIdentityArraysEmpty: true & (len(item.namespaceObjectIDs) == 0 && len(item.namespaceObjects) == 0 && len(item.headerIndexObjectIDs) == 0 && len(item.directoryEntries) == 0 && len(item.symlinkTargets) == 0 && len(item.protectedObjectIDs) == 0 && len(item.initializationWarnings) == 0)
 			_nonNamespaceIdentityAggregatesZero: true & (item.values.namespaceObjectCount == 0 && item.values.headerIndexEntries == 0 && item.values.directoryEntryCount == 0 && item.values.symlinkTargetBytes == 0 && item.values.protectedObjectEntries == 0 && item.values.initializationWarnings == 0)
 		}
 	}
@@ -308,14 +330,14 @@ import "list"
 #MetricsMutationID:       "namespace-object-created-removed" | "symlink-target-changed" | "zero-stripe-range-changed" |
 	"stripe-cache-entry-changed" | "cache-lock-changed" |
 	"deletion-queue-entry-changed" | "cleanup-candidate-file-changed" | "writeback-queue-entry-changed" |
-	"protected-object-changed" | "initialization-warning-changed"
+	"protected-object-changed" | "initialization-warning-changed" | "background-worker-state-changed" | "drive-observation-changed" | "drive-control-reference-changed" | "namespace-object-state-changed"
 
 #MetricsMutation: close({
-	eventKind:      "orchestration-object-membership-changed" | "orchestration-stripe-cache-entry-changed" | "orchestration-stripe-cache-lock-changed" | "orchestration-symlink-target-changed" | "orchestration-zero-stripe-range-changed" | "orchestration-protected-object-changed" | "orchestration-initialization-warning-changed" | "orchestration-deletion-queue-entry-changed" | "orchestration-writeback-queue-entry-changed" | "orchestration-cleanup-candidate-file-changed"
+	eventKind:      "orchestration-object-membership-changed" | "orchestration-stripe-cache-entry-changed" | "orchestration-stripe-cache-lock-changed" | "orchestration-symlink-target-changed" | "orchestration-zero-stripe-range-changed" | "orchestration-protected-object-changed" | "orchestration-initialization-warning-changed" | "orchestration-deletion-queue-entry-changed" | "orchestration-writeback-queue-entry-changed" | "orchestration-cleanup-candidate-file-changed" | "background-worker-state-changed" | "drive-observation-changed" | "drive-control-reference-changed" | "orchestration-namespace-object-changed"
 	detectionPoint: string & !=""
 	eventSource:    string & !=""
 	sourceIdentity: string & !=""
-	payloadKind:    "ObjectIdentityAndTargetLength" | "RangeIdentityMembership" | "ObjectIdentityMembership" | "ObjectIdentityAndReasonMembership" | "QueueEntryAndObjectIdentityMembership" | "PhysicalFileIdentityMembership" | "StripeCacheEntryIdentityMembership" | "StripeCacheLockIdentityMembership"
+	payloadKind:    "ObjectIdentityAndTargetLength" | "RangeIdentityMembership" | "ObjectIdentityMembership" | "ObjectIdentityAndReasonMembership" | "QueueEntryAndObjectIdentityMembership" | "PhysicalFileIdentityMembership" | "StripeCacheEntryIdentityMembership" | "StripeCacheLockIdentityMembership" | "BackgroundWorkerState" | "DriveObservation" | "DriveControlReference" | "NamespaceObjectSourceFacts"
 	updateOwner:    "Metrics.EventReducer"
 	affectedFields: [...#MetricsField]
 	updatedFields: [...#MetricsField]
@@ -422,6 +444,43 @@ import "list"
 			payloadKind:    "ObjectIdentityAndReasonMembership"
 			affectedFields: ["initializationWarnings"]
 			updatedFields: ["initializationWarnings"]
+		}
+
+		"background-worker-state-changed": #MetricsMutation & {
+			eventKind: "background-worker-state-changed"
+			detectionPoint: "Worker registration, scheduling state update, and completed unit result"
+			eventSource: "Management BackgroundDispatcher after releasing dispatcher mutex and runMu"
+			sourceIdentity: "BackgroundWorkerID"
+			payloadKind: "BackgroundWorkerState"
+			affectedFields: ["backgroundWorkerStates"]
+			updatedFields: ["backgroundWorkerStates"]
+		}
+		"drive-observation-changed": #MetricsMutation & {
+			eventKind: "drive-observation-changed"
+			detectionPoint: "Physical device observation refresh completion"
+			eventSource: "IO GetDeviceStatus and device monitoring after releasing device mutex"
+			sourceIdentity: "configured DriveID / WWN"
+			payloadKind: "DriveObservation"
+			affectedFields: ["driveObservations", "driveCapacityAggregate"]
+			updatedFields: ["driveObservations", "driveCapacityAggregate"]
+		}
+		"drive-control-reference-changed": #MetricsMutation & {
+			eventKind: "drive-control-reference-changed"
+			detectionPoint: "Management drive operational-state or cleanup-policy reference replacement"
+			eventSource: "Management storeDriveControlState / replaceDriveControlStateCleanupPolicy after releasing cleanupPermissionUpdateMu, placementReservationMu, and driveControlStateMu"
+			sourceIdentity: "configured WWN"
+			payloadKind: "DriveControlReference"
+			affectedFields: ["driveControlReferences"]
+			updatedFields: ["driveControlReferences"]
+		}
+		"namespace-object-state-changed": #MetricsMutation & {
+			eventKind: "orchestration-namespace-object-changed"
+			detectionPoint: "Persisted Header replacement/removal and open-handle count transition"
+			eventSource: "Orchestration putHeader/deleteHeader/Open/Release and one-time Namespace bootstrap"
+			sourceIdentity: "ObjectID"
+			payloadKind: "NamespaceObjectSourceFacts"
+			affectedFields: ["namespaceObjectDetails"]
+			updatedFields: ["namespaceObjectDetails"]
 		}
 
 	})
@@ -533,6 +592,93 @@ import "list"
 	reason: string & !="" & =~"^[^\\x00]+$"
 	_reasonLength: len(reason) <= 1024
 	present: bool
+})
+
+#MetricsNamespaceObjectStateEvent: close({
+	eventKind: "orchestration-namespace-object-changed"
+	object: #MetricsNamespaceObjectState
+})
+
+#MetricsBackgroundWorkerStateEvent: close({
+	eventKind: "background-worker-state-changed"
+	id: string & !=""
+	basePriority: int
+	effectivePriority: int
+	deferredToTail: bool
+	runCount: uint64
+	completedUnits: uint64
+	noWorkCount: uint64
+	failureCount: uint64
+	consecutiveFailures: uint64
+	totalDuration: int & >=0
+	lastDuration: int & >=0
+	lastRunAt: string
+	lastError: string
+	present: bool
+})
+
+#MetricsDeviceObservationValueString: close({
+	value: string
+	state: "unknown" | "supported" | "unsupported" | "unavailable"
+	source: string
+	updatedAt: string
+	error: string
+})
+#MetricsDeviceObservationValueBool: close({
+	value: bool
+	state: "unknown" | "supported" | "unsupported" | "unavailable"
+	source: string
+	updatedAt: string
+	error: string
+})
+#MetricsDeviceObservationValueFloat: close({
+	value: number
+	state: "unknown" | "supported" | "unsupported" | "unavailable"
+	source: string
+	updatedAt: string
+	error: string
+})
+#MetricsDriveObservation: close({
+	driveID: string & !=""
+	wwn: string & !=""
+	deviceStatusAvailable: bool
+	deviceStatusError: string
+	deviceIdentityAvailable: bool
+	deviceIdentityError: string
+	capacity: close({totalBytes: uint64, freeBytes: uint64, availableBytes: uint64})
+	capacityAvailable: bool
+	capacityError: string
+	capacitySource: string
+	capacityRetrievedAt: string
+	mountpoint: string
+	devicePath: string
+	model: #MetricsDeviceObservationValueString
+	mediaType: #MetricsDeviceObservationValueString
+	hasSpindle: #MetricsDeviceObservationValueBool
+	smartHealth: #MetricsDeviceObservationValueString
+	temperatureC: #MetricsDeviceObservationValueFloat
+	spinState: #MetricsDeviceObservationValueString
+	powerState: #MetricsDeviceObservationValueString
+	smartHealthProbeAvailable: bool
+	temperatureProbeAvailable: bool
+	spinStateProbeAvailable: bool
+	powerStateProbeAvailable: bool
+	present: bool
+})
+#MetricsDriveObservationEvent: close({
+	eventKind: "drive-observation-changed"
+	observation: #MetricsDriveObservation
+})
+
+#MetricsDriveControlReferenceEvent: close({
+	eventKind: "drive-control-reference-changed"
+	wwn: string & !=""
+	operationalState: string & !=""
+	placementAvailableBytes: uint64
+	smartHealthAssessment: string
+	deleteDeprecatedVersionsAllowed: bool
+	preserveAbnormalDataAllowed: bool
+	deleteLogicalObjectsAllowed: bool
 })
 
 #MetricsRuntimeIdentityEvent: #MetricsObjectMembershipEvent | #MetricsStripeCacheEntryEvent | #MetricsZeroStripeRangeEvent | #MetricsCacheLockEvent | #MetricsCleanupCandidateFileEvent
@@ -702,7 +848,7 @@ import "list"
 	}
 })
 
-#MetricsInventoryField:              "registeredPhysicalFileCount" | "registeredPhysicalFileKeys" | "confirmedMissingFileKeys" | "confirmedMissingFileCount" | "recoverability" | "recoverableMissingFiles" | "unrecoverableMissingFiles"
+#MetricsInventoryField:              "registeredPhysicalFileCount" | "registeredPhysicalFileKeys" | "confirmedMissingFileKeys" | "confirmedMissingFileCount" | "recoverability" | "recoverableMissingFiles" | "unrecoverableMissingFiles" | "backgroundWorkerStates" | "driveObservations" | "driveControlReferences" | "namespaceObjectDetails"
 #MetricsInventoryMutationID:         "physical-file-created" | "physical-file-removed-present" | "physical-file-removed-missing" | "physical-file-read-failed" | "physical-file-restored" | "namespace-unlinked"
 #MetricsPhysicalInventoryMutationID: "physical-file-created" | "physical-file-removed-present" | "physical-file-removed-missing" | "physical-file-read-failed" | "physical-file-restored"
 
@@ -1006,7 +1152,7 @@ import "list"
 	}
 }
 
-#MetricsQueuedEvent: #MetricsRuntimeIdentityEvent | #MetricsDeletionQueueEntryEvent | #MetricsWritebackQueueEntryEvent | #MetricsProtectedObjectEvent | #MetricsInitializationWarningEvent | #MetricsInventoryEvent | #MetricsNamespaceUnlinkedEvent | #MetricsOperationEvent | #MetricsReadErrorEvent
+#MetricsQueuedEvent: #MetricsRuntimeIdentityEvent | #MetricsNamespaceObjectStateEvent | #MetricsBackgroundWorkerStateEvent | #MetricsDriveObservationEvent | #MetricsDriveControlReferenceEvent | #MetricsDeletionQueueEntryEvent | #MetricsWritebackQueueEntryEvent | #MetricsProtectedObjectEvent | #MetricsInitializationWarningEvent | #MetricsInventoryEvent | #MetricsNamespaceUnlinkedEvent | #MetricsOperationEvent | #MetricsReadErrorEvent
 
 // This is the queue/reducer envelope in pkg/metrics/inventory.go.
 #MetricsQueuedEventEnvelope: close({
@@ -1094,7 +1240,7 @@ import "list"
 	missingContributionSourceID: "Metrics.InventoryAggregate"
 	runtimeMutationCount:        len(#MetricsMutationCoverage.mutations)
 	inventoryMutationCount:      len(#MetricsInventoryMutationCoverage.mutations)
-	queuedEventKinds: ["orchestration-object-membership-changed", "orchestration-stripe-cache-entry-changed", "orchestration-stripe-cache-lock-changed", "orchestration-zero-stripe-range-changed", "orchestration-cleanup-candidate-file-changed", "orchestration-deletion-queue-entry-changed", "orchestration-writeback-queue-entry-changed", "orchestration-protected-object-changed", "orchestration-initialization-warning-changed", "physical-file-created", "physical-file-removed-present", "physical-file-removed-missing", "physical-file-read-failed", "physical-file-restored", "namespace-unlinked", "operation-completed", "read-error-observed"]
+	queuedEventKinds: ["orchestration-object-membership-changed", "orchestration-stripe-cache-entry-changed", "orchestration-stripe-cache-lock-changed", "orchestration-zero-stripe-range-changed", "orchestration-cleanup-candidate-file-changed", "orchestration-deletion-queue-entry-changed", "orchestration-writeback-queue-entry-changed", "orchestration-protected-object-changed", "orchestration-initialization-warning-changed", "orchestration-namespace-object-changed", "background-worker-state-changed", "drive-observation-changed", "drive-control-reference-changed", "distribution-object-index-changed", "physical-file-created", "physical-file-removed-present", "physical-file-removed-missing", "physical-file-read-failed", "physical-file-restored", "namespace-unlinked", "operation-completed", "read-error-observed"]
 	runtimeEventPayload:         "TypedSourceIdentityMembershipFacts"
 	cleanupCandidatePayload:     "FileKeyIdentityMembershipWithRevision"
 	inventoryEventPayload:       "PhysicalFileKey"
@@ -1116,6 +1262,9 @@ import "list"
 	diagnosticOrdering:          "ReadErrors.ByObjectObjectIDAscending"
 	publishCompletion:           "AcceptedIntoQueue"
 	aggregateUpdate:             "EagerDelta"
+	referenceStateEvents:        "DeviceObservation+CapacityAggregate+LogicalCapacityProjection+DriveControlReference+BackgroundWorker+NamespaceObjectFacts"
+	referenceStateOwner:         "Metrics.EventReducer"
+	controlAuthority:            "SourceLayer"
 	aggregateReadComplexity:     "O(1)"
 	diagnosticCopyComplexity:    "O(ReturnedDiagnosticSize)"
 	getMetricsTriggersTraversal: bool & false

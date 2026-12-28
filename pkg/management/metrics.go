@@ -44,17 +44,6 @@ func (layer *Management) recordOperation(name string, started time.Time, err err
 	}
 }
 
-func (layer *Management) snapshotOperationMetrics(ctx context.Context) (map[string]OperationMetrics, error) {
-	if layer.metricsQueue == nil {
-		return nil, errors.New("Management Metrics reducer is not initialized")
-	}
-	values, err := layer.metricsQueue.GetMetrics(metrics.MetricsQuery{Context: ctx, Command: metrics.MetricsCommandManagement})
-	if err != nil {
-		return nil, err
-	}
-	return managementOperationsFromMetrics(values.ManagementOperations), nil
-}
-
 // GetMetrics reads Management diagnostics from the shared Metrics reducer.
 func (layer *Management) GetMetrics(request GetMetricsRequest) (GetMetricsResponse, error) {
 	if err := layer.admit(operationNatureObservation); err != nil {
@@ -63,12 +52,25 @@ func (layer *Management) GetMetrics(request GetMetricsRequest) (GetMetricsRespon
 	if request.Context == nil {
 		return GetMetricsResponse{}, errors.New("metrics context is required")
 	}
+	if layer.metricsQueue == nil {
+		return GetMetricsResponse{}, errors.New("Management Metrics reducer is not initialized")
+	}
 	if err := request.Context.Err(); err != nil {
 		return GetMetricsResponse{}, err
 	}
-	operations, err := layer.snapshotOperationMetrics(request.Context)
+	snapshot, err := layer.metricsQueue.GetMetrics(metrics.MetricsQuery{Context: request.Context, Command: metrics.MetricsCommandManagement})
 	if err != nil {
 		return GetMetricsResponse{}, err
 	}
-	return GetMetricsResponse{Operations: operations, BackgroundWorkers: layer.backgroundDispatcher.Metrics()}, nil
+	operations := managementOperationsFromMetrics(snapshot.ManagementOperations)
+	workers := make([]BackgroundWorkerMetrics, 0, len(snapshot.BackgroundWorkers))
+	for _, state := range snapshot.BackgroundWorkers {
+		workers = append(workers, BackgroundWorkerMetrics{
+			ID: BackgroundWorkerID(state.ID), BasePriority: state.BasePriority, EffectivePriority: state.EffectivePriority,
+			DeferredToTail: state.DeferredToTail, RunCount: state.RunCount, CompletedUnits: state.CompletedUnits,
+			NoWorkCount: state.NoWorkCount, FailureCount: state.FailureCount, ConsecutiveFailures: state.ConsecutiveFailures,
+			TotalDuration: state.TotalDuration, LastDuration: state.LastDuration, LastRunAt: state.LastRunAt, LastError: state.LastError,
+		})
+	}
+	return GetMetricsResponse{Operations: operations, BackgroundWorkers: workers}, nil
 }

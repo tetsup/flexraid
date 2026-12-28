@@ -3,6 +3,8 @@ package metrics
 import (
 	"context"
 	"fmt"
+
+	"github.com/tetsup/flexraid/pkg/shared"
 )
 
 // MetricsCommand identifies a Management observation command. Each command
@@ -24,21 +26,30 @@ type MetricsQuery struct {
 }
 
 type MetricsResponse struct {
-	ManagementOperations  map[string]DomainOperationMetrics
-	HealthIncluded        bool
-	DistributionIncluded  bool
-	RuntimeIncluded       bool
-	IOIncluded            bool
-	Distribution          DistributionDomainMetrics
-	Runtime               RuntimeAggregate
-	DistributionAggregate DistributionAggregate
-	CleanupCandidateCount uint64
-	IntegrityErrorCount   uint64
-	RecoveryFailureCount  uint64
-	IOByDrive             map[string]map[string]DomainOperationMetrics
-	IOAggregate           map[string]DomainOperationMetrics
-	CleanupCandidates     []CleanupCandidate
-	DistributionDetails   DistributionDetails
+	ManagementOperations     map[string]DomainOperationMetrics
+	BackgroundWorkers        []BackgroundWorkerStateChanged
+	DriveObservations        map[string]DriveObservation
+	DriveControlReferences   map[string]DriveControlReferenceChanged
+	CapacityAggregate        shared.Capacity
+	CapacityDriveCount       uint64
+	LogicalFreeBytes         uint64
+	LogicalCapacityAvailable bool
+	LogicalCapacityError     string
+	Namespace                NamespaceSnapshot
+	HealthIncluded           bool
+	DistributionIncluded     bool
+	RuntimeIncluded          bool
+	IOIncluded               bool
+	Distribution             DistributionDomainMetrics
+	Runtime                  RuntimeAggregate
+	DistributionAggregate    DistributionAggregate
+	CleanupCandidateCount    uint64
+	IntegrityErrorCount      uint64
+	RecoveryFailureCount     uint64
+	IOByDrive                map[string]map[string]DomainOperationMetrics
+	IOAggregate              map[string]DomainOperationMetrics
+	CleanupCandidates        []CleanupCandidate
+	DistributionDetails      DistributionDetails
 }
 
 // GetMetrics is the sole command-oriented diagnostics read API. It selects
@@ -72,6 +83,12 @@ func (i *Inventory) getMetricsForCommand(query MetricsQuery) (MetricsResponse, e
 	var err error
 	if query.Command == MetricsCommandManagement || query.Command == MetricsCommandStatus || query.Command == MetricsCommandDetailedStatus || query.Command == MetricsCommandInspect {
 		result.ManagementOperations, err = i.GetDomainOperations(DomainManagement, "")
+		if err != nil {
+			return MetricsResponse{}, err
+		}
+	}
+	if query.Command == MetricsCommandManagement {
+		result.BackgroundWorkers, err = i.getBackgroundWorkerStates()
 		if err != nil {
 			return MetricsResponse{}, err
 		}
@@ -110,6 +127,10 @@ func (i *Inventory) getMetricsForCommand(query MetricsQuery) (MetricsResponse, e
 		}
 	}
 	if query.Command == MetricsCommandDetailedStatus || query.Command == MetricsCommandInspect {
+		result.DriveObservations, result.DriveControlReferences, result.CapacityAggregate, result.CapacityDriveCount, result.LogicalFreeBytes, result.LogicalCapacityAvailable, result.LogicalCapacityError, err = i.getDriveReferenceSnapshot(query.DriveIDs)
+		if err != nil {
+			return MetricsResponse{}, err
+		}
 		result.RuntimeIncluded = true
 		result.IOIncluded = true
 		i.mu.RLock()
@@ -136,6 +157,10 @@ func (i *Inventory) getMetricsForCommand(query MetricsQuery) (MetricsResponse, e
 		}
 	}
 	if query.Command == MetricsCommandInspect {
+		result.Namespace, err = i.getNamespaceSnapshot()
+		if err != nil {
+			return MetricsResponse{}, err
+		}
 		result.CleanupCandidates, err = i.getCleanupCandidates()
 		if err != nil {
 			return MetricsResponse{}, err

@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/tetsup/flexraid/pkg/metrics"
 )
 
 // BackgroundWorkerID identifies an independently owned Background work queue.
@@ -60,11 +63,12 @@ type registeredBackgroundWorker struct {
 // BackgroundDispatcher selects one independently owned worker for each safe unit.
 // Workers retain their queues and candidate state; Management owns their order.
 type BackgroundDispatcher struct {
-	runMu          sync.Mutex
-	mu             sync.RWMutex
-	workers        []*registeredBackgroundWorker
-	ids            map[BackgroundWorkerID]*registeredBackgroundWorker
-	priorityPolicy BackgroundPriorityPolicy
+	runMu            sync.Mutex
+	mu               sync.RWMutex
+	workers          []*registeredBackgroundWorker
+	ids              map[BackgroundWorkerID]*registeredBackgroundWorker
+	priorityPolicy   BackgroundPriorityPolicy
+	metricsPublisher metrics.Publisher
 }
 
 func NewBackgroundDispatcher() *BackgroundDispatcher {
@@ -83,6 +87,7 @@ func defaultBackgroundPriorityPolicy(metrics []BackgroundWorkerMetrics) map[Back
 }
 
 // Register adds a worker to the Management-owned priority order.
+// MetricsMutation: background-worker-state-changed
 func (dispatcher *BackgroundDispatcher) Register(id BackgroundWorkerID, priority int, worker BackgroundWorker) error {
 	if dispatcher == nil {
 		return fmt.Errorf("background dispatcher is required")
@@ -94,7 +99,6 @@ func (dispatcher *BackgroundDispatcher) Register(id BackgroundWorkerID, priority
 		return fmt.Errorf("background worker %q is required", id)
 	}
 	dispatcher.mu.Lock()
-	defer dispatcher.mu.Unlock()
 	if dispatcher.ids == nil {
 		dispatcher.ids = make(map[BackgroundWorkerID]*registeredBackgroundWorker)
 	}
@@ -112,6 +116,9 @@ func (dispatcher *BackgroundDispatcher) Register(id BackgroundWorkerID, priority
 	}
 	dispatcher.ids[id] = registered
 	dispatcher.workers = append(dispatcher.workers, registered)
+	initialState := registered.metrics
+	dispatcher.mu.Unlock()
+	dispatcher.publishWorkerMetrics(initialState)
 	return nil
 }
 
@@ -127,7 +134,7 @@ func (dispatcher *BackgroundDispatcher) setPriorityPolicy(policy BackgroundPrior
 }
 
 // Metrics returns a stable snapshot of worker execution statistics.
-func (dispatcher *BackgroundDispatcher) Metrics() []BackgroundWorkerMetrics {
+func (dispatcher *BackgroundDispatcher) snapshotWorkerState() []BackgroundWorkerMetrics {
 	if dispatcher == nil {
 		return nil
 	}
@@ -144,6 +151,7 @@ func (dispatcher *BackgroundDispatcher) Metrics() []BackgroundWorkerMetrics {
 // Next evaluates current priorities and executes no more than one safe unit.
 // A failed worker is deferred behind every worker that has not failed, while
 // other workers remain eligible in the same dispatch pass.
+// MetricsMutation: background-worker-state-changed
 func (dispatcher *BackgroundDispatcher) Next(ctx context.Context) (done bool, err error) {
 	if dispatcher == nil {
 		return true, fmt.Errorf("background dispatcher is required")
@@ -152,7 +160,13 @@ func (dispatcher *BackgroundDispatcher) Next(ctx context.Context) (done bool, er
 		return true, fmt.Errorf("background dispatch context is required")
 	}
 	dispatcher.runMu.Lock()
-	defer dispatcher.runMu.Unlock()
+	var pendingStates []BackgroundWorkerMetrics
+	defer func() {
+		dispatcher.runMu.Unlock()
+		for _, state := range pendingStates {
+			dispatcher.publishWorkerMetrics(state)
+		}
+	}()
 
 	dispatcher.mu.RLock()
 	workers := append([]*registeredBackgroundWorker(nil), dispatcher.workers...)
@@ -191,11 +205,18 @@ func (dispatcher *BackgroundDispatcher) Next(ctx context.Context) (done bool, er
 	})
 
 	dispatcher.mu.Lock()
+	var changedStates []BackgroundWorkerMetrics
 	for _, registered := range workers {
-		registered.metrics.EffectivePriority = effectivePriorities[registered.id]
-		registered.metrics.DeferredToTail = registered.metrics.ConsecutiveFailures > 0
+		effective := effectivePriorities[registered.id]
+		deferred := registered.metrics.ConsecutiveFailures > 0
+		if registered.metrics.EffectivePriority != effective || registered.metrics.DeferredToTail != deferred {
+			registered.metrics.EffectivePriority = effective
+			registered.metrics.DeferredToTail = deferred
+			changedStates = append(changedStates, registered.metrics)
+		}
 	}
 	dispatcher.mu.Unlock()
+	pendingStates = append(pendingStates, changedStates...)
 
 	var dispatchErrors []error
 	for _, registered := range workers {
@@ -205,7 +226,9 @@ func (dispatcher *BackgroundDispatcher) Next(ctx context.Context) (done bool, er
 		started := time.Now()
 		worked, runErr := registered.worker.RunUnit(ctx)
 		duration := time.Since(started)
-		dispatcher.recordRun(registered.id, duration, worked, runErr)
+		if state, changed := dispatcher.recordRun(registered.id, duration, worked, runErr); changed {
+			pendingStates = append(pendingStates, state)
+		}
 		if runErr != nil {
 			dispatchErrors = append(dispatchErrors, fmt.Errorf("run Background worker %q: %w", registered.id, runErr))
 			continue
@@ -217,12 +240,13 @@ func (dispatcher *BackgroundDispatcher) Next(ctx context.Context) (done bool, er
 	return true, errors.Join(dispatchErrors...)
 }
 
-func (dispatcher *BackgroundDispatcher) recordRun(id BackgroundWorkerID, duration time.Duration, worked bool, err error) {
+// MetricsMutation: background-worker-state-changed
+func (dispatcher *BackgroundDispatcher) recordRun(id BackgroundWorkerID, duration time.Duration, worked bool, err error) (BackgroundWorkerMetrics, bool) {
 	dispatcher.mu.Lock()
 	defer dispatcher.mu.Unlock()
 	registered := dispatcher.ids[id]
 	if registered == nil {
-		return
+		return BackgroundWorkerMetrics{}, false
 	}
 	metric := &registered.metrics
 	metric.RunCount++
@@ -234,14 +258,56 @@ func (dispatcher *BackgroundDispatcher) recordRun(id BackgroundWorkerID, duratio
 		metric.ConsecutiveFailures++
 		metric.DeferredToTail = true
 		metric.LastError = err.Error()
+	} else {
+		metric.ConsecutiveFailures = 0
+		metric.DeferredToTail = false
+		metric.LastError = ""
+		if worked {
+			metric.CompletedUnits++
+		} else {
+			metric.NoWorkCount++
+		}
+	}
+	return *metric, true
+}
+
+// SetMetricsPublisher attaches the shared reducer after it is initialized and seeds
+// one state event per already registered worker.
+func (dispatcher *BackgroundDispatcher) SetMetricsPublisher(publisher metrics.Publisher) {
+	if dispatcher == nil {
 		return
 	}
-	metric.ConsecutiveFailures = 0
-	metric.DeferredToTail = false
-	metric.LastError = ""
-	if worked {
-		metric.CompletedUnits++
-	} else {
-		metric.NoWorkCount++
+	dispatcher.mu.Lock()
+	dispatcher.metricsPublisher = publisher
+	states := make([]BackgroundWorkerMetrics, 0, len(dispatcher.workers))
+	for _, worker := range dispatcher.workers {
+		states = append(states, worker.metrics)
+	}
+	dispatcher.mu.Unlock()
+	for _, state := range states {
+		dispatcher.publishWorkerMetrics(state)
+	}
+}
+
+// MetricsMutation: background-worker-state-changed
+func (dispatcher *BackgroundDispatcher) publishWorkerMetrics(state BackgroundWorkerMetrics) {
+	if dispatcher == nil {
+		return
+	}
+	dispatcher.mu.RLock()
+	publisher := dispatcher.metricsPublisher
+	dispatcher.mu.RUnlock()
+	if publisher == nil {
+		return
+	}
+	event := metrics.BackgroundWorkerStateChanged{
+		ID: string(state.ID), BasePriority: state.BasePriority, EffectivePriority: state.EffectivePriority,
+		DeferredToTail: state.DeferredToTail, RunCount: state.RunCount, CompletedUnits: state.CompletedUnits,
+		NoWorkCount: state.NoWorkCount, FailureCount: state.FailureCount, ConsecutiveFailures: state.ConsecutiveFailures,
+		TotalDuration: state.TotalDuration, LastDuration: state.LastDuration, LastRunAt: state.LastRunAt,
+		LastError: state.LastError, Present: true,
+	}
+	if err := publisher.Publish(context.Background(), event); err != nil && !errors.Is(err, metrics.ErrEventQueueClosed) {
+		slog.Error("publish Background worker reference failed", "worker", state.ID, "error", err)
 	}
 }

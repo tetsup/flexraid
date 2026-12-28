@@ -5,6 +5,7 @@ import (
 	physicalio "github.com/tetsup/flexraid/pkg/io"
 	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/orchestration"
+	"github.com/tetsup/flexraid/pkg/shared"
 	"github.com/tetsup/flexraid/pkg/storage"
 )
 
@@ -83,12 +84,54 @@ func cleanupCandidatesFromMetrics(values []metrics.CleanupCandidate) []orchestra
 	return result
 }
 
-func metricsDriveIDs(order []string, ios []*physicalio.IO) []string {
-	result := make([]string, 0, len(ios))
-	for index, ioLayer := range ios {
-		if ioLayer != nil && index < len(order) {
-			result = append(result, order[index])
+func metricsDriveIDs(order []string, _ []*physicalio.IO) []string {
+	return append([]string(nil), order...)
+}
+
+func deviceStatusFromMetrics(value metrics.DriveObservation) physicalio.DeviceStatus {
+	return physicalio.DeviceStatus{
+		WWN: value.WWN, DeviceStatusAvailable: value.DeviceStatusAvailable, DeviceStatusError: value.DeviceStatusError,
+		DeviceIdentityAvailable: value.DeviceIdentityAvailable, DeviceIdentityError: value.DeviceIdentityError,
+		Capacity: value.Capacity, CapacityAvailable: value.CapacityAvailable, CapacityError: value.CapacityError,
+		CapacitySource: value.CapacitySource, CapacityRetrievedAt: value.CapacityRetrievedAt, Mountpoint: value.Mountpoint, DevicePath: value.DevicePath,
+		Model:        physicalio.DeviceValue[string]{Value: value.Model.Value, State: physicalio.ObservationState(value.Model.State), Source: value.Model.Source, UpdatedAt: value.Model.UpdatedAt, Error: value.Model.Error},
+		MediaType:    physicalio.DeviceValue[string]{Value: value.MediaType.Value, State: physicalio.ObservationState(value.MediaType.State), Source: value.MediaType.Source, UpdatedAt: value.MediaType.UpdatedAt, Error: value.MediaType.Error},
+		HasSpindle:   physicalio.DeviceValue[bool]{Value: value.HasSpindle.Value, State: physicalio.ObservationState(value.HasSpindle.State), Source: value.HasSpindle.Source, UpdatedAt: value.HasSpindle.UpdatedAt, Error: value.HasSpindle.Error},
+		SMARTHealth:  physicalio.DeviceValue[string]{Value: value.SMARTHealth.Value, State: physicalio.ObservationState(value.SMARTHealth.State), Source: value.SMARTHealth.Source, UpdatedAt: value.SMARTHealth.UpdatedAt, Error: value.SMARTHealth.Error},
+		TemperatureC: physicalio.DeviceValue[float64]{Value: value.TemperatureC.Value, State: physicalio.ObservationState(value.TemperatureC.State), Source: value.TemperatureC.Source, UpdatedAt: value.TemperatureC.UpdatedAt, Error: value.TemperatureC.Error},
+		SpinState:    physicalio.DeviceValue[string]{Value: value.SpinState.Value, State: physicalio.ObservationState(value.SpinState.State), Source: value.SpinState.Source, UpdatedAt: value.SpinState.UpdatedAt, Error: value.SpinState.Error},
+		PowerState:   physicalio.DeviceValue[string]{Value: value.PowerState.Value, State: physicalio.ObservationState(value.PowerState.State), Source: value.PowerState.Source, UpdatedAt: value.PowerState.UpdatedAt, Error: value.PowerState.Error},
+		Capabilities: physicalio.DeviceCapabilities{SMARTHealthProbeAvailable: value.SMARTHealthProbeAvailable, TemperatureProbeAvailable: value.TemperatureProbeAvailable, SpinStateProbeAvailable: value.SpinStateProbeAvailable, PowerStateProbeAvailable: value.PowerStateProbeAvailable},
+	}
+}
+
+func namespaceFromMetrics(value metrics.NamespaceSnapshot) orchestration.InspectNamespaceResponse {
+	result := orchestration.InspectNamespaceResponse{RootID: value.RootID, ProtectedObjectCount: value.ProtectedObjectCount, DeletionQueueCount: value.DeletionQueueCount}
+	result.Objects = make([]orchestration.NamespaceObjectInspection, 0, len(value.Objects))
+	for _, object := range value.Objects {
+		entry := orchestration.NamespaceObjectInspection{ObjectID: object.ObjectID, Kind: object.Kind, Name: object.Name, Mode: object.Mode, UID: object.UID, GID: object.GID, Size: object.Size, Deleted: object.Deleted, Atime: object.Atime, Mtime: object.Mtime, Ctime: object.Ctime, OpenCount: object.OpenCount, Reachable: object.Reachable, Protected: object.Protected}
+		if object.HasParent {
+			id := object.ParentID
+			entry.ParentID = &id
 		}
+		if object.HasTarget {
+			id := object.TargetID
+			entry.TargetID = &id
+		}
+		result.Objects = append(result.Objects, entry)
+	}
+	for _, warning := range value.Warnings {
+		result.Warnings = append(result.Warnings, orchestration.NamespaceInspectionWarning{ObjectID: warning.ObjectID, Reason: warning.Reason})
 	}
 	return result
+}
+
+func driveControlStateFromMetrics(wwn string, device physicalio.DeviceStatus, reference metrics.DriveControlReferenceChanged) DriveControlState {
+	policy := shared.DriveCleanupPermission{DeleteDeprecatedVersionsAllowed: reference.DeleteDeprecatedVersionsAllowed, PreserveAbnormalDataAllowed: reference.PreserveAbnormalDataAllowed, DeleteLogicalObjectsAllowed: reference.DeleteLogicalObjectsAllowed}
+	state := deriveDriveControlState(wwn, device, policy)
+	state.OperationalState = DriveOperationalState(reference.OperationalState)
+	state.PlacementAvailableBytes = reference.PlacementAvailableBytes
+	state.SMARTHealthAssessment = reference.SMARTHealthAssessment
+	applyDriveCleanupPolicy(&state, policy)
+	return state
 }

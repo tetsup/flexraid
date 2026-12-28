@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/shared"
 )
 
@@ -78,6 +79,7 @@ type deviceState struct {
 	status DeviceStatus
 }
 
+// MetricsMutation: drive-observation-changed
 func (layer *IO) InitializeDevice(request InitializeDeviceRequest) (InitializeDeviceResponse, error) {
 	if request.Context == nil {
 		return InitializeDeviceResponse{}, errors.New("device initialization context is required")
@@ -99,7 +101,11 @@ func (layer *IO) InitializeDevice(request InitializeDeviceRequest) (InitializeDe
 	if err := request.Context.Err(); err != nil {
 		return InitializeDeviceResponse{}, err
 	}
+	if status.WWN == "" {
+		status.WWN = request.Config.WWN
+	}
 	layer.device = &deviceState{config: request.Config, status: status}
+	layer.publishDeviceObservation(status)
 	return InitializeDeviceResponse{Status: cloneDeviceStatus(status)}, nil
 }
 
@@ -154,6 +160,7 @@ func (layer *IO) StopMonitoring(ctx context.Context) error {
 }
 
 // GetDeviceStatus refreshes passive observations without issuing device commands.
+// MetricsMutation: drive-observation-changed
 func (layer *IO) GetDeviceStatus(request GetDeviceStatusRequest) (GetDeviceStatusResponse, error) {
 	if request.Context == nil {
 		return GetDeviceStatusResponse{}, errors.New("device status context is required")
@@ -172,6 +179,7 @@ func (layer *IO) GetDeviceStatus(request GetDeviceStatusRequest) (GetDeviceStatu
 	}
 	status := cloneDeviceStatus(layer.device.status)
 	layer.device.mu.Unlock()
+	layer.publishDeviceObservation(status)
 	return GetDeviceStatusResponse{Status: status}, nil
 }
 
@@ -185,6 +193,7 @@ type GetDeviceStatusResponse struct {
 	Status DeviceStatus
 }
 
+// MetricsMutation: drive-observation-changed
 func (layer *IO) monitorDevice(ctx context.Context, wake <-chan struct{}, done chan struct{}) {
 	defer func() {
 		if cause := context.Cause(ctx); cause != nil {
@@ -209,11 +218,48 @@ func (layer *IO) monitorDevice(ctx context.Context, wake <-chan struct{}, done c
 			}
 			layer.device.mu.Lock()
 			refreshDeviceActive(ctx, layer.device.config, &layer.device.status, time.Now(), deviceRefreshInterval)
+			status := cloneDeviceStatus(layer.device.status)
 			layer.device.mu.Unlock()
+			layer.publishDeviceObservation(status)
 		}
 	}
 }
 
 func cloneDeviceStatus(status DeviceStatus) DeviceStatus {
 	return status
+}
+
+// MetricsMutation: drive-observation-changed
+func (layer *IO) publishDeviceObservation(status DeviceStatus) {
+	if status.WWN == "" && layer.device != nil {
+		layer.device.mu.RLock()
+		status.WWN = layer.device.config.WWN
+		layer.device.mu.RUnlock()
+	}
+	layer.metricsMu.RLock()
+	publisher, driveID := layer.metricsPublisher, layer.metricsDriveID
+	layer.metricsMu.RUnlock()
+	if publisher == nil || driveID == "" {
+		return
+	}
+	event := metrics.DriveObservationChanged{Observation: metrics.DriveObservation{
+		DriveID: driveID, WWN: status.WWN, DeviceStatusAvailable: status.DeviceStatusAvailable, DeviceStatusError: status.DeviceStatusError,
+		DeviceIdentityAvailable: status.DeviceIdentityAvailable, DeviceIdentityError: status.DeviceIdentityError,
+		Capacity: status.Capacity, CapacityAvailable: status.CapacityAvailable, CapacityError: status.CapacityError,
+		CapacitySource: status.CapacitySource, CapacityRetrievedAt: status.CapacityRetrievedAt, Mountpoint: status.Mountpoint,
+		DevicePath: status.DevicePath, SMARTHealthProbeAvailable: status.Capabilities.SMARTHealthProbeAvailable, TemperatureProbeAvailable: status.Capabilities.TemperatureProbeAvailable, SpinStateProbeAvailable: status.Capabilities.SpinStateProbeAvailable, PowerStateProbeAvailable: status.Capabilities.PowerStateProbeAvailable, Model: deviceObservationValue(status.Model), MediaType: deviceObservationValue(status.MediaType), HasSpindle: deviceObservationValue(status.HasSpindle),
+		SMARTHealth: deviceObservationValue(status.SMARTHealth), TemperatureC: deviceObservationValue(status.TemperatureC), SpinState: deviceObservationValue(status.SpinState),
+		PowerState: deviceObservationValue(status.PowerState), Present: true,
+	}}
+	if err := publisher.Publish(context.Background(), event); err != nil && !errors.Is(err, metrics.ErrEventQueueClosed) {
+		layer.logger.Warn("publish device observation failed", "drive", driveID, "error", err)
+	}
+}
+
+func deviceObservationValue[T any](value DeviceValue[T]) metrics.DeviceObservationValue[T] {
+	state := metrics.DeviceObservationState(value.State)
+	if state == "" {
+		state = metrics.DeviceObservationUnknown
+	}
+	return metrics.DeviceObservationValue[T]{Value: value.Value, State: state, Source: value.Source, UpdatedAt: value.UpdatedAt, Error: value.Error}
 }

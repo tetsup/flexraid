@@ -138,6 +138,17 @@ func New(request NewRequest) (*Management, error) {
 			return nil, err
 		}
 	}
+	layer.backgroundDispatcher.SetMetricsPublisher(layer.metricsQueue)
+	for _, wwn := range layer.driveOrder {
+		config := layer.drives[wwn]
+		policy := shared.DriveCleanupPermission{DeleteDeprecatedVersionsAllowed: config.CleanupDeleteDeprecatedVersionsAllowed, PreserveAbnormalDataAllowed: config.CleanupPreserveAbnormalDataAllowed, DeleteLogicalObjectsAllowed: config.CleanupDeleteLogicalObjectsAllowed}
+		state := DriveControlState{Observation: DriveRuntimeObservation{WWN: wwn}, OperationalState: DriveOperationalUnavailable, SMARTHealthAssessment: "Unknown"}
+		applyDriveCleanupPolicy(&state, policy)
+		layer.storeDriveControlState(wwn, state)
+	}
+	if err := layer.metricsQueue.WaitIdle(context.Background()); err != nil {
+		return nil, fmt.Errorf("apply initial Management reference events: %w", err)
+	}
 	return layer, nil
 }
 

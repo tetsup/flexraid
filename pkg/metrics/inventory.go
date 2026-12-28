@@ -3,12 +3,15 @@ package metrics
 import (
 	"errors"
 	"fmt"
+	"math"
+	"math/bits"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/tetsup/flexraid/pkg/shared"
+	"github.com/tetsup/flexraid/pkg/shared/config"
 	"github.com/tetsup/flexraid/pkg/storage"
 )
 
@@ -206,6 +209,12 @@ type Inventory struct {
 	distributionVersionMissing            map[distributionVersionIdentity]map[uint8]struct{}
 	distributionStripeStates              map[stripeIdentity]distributionStripeState
 	distributionStripeAggregate           DistributionStripeAggregate
+	backgroundWorkerStates                map[string]BackgroundWorkerStateChanged
+	driveObservations                     map[string]DriveObservation
+	namespaceObjects                      map[shared.ObjectID]NamespaceObjectState
+	driveControlReferences                map[string]DriveControlReferenceChanged
+	driveCapacityTotals                   [3]uint128
+	driveCapacityAvailableCount           uint64
 }
 
 type cleanupCandidateFileKey struct {
@@ -374,6 +383,7 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 	}
 	retained := make(map[string]RuntimeValues, len(initial.Contributions))
 	objectIDs := make(map[shared.ObjectID]struct{})
+	namespaceObjects := make(map[shared.ObjectID]NamespaceObjectState)
 	headerIDs := make(map[shared.ObjectID]struct{})
 	directoryEntries := make(map[shared.ObjectID]map[string]directoryEntryIdentity)
 	symlinkTargets := make(map[shared.ObjectID]uint64)
@@ -391,6 +401,18 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 	var symlinkTargetBytes uint64
 	for _, contribution := range initial.Contributions {
 		retained[contribution.SourceID] = contribution.Values
+		if contribution.SourceID == "namespace" {
+			for _, object := range contribution.NamespaceObjects {
+				event := OrchestrationNamespaceObjectChanged{Object: object}
+				if err := event.Validate(); err != nil {
+					return fmt.Errorf("%w: invalid initial Namespace object: %v", ErrRuntimeInitialStateInvalid, err)
+				}
+				if _, exists := namespaceObjects[object.ObjectID]; exists {
+					return fmt.Errorf("%w: duplicate initial Namespace object", ErrRuntimeInitialStateInvalid)
+				}
+				namespaceObjects[object.ObjectID] = object
+			}
+		}
 		if contribution.NamespaceIdentitySnapshotComplete && contribution.SourceID != "namespace" {
 			return fmt.Errorf("%w: namespace identity snapshot on non-namespace source %q", ErrRuntimeInitialStateInvalid, contribution.SourceID)
 		}
@@ -403,13 +425,13 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 		if contribution.SourceID != "namespace" && (len(contribution.StripeCacheEntries) != 0 || len(contribution.StripeCacheLockIdentities) != 0) {
 			return fmt.Errorf("%w: Stripe Cache identities must belong to namespace source", ErrRuntimeInitialStateInvalid)
 		}
-		if !contribution.NamespaceIdentitySnapshotComplete && (len(contribution.NamespaceObjectIDs) != 0 || len(contribution.HeaderIndexObjectIDs) != 0 || len(contribution.DirectoryEntries) != 0 || len(contribution.SymlinkTargets) != 0 || len(contribution.ProtectedObjectIDs) != 0 || len(contribution.InitializationWarnings) != 0) {
+		if !contribution.NamespaceIdentitySnapshotComplete && (len(contribution.NamespaceObjectIDs) != 0 || len(contribution.NamespaceObjects) != 0 || len(contribution.HeaderIndexObjectIDs) != 0 || len(contribution.DirectoryEntries) != 0 || len(contribution.SymlinkTargets) != 0 || len(contribution.ProtectedObjectIDs) != 0 || len(contribution.InitializationWarnings) != 0) {
 			return fmt.Errorf("%w: incomplete namespace identity snapshot contains identities", ErrRuntimeInitialStateInvalid)
 		}
 		if contribution.NamespaceIdentitySnapshotComplete && (contribution.Values.NamespaceObjectCount != 0 || contribution.Values.HeaderIndexEntries != 0 || contribution.Values.DirectoryEntryCount != 0 || contribution.Values.SymlinkTargetBytes != 0 || contribution.Values.ProtectedObjectEntries != 0 || contribution.Values.InitializationWarnings != 0) {
 			return fmt.Errorf("%w: Namespace aggregate values must be derived from identity facts", ErrRuntimeInitialStateInvalid)
 		}
-		if contribution.SourceID != "namespace" && (len(contribution.NamespaceObjectIDs) != 0 || len(contribution.HeaderIndexObjectIDs) != 0 || len(contribution.DirectoryEntries) != 0 || len(contribution.SymlinkTargets) != 0 || len(contribution.ProtectedObjectIDs) != 0 || len(contribution.InitializationWarnings) != 0) {
+		if contribution.SourceID != "namespace" && (len(contribution.NamespaceObjectIDs) != 0 || len(contribution.NamespaceObjects) != 0 || len(contribution.HeaderIndexObjectIDs) != 0 || len(contribution.DirectoryEntries) != 0 || len(contribution.SymlinkTargets) != 0 || len(contribution.ProtectedObjectIDs) != 0 || len(contribution.InitializationWarnings) != 0) {
 			return fmt.Errorf("%w: namespace identities on non-namespace source %q", ErrRuntimeInitialStateInvalid, contribution.SourceID)
 		}
 		if len(contribution.ZeroStripeRanges) != 0 && !strings.HasPrefix(contribution.SourceID, "file-zero-ranges:") {
@@ -636,6 +658,7 @@ func (i *Inventory) InitializeRuntimeState(contributions []RuntimeContribution) 
 	i.orchestrationObjectIDs = objectIDs
 	i.orchestrationHeaderIDs = headerIDs
 	i.directoryEntriesByParent = directoryEntries
+	i.namespaceObjects = namespaceObjects
 	i.symlinkTargetBytesByObject = symlinkTargets
 	i.zeroStripeRangesByObject = zeroStripeRanges
 	i.orchestrationProtectedObjectIDs = protectedObjectIDs
@@ -903,6 +926,160 @@ func (i *Inventory) Apply(envelope EventEnvelope) (ApplyResult, error) {
 	}
 
 	switch event := envelope.Event.(type) {
+	case DriveControlReferenceChanged:
+		if err := event.Validate(); err != nil {
+			return ApplyResult{}, err
+		}
+		if i.driveControlReferences == nil {
+			i.driveControlReferences = make(map[string]DriveControlReferenceChanged)
+		}
+		old, exists := i.driveControlReferences[event.WWN]
+		i.driveControlReferences[event.WWN] = event
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: !exists || old != event}, nil
+	case *DriveControlReferenceChanged:
+		if event == nil {
+			return ApplyResult{}, ErrInvalidInventoryEvent
+		}
+		if err := event.Validate(); err != nil {
+			return ApplyResult{}, err
+		}
+		if i.driveControlReferences == nil {
+			i.driveControlReferences = make(map[string]DriveControlReferenceChanged)
+		}
+		old, exists := i.driveControlReferences[event.WWN]
+		i.driveControlReferences[event.WWN] = *event
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: !exists || old != *event}, nil
+	case OrchestrationNamespaceObjectChanged:
+		if err := event.Validate(); err != nil {
+			return ApplyResult{}, err
+		}
+		if i.namespaceObjects == nil {
+			i.namespaceObjects = make(map[shared.ObjectID]NamespaceObjectState)
+		}
+		old, exists := i.namespaceObjects[event.Object.ObjectID]
+		if event.Object.Present {
+			if exists && !event.Object.OpenCountKnown {
+				event.Object.OpenCount = old.OpenCount
+				event.Object.OpenCountKnown = old.OpenCountKnown
+			}
+			i.namespaceObjects[event.Object.ObjectID] = event.Object
+		} else {
+			delete(i.namespaceObjects, event.Object.ObjectID)
+		}
+		updated, remains := i.namespaceObjects[event.Object.ObjectID]
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: remains != exists || (remains && old != updated)}, nil
+	case *OrchestrationNamespaceObjectChanged:
+		if event == nil {
+			return ApplyResult{}, ErrInvalidInventoryEvent
+		}
+		if err := event.Validate(); err != nil {
+			return ApplyResult{}, err
+		}
+		if i.namespaceObjects == nil {
+			i.namespaceObjects = make(map[shared.ObjectID]NamespaceObjectState)
+		}
+		old, exists := i.namespaceObjects[event.Object.ObjectID]
+		if event.Object.Present {
+			if exists && !event.Object.OpenCountKnown {
+				event.Object.OpenCount = old.OpenCount
+				event.Object.OpenCountKnown = old.OpenCountKnown
+			}
+			i.namespaceObjects[event.Object.ObjectID] = event.Object
+		} else {
+			delete(i.namespaceObjects, event.Object.ObjectID)
+		}
+		updated, remains := i.namespaceObjects[event.Object.ObjectID]
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: remains != exists || (remains && old != updated)}, nil
+	case DriveObservationChanged:
+		if err := event.Validate(); err != nil {
+			return ApplyResult{}, err
+		}
+		if i.driveObservations == nil {
+			i.driveObservations = make(map[string]DriveObservation)
+		}
+		old, exists := i.driveObservations[event.Observation.DriveID]
+		if exists && old.CapacityAvailable {
+			i.adjustDriveCapacity(old.Capacity, false)
+			i.driveCapacityAvailableCount--
+		}
+		if event.Observation.Present {
+			i.driveObservations[event.Observation.DriveID] = event.Observation
+			if event.Observation.CapacityAvailable {
+				i.adjustDriveCapacity(event.Observation.Capacity, true)
+				i.driveCapacityAvailableCount++
+			}
+		} else {
+			delete(i.driveObservations, event.Observation.DriveID)
+		}
+		i.commitRevision(envelope)
+		_, remains := i.driveObservations[event.Observation.DriveID]
+		return ApplyResult{Applied: true, Changed: remains != exists || (remains && old != event.Observation)}, nil
+	case *DriveObservationChanged:
+		if event == nil {
+			return ApplyResult{}, ErrInvalidInventoryEvent
+		}
+		if err := event.Validate(); err != nil {
+			return ApplyResult{}, err
+		}
+		if i.driveObservations == nil {
+			i.driveObservations = make(map[string]DriveObservation)
+		}
+		old, exists := i.driveObservations[event.Observation.DriveID]
+		if exists && old.CapacityAvailable {
+			i.adjustDriveCapacity(old.Capacity, false)
+			i.driveCapacityAvailableCount--
+		}
+		if event.Observation.Present {
+			i.driveObservations[event.Observation.DriveID] = event.Observation
+			if event.Observation.CapacityAvailable {
+				i.adjustDriveCapacity(event.Observation.Capacity, true)
+				i.driveCapacityAvailableCount++
+			}
+		} else {
+			delete(i.driveObservations, event.Observation.DriveID)
+		}
+		i.commitRevision(envelope)
+		_, remains := i.driveObservations[event.Observation.DriveID]
+		return ApplyResult{Applied: true, Changed: remains != exists || (remains && old != event.Observation)}, nil
+	case BackgroundWorkerStateChanged:
+		if err := event.Validate(); err != nil {
+			return ApplyResult{}, err
+		}
+		if i.backgroundWorkerStates == nil {
+			i.backgroundWorkerStates = make(map[string]BackgroundWorkerStateChanged)
+		}
+		old, exists := i.backgroundWorkerStates[event.ID]
+		if event.Present {
+			i.backgroundWorkerStates[event.ID] = event
+		} else {
+			delete(i.backgroundWorkerStates, event.ID)
+		}
+		updated, remains := i.backgroundWorkerStates[event.ID]
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: remains != exists || (remains && old != updated)}, nil
+	case *BackgroundWorkerStateChanged:
+		if event == nil {
+			return ApplyResult{}, ErrInvalidInventoryEvent
+		}
+		if err := event.Validate(); err != nil {
+			return ApplyResult{}, err
+		}
+		if i.backgroundWorkerStates == nil {
+			i.backgroundWorkerStates = make(map[string]BackgroundWorkerStateChanged)
+		}
+		old, exists := i.backgroundWorkerStates[event.ID]
+		if event.Present {
+			i.backgroundWorkerStates[event.ID] = *event
+		} else {
+			delete(i.backgroundWorkerStates, event.ID)
+		}
+		updated, remains := i.backgroundWorkerStates[event.ID]
+		i.commitRevision(envelope)
+		return ApplyResult{Applied: true, Changed: remains != exists || (remains && old != updated)}, nil
 	case OrchestrationObjectMembershipChanged:
 		changed, err := i.applyOrchestrationObjectMembershipLocked(event)
 		if err != nil {
@@ -3983,4 +4160,211 @@ func (i *Inventory) GetDistributionDetails() (DistributionDetails, error) {
 		return left.Key.LayoutID.Index < right.Key.LayoutID.Index
 	})
 	return result, nil
+}
+
+// getBackgroundWorkerStates returns detached reducer-owned worker reference states.
+func (i *Inventory) getBackgroundWorkerStates() ([]BackgroundWorkerStateChanged, error) {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	if !i.ready {
+		return nil, ErrInventoryNotInitialized
+	}
+	result := make([]BackgroundWorkerStateChanged, 0, len(i.backgroundWorkerStates))
+	for _, state := range i.backgroundWorkerStates {
+		result = append(result, state)
+	}
+	sort.Slice(result, func(a, b int) bool { return result[a].ID < result[b].ID })
+	return result, nil
+}
+
+// namespaceObjectsLocked derives detached Namespace inspection fields from retained source facts.
+func (i *Inventory) namespaceObjectsLocked() []NamespaceObjectState {
+	result := make([]NamespaceObjectState, 0, len(i.namespaceObjects))
+	root := shared.ObjectID{}
+	for _, object := range i.namespaceObjects {
+		if object.Present && !object.HasParent && object.Name == "" {
+			root = object.ObjectID
+		}
+		result = append(result, object)
+	}
+	reachable := make(map[shared.ObjectID]struct{}, len(result))
+	if root != (shared.ObjectID{}) {
+		queue := []shared.ObjectID{root}
+		for len(queue) > 0 {
+			parent := queue[0]
+			queue = queue[1:]
+			if _, ok := reachable[parent]; ok {
+				continue
+			}
+			reachable[parent] = struct{}{}
+			for _, entry := range i.directoryEntriesByParent[parent] {
+				queue = append(queue, entry.objectID)
+			}
+		}
+	}
+	hardLinkTargets := make(map[shared.ObjectID]struct{})
+	objectsByID := make(map[shared.ObjectID]NamespaceObjectState, len(result))
+	for _, object := range result {
+		objectsByID[object.ObjectID] = object
+	}
+	for _, object := range result {
+		if !object.Deleted {
+			if _, ok := reachable[object.ObjectID]; ok && object.HasTarget {
+				hardLinkTargets[object.TargetID] = struct{}{}
+			}
+		}
+	}
+	for index := range result {
+		_, direct := reachable[result[index].ObjectID]
+		_, linked := hardLinkTargets[result[index].ObjectID]
+		result[index].Reachable = !result[index].Deleted && (direct || linked)
+		if result[index].HasTarget {
+			if target, exists := objectsByID[result[index].TargetID]; exists {
+				result[index].OpenCount = target.OpenCount
+			}
+		}
+		_, result[index].Protected = i.orchestrationProtectedObjectIDs[result[index].ObjectID]
+	}
+	sort.Slice(result, func(a, b int) bool { return result[a].ObjectID.String() < result[b].ObjectID.String() })
+	return result
+}
+
+func (i *Inventory) getNamespaceSnapshot() (NamespaceSnapshot, error) {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	if !i.ready {
+		return NamespaceSnapshot{}, ErrInventoryNotInitialized
+	}
+	objects := i.namespaceObjectsLocked()
+	result := NamespaceSnapshot{Objects: objects, DeletionQueueCount: i.runtimeAggregate.DeletionQueueEntries, ProtectedObjectCount: uint64(len(i.orchestrationProtectedObjectIDs))}
+	for _, object := range objects {
+		if !object.HasParent && object.Name == "" {
+			result.RootID = object.ObjectID
+		}
+	}
+	for warning := range i.orchestrationInitializationWarnings {
+		result.Warnings = append(result.Warnings, NamespaceWarningState{ObjectID: warning.objectID, Reason: warning.reason})
+	}
+	sort.Slice(result.Warnings, func(a, b int) bool {
+		if result.Warnings[a].ObjectID != result.Warnings[b].ObjectID {
+			return result.Warnings[a].ObjectID.String() < result.Warnings[b].ObjectID.String()
+		}
+		return result.Warnings[a].Reason < result.Warnings[b].Reason
+	})
+	return result, nil
+}
+
+// getDriveReferenceSnapshot copies only the configured drives requested by this command.
+// Physical capacity totals are maintained incrementally; logical free capacity is
+// projected from the same retained per-drive observations using the layout model.
+func (i *Inventory) getDriveReferenceSnapshot(driveIDs []string) (map[string]DriveObservation, map[string]DriveControlReferenceChanged, shared.Capacity, uint64, uint64, bool, string, error) {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	if !i.ready {
+		return nil, nil, shared.Capacity{}, 0, 0, false, "", ErrInventoryNotInitialized
+	}
+	observations := make(map[string]DriveObservation, len(driveIDs))
+	controls := make(map[string]DriveControlReferenceChanged, len(driveIDs))
+	availableBlocks := make([]uint64, 0, len(driveIDs))
+	requestedCapacityCount := uint64(0)
+	for _, id := range driveIDs {
+		if value, ok := i.driveObservations[id]; ok {
+			observations[id] = value
+			if value.CapacityAvailable {
+				availableBlocks = append(availableBlocks, value.Capacity.AvailableBytes/config.BlockSize)
+				requestedCapacityCount++
+			}
+		}
+		if value, ok := i.driveControlReferences[id]; ok {
+			controls[id] = value
+		}
+	}
+	capacity := shared.Capacity{TotalBytes: i.driveCapacityTotals[0].saturated(), FreeBytes: i.driveCapacityTotals[1].saturated(), AvailableBytes: i.driveCapacityTotals[2].saturated()}
+	capacityCount := i.driveCapacityAvailableCount
+	if len(driveIDs) == 0 || requestedCapacityCount != uint64(len(driveIDs)) {
+		return observations, controls, capacity, capacityCount, 0, false, "one or more physical drive capacity observations are unavailable", nil
+	}
+	mirrorBlocks, parityBlocks := estimateLogicalCapacityBlocks(availableBlocks, config.BlockSize, 2, config.DefaultDataChunks, config.DefaultParityChunks)
+	return observations, controls, capacity, capacityCount, min(mirrorBlocks, parityBlocks) * config.BlockSize, true, "", nil
+}
+
+func estimateLogicalCapacityBlocks(available []uint64, blockSize uint64, mirrorCopies, dataChunks, parityChunks int) (uint64, uint64) {
+	mirrorStripes := maxCapacityStripeCount(available, mirrorCopies)
+	mirrorBytes := subtractCapacityFloor(saturatingCapacityMultiply(mirrorStripes, blockSize), saturatingCapacityMultiply(mirrorStripes, config.HeaderReservedSize))
+	parityStripes := maxCapacityStripeCount(available, dataChunks+parityChunks)
+	parityBytes := saturatingCapacityMultiply(saturatingCapacityMultiply(parityStripes, uint64(dataChunks)), blockSize)
+	if parityBytes > 0 {
+		parityBytes = subtractCapacityFloor(parityBytes, config.HeaderReservedSize)
+	}
+	return mirrorBytes / blockSize, parityBytes / blockSize
+}
+func maxCapacityStripeCount(available []uint64, devicesPerStripe int) uint64 {
+	if devicesPerStripe <= 0 || len(available) < devicesPerStripe {
+		return 0
+	}
+	var total uint64
+	for _, blocks := range available {
+		total = saturatingCapacityAdd(total, blocks)
+	}
+	low, high := uint64(0), total/uint64(devicesPerStripe)
+	for low < high {
+		mid := low + (high-low+1)/2
+		var usable uint64
+		for _, blocks := range available {
+			usable = saturatingCapacityAdd(usable, min(blocks, mid))
+		}
+		if usable >= saturatingCapacityMultiply(mid, uint64(devicesPerStripe)) {
+			low = mid
+		} else {
+			high = mid - 1
+		}
+	}
+	return low
+}
+func saturatingCapacityAdd(left, right uint64) uint64 {
+	if math.MaxUint64-left < right {
+		return math.MaxUint64
+	}
+	return left + right
+}
+func saturatingCapacityMultiply(left, right uint64) uint64 {
+	if left != 0 && right > math.MaxUint64/left {
+		return math.MaxUint64
+	}
+	return left * right
+}
+func subtractCapacityFloor(value, deduction uint64) uint64 {
+	if deduction >= value {
+		return 0
+	}
+	return value - deduction
+}
+
+type uint128 struct{ hi, lo uint64 }
+
+func (value *uint128) add(amount uint64) {
+	lo, carry := bits.Add64(value.lo, amount, 0)
+	value.lo = lo
+	value.hi += carry
+}
+func (value *uint128) sub(amount uint64) {
+	lo, borrow := bits.Sub64(value.lo, amount, 0)
+	value.lo = lo
+	value.hi -= borrow
+}
+func (value uint128) saturated() uint64 {
+	if value.hi != 0 {
+		return ^uint64(0)
+	}
+	return value.lo
+}
+func (i *Inventory) adjustDriveCapacity(capacity shared.Capacity, add bool) {
+	values := [3]uint64{capacity.TotalBytes, capacity.FreeBytes, capacity.AvailableBytes}
+	for index, value := range values {
+		if add {
+			i.driveCapacityTotals[index].add(value)
+		} else {
+			i.driveCapacityTotals[index].sub(value)
+		}
+	}
 }
