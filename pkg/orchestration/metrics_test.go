@@ -168,8 +168,8 @@ func TestProtectedObjectAndInitializationWarningFactsAreReducedAndBootstrapped(t
 		t.Fatalf("live identity-derived metrics = protected %d warnings %d, want 1/2", got.RuntimeMemory.ProtectedObjectEntries, got.RuntimeMemory.InitializationWarnings)
 	}
 	layer.metrics.mu.RLock()
-	_, protectedSourceExists := layer.metrics.sourceIDs["protected-objects"]
-	_, warningSourceExists := layer.metrics.sourceIDs["initialization-warnings"]
+	_, protectedSourceExists := layer.metrics.bootstrap.sourceIDs["protected-objects"]
+	_, warningSourceExists := layer.metrics.bootstrap.sourceIDs["initialization-warnings"]
 	layer.metrics.mu.RUnlock()
 	if protectedSourceExists || warningSourceExists {
 		t.Fatal("identity-only metrics source list unexpectedly contains aggregate-only sources")

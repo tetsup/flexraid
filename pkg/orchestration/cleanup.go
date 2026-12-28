@@ -458,7 +458,7 @@ func (layer *Orchestration) refreshAllCleanupCandidates(ctx context.Context) err
 	})
 	if layer.metrics != nil {
 		layer.metrics.mu.Lock()
-		layer.metrics.cleanupCandidateFiles = identities
+		layer.metrics.bootstrap.cleanupCandidateFiles = identities
 		layer.metrics.mu.Unlock()
 	}
 	return nil

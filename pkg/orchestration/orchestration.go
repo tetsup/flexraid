@@ -215,15 +215,15 @@ func (layer *Orchestration) SetMetricsPublisher(publisher metrics.Publisher) err
 	_, hasInitializer := publisher.(interface {
 		InitializeRuntimeState([]metrics.RuntimeContribution) error
 	})
-	if hasInitializer && !layer.metrics.initialSnapshotComplete {
+	if hasInitializer && !layer.metrics.bootstrap.initialSnapshotComplete {
 		layer.metrics.mu.Unlock()
 		return fmt.Errorf("Orchestration runtime Metrics source snapshot is incomplete")
 	}
 	layer.metrics.bootstrapping = true
-	sourceIDs := make(map[string]struct{}, len(layer.metrics.sourceIDs))
+	sourceIDs := make(map[string]struct{}, len(layer.metrics.bootstrap.sourceIDs))
 	var zeroStripeRanges map[string][]metrics.ZeroStripeRangeIdentity
-	cleanupCandidateFiles := append([]metrics.CleanupCandidateFileIdentity(nil), layer.metrics.cleanupCandidateFiles...)
-	for sourceID := range layer.metrics.sourceIDs {
+	cleanupCandidateFiles := append([]metrics.CleanupCandidateFileIdentity(nil), layer.metrics.bootstrap.cleanupCandidateFiles...)
+	for sourceID := range layer.metrics.bootstrap.sourceIDs {
 		sourceIDs[sourceID] = struct{}{}
 	}
 	layer.metrics.mu.Unlock()

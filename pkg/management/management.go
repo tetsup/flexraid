@@ -36,7 +36,6 @@ type Management struct {
 	backgroundProcessesStarted     bool
 	scheduler                      *Scheduler
 	foregroundSequence             atomic.Uint64
-	metricsInventory               *metrics.Inventory
 	metricsQueue                   *metrics.EventQueue
 	metricsDistributionInitialized bool
 	trace                          *traceRecorder

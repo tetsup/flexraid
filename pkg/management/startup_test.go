@@ -525,7 +525,7 @@ func TestSetDistributionStartsMetricsEventQueueBeforeOperations(t *testing.T) {
 	if err := layer.SetDistribution(distributed.Layer); err != nil {
 		t.Fatal(err)
 	}
-	if layer.metricsQueue == nil || layer.metricsInventory == nil {
+	if layer.metricsQueue == nil {
 		t.Fatal("SetDistribution did not initialize Metrics queue and inventory")
 	}
 	objectID, err := shared.NewObjectID()
@@ -545,12 +545,12 @@ func TestSetDistributionStartsMetricsEventQueueBeforeOperations(t *testing.T) {
 	if err := layer.metricsQueue.WaitIdle(ctx); err != nil {
 		t.Fatalf("wait for Metrics reducer: %v", err)
 	}
-	got, err := layer.metricsInventory.GetMetrics()
+	snapshot, err := layer.metricsQueue.GetSnapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.RegisteredPhysicalFileCount != 2 || got.Revision < 2 {
-		t.Fatalf("Metrics inventory after source event: %+v", got)
+	if snapshot.Inventory.RegisteredPhysicalFileCount != 2 || snapshot.Inventory.Revision < 2 {
+		t.Fatalf("Metrics inventory after source event: %+v", snapshot.Inventory)
 	}
 	layer.metricsQueue.Close()
 	if err := layer.metricsQueue.Wait(ctx); err != nil {

@@ -94,19 +94,17 @@ type GetMetricsResponse struct {
 }
 
 type runtimeMetricsSources struct {
-	mu                      sync.RWMutex
-	initialSnapshotComplete bool
-	sourceIDs               map[string]struct{}
-	cleanupCandidateFiles   []metrics.CleanupCandidateFileIdentity
-	pendingEvents           []metrics.Event
-	dispatching             bool
-	bootstrapping           bool
-	activeObjectLockGroups  int
+	mu                     sync.RWMutex
+	bootstrap              runtimeMetricsBootstrap
+	pendingEvents          []metrics.Event
+	dispatching            bool
+	bootstrapping          bool
+	activeObjectLockGroups int
 }
 
 func newRuntimeMetricsSources() *runtimeMetricsSources {
 	return &runtimeMetricsSources{
-		sourceIDs: make(map[string]struct{}),
+		bootstrap: runtimeMetricsBootstrap{sourceIDs: make(map[string]struct{})},
 	}
 }
 
@@ -297,7 +295,7 @@ func (layer *Orchestration) initializeRuntimeMetricSources(ctx context.Context) 
 		return err
 	}
 	layer.metrics.mu.RLock()
-	initialized := layer.metrics.initialSnapshotComplete
+	initialized := layer.metrics.bootstrap.initialSnapshotComplete
 	layer.metrics.mu.RUnlock()
 	if initialized || layer.metricsPublisher != nil {
 		return fmt.Errorf("initial Runtime Metrics sources are already initialized or published")
@@ -318,9 +316,9 @@ func (layer *Orchestration) initializeRuntimeMetricSources(ctx context.Context) 
 	}
 
 	layer.metrics.mu.Lock()
-	layer.metrics.sourceIDs = make(map[string]struct{}, len(fileObjectIDs)+4)
-	layer.metrics.initialSnapshotComplete = false
-	seed := func(sourceID string) { layer.metrics.sourceIDs[sourceID] = struct{}{} }
+	layer.metrics.bootstrap.sourceIDs = make(map[string]struct{}, len(fileObjectIDs)+4)
+	layer.metrics.bootstrap.initialSnapshotComplete = false
+	seed := func(sourceID string) { layer.metrics.bootstrap.sourceIDs[sourceID] = struct{}{} }
 	seed("namespace")
 	seed("deletion-queue")
 	seed("cleanup-candidates")
@@ -329,8 +327,8 @@ func (layer *Orchestration) initializeRuntimeMetricSources(ctx context.Context) 
 		key := objectID.String()
 		seed("file-zero-ranges:" + key)
 	}
-	layer.metrics.cleanupCandidateFiles = append([]metrics.CleanupCandidateFileIdentity(nil), candidateFiles...)
-	layer.metrics.initialSnapshotComplete = true
+	layer.metrics.bootstrap.cleanupCandidateFiles = append([]metrics.CleanupCandidateFileIdentity(nil), candidateFiles...)
+	layer.metrics.bootstrap.initialSnapshotComplete = true
 	layer.metrics.mu.Unlock()
 	return nil
 }
@@ -343,19 +341,6 @@ func (layer *Orchestration) captureFileRuntimeObjectIDs() map[shared.ObjectID]st
 		}
 	}
 	return result
-}
-
-func stripeCacheLockEntryCount(file *runtimeFile) uint64 {
-	file.stripeLockSetMu.Lock()
-	set := file.stripeLockSet
-	file.stripeLockSetMu.Unlock()
-	if set == nil {
-		return 0
-	}
-	set.mu.Lock()
-	count := uint64(len(set.locks))
-	set.mu.Unlock()
-	return count
 }
 
 // removeZeroStripeRangeLocked changes only the containing range and captures its

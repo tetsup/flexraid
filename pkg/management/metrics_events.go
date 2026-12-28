@@ -22,7 +22,6 @@ func (layer *Management) initializeMetricsQueue(distributed *distribution.Distri
 		if err != nil {
 			return err
 		}
-		layer.metricsInventory = inventory
 		layer.metricsQueue = queue
 		go queue.Run(context.Background())
 	}

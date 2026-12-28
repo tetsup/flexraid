@@ -300,6 +300,19 @@ func TestStripeCacheLockEntryIsRetainedForWaitersAndRemovedAfterLastUnlock(t *te
 	}
 }
 
+func stripeCacheLockEntryCount(file *runtimeFile) uint64 {
+	file.stripeLockSetMu.Lock()
+	set := file.stripeLockSet
+	file.stripeLockSetMu.Unlock()
+	if set == nil {
+		return 0
+	}
+	set.mu.Lock()
+	count := uint64(len(set.locks))
+	set.mu.Unlock()
+	return count
+}
+
 func TestStripeCacheLockEntryCount(t *testing.T) {
 	file := &runtimeFile{}
 	if got := stripeCacheLockEntryCount(file); got != 0 {
