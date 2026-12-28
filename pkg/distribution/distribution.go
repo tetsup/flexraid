@@ -24,26 +24,25 @@ type NewRequest struct {
 type NewResponse struct{ Layer *Distribution }
 
 type Distribution struct {
-	mapMu                         sync.RWMutex
-	stripeLocks                   map[stripeIDKey]*stripeLockEntry
-	versionLocks                  map[versionIDKey]*versionLockEntry
-	ios                           []*physicalio.IO
-	logger                        *slog.Logger
-	objects                       map[shared.ObjectID]map[storage.StripeID]*stripeInfo
-	versions                      map[stripeIDKey]map[storage.StripeVersion]*versionInfo
-	watermarks                    map[shared.ObjectID]storage.StripeVersion
-	failedObjects                 map[shared.ObjectID]struct{}
-	trace                         shared.TraceRecorder
-	metricsPublisher              metrics.Publisher
-	metricsPublisherMu            sync.RWMutex
-	metricsEventsMu               sync.Mutex
-	metricsPendingEvents          []metrics.Event
-	metricsDispatching            bool
-	metricsPendingIntegrityErrors uint64
-	activeMetricsLockRefs         uint64 // Protected by metricsEventsMu; includes Stripe / Version lock holders and waiters.
-	versionKeysByObject           map[shared.ObjectID]map[stripeIDKey]struct{}
-	stripeLockCountByObject       map[shared.ObjectID]uint64
-	orphans                       map[shared.ObjectID][]chunkLocation
+	mapMu                   sync.RWMutex
+	stripeLocks             map[stripeIDKey]*stripeLockEntry
+	versionLocks            map[versionIDKey]*versionLockEntry
+	ios                     []*physicalio.IO
+	logger                  *slog.Logger
+	objects                 map[shared.ObjectID]map[storage.StripeID]*stripeInfo
+	versions                map[stripeIDKey]map[storage.StripeVersion]*versionInfo
+	watermarks              map[shared.ObjectID]storage.StripeVersion
+	failedObjects           map[shared.ObjectID]struct{}
+	trace                   shared.TraceRecorder
+	metricsPublisher        metrics.Publisher
+	metricsPublisherMu      sync.RWMutex
+	metricsEventsMu         sync.Mutex
+	metricsPendingEvents    []metrics.Event
+	metricsDispatching      bool
+	activeMetricsLockRefs   uint64 // Protected by metricsEventsMu; includes Stripe / Version lock holders and waiters.
+	versionKeysByObject     map[shared.ObjectID]map[stripeIDKey]struct{}
+	stripeLockCountByObject map[shared.ObjectID]uint64
+	orphans                 map[shared.ObjectID][]chunkLocation
 }
 type stripeIDKey struct {
 	objectID shared.ObjectID
@@ -494,15 +493,8 @@ func (d *Distribution) SetMetricsPublisher(publisher metrics.Publisher) {
 		return
 	}
 	d.metricsPublisher = publisher
-	pendingIntegrityErrors := d.metricsPendingIntegrityErrors
-	if publisher != nil {
-		d.metricsPendingIntegrityErrors = 0
-	}
 	d.metricsPublisherMu.Unlock()
 	if publisher != nil {
-		if pendingIntegrityErrors > 0 {
-			d.enqueueMetricsEvents(metrics.DistributionIntegrityErrorObserved{Count: pendingIntegrityErrors})
-		}
 		objectIDs := make(map[shared.ObjectID]struct{})
 		for objectID := range d.objects {
 			objectIDs[objectID] = struct{}{}

@@ -218,7 +218,6 @@ import "list"
 
 #MetricsDistributionIntegrityEvent: close({
 	eventKind: "distribution-integrity-error-observed"
-	count:     int & >=1
 })
 #MetricsDistributionRecoveryEvent: close({
 	eventKind: "distribution-recovery-completed"
@@ -505,7 +504,7 @@ import "list"
 		"distribution-integrity-error-observed": #MetricsDomainMutation & {
 			eventKind:      "distribution-integrity-error-observed"
 			publisher:      "Distribution integrity validation and recovery paths"
-			detectionPoint: "Integrity failure classification"
+			detectionPoint: "One independently observed integrity failure; each accepted event contributes exactly one occurrence"
 			sourceIdentity: "Distribution.IntegrityObservation"
 		}
 		"distribution-recovery-completed": #MetricsDomainMutation & {

@@ -81,10 +81,18 @@ func (d *Distribution) enqueueMetricsEvents(events ...metrics.Event) {
 // FIFO append is the only Metrics-specific critical section during mutation;
 // Publisher.Publish always runs without Distribution state or queue locks.
 func (d *Distribution) publishObjectMetrics() {
+	// Keep startup observations queued until a reducer is connected. In
+	// particular, New may invoke this while selecting the initial Objects.
+	if d.getMetricsPublisher() == nil {
+		return
+	}
 	for {
 		// activeMetricsLockRefs and the pending FIFO share metricsEventsMu. This
 		// makes the lock-free admission boundary atomic with detaching a Publish
 		// batch, without taking Distribution's state map lock in the drainer.
+		if d.getMetricsPublisher() == nil {
+			return
+		}
 		d.metricsEventsMu.Lock()
 		if d.metricsDispatching || d.activeMetricsLockRefs != 0 || len(d.metricsPendingEvents) == 0 {
 			d.metricsEventsMu.Unlock()
@@ -217,17 +225,14 @@ func (d *Distribution) recordChunkOperation(kind string, err error) {
 }
 
 func (d *Distribution) recordIntegrityError() {
-	d.metricsPublisherMu.Lock()
-	publisher := d.metricsPublisher
-	if publisher == nil {
-		if d.metricsPendingIntegrityErrors < ^uint64(0) {
-			d.metricsPendingIntegrityErrors++
-		}
-		d.metricsPublisherMu.Unlock()
-		return
+	// Retain each observation as an independent fact even before the shared
+	// Metrics reducer is connected. SetMetricsPublisher drains this FIFO later.
+	d.metricsEventsMu.Lock()
+	d.metricsPendingEvents = append(d.metricsPendingEvents, metrics.DistributionIntegrityErrorObserved{})
+	d.metricsEventsMu.Unlock()
+	if d.getMetricsPublisher() != nil {
+		d.publishObjectMetrics()
 	}
-	d.metricsPublisherMu.Unlock()
-	d.enqueueMetricsEvents(metrics.DistributionIntegrityErrorObserved{Count: 1})
 }
 
 func (d *Distribution) recordRecovery(success bool) {

@@ -122,7 +122,7 @@ No runtime mutation family is considered complete merely because its Publish cal
 | Distribution.enqueueMetricsEvents | pending event append | event 数に比例する append | per-event amortized O(1)。variadic batch は O(k) | PARTIAL: batch bound unproven |
 | Distribution.publishObjectMetrics | pending FIFO drain + Publish | 呼出し時の pending 件数 k を drain | 1 event enqueue per dispatch step O(1); total O(k), never under source lock | PARTIAL: FIFO contention / backlog untested |
 | Distribution.recordChunkOperation | DistributionChunkOperationCompleted | fixed event construction + Publish | O(1) | UNVERIFIED |
-| Distribution.recordIntegrityError | DistributionIntegrityErrorObserved | fixed event construction + Publish | O(1) | UNVERIFIED |
+| Distribution.recordIntegrityError | payload-free DistributionIntegrityErrorObserved fact | append one fact to pending FIFO; dispatch when Publisher is connected | O(1) | PASS: pre-publisher observations remain individual facts and are dispatched after connection |
 | Distribution.recordRecovery | DistributionRecoveryCompleted | fixed event construction + Publish | O(1) | UNVERIFIED |
 | Distribution.publishPhysicalFileRemoved / delete helpers | PhysicalFileRemoved* | one changed FileKey event | O(1) per FileKey | UNVERIFIED |
 | Distribution WriteStripe / ReadStripe mutation sites | PhysicalFileCreated / MissingConfirmed / Restored | fixed event per changed FileKey; ensure no hidden contribution recapture | O(1) per changed FileKey | FAIL while capture remains |
@@ -180,7 +180,7 @@ Reducer verification must inspect helpers called by each handler, not only the h
 | Distribution IncludeDetails | OrphanChunks[].DriveIndex / Key | Inventory retained orphan identity records | add/remove events + New bootstrap seed | PASS |
 | Distribution | Operations[name].SuccessCount / FailureCount / TotalDuration / MinDuration / MaxDuration / Recent.* | Inventory domain operation snapshot | DomainOperationCompleted → domainOperationState | PASS: reducer-backed |
 | Distribution | Chunks.{Read,Write,Delete,Preserve,Sync}.{SuccessCount,FailureCount,RecentProcessedCount,RecentSuccessCount,RecentFailureCount} | Inventory distribution chunk state | DistributionChunkOperationCompleted | PASS: reducer-backed |
-| Distribution | IntegrityErrorCount / RecoveryCount / RecoveryFailureCount | Inventory counters | DistributionIntegrityErrorObserved / DistributionRecoveryCompleted | PASS: reducer-backed |
+| Distribution | IntegrityErrorCount / RecoveryCount / RecoveryFailureCount | Inventory counters | One payload-free DistributionIntegrityErrorObserved per integrity observation / DistributionRecoveryCompleted | PASS: reducer increments once per accepted integrity fact; startup pending FIFO retains each event separately |
 | IO | Operations[Read,Write,Delete,ListChunks,ScanHeaders,Preserve,Sync].{SuccessCount,FailureCount,ReadErrorCount,UniqueReadErrorFileCount,TotalDuration,Recent.*} | Inventory domain operations by drive | DomainOperationCompleted + IOReadErrorFileObserved | PASS: reducer-backed |
 | Orchestration | RuntimeMemory.* (all 18 RuntimeMemoryMetrics fields) | RuntimeAggregate / MetricsSnapshot | Orchestration source identity facts + physical inventory events | PASS: bootstrap-only RuntimeContribution; runtime mutations use identity facts; per-identity revision and cascade tests |
 | Orchestration | RecoverableMissingFileCount / UnrecoverableMissingFileCount | RuntimeAggregate | Runtime inventory retained aggregate | PASS: direct aggregate projection |

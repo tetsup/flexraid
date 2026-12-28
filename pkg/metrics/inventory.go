@@ -1184,10 +1184,10 @@ func (i *Inventory) Apply(envelope EventEnvelope) (ApplyResult, error) {
 		if err := event.Validate(); err != nil {
 			return ApplyResult{}, err
 		}
-		if ^uint64(0)-i.distributionIntegrityErrors < event.Count {
+		if i.distributionIntegrityErrors == ^uint64(0) {
 			return ApplyResult{}, ErrInvalidInventoryEvent
 		}
-		i.distributionIntegrityErrors += event.Count
+		i.distributionIntegrityErrors++
 		i.commitRevision(envelope)
 		return ApplyResult{Applied: true, Changed: true}, nil
 	case *DistributionIntegrityErrorObserved:
@@ -1197,10 +1197,10 @@ func (i *Inventory) Apply(envelope EventEnvelope) (ApplyResult, error) {
 		if err := event.Validate(); err != nil {
 			return ApplyResult{}, err
 		}
-		if ^uint64(0)-i.distributionIntegrityErrors < event.Count {
+		if i.distributionIntegrityErrors == ^uint64(0) {
 			return ApplyResult{}, ErrInvalidInventoryEvent
 		}
-		i.distributionIntegrityErrors += event.Count
+		i.distributionIntegrityErrors++
 		i.commitRevision(envelope)
 		return ApplyResult{Applied: true, Changed: true}, nil
 	case DistributionRecoveryCompleted:

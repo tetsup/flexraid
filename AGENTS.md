@@ -778,7 +778,7 @@ frcon
 - [x] Distribution の Object / Stripe reference union、detail projection、bootstrap seed、publisher 接続前 IntegrityError 保留を Reducer 経路へ接続。
 - [x] Physical file removal の状態を mutation boundary で capture。Publish helper 内の sibling Version chunk scan を削除。
 - [x] Distribution の集計・detail テスト、全 Go test、CUE suite、metrics traceability check を実行。
-- [x] Distribution の catalogued Operation / Chunk / Recovery / Integrity event を exactly-once 監査。Operation 13 wrapper・Chunk 8 callsite・Recovery 4 outcome・Integrity 12 observation。Chunk / Recovery / Runtime Integrity は pending FIFO に enqueue し、Stripe / Version lock 全解放後に Publish。New 初期 Integrity 8 branch は publisher 接続まで pending Count として保持。
+- [x] Distribution の catalogued Operation / Chunk / Recovery / Integrity event を exactly-once 監査。Operation 13 wrapper・Chunk 8 callsite・Recovery 4 outcome・Integrity 12 observation。Chunk / Recovery / Runtime Integrity は pending FIFO に enqueue し、Stripe / Version lock 全解放後に Publish。New 初期 Integrity 8 branch は publisher 接続まで個別 fact event として pending FIFO に保持。
 - [x] Orchestration WritebackQueue を QueueEntryID identity event へ移行。各 enqueue occurrence は ObjectID が重複しても独立 ID を持ち、dequeue はその ID を除去、retry は新しい ID で FIFO tail に追加。
 - [x] Orchestration `putObject` / `deleteObject` / `putHeader` / `deleteHeader` を ObjectID membership fact event に移行。Object map と Header map は独立した Reducer identity set を持ち、追加・削除・置換・重複・未登録削除を区別する。
 - [x] Orchestration bootstrap で Object map / Header map の ObjectID 集合を別々に seed し、snapshot 完全性と identity uniqueness を検証し、件数は Reducer が identity から導出。mutation owner map lock 下で event を FIFO queue に enqueue し、Publish / reducer 処理は map lock 解放後に実行。
@@ -883,7 +883,7 @@ frcon
 | `Objects[].Stripes[].MissingChunkIndexes` | `DistributionVersionMissingChanged` | `ObjectID`, `StripeID`, `Version`, `ChunkIndex`, `Missing` | FileKey の missing/restored 遷移時。VersionState false は当該 Version の child identity を cascade remove |
 | `Operations[name].SuccessCount` / `FailureCount` / `TotalDuration` / `MinDuration` / `MaxDuration` / `Recent.{ProcessedCount,SuccessCount,FailureCount,TotalDuration,MinDuration,MaxDuration}` | `DomainOperationCompleted` (domain=`Distribution`) | `OperationName`, `Duration`, `Success`, `ErrorType` | Distribution public operation 完了時 |
 | `Chunks.{Read,Write,Delete,Preserve,Sync}.{SuccessCount,FailureCount,RecentProcessedCount,RecentSuccessCount,RecentFailureCount}` | `DistributionChunkOperationCompleted` | `Operation`, `Success` | 各 Chunk の read/write/delete/preserve/sync 完了時 |
-| `IntegrityErrorCount` | `DistributionIntegrityErrorObserved` | positive `Count` (通常 1), optional error classification | データ整合性・decode・復旧検証で integrity failure を確定した時。New 中の初期 inventory errors 8 branch は pending Count に保持し、publisher 接続時に一度 seed |
+| `IntegrityErrorCount` | `DistributionIntegrityErrorObserved` | payload なし（1 event = 1 observation） | データ整合性・decode・復旧検証で integrity failure を確定した時。New 中の初期 inventory errors も個々の event fact として pending FIFO に保持し、publisher 接続後に FIFO から発行。Distribution 側で件数に集約しない |
 | `RecoveryCount` / `RecoveryFailureCount` | `DistributionRecoveryCompleted` | `Success` | recovery attempt が成功／失敗で確定した時 |
 
 Distribution の detail fields は GetMetrics 時に source map から再構築してはならない。Reducer が Object / Stripe / Version / Orphan の detail record をイベントで保持し、IncludeDetails はその保持値を detached copy して返す。

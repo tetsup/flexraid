@@ -1439,9 +1439,10 @@ func TestInventoryReducesAllDiagnosticDomainEvents(t *testing.T) {
 	applyInventoryEventForTest(t, inventory, "chunk-read", 5, DistributionChunkOperationCompleted{Operation: DistributionChunkRead, Success: true})
 	applyInventoryEventForTest(t, inventory, "chunk-read-fail", 6, DistributionChunkOperationCompleted{Operation: DistributionChunkRead, Success: false})
 	applyInventoryEventForTest(t, inventory, "chunk-write", 7, DistributionChunkOperationCompleted{Operation: DistributionChunkWrite, Success: true})
-	applyInventoryEventForTest(t, inventory, "integrity", 8, DistributionIntegrityErrorObserved{Count: 2})
-	applyInventoryEventForTest(t, inventory, "recovery-ok", 9, DistributionRecoveryCompleted{Success: true})
-	applyInventoryEventForTest(t, inventory, "recovery-fail", 10, DistributionRecoveryCompleted{Success: false})
+	applyInventoryEventForTest(t, inventory, "integrity-1", 8, DistributionIntegrityErrorObserved{})
+	applyInventoryEventForTest(t, inventory, "integrity-2", 9, DistributionIntegrityErrorObserved{})
+	applyInventoryEventForTest(t, inventory, "recovery-ok", 10, DistributionRecoveryCompleted{Success: true})
+	applyInventoryEventForTest(t, inventory, "recovery-fail", 11, DistributionRecoveryCompleted{Success: false})
 
 	snapshot, err := inventory.GetSnapshot()
 	if err != nil {

@@ -568,16 +568,11 @@ func (event DistributionChunkOperationCompleted) Validate() error {
 	return errors.New("invalid Distribution chunk operation")
 }
 
-type DistributionIntegrityErrorObserved struct{ Count uint64 }
+type DistributionIntegrityErrorObserved struct{}
 
 func (DistributionIntegrityErrorObserved) Kind() EventKind { return EventDistributionIntegrityError }
 func (DistributionIntegrityErrorObserved) metricsEvent()   {}
-func (event DistributionIntegrityErrorObserved) Validate() error {
-	if event.Count == 0 {
-		return errors.New("integrity error count must be positive")
-	}
-	return nil
-}
+func (DistributionIntegrityErrorObserved) Validate() error { return nil }
 
 type DistributionRecoveryCompleted struct{ Success bool }
 

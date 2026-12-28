@@ -51,20 +51,32 @@ func waitDistributionMetricsReducer(t *testing.T, queue *metrics.EventQueue) {
 	}
 }
 
-func TestIntegrityErrorsBeforePublisherAreSeeded(t *testing.T) {
+func TestIntegrityErrorsBeforePublisherAreRetainedAsIndividualFacts(t *testing.T) {
 	created, err := New(NewRequest{IOs: makeIOs(t, 1)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	created.Layer.recordIntegrityError()
+	created.Layer.recordIntegrityError()
+	created.Layer.metricsEventsMu.Lock()
+	pending := append([]metrics.Event(nil), created.Layer.metricsPendingEvents...)
+	created.Layer.metricsEventsMu.Unlock()
+	if len(pending) != 2 {
+		t.Fatalf("pending integrity facts = %d, want 2", len(pending))
+	}
+	for index, event := range pending {
+		if _, ok := event.(metrics.DistributionIntegrityErrorObserved); !ok {
+			t.Fatalf("pending fact %d = %T, want individual integrity observation", index, event)
+		}
+	}
 	queue := attachDistributionMetricsReducer(t, created.Layer)
 	waitDistributionMetricsReducer(t, queue)
 	got, err := created.Layer.GetMetrics(GetMetricsRequest{Context: context.Background(), SummaryOnly: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.IntegrityErrorCount != 1 {
-		t.Fatalf("integrity error count = %d, want 1", got.IntegrityErrorCount)
+	if got.IntegrityErrorCount != 2 {
+		t.Fatalf("integrity error count = %d, want 2", got.IntegrityErrorCount)
 	}
 }
 

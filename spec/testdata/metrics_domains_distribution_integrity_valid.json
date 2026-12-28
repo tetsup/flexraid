@@ -1,6 +1,5 @@
 {
   "event": {
-    "eventKind": "distribution-integrity-error-observed",
-    "count": 1
+    "eventKind": "distribution-integrity-error-observed"
   }
 }

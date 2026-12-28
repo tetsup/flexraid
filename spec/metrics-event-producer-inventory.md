@@ -114,18 +114,18 @@
 
 | 呼び出し元 | 関数 | 呼び出し式 | 初期判定 |
 |---|---|---|---|
-| pkg/distribution/distribution.go:109 | New | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。New の8 branchはpending counterに保持し、Publisher接続時に一度seed |
-| pkg/distribution/distribution.go:115 | New | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。New の8 branchはpending counterに保持し、Publisher接続時に一度seed |
-| pkg/distribution/distribution.go:120 | New | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。New の8 branchはpending counterに保持し、Publisher接続時に一度seed |
-| pkg/distribution/distribution.go:140 | New | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。New の8 branchはpending counterに保持し、Publisher接続時に一度seed |
-| pkg/distribution/distribution.go:146 | New | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。New の8 branchはpending counterに保持し、Publisher接続時に一度seed |
-| pkg/distribution/distribution.go:152 | New | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。New の8 branchはpending counterに保持し、Publisher接続時に一度seed |
-| pkg/distribution/distribution.go:160 | New | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。New の8 branchはpending counterに保持し、Publisher接続時に一度seed |
-| pkg/distribution/distribution.go:167 | New | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。New の8 branchはpending counterに保持し、Publisher接続時に一度seed |
-| pkg/distribution/read_stripe.go:113 | ReadStripe | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。New の8 branchはpending counterに保持し、Publisher接続時に一度seed |
-| pkg/distribution/read_stripe.go:124 | ReadStripe | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。New の8 branchはpending counterに保持し、Publisher接続時に一度seed |
-| pkg/distribution/read_stripe.go:134 | ReadStripe | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。New の8 branchはpending counterに保持し、Publisher接続時に一度seed |
-| pkg/distribution/read_stripe.go:152 | ReadStripe | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。New の8 branchはpending counterに保持し、Publisher接続時に一度seed |
+| pkg/distribution/distribution.go:109 | New | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。各 callsite で独立 event を pending FIFO に保持し、Publisher接続後に dispatch |
+| pkg/distribution/distribution.go:115 | New | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。各 callsite で独立 event を pending FIFO に保持し、Publisher接続後に dispatch |
+| pkg/distribution/distribution.go:120 | New | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。各 callsite で独立 event を pending FIFO に保持し、Publisher接続後に dispatch |
+| pkg/distribution/distribution.go:140 | New | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。各 callsite で独立 event を pending FIFO に保持し、Publisher接続後に dispatch |
+| pkg/distribution/distribution.go:146 | New | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。各 callsite で独立 event を pending FIFO に保持し、Publisher接続後に dispatch |
+| pkg/distribution/distribution.go:152 | New | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。各 callsite で独立 event を pending FIFO に保持し、Publisher接続後に dispatch |
+| pkg/distribution/distribution.go:160 | New | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。各 callsite で独立 event を pending FIFO に保持し、Publisher接続後に dispatch |
+| pkg/distribution/distribution.go:167 | New | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。各 callsite で独立 event を pending FIFO に保持し、Publisher接続後に dispatch |
+| pkg/distribution/read_stripe.go:113 | ReadStripe | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。各 callsite で独立 event を pending FIFO に保持し、Publisher接続後に dispatch |
+| pkg/distribution/read_stripe.go:124 | ReadStripe | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。各 callsite で独立 event を pending FIFO に保持し、Publisher接続後に dispatch |
+| pkg/distribution/read_stripe.go:134 | ReadStripe | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。各 callsite で独立 event を pending FIFO に保持し、Publisher接続後に dispatch |
+| pkg/distribution/read_stripe.go:152 | ReadStripe | d.recordIntegrityError() | 監査 PASS: integrity failure の各検出境界につき一度。各 callsite で独立 event を pending FIFO に保持し、Publisher接続後に dispatch |
 
 
 ## 7. Distribution: Recovery event の呼び出し元
@@ -272,7 +272,7 @@ Bootstrap snapshot は `RuntimeContribution` に各 identity collection を含�
 
 | 呼び出し元 | 内容 | 判定 |
 |---|---|---|
-| pkg/distribution/distribution.go:109,115,120,140,146,152,160,167 | New | 起動時 inventory scan の integrity failure（8 branch） | PASS: publisher 未接続中は pending counter に保持し、SetMetricsPublisher で DistributionIntegrityErrorObserved{Count:n} を一度 seed |
+| pkg/distribution/distribution.go:109,115,120,140,146,152,160,167 | New | 起動時 inventory scan の integrity failure（8 branch） | PASS: publisher 未接続中も各 DistributionIntegrityErrorObserved fact を pending FIFO に個別保持し、SetMetricsPublisher 後に FIFO dispatch。Distribution 側の pending counter / Count 集約なし |
 | pkg/management/metrics_events.go:connectMetricsEvents | Distribution の初期 FileKey を PhysicalFileCreated として投入 | 初期 seed・整合性境界の検証待ち |
 | pkg/distribution/distribution.go:SetMetricsPublisher | Version / Object / Current Stripe / Orphan / Stripe lock / Version detail を fact event で seed | 接続済み。旧 whole-Object aggregate seed は撤去済み |
 
@@ -346,7 +346,7 @@ ReadStripe の markChunkPresent は物理 read が成功し既存 Missing を解
 - `recordChunkOperation` 8 callsites は物理 `Read` / `Write` / `Delete` / `Preserve` / `Sync` の各実試行の直後に一度だけ呼ぶ。Write の並列実行は各 result を一度ずつ走査し、repair の retry は実際に試した drive ごとに一度、未試行の候補には発行しない。`os.ErrNotExist` の Delete も実 I/O attempt の failure として一度記録し、その後の idempotent cleanup 成否とは混同しない。
 - Chunk event は直接 Publish せず pending FIFO に enqueue。Stripe / Version lock の holder と waiter の総数を `metricsEventsMu` 下で追跡し、すべての Distribution lock が解放された境界でだけ pending batch を detach / Publish する。Publish は Distribution map / Stripe / Version lock と queue lock の外で行う。複数 Stripe lock を持つ WriteStripeSet / Evict で最初の unlock が残りの lock をまたいで event を送らないことも回帰テストで確認。
 - `recordRecovery` は ReadStripe の mutually exclusive な outcome branch で一度だけ発行。Stripe restore 成功時（欠損 chunk を復元できた場合）の Success と、chunk length validation / restoreStripe failure の Failure を区別する。repair の物理書き込み成否は Chunk Write event が別途表す。既に unrecoverable と判定済みの Version を読む前段 rejection は新たな Recovery attempt ではないため Recovery event を重複発行しない。
-- `recordIntegrityError` は New inventory scan の8 failure branch と ReadStripe の decode / length / restore failure の各検出境界で一度発行。New 時に Publisher 未接続なら pending counter に累積し、SetMetricsPublisher で一つの Count event として一度 seed する。Runtime は pending FIFO に enqueue し、Stripe / Version lock 解放後に Publish。
+- `recordIntegrityError` は New inventory scan の8 failure branch と ReadStripe の decode / length / restore failure の各検出境界で一度発行。各観測は payload-free fact event として pending FIFO に append し、Publisher 未接続中も保持する。SetMetricsPublisher で接続した後に個々の event を dispatch し、Distribution 側で count に集約しない。Runtime は pending FIFO に enqueue し、Stripe / Version lock 解放後に Publish。
 - Regression tests verify successful recovery (Integrity=1, Recovery success=1), failed reconstruction (Integrity=1, Recovery failure=1), physical Chunk attempt success/failure counts, all catalogued Operation early returns, Publish outside Distribution locks, and deferral until all concurrent Stripe / Version locks release.
 - Contract boundary: `PrepareWriteStart`, `ObjectWatermark`, `StripeIOIndexes` are exported coordination helpers but are not present in `#MetricsDistributionOperationName`; `GetMetrics` is a snapshot API. They are intentionally not included in the 13 Operation completion wrappers pending an explicit API metrics contract decision.
 
@@ -471,7 +471,7 @@ Sections 8–14 の呼び出し元一覧を、Metrics event の意味と payload
 - Producer は source facts を渡し、Reducer が retained prior state と identity map / set から差分更新する。
 - `GetMetrics(IncludeDetails)` は `Inventory.GetDistributionDetails` の retained state を読む。Distribution owner map の全件走査をしない。
 - Physical file removal の Missing / Present 判定は、owner lock 下で capture した `chunkLocation.missing` を payload selection に使う。Publish helper 内の Version chunk scan を撤去。
-- Publisher 接続前の初期 Integrity Error は pending counter に保持し、接続時に seed event として一度発行する。
+- Publisher 接続前の初期 Integrity Error は個別 fact event として pending FIFO に保持し、接続後に一件ずつ dispatch する。
 
 ### 全体進捗と残る検証
 
