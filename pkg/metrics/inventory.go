@@ -3506,14 +3506,12 @@ func (i *Inventory) GetSnapshot() (MetricsSnapshot, error) {
 		}
 		result.DomainOperations[domain] = copyOperations
 	}
-	uniqueByOperation := make(map[string]uint64)
-	for key, count := range i.ioReadErrorUniqueByDriveOperation {
-		separator := strings.IndexByte(key, 0)
-		if separator >= 0 {
-			uniqueByOperation[key[separator+1:]] += count
-		}
+	result.IOReadErrors = IOReadErrorMetrics{
+		UniqueFileCount:        i.ioReadErrorUniqueCount,
+		ByOperation:            cloneCounts(i.ioReadErrorOccurrences),
+		UniqueByOperation:      cloneCounts(i.ioReadErrorUniqueByOperation),
+		UniqueByDriveOperation: cloneCounts(i.ioReadErrorUniqueByDriveOperation),
 	}
-	result.IOReadErrors = IOReadErrorMetrics{UniqueFileCount: i.ioReadErrorUniqueCount, ByOperation: cloneCounts(i.ioReadErrorOccurrences), UniqueByOperation: uniqueByOperation, UniqueByDriveOperation: cloneCounts(i.ioReadErrorUniqueByDriveOperation)}
 	result.DistributionChunks = make(map[DistributionChunkOperation]DistributionChunkMetrics, len(i.distributionChunks))
 	for operation, state := range i.distributionChunks {
 		result.DistributionChunks[operation] = *state

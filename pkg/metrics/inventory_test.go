@@ -1461,7 +1461,7 @@ func TestInventoryReducesAllDiagnosticDomainEvents(t *testing.T) {
 	if ioAggregate.DriveID != "" || ioAggregate.SuccessCount != 1 || ioAggregate.FailureCount != 1 || ioAggregate.ReadErrorCount != 5 || ioAggregate.TotalDuration != 12*time.Millisecond || ioAggregate.Recent.ProcessedCount != 2 || ioAggregate.Recent.ReadErrorCount != 5 || ioAggregate.UniqueReadErrorFileCount != 2 {
 		t.Fatalf("cross-drive IO aggregate: %+v", ioAggregate)
 	}
-	if snapshot.IOReadErrors.UniqueFileCount != 2 || snapshot.IOReadErrors.ByOperation["Read"] != 4 || snapshot.IOReadErrors.UniqueByDriveOperation["drive-a\x00Read"] != 1 || snapshot.IOReadErrors.UniqueByDriveOperation["drive-b\x00Read"] != 1 {
+	if snapshot.IOReadErrors.UniqueFileCount != 2 || snapshot.IOReadErrors.ByOperation["Read"] != 4 || snapshot.IOReadErrors.UniqueByOperation["Read"] != 2 || snapshot.IOReadErrors.UniqueByDriveOperation["drive-a\x00Read"] != 1 || snapshot.IOReadErrors.UniqueByDriveOperation["drive-b\x00Read"] != 1 {
 		t.Fatalf("IO read errors: %+v", snapshot.IOReadErrors)
 	}
 	chunk := snapshot.DistributionChunks[DistributionChunkRead]
