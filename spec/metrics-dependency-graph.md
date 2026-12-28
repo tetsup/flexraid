@@ -22,7 +22,7 @@ flowchart LR
   EVT --> Q[EventQueue]
   Q --> APPLY[Inventory.Apply / reducer]
   APPLY --> STATE[Memoized retained state]
-  STATE --> PROJ[GetMetrics projection]
+  STATE --> PROJ[Management command projection]
   PROJ --> API[GetMetrics response fields]
   SEED[Bootstrap seed] --> STATE
   API -. reverse trace .-> STATE
@@ -60,9 +60,23 @@ flowchart TB
 
 **現状の重要な境界:** Distribution の summary と IncludeDetails は Version / Chunk / Missing / Stripe / Orphan / Cache fact events から Reducer が保持する状態を参照する。Orchestration の Object map / Header map、Directory entry、Symlink target、ProtectedObject、InitializationWarning、DeletionQueue / WritebackQueue、Stripe Cache、ZeroStripeRange、CleanupCandidate は identity / source-fact event と Reducer retained set に移行済み。RuntimeContribution は bootstrap container に限定され、live producer の patch 経路は残っていない。
 
-## Orchestration.GetMetrics
+## Management command snapshot scopes
 
-### Response field → reducer → event → producer
+`pkg/metrics.EventQueue.GetMetrics(MetricsQuery)` is the sole command-oriented diagnostic read API. Lower layers publish facts; they do not construct command snapshots.
+
+| Management command | Reducer fields copied | Excluded fields |
+|---|---|---|
+| `Management.GetMetrics` | Management operation counters | Runtime, Distribution, IO, Cleanup details, ReadErrors |
+| `Management.GetStatus` | Management operation counters; Distribution integrity and recovery-failure counters | Distribution operation/chunk maps, runtime, IO, all detail identities |
+| `Management.GetDetailedStatus` | Management operations; Distribution summary; Runtime CleanupCandidate count; configured Drive IO operations and cross-drive aggregate | Cleanup candidate identities, Distribution details, Orchestration Operations / ReadErrors |
+| `Management.Inspect` | DetailedStatus scope plus Cleanup candidate identities and Distribution Object/Stripe/Version/Orphan details | Unrelated Runtime/IO/Distribution diagnostic domains |
+| Runtime metrics RPC | Runtime aggregate and Distribution cache aggregate | Operation histories, IO, Cleanup detail, Distribution detail |
+
+The command query checks cancellation and copies only the selected retained reducer domains. Management performs response projection and joins Drive names / device observations, but does not reaggregate diagnostic counters.
+
+## Orchestration retained source facts (Runtime metrics / Cleanup projections)
+
+### Reducer source fact → event → producer (runtime diagnostics)
 
 | API leaf fields | Reducer state / handler | Event fact | Producer / seed |
 |---|---|---|---|
@@ -83,7 +97,7 @@ flowchart TB
 | Operations[name].SuccessCount / FailureCount / TotalDuration / Recent.* | operations[name]; applyOperationEventLocked | OperationCompleted (success/failure is outcome payload, not separate mutation kind) | orchestration recordOperation; each public operation completion |
 | ReadErrors.OccurrenceCount / UniqueObjectCount / ByObject[].* / Recent.* | readErrorOccurrences, readErrorObjects, recent read-error state; applyReadErrorEventLocked | ReadErrorObserved | read-error classification sites in orchestration read path |
 
-## Distribution.GetMetrics
+## Distribution source facts (GetDetailedStatus / Inspect projection)
 
 ### Summary fields
 
@@ -109,9 +123,9 @@ flowchart TB
 
 ### Distribution detail path: connected
 
-`GetMetrics(IncludeDetails)` reads `Inventory.GetDistributionDetails`. Object / Stripe / Version / registered FileKey / Missing index details are retained by the Reducer. There is no runtime fallback to `d.objects` / `d.versions` traversal.
+`Metrics.GetMetrics(Inspect)` reads `Inventory.GetDistributionDetails`. Object / Stripe / Version / registered FileKey / Missing index details are retained by the Reducer. There is no runtime fallback to `d.objects` / `d.versions` traversal.
 
-## IO.GetMetrics
+## IO source facts (GetDetailedStatus / Inspect projection)
 
 | API leaf fields | Reducer state / handler | Event fact | Producer |
 |---|---|---|---|
@@ -119,7 +133,7 @@ flowchart TB
 | Operations[name].ReadErrorCount | same operation state | PhysicalOperationCompleted(readErrorCount) | IO recordOperation at operation completion after read-error classification |
 | Operations[name].UniqueReadErrorFileCount | ioReadError identities + per-drive/operation unique counts; applyIOReadErrorFileLocked | ReadErrorFileObserved(FileKey) | IO recordReadErrorFile from classified read failure paths |
 
-## Management.GetMetrics
+## Management source facts (Management command projections)
 
 | API leaf fields | Reducer state / handler | Event fact | Producer |
 |---|---|---|---|
@@ -183,7 +197,7 @@ Current verified edges from the completed producer migrations:
 
 ## Validation state
 
-This is a source-derived design artifact, not a claim that the graph's missing edges are implemented. Validation for this document consists of cross-checking public response structs, GetMetrics projections, Inventory.Apply dispatch, reducer handlers, and the producer callsite inventory. Implementation/test status must be updated as each edge is closed.
+This is a source-derived design artifact, not a claim that the graph's missing edges are implemented. Validation for this document consists of cross-checking public response structs, Management command projections, Inventory.Apply dispatch, reducer handlers, and the producer callsite inventory. Implementation/test status must be updated as each edge is closed.
 ## Producer / Reducer の責務境界
 
 Producer は source state の変更を所有する関数・分岐であり、Metrics 計算器ではない。
@@ -238,7 +252,7 @@ Producer は source state の変更を所有する関数・分岐であり、Met
 
 | API field | Reducer state / handler | Event fact | Producer / projection |
 |---|---|---|---|
-| I/O per-drive operation metrics | `domainOperations[DomainIO][DriveID, Operation]`; `applyDomainOperationLocked` | `DomainOperationCompleted{DomainIO, DriveID, Name, ...}` | `pkg/io/metrics.go:recordOperation`; per-drive `GetMetrics` reads the drive-keyed state |
+| I/O per-drive operation metrics | `domainOperations[DomainIO][DriveID, Operation]`; `applyDomainOperationLocked` | `DomainOperationCompleted{DomainIO, DriveID, Name, ...}` | `pkg/io/metrics.go:recordOperation`; the Metrics command snapshot reads the drive-keyed state |
 | Management `IOMetricsAggregate.Operations` | `domainOperations[DomainIO][Operation]` (empty DriveID aggregate key); updated in the same reducer apply as the per-drive state | same per-drive `DomainOperationCompleted` fact | Reducer updates all-drive cumulative / recent windows and read-error counts at event acceptance; Management `snapshotIOMetricsAggregate` only projects the retained aggregate into the response type |
 | Cross-drive unique read-error files | `ioReadErrorUniqueByOperation`; `applyIOReadErrorFileLocked` | `IOReadErrorFileObserved{DriveID, Operation, FileKey}` | First observation of each `(DriveID, Operation, FileKey)` increments the corresponding all-drive operation unique count; Management does not sum per-drive unique counts |
 
@@ -247,4 +261,4 @@ Producer は source state の変更を所有する関数・分岐であり、Met
 
 | API field | Source of truth | Projection rule | Regression proof |
 |---|---|---|---|
-| `Drives[].OrphanChunkCount` | `Distribution.GetMetrics().OrphanChunksByDrive[]` | Match by DriveIndex and copy `OrphanChunkCount` exactly once. `OrphanChunks[]` is the detailed representation of the same `(DriveIndex, FileKey)` identities and is never added to the summary. | Two-drive malformed-chunk test checks 2 detail identities, 2 per-drive summary rows, and exactly 1 orphan in each Management drive result. |
+| `Drives[].OrphanChunkCount` | `Metrics.GetMetrics(GetDetailedStatus).Distribution.OrphanChunksByDrive[]` | Match by DriveIndex and copy `OrphanChunkCount` exactly once. `OrphanChunks[]` is the detailed representation of the same `(DriveIndex, FileKey)` identities and is never added to the summary. | Two-drive malformed-chunk test checks 2 detail identities, 2 per-drive summary rows, and exactly 1 orphan in each Management drive result. |

@@ -44,19 +44,15 @@ func (layer *Management) recordOperation(name string, started time.Time, err err
 	}
 }
 
-func (layer *Management) snapshotOperationMetrics() (map[string]OperationMetrics, error) {
+func (layer *Management) snapshotOperationMetrics(ctx context.Context) (map[string]OperationMetrics, error) {
 	if layer.metricsQueue == nil {
 		return nil, errors.New("Management Metrics reducer is not initialized")
 	}
-	values, err := layer.metricsQueue.GetDomainOperations(metrics.DomainManagement, "")
+	values, err := layer.metricsQueue.GetMetrics(metrics.MetricsQuery{Context: ctx, Command: metrics.MetricsCommandManagement})
 	if err != nil {
 		return nil, err
 	}
-	result := make(map[string]OperationMetrics, len(values))
-	for name, value := range values {
-		result[name] = OperationMetrics{SuccessCount: value.SuccessCount, FailureCount: value.FailureCount, TotalDuration: value.TotalDuration, Recent: RecentOperationMetrics{ProcessedCount: value.Recent.ProcessedCount, SuccessCount: value.Recent.SuccessCount, FailureCount: value.Recent.FailureCount, TotalDuration: value.Recent.TotalDuration, MaxDuration: value.Recent.MaxDuration}}
-	}
-	return result, nil
+	return managementOperationsFromMetrics(values.ManagementOperations), nil
 }
 
 // GetMetrics reads Management diagnostics from the shared Metrics reducer.
@@ -70,7 +66,7 @@ func (layer *Management) GetMetrics(request GetMetricsRequest) (GetMetricsRespon
 	if err := request.Context.Err(); err != nil {
 		return GetMetricsResponse{}, err
 	}
-	operations, err := layer.snapshotOperationMetrics()
+	operations, err := layer.snapshotOperationMetrics(request.Context)
 	if err != nil {
 		return GetMetricsResponse{}, err
 	}

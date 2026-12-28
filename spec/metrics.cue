@@ -95,11 +95,19 @@ import "list"
 #MetricsEagerAggregateRead: close({
 	updateMode:                  "EagerDelta"
 	readMode:                    "ReadLockedAggregate"
-	getMetricsComplexity:        "O(1)"
+	aggregateReadComplexity:     "O(1)"
+	detailCopyComplexity:        "O(returned-records)"
 	getMetricsPerformsTraversal: bool & false
 	getMetricsPerformsRebuild:   bool & false
 	lazyEvaluation:              bool & false
 	initializationMayTraverse:   bool & true
+	commandScopes: close({
+		management:     ["management.operations"]
+		status:         ["management.operations", "distribution.integrityErrors", "distribution.recoveryFailures"]
+		detailedStatus: ["management.operations", "distribution.summary", "runtime.cleanupCandidateCount", "io.driveOperations", "io.aggregateOperations"]
+		inspect:        ["management.operations", "distribution.summary", "runtime.cleanupCandidateCount", "io.driveOperations", "io.aggregateOperations", "orchestration.cleanupCandidates", "distribution.details"]
+		runtimeMetrics: ["runtime.aggregate", "distribution.cacheAggregate"]
+	})
 })
 
 // [MetricsAggregateIntegrity]
@@ -837,7 +845,7 @@ import "list"
 	_unrecoverableClassificationMatchesRuntime: true & (runtimeValues.unrecoverableMissingFiles == inventory.unrecoverableMissingFiles)
 })
 
-// Operation and read-error telemetry are also part of Orchestration.GetMetrics.
+// Operation and read-error telemetry are retained source facts for the Management Inspect projection.
 // They use increment/sample events rather than source-contribution replacement.
 #MetricsOperationName: "Create" | "Mkdir" | "Symlink" | "Link" | "Unlink" | "Rmdir" | "Rename" |
 	"Lookup" | "GetAttr" | "ReadDir" | "Open" | "Release" | "Read" | "Write" |
@@ -1009,8 +1017,8 @@ import "list"
 	_revisionAdvancesOnce: true & (targetRevision == baseRevision+1)
 })
 
-// Public GetMetrics response shape. This deliberately mirrors every field in
-// orchestration.GetMetricsResponse, including the two compatibility counters.
+// Reducer-owned Orchestration source projection consumed by Management Inspect.
+// The public command-oriented GetMetrics API is defined by MetricsQuery.
 #MetricsGetMetricsResponse: close({
 	cleanupCandidates: [...#MetricsCleanupCandidate]
 	runtimeMemory: #MetricsValues
@@ -1022,7 +1030,7 @@ import "list"
 	_unrecoverableClassificationMatches: true & (unrecoverableMissingFileCount == runtimeMemory.unrecoverableMissingFiles)
 })
 
-// Complete Orchestration.GetMetrics state. Aggregate gauges are retained and
+// Complete Orchestration source state. Aggregate gauges are retained and
 // read directly; diagnostic maps/lists are copied proportional to returned size.
 #MetricsGetMetricsState: close({
 	runtimeValues: #MetricsValues
@@ -1080,7 +1088,7 @@ import "list"
 })
 
 #MetricsEventContract: close({
-	scope:                       "Orchestration.GetMetrics"
+	scope:                       "Management.GetMetricsCommandSnapshots"
 	initialStateRevision:        "OneCompleteSourceRevisionAcrossRuntimeAndInventory"
 	missingClassificationOwner:  "PhysicalInventoryEvents"
 	missingContributionSourceID: "Metrics.InventoryAggregate"

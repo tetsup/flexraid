@@ -347,8 +347,8 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - 候補キュー Mutex は Object ロック取得前に解放し、Object / Stripe / Version ロックの取得待ちや物理 I/O と同時に保持しない。処理結果の再登録も物理処理とロック解放の後に行い、候補キューとデータロックの入れ子を作らない。
 - Orchestration の Cleanup は旧 Version、異常・復元不能 Version、論理範囲外の物理 Stripe、および論理削除 Object の物理データを対象とする。最新の復元可能 Version は削除対象にしない。最新 Version の欠損がある Stripe は保全・削除の分類規則に従って扱い、Watermark と Header による判断を省略しない。Stripe 0 を最後にする制約は、Header を含む論理削除 Object 全体の物理削除にのみ適用する。
 - 配置ポリシーは決定せず、Orchestration から渡された配置方針を実際のチャンク配置に反映する。
-- Distribution は Stripe / Chunk の読み書き、Version 選択、復旧、欠損・破損判定、Cleanup など、自身の公開操作と内部処理で発生した事象を型付きイベントとして Metrics Reducer に Publish する。物理ファイル単位の I/O 成否・エラー回数・物理ドライブ別 I/O 統計は I/O がイベントを Publish し、Distribution 側で重複集計しない。Distribution の GetMetrics は Reducer が保持する Distribution 領域の値を返し、Distribution 内部 map を走査して集計しない。
-- Cleanup 候補件数・物理ファイル長・処理方法別の見込みは、Orchestration が候補変更の成立境界で Publish するイベントを Metrics Reducer が保持・差分更新する。Distribution の `GetMetrics` は Cleanup の論理候補や削除可否を独自に算出しない。削除による物理解放見込みは DeleteOldVersion の物理ファイル長だけを加算し、PreserveAbnormal は解放見込みに含めない。ファイル長はファイルシステムの実割当ブロック数を保証しない。
+- Distribution は Stripe / Chunk の読み書き、Version 選択、復旧、欠損・破損判定、Cleanup など、自身の公開操作と内部処理で発生した事象を型付きイベントとして Metrics Reducer に Publish する。物理ファイル単位の I/O 成否・エラー回数・物理ドライブ別 I/O 統計は I/O がイベントを Publish し、Distribution 側で重複集計しない。診断値の取得 API は Metrics 層に集約し、下位レイヤーに GetMetrics を配置しない。
+- Cleanup 候補件数・物理ファイル長・処理方法別の見込みは、Orchestration が候補変更の成立境界で Publish するイベントを Metrics Reducer が保持・差分更新する。Metrics 層の `GetMetrics` は Cleanup の論理候補や削除可否を独自に算出しない。削除による物理解放見込みは DeleteOldVersion の物理ファイル長だけを加算し、PreserveAbnormal は解放見込みに含めない。ファイル長はファイルシステムの実割当ブロック数を保証しない。
 
 ### I/O
 
@@ -359,7 +359,7 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - デバイス能力・監視項目の対応可否は Initialization 時に一度プローブして確定する。SSD / 回転媒体の種別、スピンドルの有無、SMART 対応、SMART 全体ヘルス判定、温度取得可否、スピン状態・電源状態など、実際に判別できる情報だけを保持する。取得できない情報を推測で補完しない。SMART はデバイス自身の全体ヘルス判定と温度だけを対象とし、SMART 属性一覧・閾値・エラーログは収集しない。
 - 監視値は取得特性に応じて扱う。要求時に低コストかつ非侵襲的に取得できる値はその都度取得する。ドライブが稼働中でなければ取得できない値は、通常の物理 I/O によりドライブが稼働した機会に取得する。I/O は物理 I/O 活動を把握し、前回取得から 1 分以上経過した対象値を稼働中に更新する監視ループを管理する。監視のために電源状態を先に問い合わせて稼働可否を判定したり、監視だけを目的にスリープ中のドライブへアクセスして起動させたりしない。
 - 監視値には取得元・最終取得時刻・取得状態を付け、未対応・取得不能・未取得を区別する。スピン状態や電源状態を取得できない場合も推測しない。
-- 物理ファイル操作の成功・失敗・所要時間、読み取りエラー発生回数、FileKey のエラーユニーク数、直近 1,000 処理は、I/O がドライブ別・操作別の型付きイベントとして Publish し、Metrics Reducer が集計する。I/O の GetMetrics は Reducer が保持する I/O 領域の値を返す。GetMetrics 自身は物理操作カウンターに含めない。
+- 物理ファイル操作の成功・失敗・所要時間、読み取りエラー発生回数、FileKey のエラーユニーク数、直近 1,000 処理は、I/O がドライブ別・操作別の型付きイベントとして Publish し、Metrics Reducer が集計する。I/O は診断値の取得 API を持たず、Metrics 層の `GetMetrics` が Reducer の保持値を返す。Metrics の取得は物理操作カウンターに含めない。
 - I/O は物理操作・デバイス状態取得・デバイス制御の機構を提供する。Cleanup の候補選定・分類・許可判断は Orchestration の責務とし、I/O はそれらのポリシーを持たない。SpinDown など Cleanup 以外の電源運用ポリシーは Management が担当する。
 
 ### FUSE
@@ -721,7 +721,7 @@ frcon
 - 各イベントは一意なイベント ID、イベント種別、発生元、安定した source identity、および変更対象の型付き payload を持つ。操作統計はレイヤーと操作名を識別し、I/O 統計は物理ドライブと操作名を識別する。異なるレイヤー・操作・ドライブの結果を同じ集計キーに混在させない。
 - 各レイヤーの操作完了、I/O 完了・失敗、読み取りエラー、Distribution の Chunk / Stripe / Version 変更、Integrity / Recovery の観測、Runtime gauge の変更、Cleanup candidate の変更は、事象の確定境界で対応するイベントを Publish する。上位操作と下位操作は別々の事象として記録し、それぞれの操作結果として集計する。
 - Management 自身の公開操作の診断統計もイベントとして Publish し、Metrics Reducer が集計する。Lifecycle、Admission、Scheduler、Background dispatcher、Worker の生存・実行・待機・優先順位など、制御に使用する状態は診断メトリクスと分離し、各制御責務を持つレイヤーが正本として保持する。Management の Status / Inspect API の情報契約は後続の Status / Inspect 節に従う。
-- 既存の個別統計取得 API は各レイヤーの GetMetrics に統合する。GetMetrics は Metrics Reducer が保持する該当領域の値を取得し、各レイヤーの内部 map を走査して集計しない。Management は監視応答を構成するが、診断統計を再集計しない。物理 I/O 統計と設定上の drive_name の対応付けなど、表示用の関連付けは Management が行ってよい。
+- 診断統計の取得 API `Metrics.GetMetrics` は Metrics 層だけに配置し、Management のコマンド名を指定して必要な Reducer 領域を取得する。Orchestration / Distribution / IO はイベントを Publish するだけで、GetMetrics や診断 Snapshot API を公開しない。Management は Metrics の command snapshot を応答へ射影し、診断統計を再集計しない。物理 I/O 統計と設定上の drive_name の対応付けなど、表示用の関連付けは Management が行ってよい。
 - 各レイヤー・各操作について、累積の成功数・失敗数・エラー発生回数、累積所要時間、および直近 1,000 処理の成功数・失敗数・エラー発生回数・所要時間を Reducer が保持する。直近 1,000 処理はレイヤー・操作単位で独立した固定長履歴とし、I/O は物理ドライブ別の履歴に加えて、全 Drive を一つの event 順序で扱う独立した cross-drive 履歴も保持する。Management は Drive 別 snapshot を合算しない。処理が 1,000 件未満の場合は存在する全件を対象とし、分母となる実処理数も返す。
 - 読み取りエラーは発生回数とユニーク対象数を分離する。物理層では FileKey 単位で、ドライブ別・I/O 操作別にユニーク数と発生回数を記録する。同じ物理ファイルへの再試行はユニーク数を増やさず、発生回数だけを増やす。論理層では ObjectID 単位で同様に集計する。Context cancellation / deadline exceeded はデータ読み取りエラーに含めない。
 - 物理ファイルの欠損状態は FileKey を識別子とする Reducer 管理の Inventory として保持し、ドライブごとに復旧可能・復旧不可能な欠損ファイルのユニーク数を集計する。読み取りエラーだけで欠損と断定せず、確認された欠損状態・復旧判定を別のイベントとして扱う。
@@ -741,9 +741,9 @@ frcon
 - [MetricsIndependentProcessing] Metrics EventQueue は unbounded FIFO とし、Publish はイベントのキュー登録までで戻る。単一 Reducer が登録順に revision を割り当てて適用し、Reducer ロックと Queue ロックを独立させる。Close は受理済みイベントを drain して終了し、適用エラーは記録・通知する。
 - [MetricsInvalidEventHandling] EventQueue が受理したイベントは共通 Reducer 境界で payload validation と状態遷移を検証する。Conflict / invalid payload / invalid transition は当該イベントだけ適用拒否し、invalid event log と単調増加カウンターへ記録する。Producer へ Reducer エラーを返さず、FIFO の後続イベント処理を継続する。Publish は nil event・context cancellation・queue closed など受付自体が成立しない場合だけ同期エラーを返す。
 - [MetricsPublishOutsideSourceLock] 各発行元は状態変更の確定境界で immutable な差分 payload を確定し、状態所有ロックを解放してから Publish する。Publish 中に状態所有ロックや発行順序制御ロックを保持しない。発行順序が必要な source は、変更順と同じ順序でローカル FIFO に payload を積み、FIFO の drain と EventQueue への Publish は source lock の外で行う。Publisher の同期区間は EventQueue への enqueue に限定し、Reducer の処理完了を待たない。
-- [MetricsEagerAggregateRead] SummaryOnly の GetMetrics は Reducer が保持する集計値を RLock で O(1) 取得する。詳細 GetMetrics は利用レイヤー専用の Snapshot API で、応答に必要な領域だけを一度の RLock 内で取得する。Orchestration は Runtime / CleanupCandidates / Operations / ReadErrors のみを取得し、DomainOperations / IOReadErrors / Distribution diagnostics など未使用領域を走査・コピーしない。いずれも遅延評価や Distribution / Namespace / Stripe Cache / Cleanup inventory の再走査、全 Object Lock の取得を行わない。診断情報は保持済みリングバッファ・Map・リストから応答分だけをコピーし、そのコピー量は返却データ量に比例する。
+- [MetricsEagerAggregateRead] `Metrics.GetMetrics` は Management command を指定し、command ごとに必要な Reducer 領域だけを取得する。GetStatus は Management Operations と Distribution の Integrity / Recovery failure counters、GetDetailedStatus は Management Operations・Distribution summary・CleanupCandidate count・Drive 別 / 全体 IO Operations、Inspect は DetailedStatus の領域に加えて CleanupCandidates と Distribution details、Management.GetMetrics は Management Operations のみを取得する。Runtime metrics endpoint は Runtime aggregate と Distribution cache aggregate のみを取得する。Aggregate は保持値を O(1) 取得し、詳細 Map / list は応答対象の保持値だけを detached copy する。未使用領域の走査・コピー、source map の再走査、遅延評価、全 Object Lock の取得を行わない。
 - [MetricsRuntimeEventContract] Namespace / queue / protected-object / warning / file-cache の Runtime state 変更は、変更成立境界で identity と変更された source facts を持つ型付き event として Publish する。Producer は Metrics contribution / aggregate / old-new delta を計算しない。Reducer が source identity ごとの prior facts を保持し、event payload を適用して集計値を差分更新する。Cleanup candidate も候補単位の source facts を event 化し、集計値や全候補一覧を Producer に作らせない。Orchestration の現行 live producer はこの契約に移行済みであり、`RuntimeContribution` は bootstrap snapshot container に限る。
-- [MetricsOperationEvent] 全レイヤーの各操作完了はレイヤー・operation 名・成否・所要時間・失敗種別を持つ event として Publish する。I/O は物理 drive identity も含める。全期間の成功 / 失敗件数・所要時間と直近 1,000 件の窓は Reducer が同時に更新する。成功時は成功数のみ、失敗時は失敗数と該当 error type のみを増やし、処理時間は必ず一度だけ加算する。ただし、各レイヤーの `GetMetrics` は観測 API 自身による feedback loop を避けるため operation 計測対象外とし、`OperationCompleted` を Publish しない。
+- [MetricsOperationEvent] 全レイヤーの各操作完了はレイヤー・operation 名・成否・所要時間・失敗種別を持つ event として Publish する。I/O は物理 drive identity も含める。全期間の成功 / 失敗件数・所要時間と直近 1,000 件の窓は Reducer が同時に更新する。成功時は成功数のみ、失敗時は失敗数と該当 error type のみを増やし、処理時間は必ず一度だけ加算する。ただし、`Metrics.GetMetrics` は観測 API 自身による feedback loop を避けるため operation 計測対象外とし、`OperationCompleted` を Publish しない。
 - [MetricsReadErrorEvent] Read の診断対象エラーは対象 ObjectID または FileKey・エラー種別・発生元を持つ event として Publish する。context cancellation / deadline exceeded は Read error 集計へ登録しない。全期間の対象別件数・ユニーク対象数と直近 1,000 件の窓は Reducer が更新する。同一対象の再発は occurrence のみを増やし、新規対象の初回発生時だけ unique 数を増やす。
 - Distribution 由来の Missing は、通常 Read 経路で物理ファイルの欠損が確認された場合にだけ記録し、修復・置換のコミット時に解除する。起動時の物理ファイル列挙から Missing を推測しない。物理ファイルイベントは登録件数・Missing 件数・recoverability・Object 単位の論理欠損分類を同じ Reducer 内で更新する。Unlink は Namespace の到達可能性と Cleanup 候補だけを変更し、登録物理ファイル件数・Missing 状態・論理欠損分類を変更しない。Cleanup candidate の件数・物理サイズ・解放見込み・候補詳細は同一イベントで置換する。
 - spec/check-metrics-links.sh は CUE の mutation ID と event kind が Go 実装コメント・Go テストコメントの両方に存在することを CI で照合する。このコメント照合は ID / kind の付け忘れを検出するが、AST による未注釈の state write 検出や、コメントが示す実装経路の意味的な正しさまでは保証しない。
@@ -752,7 +752,7 @@ frcon
 
 - Management の公開監視 API は `GetStatus` / `GetDetailedStatus` / `Inspect` の3種類に分ける。これらはそれぞれ簡易ヘルスチェック、運用監視 snapshot、完全監査 snapshot であり、一つの API のフラグで用途を切り替えない。
 - `GetStatus` は Lifecycle Phase を常に返す。Initializing 中はこの Phase のみを返し、下位レイヤーの状態・メトリクス・初期化途中の情報を取得しない。その他の Phase では、下位レイヤーの情報を取得できない場合も RPC 自体は成功させ、取得できた情報だけを返す。各情報の取得可否と理由を明示し、未取得値をゼロや正常値として偽装しない。Lifecycle とメモリ上の累積異常カウンターを用いる低コストな要約とし、物理デバイス照会・容量照会・ストレージ全走査を行わない。
-- `GetDetailedStatus` は Lifecycle Phase を必ず返し、Distribution と I/O の `GetMetrics` snapshot、および I/O のデバイス識別・容量情報を取得できた範囲で drive_name / WWN ごとに返す。レイヤー未初期化・取得失敗は項目単位の unavailable / error とし、他項目の情報を捨てない。I/O の Drive 順序は設定ドライブ順と一致させ、Distribution が設定されている場合は件数不一致を初期化時に拒否する。 I/O の全 Drive 集計は Metrics Reducer が各 Drive の operation fact 受理時に保持値を更新し、Management はその aggregate snapshot を応答へ射影する。Management で Drive 別 I/O snapshot を加算してはならない。
+- `GetDetailedStatus` は Lifecycle Phase を必ず返し、Metrics Reducer から取得した Distribution と I/O の command snapshot、および I/O のデバイス識別・容量情報を取得できた範囲で drive_name / WWN ごとに返す。レイヤー未初期化・取得失敗は項目単位の unavailable / error とし、他項目の情報を捨てない。I/O の Drive 順序は設定ドライブ順と一致させ、Distribution が設定されている場合は件数不一致を初期化時に拒否する。 I/O の全 Drive 集計は Metrics Reducer が各 Drive の operation fact 受理時に保持値を更新し、Management はその aggregate snapshot を応答へ射影する。Management で Drive 別 I/O snapshot を加算してはならない。
 - `Inspect` は Lifecycle Phase を必ず返し、詳細監視に加えて取得可能な Distribution の物理 Object / Stripe / Version / Chunk 情報と Orchestration の論理 Namespace / Object / 初期化警告を含める。未初期化・取得失敗の項目は理由を明示し、取得可能な情報は返す。詳細状態 API の単なる別名にしない。
 - 物理情報の取得失敗は項目ごとに取得不能として返し、他ドライブの情報を捨てない。値を推測で埋めず、取得元・最終取得時刻を明示する。監視・監査のためだけに standby デバイスを SpinUp しない。 詳細状態は取得できた I/O の物理操作統計・物理容量のドライブ別内訳と全体集計、Management Background dispatcher による Orchestration Cleanup 稼働状態、Drive ごとの Cleanup 許可設定、Orchestration が算出する現在の論理空き容量も含める。Cleanup 候補件数・物理ファイルサイズ・DeleteOldVersion の物理解放見込みは Orchestration の分類結果と Distribution の物理配置 Snapshot から算出する。PreserveAbnormal は解放見込みに含めない。サイズは I/O の走査結果または書き込み時に取得した物理ファイル長であり、ファイルシステムの実割当ブロック数や論理容量の増加量とは区別する。物理デバイス属性など未実装・未取得の情報はゼロや推測値で代用しない。
 
@@ -767,6 +767,13 @@ frcon
 - `inspect` は監査用の完全な snapshot とする。構成・デバイス識別情報・Namespace / Object / Stripe / Version / Chunk の監査情報、Cleanup 候補の詳細とサイズ、容量見積もり、統計および取得時刻を含める。全走査が必要な情報は走査結果であることと実施時刻を明示し、未実施の値をゼロとして扱わない。
 - Cleanup Schedule は `status --detail` の Cleanup 情報内に、Cleanup の状態・Policy などと同列の情報項目として含める。`inspect` にも監査情報として含める。独立した公開関数・RPC・CLI コマンドは設けず、Status / Inspect の各応答に含める。スケジュールの設定・変更・無効化機能は別途要件が確定するまで追加しない。
 - Controller API / Worker API の RPC 名や Response 型は、上記の用途を混同しないよう Status と Inspect を別操作として定義する。
+
+## Metrics GetMetrics command contract
+
+- 診断 Reducer の command snapshot API `EventQueue.GetMetrics(MetricsQuery)` は `pkg/metrics` にだけ配置する。Management の公開監視 API はこれを呼び出し、Orchestration / Distribution / IO の GetMetrics を呼ばない。下位レイヤーは変更成立時の型付きイベント Publish のみを担う。
+- Snapshot 範囲は Management command ごとに固定する。`GetMetrics`: Management Operations のみ。`GetStatus`: Management Operations と Distribution Integrity / RecoveryFailure counters。`GetDetailedStatus`: Management Operations、Distribution summary、Runtime CleanupCandidateCount、設定済み Drive の IO Operations、全 Drive IO aggregate。`Inspect`: DetailedStatus の範囲に加えて CleanupCandidates と Distribution details。Runtime metrics endpoint: Runtime aggregate と Distribution cache aggregate のみ。
+- `GetStatus` は Distribution summary map / chunk / operation map を取得しない。`GetDetailedStatus` は CleanupCandidates の一覧・Distribution details・ReadErrors を取得しない。`Inspect` 以外のコマンドは詳細 identity list を取得しない。
+- Metrics command snapshot は必要領域の detached copy を返し、source map や他領域を走査しない。Context cancellation は取得前・取得完了後に確認する。
 
 ## Metrics Event Catalog (required design contract)
 
@@ -830,7 +837,7 @@ frcon
 - 以下のイベント名は要求する論理イベント名である。既存イベント型が全ての要件を満たすことを意味しない。既存の `distribution-cache-contribution-replaced` / `distribution-stripe-summary-contribution-replaced` のような Object 全体置換イベントは、以下の粒度のイベントへ置き換える。
 - 1イベントが複数メトリクスを更新してよい。ただし、一覧の各メトリクスが少なくとも一つのイベントに対応し、イベントから更新される全メトリクスが明示されていなければならない。
 
-### A. Orchestration.GetMetrics — 全 RuntimeMemory / missing-file / detail / operation metrics
+### A. Orchestration が Publish する Runtime / missing-file / detail / operation facts
 
 | GetMetrics field | Required event | Required payload | Emit when |
 |---|---|---|---|
@@ -853,7 +860,7 @@ frcon
 | `Operations[name].SuccessCount` / `FailureCount` / `TotalDuration` / `Recent.{ProcessedCount,SuccessCount,FailureCount,TotalDuration,MaxDuration,ErrorTypes}` | `OperationCompleted` | `OperationName`, `Duration`, `Success`, `ErrorType` | Orchestration operation 完了時。直近窓の extrema と ErrorTypes は Reducer が更新 |
 | `ReadErrors.OccurrenceCount` / `UniqueObjectCount` / `ByObject[].{ObjectID,OccurrenceCount}` / `Recent.{OccurrenceCount,UniqueObjectCount,ErrorTypes}` | `ReadErrorObserved` | `ObjectID`, `ErrorType`, `OccurrenceDelta` (通常 1) | 読み込み失敗をエラー種別まで分類した時。cancel/deadline は除外 |
 
-### B. Distribution.GetMetrics — 全 CacheMemory / Stripes / detail / chunk / operation metrics
+### B. Distribution が Publish する CacheMemory / Stripes / detail / chunk / operation facts
 
 | GetMetrics field | Required event | Required payload | Emit when |
 |---|---|---|---|
@@ -886,7 +893,7 @@ frcon
 | `IntegrityErrorCount` | `DistributionIntegrityErrorObserved` | payload なし（1 event = 1 observation） | データ整合性・decode・復旧検証で integrity failure を確定した時。New 中の初期 inventory errors も個々の event fact として pending FIFO に保持し、publisher 接続後に FIFO から発行。Distribution 側で件数に集約しない |
 | `RecoveryCount` / `RecoveryFailureCount` | `DistributionRecoveryCompleted` | `Success` | recovery attempt が成功／失敗で確定した時 |
 
-Distribution の detail fields は GetMetrics 時に source map から再構築してはならない。Reducer が Object / Stripe / Version / Orphan の detail record をイベントで保持し、IncludeDetails はその保持値を detached copy して返す。
+Distribution の detail fields は Metrics.GetMetrics(Inspect) 時に source map から再構築してはならない。Reducer が Object / Stripe / Version / Orphan の detail record をイベントで保持し、Inspect はその保持値を detached copy して返す。
 
 Version / Stripe の詳細状態遷移は専用 Go event type / producer / reducer / semantic test に接続済み。各 producer mutation site と bootstrap seed の網羅判定は `spec/metrics-event-producer-inventory.md` Section 18.3 を正とする。
 
@@ -902,7 +909,7 @@ Version / Stripe の詳細状態遷移は専用 Go event type / producer / reduc
 既存の DistributionCurrentStripeChanged は current Stripe map の membership 専用とし、既存 Stripe の選択 Version や分類値の更新を代替しない。DistributionVersionMembershipChanged も Version map membership 専用とし、Version detail の内容変更を代替しない。全 producer callsite と未対応箇所は spec/metrics-event-producer-inventory.md で管理する。
 
 
-#### Distribution metric counting semantics (derived from the current public GetMetrics implementation)
+#### Distribution metric counting semantics (derived from the Management Inspect projection)
 
 イベント設計で集計対象を曖昧にしないため、現行 API の意味を次のように固定して扱う。仕様変更を行う場合は別途明示的に変更する。
 
@@ -925,7 +932,7 @@ Version / Stripe の詳細状態遷移は専用 Go event type / producer / reduc
 
 これらは旧 source map を GetMetrics 時に再走査することを許可するものではない。各定義をイベントで維持する Reducer の状態モデルとテストの期待値を明確にするための意味定義である。
 
-### C. IO.GetMetrics — 全 Operation metrics
+### C. IO が Publish する Operation facts
 
 | GetMetrics field | Required event | Required payload | Emit when |
 |---|---|---|---|
@@ -933,7 +940,7 @@ Version / Stripe の詳細状態遷移は専用 Go event type / producer / reduc
 | `Operations[Operation].ReadErrorCount` | `DomainOperationCompleted` (domain=`IO`) | 上記 payload の `ReadErrorCount` | 1 operation 内で分類した read error 数が確定した時 |
 | `Operations[Operation].UniqueReadErrorFileCount` | `IOReadErrorFileObserved` | `DriveID`, `OperationName`, `FileKey`, `OccurrenceCount` | 対象 Drive/Operation で FileKey の read failure を観測した時。Reducer は unique FileKey の初回だけ unique count を増やす |
 
-### D. Management.GetMetrics — Operation / worker metrics
+### D. Management が Publish する Operation facts / Control state
 
 | GetMetrics field | Required event / source | Required payload | Emit/read boundary |
 |---|---|---|---|

@@ -125,10 +125,11 @@ func TestAggregateIOMetricsReadsReducerOwnedCrossDriveState(t *testing.T) {
 	if err := queue.WaitIdle(waitCtx); err != nil {
 		t.Fatal(err)
 	}
-	aggregate, err := layer.snapshotIOMetricsAggregate()
+	aggregateValues, err := layer.metricsQueue.GetDomainOperations(metrics.DomainIO, "")
 	if err != nil {
 		t.Fatal(err)
 	}
+	aggregate := ioMetricsFromReducer(aggregateValues)
 	read := aggregate.Operations["Read"]
 	if read.SuccessCount != 1 || read.FailureCount != 1 || read.ReadErrorCount != 5 || read.TotalDuration != 12*time.Millisecond || read.Recent.ProcessedCount != 2 || read.Recent.ReadErrorCount != 5 || read.UniqueReadErrorFileCount != 2 {
 		t.Fatalf("reducer-owned cross-drive Read aggregate = %+v", read)

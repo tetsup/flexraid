@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/tetsup/flexraid/pkg/metrics"
@@ -60,4 +61,30 @@ func metricsInventorySnapshotForTest(t *testing.T, layer *Orchestration) metrics
 		t.Fatal(err)
 	}
 	return snapshot
+}
+
+func distributionOperationsForTest(t *testing.T, layer *Orchestration) map[string]metrics.DomainOperationMetrics {
+	t.Helper()
+	queue, ok := layer.metricsPublisher.(*metrics.EventQueue)
+	if !ok {
+		t.Fatal("metrics event queue is not attached")
+	}
+	values, err := queue.GetDomainOperations(metrics.DomainDistribution, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return values
+}
+
+func ioOperationsForTest(t *testing.T, layer *Orchestration, driveIndex int) map[string]metrics.DomainOperationMetrics {
+	t.Helper()
+	queue, ok := layer.metricsPublisher.(*metrics.EventQueue)
+	if !ok {
+		t.Fatal("metrics event queue is not attached")
+	}
+	values, err := queue.GetDomainOperations(metrics.DomainIO, fmt.Sprintf("drive-%d", driveIndex))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return values
 }

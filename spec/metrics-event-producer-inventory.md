@@ -349,7 +349,7 @@ ReadStripe の markChunkPresent は物理 read が成功し既存 Missing を解
 - Regression tests verify successful recovery (Integrity=1, Recovery success=1), failed reconstruction (Integrity=1, Recovery failure=1), physical Chunk attempt success/failure counts, all catalogued Operation early returns, Publish outside Distribution locks, and deferral until all concurrent Stripe / Version locks release.
 - Contract boundary: `PrepareWriteStart`, `ObjectWatermark`, `StripeIOIndexes` are exported coordination helpers but are not present in `#MetricsDistributionOperationName`; `GetMetrics` is a snapshot API. They are intentionally not included in the 13 Operation completion wrappers pending an explicit API metrics contract decision.
 
-- Management の public operation wrapper と status / inspection / background dispatch worker wrapper は、admission error・validation error・worker error を含むすべての exit path を開始時登録の completion defer で一度だけ記録する。GetMetrics 自身は全レイヤーで operation 計測対象外とする。Orchestration.GetMetrics は snapshot を読むだけで OperationCompleted を発行しない。
+- Management の public operation wrapper と status / inspection / background dispatch worker wrapper は、admission error・validation error・worker error を含むすべての exit path を開始時登録の completion defer で一度だけ記録する。GetMetrics 自身は全レイヤーで operation 計測対象外とする。Metrics.GetMetrics は観測 API 自身による feedback loop を避けるため、OperationCompleted を発行しない。
 - Regression tests: IO 全7 operation の nil-context / error completion、Orchestration success + early error exactly-once、OperationCompleted Publish 時の Object lock 解放、ReadErrorObserved の Object lock 解放前保留と解除後 exactly-once、cancel / deadline 除外。
 - Scope: Operation / ReadError、Distribution Operation / Chunk / Recovery / Integrity、および Distribution Version / Stripe / Orphan / Cache state-fact producer の mutation-site / reducer / bootstrap / test 対応を監査済み。Orchestration Runtime fact producer の網羅監査も完了（2026-12-28）。`RuntimeContribution` は bootstrap container のみ。
 
@@ -462,7 +462,7 @@ Sections 8–14 の呼び出し元一覧を、Metrics event の意味と payload
 - Version metadata / membership、Chunk identity、Missing index、Version classification、current Stripe classification を別イベント化。
 - `writeStripeLocked`、`markChunkMissing`、`markChunkPresent`、`markStripeUnrecoverableLocked`、`repairStripe`、cleanup / physical delete、selection、bootstrap seed を新イベントへ接続。
 - Producer は source facts を渡し、Reducer が retained prior state と identity map / set から差分更新する。
-- `GetMetrics(IncludeDetails)` は `Inventory.GetDistributionDetails` の retained state を読む。Distribution owner map の全件走査をしない。
+- `Metrics.GetMetrics(Inspect)` は `Inventory.GetDistributionDetails` の retained state を読む。Distribution owner map の全件走査をしない。
 - Physical file removal の Missing / Present 判定は、owner lock 下で capture した `chunkLocation.missing` を payload selection に使う。Publish helper 内の Version chunk scan を撤去。
 - Publisher 接続前の初期 Integrity Error は個別 fact event として pending FIFO に保持し、接続後に一件ずつ dispatch する。
 

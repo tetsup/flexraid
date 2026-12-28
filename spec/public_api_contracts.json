@@ -204,23 +204,6 @@
           "realConcurrency": true,
           "failureInjection": false
         }
-      },
-      {
-        "id": "DistributionGetMetrics",
-        "layer": "Distribution",
-        "name": "Distribution.GetMetrics",
-        "locks": [],
-        "dependencies": [],
-        "canRunConcurrently": true,
-        "failureModes": [],
-        "tests": {
-          "contract": true,
-          "mockedDependencies": false,
-          "lockProtocol": false,
-          "callerLockPrecondition": false,
-          "realConcurrency": true,
-          "failureInjection": false
-        }
       }
     ]
   }

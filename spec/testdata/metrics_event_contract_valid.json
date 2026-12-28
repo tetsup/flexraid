@@ -39,7 +39,7 @@
     "readErrorWindowCapacity": 1000,
     "readErrorCancellationPolicy": "IgnoreCanceledAndDeadlineExceeded",
     "operationCancellationPolicy": "CountCompletedOperation",
-    "scope": "Orchestration.GetMetrics",
+    "scope": "Management.GetMetricsCommandSnapshots",
     "operationNames": "DefinedByMetricsOperationName",
     "diagnosticOrdering": "ReadErrors.ByObjectObjectIDAscending",
     "initialStateRevision": "OneCompleteSourceRevisionAcrossRuntimeAndInventory",

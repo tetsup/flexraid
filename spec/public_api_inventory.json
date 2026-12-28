@@ -19,10 +19,6 @@
       },
       {
         "package": "pkg/distribution",
-        "name": "Distribution.GetMetrics"
-      },
-      {
-        "package": "pkg/distribution",
         "name": "Distribution.GetStripeInfo"
       },
       {
@@ -100,10 +96,6 @@
       {
         "package": "pkg/io",
         "name": "IO.GetDeviceStatus"
-      },
-      {
-        "package": "pkg/io",
-        "name": "IO.GetMetrics"
       },
       {
         "package": "pkg/io",
@@ -502,6 +494,10 @@
         "name": "ValidateDriveMappings"
       },
       {
+        "package": "pkg/metrics",
+        "name": "EventQueue.GetMetrics"
+      },
+      {
         "package": "pkg/orchestration",
         "name": "CreateRoot"
       },
@@ -532,10 +528,6 @@
       {
         "package": "pkg/orchestration",
         "name": "Orchestration.GetAttr"
-      },
-      {
-        "package": "pkg/orchestration",
-        "name": "Orchestration.GetMetrics"
       },
       {
         "package": "pkg/orchestration",

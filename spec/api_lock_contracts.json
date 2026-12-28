@@ -71,12 +71,6 @@
       },
       {
         "package": "pkg/distribution",
-        "name": "Distribution.GetMetrics",
-        "locks": [],
-        "delegatesTo": null
-      },
-      {
-        "package": "pkg/distribution",
         "name": "Distribution.GetStripeInfo",
         "locks": [
           {
@@ -401,12 +395,6 @@
       {
         "package": "pkg/io",
         "name": "IO.GetDeviceStatus",
-        "locks": [],
-        "delegatesTo": null
-      },
-      {
-        "package": "pkg/io",
-        "name": "IO.GetMetrics",
         "locks": [],
         "delegatesTo": null
       },
@@ -1103,6 +1091,12 @@
         "delegatesTo": null
       },
       {
+        "package": "pkg/metrics",
+        "name": "EventQueue.GetMetrics",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
         "package": "pkg/orchestration",
         "name": "CreateRoot",
         "locks": [],
@@ -1269,24 +1263,6 @@
           }
         ],
         "note": "HardLink attributes additionally read the backing File Header. NLink derivation locks only the ObjectIDs it actually traverses.",
-        "delegatesTo": null
-      },
-      {
-        "package": "pkg/orchestration",
-        "name": "Orchestration.GetMetrics",
-        "locks": [
-          {
-            "scope": "Object",
-            "objectSelector": "all ObjectIDs in the consistent Orchestration snapshot",
-            "stripeSelector": null,
-            "versionSelector": null,
-            "mode": "shared",
-            "acquiredBy": "Orchestration",
-            "lifetime": "Call",
-            "protectedData": "HeaderAndNamespace"
-          }
-        ],
-        "note": "The Stripe-cache requirement is conditional on SummaryOnly; detailed logical-missing-state derivation requires the shared Object snapshot.",
         "delegatesTo": null
       },
       {

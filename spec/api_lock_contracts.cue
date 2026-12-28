@@ -96,7 +96,6 @@ package spec
 		"Distribution.ListObjects",
 		"Distribution.ListStripeInfos",
 		"Distribution.ObjectDriveIndexes",
-		"Distribution.GetMetrics",
 	]
 	mapLock: "shared"
 })

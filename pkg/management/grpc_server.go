@@ -8,12 +8,11 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"runtime/metrics"
+	runtimemetrics "runtime/metrics"
 	"syscall"
 	"time"
 
-	"github.com/tetsup/flexraid/pkg/distribution"
-	"github.com/tetsup/flexraid/pkg/orchestration"
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -97,55 +96,49 @@ func (service *workerService) GetRuntimeMetrics(ctx context.Context, _ *emptypb.
 	if err := ctx.Err(); err != nil {
 		return nil, managementRPCError(err)
 	}
-	descriptions := metrics.All()
-	samples := make([]metrics.Sample, len(descriptions))
+	descriptions := runtimemetrics.All()
+	samples := make([]runtimemetrics.Sample, len(descriptions))
 	for index, description := range descriptions {
 		samples[index].Name = description.Name
 	}
-	metrics.Read(samples)
+	runtimemetrics.Read(samples)
 	values := make(map[string]any, len(samples))
 	for _, sample := range samples {
 		switch sample.Value.Kind() {
-		case metrics.KindUint64:
+		case runtimemetrics.KindUint64:
 			values[sample.Name] = float64(sample.Value.Uint64())
-		case metrics.KindFloat64:
+		case runtimemetrics.KindFloat64:
 			values[sample.Name] = sample.Value.Float64()
 		}
 	}
 	orchestrationLayer, distributionLayer, _, _ := service.management.stateSnapshot()
-	if orchestrationLayer != nil {
-		cache, err := orchestrationLayer.GetMetrics(orchestration.GetMetricsRequest{Context: ctx, SummaryOnly: true})
+	if orchestrationLayer != nil || distributionLayer != nil {
+		if service.management.metricsQueue == nil {
+			return nil, managementRPCError(fmt.Errorf("Management Metrics reducer is not initialized"))
+		}
+		cache, err := service.management.metricsQueue.GetMetrics(metrics.MetricsQuery{Context: ctx, Command: metrics.MetricsCommandRuntime})
 		if err != nil {
 			return nil, managementRPCError(err)
 		}
-		values["flexraid_orchestration_cache"] = map[string]any{
-			"namespace_object_count":    float64(cache.RuntimeMemory.NamespaceObjectCount),
-			"header_index_entries":      float64(cache.RuntimeMemory.HeaderIndexEntries),
-			"directory_entry_count":     float64(cache.RuntimeMemory.DirectoryEntryCount),
-			"stripe_cache_entries":      float64(cache.RuntimeMemory.StripeCacheEntries),
-			"stripe_cache_lock_entries": float64(cache.RuntimeMemory.StripeCacheLockEntries),
-			"stripe_cache_data_bytes":   float64(cache.RuntimeMemory.StripeCacheDataBytes),
-			"zero_stripe_range_count":   float64(cache.RuntimeMemory.ZeroStripeRangeCount),
-			"symlink_target_bytes":      float64(cache.RuntimeMemory.SymlinkTargetBytes),
-			"deletion_queue_entries":    float64(cache.RuntimeMemory.DeletionQueueEntries),
-			"cleanup_candidate_count":   float64(cache.RuntimeMemory.CleanupCandidateCount),
-			"protected_object_entries":  float64(cache.RuntimeMemory.ProtectedObjectEntries),
-			"initialization_warnings":   float64(cache.RuntimeMemory.InitializationWarnings),
+		if orchestrationLayer != nil {
+			runtime := cache.Runtime
+			values["flexraid_orchestration_cache"] = map[string]any{
+				"namespace_object_count": float64(runtime.NamespaceObjectCount), "header_index_entries": float64(runtime.HeaderIndexEntries),
+				"directory_entry_count": float64(runtime.DirectoryEntryCount), "stripe_cache_entries": float64(runtime.StripeCacheEntries),
+				"stripe_cache_lock_entries": float64(runtime.StripeCacheLockEntries), "stripe_cache_data_bytes": float64(runtime.StripeCacheDataBytes),
+				"zero_stripe_range_count": float64(runtime.ZeroStripeRangeCount), "symlink_target_bytes": float64(runtime.SymlinkTargetBytes),
+				"deletion_queue_entries": float64(runtime.DeletionQueueEntries), "cleanup_candidate_count": float64(runtime.CleanupCandidateCount),
+				"protected_object_entries": float64(runtime.ProtectedObjectEntries), "initialization_warnings": float64(runtime.InitializationWarnings),
+			}
 		}
-	}
-	if distributionLayer != nil {
-		cache, err := distributionLayer.GetMetrics(distribution.GetMetricsRequest{Context: ctx, SummaryOnly: true})
-		if err != nil {
-			return nil, managementRPCError(err)
-		}
-		values["flexraid_distribution_cache"] = map[string]any{
-			"object_index_entries":  float64(cache.CacheMemory.ObjectIndexEntries),
-			"stripe_index_entries":  float64(cache.CacheMemory.StripeIndexEntries),
-			"version_index_entries": float64(cache.CacheMemory.VersionIndexEntries),
-			"orphan_chunk_entries":  float64(cache.CacheMemory.OrphanChunkEntries),
-			"stripe_lock_entries":   float64(cache.CacheMemory.StripeLockEntries),
-			"cached_chunk_count":    float64(cache.CacheMemory.CachedChunkCount),
-			"cached_chunk_bytes":    float64(cache.CacheMemory.CachedChunkBytes),
+		if distributionLayer != nil {
+			distributionCache := cache.DistributionAggregate.Cache
+			values["flexraid_distribution_cache"] = map[string]any{
+				"object_index_entries": float64(distributionCache.ObjectIndexEntries), "stripe_index_entries": float64(distributionCache.StripeIndexEntries),
+				"version_index_entries": float64(distributionCache.VersionIndexEntries), "orphan_chunk_entries": float64(distributionCache.OrphanChunkEntries),
+				"stripe_lock_entries": float64(distributionCache.StripeLockEntries), "cached_chunk_count": float64(distributionCache.CachedChunkCount),
+				"cached_chunk_bytes": float64(distributionCache.CachedChunkBytes),
+			}
 		}
 	}
 	return structpb.NewStruct(values)

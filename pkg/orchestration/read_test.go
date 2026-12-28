@@ -116,11 +116,8 @@ func TestStripeCacheReadUsesDistributionOnlyOnCacheMiss(t *testing.T) {
 		t.Fatalf("first read returned %d bytes, want %d", len(first), geometry.Capacity)
 	}
 	waitForMetricsEvents(t, fixture.layer)
-	metricsAfterMiss, err := fixture.layer.distribution.GetMetrics(distribution.GetMetricsRequest{Context: context.Background()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	readCount := metricsAfterMiss.Operations["ReadStripe"].SuccessCount
+	metricsAfterMiss := distributionOperationsForTest(t, fixture.layer)
+	readCount := metricsAfterMiss["ReadStripe"].SuccessCount
 	if readCount == 0 {
 		t.Fatal("cache miss did not read the Stripe from Distribution")
 	}
@@ -133,11 +130,8 @@ func TestStripeCacheReadUsesDistributionOnlyOnCacheMiss(t *testing.T) {
 		t.Fatal("cache hit returned different Stripe data")
 	}
 	waitForMetricsEvents(t, fixture.layer)
-	metricsAfterHit, err := fixture.layer.distribution.GetMetrics(distribution.GetMetricsRequest{Context: context.Background()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := metricsAfterHit.Operations["ReadStripe"].SuccessCount; got != readCount {
+	metricsAfterHit := distributionOperationsForTest(t, fixture.layer)
+	if got := metricsAfterHit["ReadStripe"].SuccessCount; got != readCount {
 		t.Fatalf("Distribution ReadStripe count increased on cache hit: got %d, want %d", got, readCount)
 	}
 }

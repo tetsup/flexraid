@@ -3463,6 +3463,16 @@ func cleanupCandidateGroupSnapshot(groups map[cleanupCandidateGroupKey]CleanupCa
 	return result
 }
 
+// GetCleanupCandidates returns only retained Cleanup candidate groups.
+func (i *Inventory) getCleanupCandidates() ([]CleanupCandidate, error) {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	if !i.ready {
+		return nil, ErrInventoryNotInitialized
+	}
+	return cleanupCandidateGroupSnapshot(i.cleanupCandidateGroups), nil
+}
+
 // GetOrchestrationSnapshot returns only the state consumed by the detailed
 // Orchestration GetMetrics response. Copy work is limited to those returned
 // fields; unrelated IO and Distribution diagnostics are not traversed.

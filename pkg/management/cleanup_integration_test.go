@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tetsup/flexraid/pkg/distribution"
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/orchestration"
 	"github.com/tetsup/flexraid/pkg/shared"
 )
@@ -119,15 +120,19 @@ func TestManagementCleanupDrainsAllLogicalKindsBeforeMaintenance(t *testing.T) {
 	// is not evidence that the new work has drained.
 	cleanupDeadline := time.Now().Add(10 * time.Second)
 	for {
-		metrics, metricsErr := layer.orchestration.GetMetrics(orchestration.GetMetricsRequest{Context: ctx})
+		inspection, metricsErr := layer.metricsQueue.GetMetrics(metrics.MetricsQuery{Context: ctx, Command: metrics.MetricsCommandInspect})
 		if metricsErr != nil {
 			t.Fatalf("inspect Cleanup queues: %v", metricsErr)
 		}
-		if len(metrics.CleanupCandidates) == 0 && metrics.RuntimeMemory.DeletionQueueEntries == 0 {
+		runtime, metricsErr := layer.metricsQueue.GetMetrics(metrics.MetricsQuery{Context: ctx, Command: metrics.MetricsCommandRuntime})
+		if metricsErr != nil {
+			t.Fatalf("inspect Runtime metrics: %v", metricsErr)
+		}
+		if len(inspection.CleanupCandidates) == 0 && runtime.Runtime.DeletionQueueEntries == 0 {
 			break
 		}
 		if time.Now().After(cleanupDeadline) {
-			t.Fatalf("Cleanup queues did not drain: deletion=%d candidates=%d; background=%+v", metrics.RuntimeMemory.DeletionQueueEntries, len(metrics.CleanupCandidates), layer.backgroundDispatcher.Metrics())
+			t.Fatalf("Cleanup queues did not drain: deletion=%d candidates=%d; background=%+v", runtime.Runtime.DeletionQueueEntries, len(inspection.CleanupCandidates), layer.backgroundDispatcher.Metrics())
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/tetsup/flexraid/pkg/distribution"
 	physicalio "github.com/tetsup/flexraid/pkg/io"
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/orchestration"
 	"github.com/tetsup/flexraid/pkg/shared"
 	"github.com/tetsup/flexraid/pkg/storage"
@@ -595,12 +596,12 @@ func TestSetDistributionConnectsExistingOrchestrationGetMetricsToReducer(t *test
 	if err := layer.metricsQueue.WaitIdle(ctx); err != nil {
 		t.Fatal(err)
 	}
-	initial, err := root.Layer.GetMetrics(orchestration.GetMetricsRequest{Context: ctx, SummaryOnly: true})
+	initial, err := layer.metricsQueue.GetMetrics(metrics.MetricsQuery{Context: ctx, Command: metrics.MetricsCommandRuntime})
 	if err != nil {
 		t.Fatalf("GetMetrics after late Distribution wiring: %v", err)
 	}
-	if initial.RuntimeMemory.NamespaceObjectCount != 1 {
-		t.Fatalf("initial reducer Namespace count = %d, want root only", initial.RuntimeMemory.NamespaceObjectCount)
+	if initial.Runtime.NamespaceObjectCount != 1 {
+		t.Fatalf("initial reducer Namespace count = %d, want root only", initial.Runtime.NamespaceObjectCount)
 	}
 	if _, err := root.Layer.Create(orchestration.CreateRequest{Context: ctx, ParentID: root.RootID, Name: "reducer-connected"}); err != nil {
 		t.Fatal(err)
@@ -608,25 +609,29 @@ func TestSetDistributionConnectsExistingOrchestrationGetMetricsToReducer(t *test
 	if err := layer.metricsQueue.WaitIdle(ctx); err != nil {
 		t.Fatal(err)
 	}
-	updated, err := root.Layer.GetMetrics(orchestration.GetMetricsRequest{Context: ctx})
+	updated, err := layer.metricsQueue.GetMetrics(metrics.MetricsQuery{Context: ctx, Command: metrics.MetricsCommandRuntime})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.RuntimeMemory.NamespaceObjectCount != 2 || updated.RuntimeMemory.HeaderIndexEntries != 2 || updated.RuntimeMemory.DirectoryEntryCount != 1 {
-		t.Fatalf("GetMetrics did not return post-event reducer aggregate: %+v", updated.RuntimeMemory)
+	if updated.Runtime.NamespaceObjectCount != 2 || updated.Runtime.HeaderIndexEntries != 2 || updated.Runtime.DirectoryEntryCount != 1 {
+		t.Fatalf("GetMetrics did not return post-event reducer aggregate: %+v", updated.Runtime)
 	}
-	if updated.Operations["Create"].SuccessCount != 1 {
-		t.Fatalf("GetMetrics did not return reducer-owned Operation counters: %+v", updated.Operations)
+	operationSnapshot, err := layer.metricsQueue.GetOrchestrationSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if operationSnapshot.Operations[metrics.OperationCreate].SuccessCount != 1 {
+		t.Fatalf("Reducer Operation counters = %+v", operationSnapshot.Operations)
 	}
 	if err := layer.metricsQueue.WaitIdle(ctx); err != nil {
 		t.Fatal(err)
 	}
 	// Snapshot reads must not feed back into the operation counters.
-	retained, err := root.Layer.GetMetrics(orchestration.GetMetricsRequest{Context: ctx})
+	retained, err := layer.metricsQueue.GetOrchestrationSnapshot()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, exists := retained.Operations["GetMetrics"]; exists {
+	if _, exists := retained.Operations[metrics.OperationName("GetMetrics")]; exists {
 		t.Fatalf("GetMetrics was incorrectly counted as an operation: %+v", retained.Operations)
 	}
 }
