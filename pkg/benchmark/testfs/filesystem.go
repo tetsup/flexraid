@@ -18,7 +18,13 @@ import (
 
 const blockSize = 64 << 10
 
-type Config struct{ LogicalBytes, RetainedBytes uint64 }
+type Config struct {
+	LogicalBytes  uint64
+	RetainedBytes uint64
+	// PreservePrefixBytes keeps leading per-file framing bytes outside the
+	// bounded payload cache, so payload eviction does not erase file format metadata.
+	PreservePrefixBytes uint64
+}
 type Metrics struct{ LogicalBytes, RetainedBytes, WrittenBytes, ReadBytes, DiscardedBytes, Evictions, Files, Directories uint64 }
 type blockKey struct{ inode, index uint64 }
 type cachedBlock struct {
@@ -46,6 +52,7 @@ type Filesystem struct {
 	root                                          *node
 	nextIno                                       uint64
 	blocks                                        map[blockKey]*list.Element
+	preservedPrefixes                             map[uint64][]byte
 	retainedByInode                               map[uint64]uint64
 	lru                                           *list.List
 	retained, written, read, discarded, evictions uint64
@@ -75,8 +82,15 @@ func New(cfg Config) (*Filesystem, error) {
 	if cfg.LogicalBytes == 0 {
 		return nil, fmt.Errorf("logical capacity must be positive")
 	}
+	if cfg.PreservePrefixBytes > blockSize {
+		return nil, fmt.Errorf("preserved file prefix exceeds block size %d", blockSize)
+	}
 
-	f := &Filesystem{cfg: cfg, nextIno: 2, blocks: make(map[blockKey]*list.Element), retainedByInode: make(map[uint64]uint64), lru: list.New()}
+	f := &Filesystem{
+		cfg: cfg, nextIno: 2,
+		blocks: make(map[blockKey]*list.Element), preservedPrefixes: make(map[uint64][]byte),
+		retainedByInode: make(map[uint64]uint64), lru: list.New(),
+	}
 	f.root = &node{owner: f, ino: 1, mode: syscall.S_IFDIR | 0755, nlink: 2, mtime: time.Now(), ctime: time.Now(), children: make(map[string]*node)}
 	f.dirs = 1
 	return f, nil
@@ -347,6 +361,10 @@ func (n *node) Read(ctx context.Context, fh fs.FileHandle, dest []byte, off int6
 		}
 		pos += take
 	}
+	if prefix := f.preservedPrefixes[n.ino]; len(prefix) > 0 && uint64(off) < uint64(len(prefix)) {
+		prefixEnd := min(end, uint64(len(prefix)))
+		copy(dest[:prefixEnd-uint64(off)], prefix[uint64(off):prefixEnd])
+	}
 	f.read += uint64(length)
 	return fuse.ReadResultData(dest[:length]), 0
 }
@@ -360,6 +378,21 @@ func (n *node) Write(ctx context.Context, fh fs.FileHandle, data []byte, off int
 	end := uint64(off) + uint64(len(data))
 	if end > f.cfg.LogicalBytes {
 		return 0, syscall.ENOSPC
+	}
+	if prefixSize := f.cfg.PreservePrefixBytes; len(data) > 0 && prefixSize > 0 && uint64(off) < prefixSize {
+		prefix := f.preservedPrefixes[n.ino]
+		if prefix == nil {
+			prefixLength := min(prefixSize, n.size)
+			prefix = make([]byte, prefixSize)
+			if prefixLength > 0 {
+				if el := f.blocks[blockKey{inode: n.ino, index: 0}]; el != nil {
+					copy(prefix[:prefixLength], el.Value.(*cachedBlock).data[:prefixLength])
+				}
+			}
+		}
+		prefixEnd := min(end, prefixSize)
+		copy(prefix[uint64(off):prefixEnd], data[:prefixEnd-uint64(off)])
+		f.preservedPrefixes[n.ino] = prefix
 	}
 	pos := uint64(off)
 	for pos < end {
@@ -415,6 +448,9 @@ func (n *node) resize(size uint64) {
 			}
 		}
 	}
+	if prefix := f.preservedPrefixes[n.ino]; len(prefix) > 0 && size < uint64(len(prefix)) {
+		clear(prefix[size:])
+	}
 	n.size = size
 }
 func (n *node) dropBlocks() {
@@ -428,6 +464,7 @@ func (n *node) dropBlocks() {
 			delete(f.blocks, k)
 		}
 	}
+	delete(f.preservedPrefixes, n.ino)
 }
 func (f *Filesystem) evict() {
 	for f.retained > f.cfg.RetainedBytes {

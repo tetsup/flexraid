@@ -123,7 +123,7 @@ jobs:
             mount="$RUNNER_TEMP/flexraid-endurance-disk-$disk_number"
             mkdir -p "$mount"
             ./bin/flexraid-testfs --mount "$mount" --logical-bytes 17592186044416 \
-              --retained-bytes 536870912 >"$RUNNER_TEMP/flexraid-testfs-$disk_number.log" 2>&1 &
+              --retained-bytes 536870912 --preserve-prefix-bytes 8 >"$RUNNER_TEMP/flexraid-testfs-$disk_number.log" 2>&1 &
             echo "$!" >> "$RUNNER_TEMP/flexraid-endurance-testfs-pids"
             echo "$mount" >> "$RUNNER_TEMP/flexraid-endurance-mounts"
             for attempt in {1..100}; do

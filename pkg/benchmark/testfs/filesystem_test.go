@@ -180,6 +180,43 @@ func TestZeroRetentionDiscardsEveryWrittenBlock(t *testing.T) {
 	}
 }
 
+func TestPreservedFilePrefixSurvivesPayloadEviction(t *testing.T) {
+	f, err := New(Config{LogicalBytes: 1 << 20, RetainedBytes: 0, PreservePrefixBytes: 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := &node{owner: f, ino: 14, mode: syscall.S_IFREG | 0644, nlink: 1}
+	header := []byte{0, 0, 0, 0, 0, 0, 0, 123}
+	payload := make([]byte, blockSize-len(header))
+	for i := range payload {
+		payload[i] = 0x7f
+	}
+	data := append(append([]byte(nil), header...), payload...)
+	if written, errno := n.Write(context.Background(), nil, data, 0); errno != 0 || written != uint32(len(data)) {
+		t.Fatalf("Write = (%d, %v), want (%d, 0)", written, errno, len(data))
+	}
+
+	readBuffer := make([]byte, blockSize)
+	result, errno := n.Read(context.Background(), nil, readBuffer, 0)
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	read, status := result.Bytes(readBuffer)
+	if status != 0 {
+		t.Fatal(status)
+	}
+	if !bytes.Equal(read[:len(header)], header) {
+		t.Fatalf("preserved prefix = %v, want %v", read[:len(header)], header)
+	}
+	if !bytes.Equal(read[len(header):], make([]byte, len(payload))) {
+		t.Fatal("evicted payload did not read as zeroes")
+	}
+	metrics := f.Metrics()
+	if metrics.RetainedBytes != 0 || metrics.Evictions != 1 || metrics.DiscardedBytes != blockSize {
+		t.Fatalf("unexpected metrics: %+v", metrics)
+	}
+}
+
 func TestLargeSparseSizeDoesNotConsumeRetainedCapacity(t *testing.T) {
 	f, err := New(Config{LogicalBytes: 1 << 40, RetainedBytes: blockSize})
 	if err != nil {
