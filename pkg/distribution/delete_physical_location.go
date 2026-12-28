@@ -54,7 +54,7 @@ func (d *Distribution) removeObjectFileLocked(objectID shared.ObjectID, removed 
 					version.recoverable = false
 					d.enqueueVersionClassification(objectID, key.stripeID, versionNo, version)
 					if current := d.objects[objectID][key.stripeID]; current != nil && current.version == versionNo {
-						d.enqueueMetricsEvents(metrics.DistributionStripeClassificationChanged{ObjectID: objectID, StripeID: key.stripeID, Version: versionNo, Present: true, Recoverable: false, Corrupted: true})
+						d.enqueueMetricsEvents(metrics.DistributionStripeStateChanged{ObjectID: objectID, StripeID: key.stripeID, Version: versionNo, Present: true, Corrupted: current.corrupted})
 					}
 				}
 			}
@@ -78,7 +78,7 @@ func (d *Distribution) removeObjectFileLocked(objectID shared.ObjectID, removed 
 		}
 		if len(stripe.chunks) == 0 {
 			d.enqueueMetricsEvents(metrics.DistributionCurrentStripeChanged{ObjectID: objectID, StripeID: stripeID, Present: false})
-			d.enqueueStripeClassification(objectID, stripeID, stripe, false)
+			d.enqueueStripeState(objectID, stripeID, stripe, false)
 			delete(d.objects[objectID], stripeID)
 		}
 	}

@@ -196,14 +196,13 @@ import "list"
 	invalid:    bool
 	recoverable: bool
 })
-#MetricsDistributionStripeClassificationEvent: close({
-	eventKind:  "distribution-stripe-classification-changed"
-	objectID:   string & != ""
-	stripeID:   int & >=0
-	present:    bool
-	version:    int & >=0
-	recoverable: bool
-	corrupted:  bool
+#MetricsDistributionStripeStateEvent: close({
+	eventKind: "distribution-stripe-state-changed"
+	objectID:  string & != ""
+	stripeID:  int & >=0
+	present:   bool
+	version:   int & >=0
+	corrupted: bool
 })
 
 #MetricsDistributionChunkCacheResidencyEvent: close({
@@ -301,7 +300,7 @@ import "list"
 	backgroundWorkerControlStateInDiagnosticAggregate: bool & false
 })
 
-#MetricsDomainEvent: #MetricsDomainOperationEvent | #MetricsDistributionChunkEvent | #MetricsDistributionStripeLockCountEvent | #MetricsDistributionOrphanEvent | #MetricsDistributionCurrentStripeEvent | #MetricsDistributionObjectIndexEvent | #MetricsDistributionVersionMembershipEvent | #MetricsDistributionVersionStateEvent | #MetricsDistributionVersionChunkEvent | #MetricsDistributionVersionMissingEvent | #MetricsDistributionVersionClassificationEvent | #MetricsDistributionStripeClassificationEvent | #MetricsDistributionChunkCacheResidencyEvent | #MetricsDistributionIntegrityEvent | #MetricsDistributionRecoveryEvent | #MetricsIOReadErrorFileEvent
+#MetricsDomainEvent: #MetricsDomainOperationEvent | #MetricsDistributionChunkEvent | #MetricsDistributionStripeLockCountEvent | #MetricsDistributionOrphanEvent | #MetricsDistributionCurrentStripeEvent | #MetricsDistributionObjectIndexEvent | #MetricsDistributionVersionMembershipEvent | #MetricsDistributionVersionStateEvent | #MetricsDistributionVersionChunkEvent | #MetricsDistributionVersionMissingEvent | #MetricsDistributionVersionClassificationEvent | #MetricsDistributionStripeStateEvent | #MetricsDistributionChunkCacheResidencyEvent | #MetricsDistributionIntegrityEvent | #MetricsDistributionRecoveryEvent | #MetricsIOReadErrorFileEvent
 
 #MetricsDomainReducerState: close({
 	operations: close({
@@ -385,7 +384,7 @@ import "list"
 
 #MetricsAllLayersContract: close({
 	domains: ["Orchestration", "Distribution", "IO", "Management"]
-	domainEventKinds: ["domain-operation-completed", "distribution-chunk-operation-completed", "distribution-stripe-lock-count-changed", "distribution-orphan-changed", "distribution-current-stripe-changed", "distribution-object-index-changed", "orchestration-object-membership-changed", "orchestration-header-membership-changed", "orchestration-directory-entry-changed", "orchestration-symlink-target-changed", "orchestration-protected-object-changed", "orchestration-initialization-warning-changed", "orchestration-deletion-queue-entry-changed", "orchestration-writeback-queue-entry-changed", "distribution-version-membership-changed", "distribution-version-state-changed", "distribution-version-chunk-changed", "distribution-version-missing-changed", "distribution-version-classification-changed", "distribution-stripe-classification-changed", "distribution-chunk-cache-residency-changed", "distribution-integrity-error-observed", "distribution-recovery-completed", "io-read-error-file-observed"]
+	domainEventKinds: ["domain-operation-completed", "distribution-chunk-operation-completed", "distribution-stripe-lock-count-changed", "distribution-orphan-changed", "distribution-current-stripe-changed", "distribution-object-index-changed", "orchestration-object-membership-changed", "orchestration-header-membership-changed", "orchestration-directory-entry-changed", "orchestration-symlink-target-changed", "orchestration-protected-object-changed", "orchestration-initialization-warning-changed", "orchestration-deletion-queue-entry-changed", "orchestration-writeback-queue-entry-changed", "distribution-version-membership-changed", "distribution-version-state-changed", "distribution-version-chunk-changed", "distribution-version-missing-changed", "distribution-version-classification-changed", "distribution-stripe-state-changed", "distribution-chunk-cache-residency-changed", "distribution-integrity-error-observed", "distribution-recovery-completed", "io-read-error-file-observed"]
 	queuedEventUnion:                              "ExistingRuntimeInventoryOperationEventsPlusAllDomainEvents"
 	singleQueueOwner:                              "Metrics.EventQueue"
 	singleReducerOwner:                            "Metrics.EventReducer"
@@ -497,10 +496,10 @@ import "list"
 			detectionPoint: "One Version invalid/recoverable classification changes"
 			sourceIdentity: "Distribution.ObjectID+StripeID+Version"
 		}
-		"distribution-stripe-classification-changed": #MetricsDomainMutation & {
-			eventKind:      "distribution-stripe-classification-changed"
-			publisher:      "Distribution current Stripe selection, read corruption, and repair paths"
-			detectionPoint: "One current Stripe selection or classification changes"
+		"distribution-stripe-state-changed": #MetricsDomainMutation & {
+			eventKind:      "distribution-stripe-state-changed"
+			publisher:      "Distribution current Stripe selection and Stripe corruption mutation paths; Version classification is joined by the Reducer"
+			detectionPoint: "One current Stripe selection or Stripe-owned corruption fact changes"
 			sourceIdentity: "Distribution.ObjectID+StripeID"
 		}
 		"distribution-integrity-error-observed": #MetricsDomainMutation & {

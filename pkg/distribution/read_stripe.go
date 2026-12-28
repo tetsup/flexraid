@@ -125,7 +125,7 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 			d.recordRecovery(false)
 			d.mapMu.Lock()
 			info.corrupted = true
-			d.enqueueStripeClassification(request.ObjectID, request.StripeID, info, true)
+			d.enqueueStripeState(request.ObjectID, request.StripeID, info, true)
 			d.mapMu.Unlock()
 			markUnrecoverableAfterUnlock = true
 			return response, ErrDataCorrupted
@@ -135,7 +135,7 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 			d.recordRecovery(false)
 			d.mapMu.Lock()
 			info.corrupted = true
-			d.enqueueStripeClassification(request.ObjectID, request.StripeID, info, true)
+			d.enqueueStripeState(request.ObjectID, request.StripeID, info, true)
 			d.mapMu.Unlock()
 			markUnrecoverableAfterUnlock = true
 			return response, ErrDataCorrupted
@@ -147,7 +147,7 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 	if restoreErr != nil {
 		d.mapMu.Lock()
 		info.corrupted = true
-		d.enqueueStripeClassification(request.ObjectID, request.StripeID, info, true)
+		d.enqueueStripeState(request.ObjectID, request.StripeID, info, true)
 		d.mapMu.Unlock()
 		d.recordIntegrityError()
 		d.recordRecovery(false)
@@ -161,7 +161,7 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 		d.recordRecovery(true)
 		d.mapMu.Lock()
 		info.corrupted = true
-		d.enqueueStripeClassification(request.ObjectID, request.StripeID, info, true)
+		d.enqueueStripeState(request.ObjectID, request.StripeID, info, true)
 		d.mapMu.Unlock()
 		d.logger.Warn("stripe recovered from missing chunks", "object_id", request.ObjectID.String(), "stripe_id", request.StripeID, "missing_chunks", len(missing))
 		d.repairStripe(request, info, missing, restored)
@@ -246,7 +246,7 @@ func (d *Distribution) markStripeUnrecoverableLocked(key stripeIDKey, versionNo 
 		d.failedObjects[key.objectID] = struct{}{}
 	}
 	if stripe := d.objects[key.objectID][key.stripeID]; stripe != nil && stripe.version == versionNo {
-		d.enqueueMetricsEvents(metrics.DistributionStripeClassificationChanged{ObjectID: key.objectID, StripeID: key.stripeID, Version: versionNo, Present: true, Recoverable: false, Corrupted: true})
+		d.enqueueStripeState(key.objectID, key.stripeID, stripe, true)
 	}
 	d.mapMu.Unlock()
 }
@@ -339,7 +339,7 @@ func (d *Distribution) repairStripe(request ReadStripeRequest, info *stripeInfo,
 	}
 	d.mapMu.Lock()
 	info.corrupted = false
-	d.enqueueStripeClassification(request.ObjectID, request.StripeID, info, true)
+	d.enqueueStripeState(request.ObjectID, request.StripeID, info, true)
 	d.mapMu.Unlock()
 }
 func containsChunk(chunks []chunkNo, target chunkNo) bool {

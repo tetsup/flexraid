@@ -86,8 +86,8 @@ const (
 	EventDistributionVersionMissingChanged EventKind = "distribution-version-missing-changed"
 	// MetricsEventKind: distribution-version-classification-changed
 	EventDistributionVersionClassificationChanged EventKind = "distribution-version-classification-changed"
-	// MetricsEventKind: distribution-stripe-classification-changed
-	EventDistributionStripeClassificationChanged EventKind = "distribution-stripe-classification-changed"
+	// MetricsEventKind: distribution-stripe-state-changed
+	EventDistributionStripeStateChanged EventKind = "distribution-stripe-state-changed"
 )
 
 type DiagnosticDomain string
@@ -459,21 +459,21 @@ func (event DistributionVersionClassificationChanged) Validate() error {
 	return validateObjectID(event.ObjectID)
 }
 
-// DistributionStripeClassificationChanged replaces the selected Stripe classification.
-type DistributionStripeClassificationChanged struct {
-	ObjectID    shared.ObjectID
-	StripeID    storage.StripeID
-	Version     storage.StripeVersion
-	Present     bool
-	Recoverable bool
-	Corrupted   bool
+// DistributionStripeStateChanged records the selected Version identity and the Stripe-owned corruption fact.
+// Recoverability is derived by the reducer from the selected Version source facts.
+type DistributionStripeStateChanged struct {
+	ObjectID  shared.ObjectID
+	StripeID  storage.StripeID
+	Version   storage.StripeVersion
+	Present   bool
+	Corrupted bool
 }
 
-func (DistributionStripeClassificationChanged) Kind() EventKind {
-	return EventDistributionStripeClassificationChanged
+func (DistributionStripeStateChanged) Kind() EventKind {
+	return EventDistributionStripeStateChanged
 }
-func (DistributionStripeClassificationChanged) metricsEvent() {}
-func (event DistributionStripeClassificationChanged) Validate() error {
+func (DistributionStripeStateChanged) metricsEvent() {}
+func (event DistributionStripeStateChanged) Validate() error {
 	return validateObjectID(event.ObjectID)
 }
 

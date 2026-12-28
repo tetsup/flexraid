@@ -54,7 +54,7 @@ flowchart TB
   A --> DOR[applyDistributionOrphanLocked]
   A --> DSL[replaceDistributionStripeLockCountLocked]
   A --> DVS[applyDistributionVersionStateLocked / chunk / missing / classification handlers]
-  A --> DSS[applyDistributionStripeClassificationLocked]
+  A --> DSS[applyDistributionStripeStateLocked]
   A --> PH[applyInventoryEvent + version/stripe summary delta]
 ~~~
 
@@ -96,10 +96,10 @@ flowchart TB
 | CacheMemory.StripeLockEntries | per-Object active lock count; replaceDistributionStripeLockCountLocked | StripeLockAcquired / StripeLockReleased | lockStripe acquire/release; seed: SetMetricsPublisher |
 | CacheMemory.CachedChunkCount / CachedChunkBytes | cache residency identity map; applyDistributionChunkCacheResidencyLocked | CachedChunkEntered / CachedChunkReplaced / CachedChunkEvicted | SetMetricsPublisher seeds existing non-nil current/version payloads; removePhysicalCleanupLocationLocked, removeObjectFileLocked, deleteObjectPhysicalData, EvictChunkPayloadCache emit removal only for resident payloads. No production path currently inserts decoded payloads into shared chunk maps; ReadStripe keeps decoded bytes local. |
 | Stripes.ObjectCount / StripeCount | Reducer: Object/Stripe source-reference sets with reference counts | Events: DistributionObjectIndexChanged, DistributionCurrentStripeChanged, DistributionVersionMembershipChanged, DistributionOrphanChanged | Producers: selectObjectVersionsLocked, selectStripeVersionLocked, writeStripeLocked, cleanup/delete mutation sites; reducer changes parent counts only on reference-count 0↔1 |
-| Stripes.RecoverableStripeCount / UnrecoverableStripeCount / CorruptedStripeCount | Reducer: per-Stripe selected/current classification map | Event: DistributionStripeClassificationChanged | Producers: SetMetricsPublisher seed, selectStripeVersionLocked, commitStripeSetSelectionLocked, markStripeUnrecoverableLocked, repairStripe, physical removal; replacement is O(1) per Stripe |
+| Stripes.RecoverableStripeCount / UnrecoverableStripeCount / CorruptedStripeCount | Reducer: per-Stripe selected/current classification map | Event: DistributionStripeStateChanged | Producers: SetMetricsPublisher seed, selectStripeVersionLocked, commitStripeSetSelectionLocked, markStripeUnrecoverableLocked, repairStripe, physical removal; replacement is O(1) per Stripe |
 | Stripes.RecoverableVersionCount / UnrecoverableVersionCount / IncompleteVersionCount / MissingChunkCount | Reducer: per-Version metadata, registered chunk identity map, missing-index set and retained prior classification | Events: DistributionVersionStateChanged, DistributionVersionChunkChanged, DistributionVersionMissingChanged, DistributionVersionClassificationChanged | Producers: writeStripeLocked, markChunkMissing, markChunkPresent, repairStripe, cleanup/delete mutation sites; each event adjusts only the target Version contribution |
 | Objects[].ObjectID / StripeCount / OrphanChunkCount | retained Object identity + Version / orphan child refs; `GetDistributionDetails` | DistributionObjectIndexChanged / VersionMembershipChanged / OrphanChanged | selectObjectVersionsLocked, selectStripeVersionLocked, writeStripeLocked, cleanup/delete; seed: SetMetricsPublisher |
-| Objects[].Stripes[].{StripeID,Version,Layout,ChunkSize,ExpectedChunkCount,PresentChunkCount,Invalid,Recoverable,Current,Corrupted} | `distributionVersionStates` + `distributionStripeClassifications`; `GetDistributionDetails` | DistributionVersionStateChanged / VersionClassificationChanged / StripeClassificationChanged | writeStripeLocked, selectStripeVersionLocked, markStripeUnrecoverableLocked, repairStripe, cleanup/delete; seed: SetMetricsPublisher |
+| Objects[].Stripes[].{StripeID,Version,Layout,ChunkSize,ExpectedChunkCount,PresentChunkCount,Invalid,Recoverable,Current,Corrupted} | `distributionVersionStates` + `distributionStripeStates`; `GetDistributionDetails` | DistributionVersionStateChanged / VersionClassificationChanged / StripeStateChanged | writeStripeLocked, selectStripeVersionLocked, markStripeUnrecoverableLocked, repairStripe, cleanup/delete; seed: SetMetricsPublisher |
 | Objects[].Stripes[].RegisteredFileKeys | `distributionVersionChunks`; `GetDistributionDetails` | DistributionVersionChunkChanged | writeStripeLocked, repairStripe, removePhysicalCleanupLocationLocked, removeObjectFileLocked, deleteObjectPhysicalData; seed: SetMetricsPublisher |
 | Objects[].Stripes[].MissingChunkIndexes | `distributionVersionMissing`; `GetDistributionDetails` | DistributionVersionMissingChanged | markChunkMissing, markChunkPresent, repairStripe, physical removal; seed: SetMetricsPublisher |
 | IntegrityErrorCount | distributionIntegrityErrors; Apply counter branch | IntegrityErrorObserved(count) | recordIntegrityError; pre-publisher observations are retained and emitted in SetMetricsPublisher seed |
@@ -145,7 +145,7 @@ flowchart TB
   CR[DistributionChunkCacheResidencyChanged] --> ACR[applyDistributionChunkCacheResidencyLocked]
   SL[DistributionStripeLockCountChanged] --> ASL[replaceDistributionStripeLockCountLocked]
   VS[DistributionVersionStateChanged / ChunkChanged / MissingChanged / ClassificationChanged] --> VRED[Per-Version retained state + delta update]
-  SS[DistributionStripeClassificationChanged] --> SRED[Per-Stripe retained classification + delta update]
+  SS[DistributionStripeStateChanged] --> SRED[Per-Stripe selection/corruption facts joined with Version facts; Reducer derives classification + delta update]
 ~~~
 
 ## Event semantics (do not collapse to Changed)

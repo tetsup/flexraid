@@ -57,7 +57,7 @@ func (d *Distribution) deleteObjectPhysicalData(ctx context.Context, objectID sh
 			d.enqueueChunkCacheResidency(objectID, stripeID, stripe.version, chunk, metrics.DistributionChunkCacheCurrent, location, false)
 		}
 		d.enqueueMetricsEvents(metrics.DistributionCurrentStripeChanged{ObjectID: objectID, StripeID: stripeID, Present: false})
-		d.enqueueStripeClassification(objectID, stripeID, stripe, false)
+		d.enqueueStripeState(objectID, stripeID, stripe, false)
 	}
 	delete(d.objects, objectID)
 	delete(d.watermarks, objectID)

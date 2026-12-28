@@ -1696,7 +1696,7 @@ func TestDistributionOrphanEventRetainsMalformedFileKey(t *testing.T) {
 // MetricsEventContractTest: distribution-version-chunk-changed
 // MetricsEventContractTest: distribution-version-missing-changed
 // MetricsEventContractTest: distribution-version-classification-changed
-// MetricsEventContractTest: distribution-stripe-classification-changed
+// MetricsEventContractTest: distribution-stripe-state-changed
 func TestDistributionVersionAndStripeFactsUpdateSummaryByDelta(t *testing.T) {
 	inventory := NewInventory()
 	if err := inventory.Initialize(nil); err != nil {
@@ -1714,7 +1714,7 @@ func TestDistributionVersionAndStripeFactsUpdateSummaryByDelta(t *testing.T) {
 	applyInventoryEventForTest(t, inventory, "chunk-b", 3, DistributionVersionChunkChanged{ObjectID: objectID, StripeID: 5, Version: 2, ChunkIndex: 1, FileKey: fileKey, Present: true, SizeBytes: 128})
 	applyInventoryEventForTest(t, inventory, "missing-b", 4, DistributionVersionMissingChanged{ObjectID: objectID, StripeID: 5, Version: 2, ChunkIndex: 1, Missing: true})
 	applyInventoryEventForTest(t, inventory, "version-classification", 5, DistributionVersionClassificationChanged{ObjectID: objectID, StripeID: 5, Version: 2, Invalid: true, Recoverable: false})
-	applyInventoryEventForTest(t, inventory, "stripe-classification", 6, DistributionStripeClassificationChanged{ObjectID: objectID, StripeID: 5, Version: 2, Present: true, Recoverable: false, Corrupted: true})
+	applyInventoryEventForTest(t, inventory, "stripe-classification", 6, DistributionStripeStateChanged{ObjectID: objectID, StripeID: 5, Version: 2, Present: true, Corrupted: true})
 	aggregate, err := inventory.GetDistributionAggregate()
 	if err != nil {
 		t.Fatal(err)
@@ -1722,6 +1722,20 @@ func TestDistributionVersionAndStripeFactsUpdateSummaryByDelta(t *testing.T) {
 	want := DistributionStripeAggregate{UnrecoverableStripeCount: 1, CorruptedStripeCount: 1, UnrecoverableVersionCount: 1, IncompleteVersionCount: 1, MissingChunkCount: 2}
 	if aggregate.Stripes != want {
 		t.Fatalf("delta summary mismatch: got %+v want %+v", aggregate.Stripes, want)
+	}
+	// Version classification is a separate source fact. The reducer must
+	// recompute the selected Stripe contribution without another Stripe event.
+	applyInventoryEventForTest(t, inventory, "version-recovered", 7, DistributionVersionClassificationChanged{ObjectID: objectID, StripeID: 5, Version: 2, Invalid: false, Recoverable: true})
+	aggregate, err = inventory.GetDistributionAggregate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want.RecoverableVersionCount = 1
+	want.UnrecoverableVersionCount = 0
+	want.RecoverableStripeCount = 1
+	want.UnrecoverableStripeCount = 0
+	if aggregate.Stripes != want {
+		t.Fatalf("selected Stripe did not follow Version source facts: got %+v want %+v", aggregate.Stripes, want)
 	}
 	details, err := inventory.GetDistributionDetails()
 	if err != nil {
@@ -1734,8 +1748,8 @@ func TestDistributionVersionAndStripeFactsUpdateSummaryByDelta(t *testing.T) {
 	if stripeDetail.PresentChunkCount != 2 || len(stripeDetail.RegisteredFileKeys) != 2 || len(stripeDetail.MissingChunkIndexes) != 1 || !stripeDetail.Current || !stripeDetail.Corrupted {
 		t.Fatalf("reducer detail facts mismatch: %+v", stripeDetail)
 	}
-	applyInventoryEventForTest(t, inventory, "version-remove", 7, DistributionVersionStateChanged{ObjectID: objectID, StripeID: 5, Version: 2, LayoutType: "M", NumChunks: 3, ExpectedChunkCount: 3, Present: false})
-	applyInventoryEventForTest(t, inventory, "stripe-remove", 8, DistributionStripeClassificationChanged{ObjectID: objectID, StripeID: 5, Present: false})
+	applyInventoryEventForTest(t, inventory, "version-remove", 8, DistributionVersionStateChanged{ObjectID: objectID, StripeID: 5, Version: 2, LayoutType: "M", NumChunks: 3, ExpectedChunkCount: 3, Present: false})
+	applyInventoryEventForTest(t, inventory, "stripe-remove", 9, DistributionStripeStateChanged{ObjectID: objectID, StripeID: 5, Present: false})
 	aggregate, err = inventory.GetDistributionAggregate()
 	if err != nil {
 		t.Fatal(err)

@@ -288,7 +288,7 @@ func (d *Distribution) selectObjectVersionsLocked(objectID shared.ObjectID) {
 	}
 	for stripeID, stripe := range d.objects[objectID] {
 		d.enqueueMetricsEvents(metrics.DistributionCurrentStripeChanged{ObjectID: objectID, StripeID: stripeID, Present: false})
-		d.enqueueStripeClassification(objectID, stripeID, stripe, false)
+		d.enqueueStripeState(objectID, stripeID, stripe, false)
 	}
 	delete(d.objects, objectID)
 	for key := range d.versionKeysByObject[objectID] {
@@ -322,7 +322,7 @@ func (d *Distribution) selectStripeVersionLocked(key stripeIDKey, watermark stor
 		if stripes := d.objects[key.objectID]; stripes != nil {
 			if existing, exists := stripes[key.stripeID]; exists {
 				d.enqueueMetricsEvents(metrics.DistributionCurrentStripeChanged{ObjectID: key.objectID, StripeID: key.stripeID, Present: false})
-				d.enqueueStripeClassification(key.objectID, key.stripeID, existing, false)
+				d.enqueueStripeState(key.objectID, key.stripeID, existing, false)
 			}
 			delete(stripes, key.stripeID)
 			if len(stripes) == 0 {
@@ -347,7 +347,7 @@ func (d *Distribution) selectStripeVersionLocked(key stripeIDKey, watermark stor
 			chunks: cloneChunks(selectedInfo.chunks),
 		}
 		stripes[key.stripeID] = selectedStripe
-		d.enqueueStripeClassification(key.objectID, key.stripeID, selectedStripe, true)
+		d.enqueueStripeState(key.objectID, key.stripeID, selectedStripe, true)
 	}
 }
 
@@ -382,7 +382,7 @@ func (d *Distribution) commitStripeSetSelectionLocked(objectID shared.ObjectID, 
 			chunks: cloneChunks(candidate.chunks),
 		}
 		stripes[stripeID] = selectedStripe
-		d.enqueueStripeClassification(objectID, stripeID, selectedStripe, true)
+		d.enqueueStripeState(objectID, stripeID, selectedStripe, true)
 	}
 	return nil
 }
@@ -533,7 +533,7 @@ func (d *Distribution) SetMetricsPublisher(publisher metrics.Publisher) {
 			d.enqueueMetricsEvents(metrics.DistributionObjectIndexChanged{ObjectID: objectID, Present: true})
 			for stripeID, stripe := range stripes {
 				d.enqueueMetricsEvents(metrics.DistributionCurrentStripeChanged{ObjectID: objectID, StripeID: stripeID, Present: true})
-				d.enqueueStripeClassification(objectID, stripeID, stripe, true)
+				d.enqueueStripeState(objectID, stripeID, stripe, true)
 				for chunk, location := range stripe.chunks {
 					d.enqueueChunkCacheResidency(objectID, stripeID, stripe.version, chunk, metrics.DistributionChunkCacheCurrent, location, true)
 				}

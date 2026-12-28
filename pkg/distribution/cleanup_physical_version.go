@@ -137,7 +137,7 @@ func (d *Distribution) removePhysicalCleanupLocationLocked(versionKey versionIDK
 			}
 			if len(version.chunks) == 0 {
 				if current := d.objects[versionKey.objectID][versionKey.stripeID]; current != nil && current.version == versionKey.version {
-					d.enqueueMetricsEvents(metrics.DistributionStripeClassificationChanged{ObjectID: versionKey.objectID, StripeID: versionKey.stripeID, Version: versionKey.version, Present: true, Recoverable: false, Corrupted: true})
+					d.enqueueMetricsEvents(metrics.DistributionStripeStateChanged{ObjectID: versionKey.objectID, StripeID: versionKey.stripeID, Version: versionKey.version, Present: true, Corrupted: current.corrupted})
 				}
 				d.enqueueVersionState(versionKey.objectID, versionKey.stripeID, versionKey.version, version, false)
 				d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: versionKey.objectID, StripeID: versionKey.stripeID, Version: versionKey.version, Present: false})

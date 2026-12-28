@@ -51,22 +51,13 @@ func (d *Distribution) enqueueVersionClassification(objectID shared.ObjectID, st
 	})
 }
 
-func (d *Distribution) enqueueStripeClassification(objectID shared.ObjectID, stripeID storage.StripeID, stripe *stripeInfo, present bool) {
+func (d *Distribution) enqueueStripeState(objectID shared.ObjectID, stripeID storage.StripeID, stripe *stripeInfo, present bool) {
 	if stripe == nil {
 		return
 	}
-	recoverable, corrupted := false, true
-	if present {
-		if versions := d.versions[stripeIDKey{objectID: objectID, stripeID: stripeID}]; versions != nil {
-			if selected := versions[stripe.version]; selected != nil {
-				recoverable = selected.recoverable && !selected.invalid
-				corrupted = stripe.corrupted || selected.invalid || !selected.recoverable
-			}
-		}
-	}
-	d.enqueueMetricsEvents(metrics.DistributionStripeClassificationChanged{
-		ObjectID: objectID, StripeID: stripeID, Version: stripe.version, Present: present,
-		Recoverable: recoverable, Corrupted: corrupted,
+	d.enqueueMetricsEvents(metrics.DistributionStripeStateChanged{
+		ObjectID: objectID, StripeID: stripeID, Version: stripe.version,
+		Present: present, Corrupted: stripe.corrupted,
 	})
 }
 

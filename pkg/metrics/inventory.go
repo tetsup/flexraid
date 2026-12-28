@@ -78,10 +78,9 @@ type distributionVersionState struct {
 	present     bool
 }
 
-type distributionStripeClassification struct {
-	version     storage.StripeVersion
-	recoverable bool
-	corrupted   bool
+type distributionStripeState struct {
+	version   storage.StripeVersion
+	corrupted bool
 }
 
 type distributionChunkCacheIdentity struct {
@@ -204,7 +203,7 @@ type Inventory struct {
 	distributionVersionStates             map[distributionVersionIdentity]*distributionVersionState
 	distributionVersionChunks             map[distributionVersionIdentity]map[uint8]storage.FileKey
 	distributionVersionMissing            map[distributionVersionIdentity]map[uint8]struct{}
-	distributionStripeClassifications     map[stripeIdentity]distributionStripeClassification
+	distributionStripeStates              map[stripeIdentity]distributionStripeState
 	distributionStripeAggregate           DistributionStripeAggregate
 }
 
@@ -271,7 +270,7 @@ func NewInventory() *Inventory {
 		distributionVersionStates:             make(map[distributionVersionIdentity]*distributionVersionState),
 		distributionVersionChunks:             make(map[distributionVersionIdentity]map[uint8]storage.FileKey),
 		distributionVersionMissing:            make(map[distributionVersionIdentity]map[uint8]struct{}),
-		distributionStripeClassifications:     make(map[stripeIdentity]distributionStripeClassification),
+		distributionStripeStates:              make(map[stripeIdentity]distributionStripeState),
 	}
 	for _, name := range allOperationNames() {
 		inventory.operations[name] = &operationState{recent: RecentOperationMetrics{ErrorTypes: make(map[string]uint64)}}
@@ -1403,18 +1402,18 @@ func (i *Inventory) Apply(envelope EventEnvelope) (ApplyResult, error) {
 		}
 		i.commitRevision(envelope)
 		return ApplyResult{Applied: true, Changed: changed}, nil
-	case DistributionStripeClassificationChanged:
-		changed, err := i.applyDistributionStripeClassificationLocked(event)
+	case DistributionStripeStateChanged:
+		changed, err := i.applyDistributionStripeStateLocked(event)
 		if err != nil {
 			return ApplyResult{}, err
 		}
 		i.commitRevision(envelope)
 		return ApplyResult{Applied: true, Changed: changed}, nil
-	case *DistributionStripeClassificationChanged:
+	case *DistributionStripeStateChanged:
 		if event == nil {
 			return ApplyResult{}, ErrInvalidInventoryEvent
 		}
-		changed, err := i.applyDistributionStripeClassificationLocked(*event)
+		changed, err := i.applyDistributionStripeStateLocked(*event)
 		if err != nil {
 			return ApplyResult{}, err
 		}
@@ -2685,17 +2684,51 @@ func adjustDistributionStripeAggregate(target *DistributionStripeAggregate, befo
 	return nil
 }
 
+func distributionStripeMetricValues(fact distributionStripeState, version *distributionVersionState) DistributionStripeAggregate {
+	if version == nil || !version.present || version.version != fact.version {
+		return DistributionStripeAggregate{}
+	}
+	value := DistributionStripeAggregate{}
+	if version.recoverable && !version.invalid {
+		value.RecoverableStripeCount = 1
+	} else {
+		value.UnrecoverableStripeCount = 1
+	}
+	if fact.corrupted || version.invalid || !version.recoverable {
+		value.CorruptedStripeCount = 1
+	}
+	return value
+}
+
+func (i *Inventory) adjustSelectedStripeForVersionChange(identity distributionVersionIdentity, before, after *distributionVersionState) error {
+	fact, exists := i.distributionStripeStates[stripeIdentity{objectID: identity.objectID, stripeID: identity.stripeID}]
+	if !exists || fact.version != identity.version {
+		return nil
+	}
+	return adjustDistributionStripeAggregate(&i.distributionStripeAggregate,
+		distributionStripeMetricValues(fact, before), distributionStripeMetricValues(fact, after))
+}
+
 func (i *Inventory) applyDistributionVersionStateLocked(event DistributionVersionStateChanged) (bool, error) {
 	if err := event.Validate(); err != nil {
 		return false, err
 	}
 	identity := distributionVersionIdentity{objectID: event.ObjectID, stripeID: event.StripeID, version: event.Version}
-	before := distributionVersionMetricValues(i.distributionVersionStates[identity])
+	state := i.distributionVersionStates[identity]
+	var beforeState *distributionVersionState
+	if state != nil {
+		copy := *state
+		beforeState = &copy
+	}
+	before := distributionVersionMetricValues(state)
 	if !event.Present {
-		if i.distributionVersionStates[identity] == nil {
+		if state == nil {
 			return false, nil
 		}
 		if err := adjustDistributionStripeAggregate(&i.distributionStripeAggregate, before, DistributionStripeAggregate{}); err != nil {
+			return false, err
+		}
+		if err := i.adjustSelectedStripeForVersionChange(identity, beforeState, nil); err != nil {
 			return false, err
 		}
 		delete(i.distributionVersionStates, identity)
@@ -2703,7 +2736,6 @@ func (i *Inventory) applyDistributionVersionStateLocked(event DistributionVersio
 		delete(i.distributionVersionMissing, identity)
 		return true, nil
 	}
-	state := i.distributionVersionStates[identity]
 	if state == nil {
 		state = &distributionVersionState{}
 		i.distributionVersionStates[identity] = state
@@ -2723,7 +2755,10 @@ func (i *Inventory) applyDistributionVersionStateLocked(event DistributionVersio
 	if err := adjustDistributionStripeAggregate(&i.distributionStripeAggregate, before, after); err != nil {
 		return false, err
 	}
-	return before != after || state.present, nil
+	if err := i.adjustSelectedStripeForVersionChange(identity, beforeState, state); err != nil {
+		return false, err
+	}
+	return before != after || beforeState == nil || *beforeState != *state, nil
 }
 
 func (i *Inventory) applyDistributionVersionChunkLocked(event DistributionVersionChunkChanged) (bool, error) {
@@ -2815,6 +2850,7 @@ func (i *Inventory) applyDistributionVersionClassificationLocked(event Distribut
 	if state == nil {
 		return false, ErrInvalidInventoryEvent
 	}
+	beforeState := *state
 	before := distributionVersionMetricValues(state)
 	if state.invalid == event.Invalid && state.recoverable == (event.Recoverable && !event.Invalid) {
 		return false, nil
@@ -2825,31 +2861,22 @@ func (i *Inventory) applyDistributionVersionClassificationLocked(event Distribut
 	if err := adjustDistributionStripeAggregate(&i.distributionStripeAggregate, before, after); err != nil {
 		return false, err
 	}
+	if err := i.adjustSelectedStripeForVersionChange(identity, &beforeState, state); err != nil {
+		return false, err
+	}
 	return true, nil
 }
 
-func (i *Inventory) applyDistributionStripeClassificationLocked(event DistributionStripeClassificationChanged) (bool, error) {
+func (i *Inventory) applyDistributionStripeStateLocked(event DistributionStripeStateChanged) (bool, error) {
 	if err := event.Validate(); err != nil {
 		return false, err
 	}
 	identity := stripeIdentity{objectID: event.ObjectID, stripeID: event.StripeID}
-	if event.Present {
-		versionIdentity := distributionVersionIdentity{objectID: event.ObjectID, stripeID: event.StripeID, version: event.Version}
-		if state := i.distributionVersionStates[versionIdentity]; state == nil || !state.present {
-			return false, ErrInvalidInventoryEvent
-		}
-	}
-	beforeState, exists := i.distributionStripeClassifications[identity]
+	beforeState, exists := i.distributionStripeStates[identity]
 	before := DistributionStripeAggregate{}
 	if exists {
-		if beforeState.recoverable {
-			before.RecoverableStripeCount = 1
-		} else {
-			before.UnrecoverableStripeCount = 1
-		}
-		if beforeState.corrupted {
-			before.CorruptedStripeCount = 1
-		}
+		version := i.distributionVersionStates[distributionVersionIdentity{objectID: event.ObjectID, stripeID: event.StripeID, version: beforeState.version}]
+		before = distributionStripeMetricValues(beforeState, version)
 	}
 	if !event.Present {
 		if !exists {
@@ -2858,26 +2885,23 @@ func (i *Inventory) applyDistributionStripeClassificationLocked(event Distributi
 		if err := adjustDistributionStripeAggregate(&i.distributionStripeAggregate, before, DistributionStripeAggregate{}); err != nil {
 			return false, err
 		}
-		delete(i.distributionStripeClassifications, identity)
+		delete(i.distributionStripeStates, identity)
 		return true, nil
 	}
-	afterState := distributionStripeClassification{version: event.Version, recoverable: event.Recoverable, corrupted: event.Corrupted}
-	after := DistributionStripeAggregate{}
-	if afterState.recoverable {
-		after.RecoverableStripeCount = 1
-	} else {
-		after.UnrecoverableStripeCount = 1
+	versionIdentity := distributionVersionIdentity{objectID: event.ObjectID, stripeID: event.StripeID, version: event.Version}
+	version := i.distributionVersionStates[versionIdentity]
+	if version == nil || !version.present {
+		return false, ErrInvalidInventoryEvent
 	}
-	if afterState.corrupted {
-		after.CorruptedStripeCount = 1
-	}
+	afterState := distributionStripeState{version: event.Version, corrupted: event.Corrupted}
+	after := distributionStripeMetricValues(afterState, version)
 	if exists && beforeState == afterState {
 		return false, nil
 	}
 	if err := adjustDistributionStripeAggregate(&i.distributionStripeAggregate, before, after); err != nil {
 		return false, err
 	}
-	i.distributionStripeClassifications[identity] = afterState
+	i.distributionStripeStates[identity] = afterState
 	return true, nil
 }
 
@@ -3809,7 +3833,7 @@ func (i *Inventory) GetDistributionDetails() (DistributionDetails, error) {
 			entry.MissingChunkIndexes = append(entry.MissingChunkIndexes, chunk)
 		}
 		sort.Slice(entry.MissingChunkIndexes, func(a, b int) bool { return entry.MissingChunkIndexes[a] < entry.MissingChunkIndexes[b] })
-		if current, exists := i.distributionStripeClassifications[stripeIdentity{objectID: identity.objectID, stripeID: identity.stripeID}]; exists && current.version == identity.version {
+		if current, exists := i.distributionStripeStates[stripeIdentity{objectID: identity.objectID, stripeID: identity.stripeID}]; exists && current.version == identity.version {
 			entry.Current = true
 			entry.Corrupted = current.corrupted
 		}

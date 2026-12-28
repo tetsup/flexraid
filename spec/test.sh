@@ -2436,10 +2436,10 @@ run_case \
   "spec/metrics.cue"
 
 run_case \
-  "metrics-distribution-stripe-classification-event-valid" \
+  "metrics-distribution-stripe-state-event-valid" \
   "spec/metrics_domains.cue" \
-  "spec/testdata/metrics_domains_distribution_stripe_classification_valid.json" \
-  $'event: #MetricsDistributionStripeClassificationEvent' \
+  "spec/testdata/metrics_domains_distribution_stripe_state_valid.json" \
+  $'event: #MetricsDistributionStripeStateEvent' \
   "pass" \
   "spec/metrics.cue"
 

@@ -26,7 +26,7 @@
       "distribution-version-chunk-changed",
       "distribution-version-missing-changed",
       "distribution-version-classification-changed",
-      "distribution-stripe-classification-changed",
+      "distribution-stripe-state-changed",
       "distribution-chunk-cache-residency-changed",
       "distribution-integrity-error-observed",
       "distribution-recovery-completed",
