@@ -260,8 +260,10 @@ import "list"
 	aggregate: #MetricsDistributionStripeState
 })
 
-// IO reports per-operation physical I/O metrics. A file key is retained as a
-// set member so uniqueReadErrorFileCount changes only on first observation.
+// IO reports per-drive operation facts and reducer-maintained cross-drive
+// aggregates. Management reads the retained aggregate and never sums drive
+// snapshots. A file key is retained as a set member so uniqueReadErrorFileCount
+// changes only on the first observation for each drive and operation.
 #MetricsIOReadErrorFileEvent: close({
 	eventKind:        "io-read-error-file-observed"
 	driveID:          string & !=""
@@ -270,7 +272,7 @@ import "list"
 	occurrenceCount?: int & >=0
 })
 #MetricsIOOperationState: close({
-	driveID:                  string & !=""
+	driveID?:                 string // omitted for the reducer-maintained cross-drive aggregate
 	operationName:            #MetricsIOOperationName
 	successCount:             int & >=0
 	failureCount:             int & >=0
@@ -305,7 +307,7 @@ import "list"
 	operations: close({
 		Orchestration: {[string]: #MetricsOrchestrationOperationState}
 		Distribution: {[string]: #MetricsDistributionOperationState}
-		IO: {[string]: #MetricsIOOperationState} // keyed by DriveID + operation name
+		IO: {[string]: #MetricsIOOperationState} // keyed by DriveID + operation name; empty DriveID key retains the cross-drive aggregate
 		Management: {[string]: #MetricsManagementOperationState}
 	})
 	distributionChunks: {[#MetricsDistributionChunkKind]: #MetricsDistributionChunkState}

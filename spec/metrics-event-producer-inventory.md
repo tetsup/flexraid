@@ -576,3 +576,10 @@ Directory entry は fact event 経路へ移行済み。残る Orchestration prod
 - Bootstrap ordering remains Version facts first, followed by current Stripe facts, so each selected Stripe fact resolves against an already retained Version identity. Stripe removal removes only its own retained fact. Version removal removes its selected Stripe contribution if it still points to that Version.
 - Regression coverage verifies that changing Version Invalid/Recoverable after the Stripe source fact has been applied updates the Stripe summary without a second Stripe event, and that removal leaves no stale aggregate.
 - CUE contract, Go event kind, reducer handler, dependency graph, AGENTS metrics catalog, and producer inventory now use `distribution-stripe-state-changed`.
+
+
+### Management I/O aggregate
+
+- `GetDetailedStatus` / `Inspect` no longer add per-drive `GetMetrics` responses. The all-drive operation aggregate is maintained inside the Metrics reducer from each accepted `DomainOperationCompleted{DomainIO, DriveID, Name, ...}` fact, including an independent last-1,000 window across all drives.
+- `IOReadErrorFileObserved` updates per-drive unique identities and a reducer-owned per-operation cross-drive unique count on first `(DriveID, Operation, FileKey)` observation.
+- Management only projects `GetDomainOperations(DomainIO, "")` into the public I/O response; capacity aggregation remains separate and unchanged.

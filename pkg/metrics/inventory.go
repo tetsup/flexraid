@@ -181,6 +181,7 @@ type Inventory struct {
 	ioReadErrorFiles                      map[ioReadErrorIdentity]struct{}
 	ioReadErrorOccurrences                map[string]uint64
 	ioReadErrorUniqueByDriveOperation     map[string]uint64
+	ioReadErrorUniqueByOperation          map[string]uint64
 	ioReadErrorUniqueCount                uint64
 	distributionChunks                    map[DistributionChunkOperation]*DistributionChunkMetrics
 	distributionIntegrityErrors           uint64
@@ -253,6 +254,7 @@ func NewInventory() *Inventory {
 		ioReadErrorFiles:                      make(map[ioReadErrorIdentity]struct{}),
 		ioReadErrorOccurrences:                make(map[string]uint64),
 		ioReadErrorUniqueByDriveOperation:     make(map[string]uint64),
+		ioReadErrorUniqueByOperation:          make(map[string]uint64),
 		distributionChunks:                    make(map[DistributionChunkOperation]*DistributionChunkMetrics),
 		distributionStripeLockCounts:          make(map[shared.ObjectID]uint64),
 		distributionOrphans:                   make(map[distributionOrphanIdentity]struct{}),
@@ -2435,6 +2437,10 @@ func (state *domainOperationState) apply(event DomainOperationCompleted) error {
 	if err := event.Validate(); err != nil {
 		return err
 	}
+	return state.applyValidated(event)
+}
+
+func (state *domainOperationState) applyValidated(event DomainOperationCompleted) error {
 	if event.Duration > 0 && state.metrics.TotalDuration > time.Duration(1<<63-1)-event.Duration {
 		return fmt.Errorf("%w: domain operation duration overflow", ErrInvalidInventoryEvent)
 	}
@@ -2561,15 +2567,41 @@ func (i *Inventory) applyDomainOperationLocked(event DomainOperationCompleted) e
 		i.domainOperations[event.Domain] = operations
 	}
 	key := domainOperationMapKey(event.DriveID, event.Name)
-	state := operations[key]
-	if state == nil {
-		state = &domainOperationState{}
-		state.metrics.DriveID = event.DriveID
-		state.metrics.Name = event.Name
-		operations[key] = state
+	driveState := operations[key]
+	var nextDriveState domainOperationState
+	if driveState != nil {
+		nextDriveState = *driveState
+	} else {
+		nextDriveState.metrics.DriveID = event.DriveID
+		nextDriveState.metrics.Name = event.Name
 	}
-	return state.apply(event)
+	if err := nextDriveState.apply(event); err != nil {
+		return err
+	}
+	var nextAggregateState domainOperationState
+	var aggregateKey string
+	if event.Domain == DomainIO {
+		aggregateKey = domainOperationMapKey("", event.Name)
+		if aggregateState := operations[aggregateKey]; aggregateState != nil {
+			nextAggregateState = *aggregateState
+		} else {
+			nextAggregateState.metrics.Name = event.Name
+		}
+		aggregateEvent := event
+		aggregateEvent.Domain = DomainManagement
+		aggregateEvent.DriveID = ""
+		if err := nextAggregateState.applyValidated(aggregateEvent); err != nil {
+			return err
+		}
+	}
+	// Commit both retained states only after both calculations succeeded.
+	operations[key] = &nextDriveState
+	if event.Domain == DomainIO {
+		operations[aggregateKey] = &nextAggregateState
+	}
+	return nil
 }
+
 func (i *Inventory) applyDistributionChunkLocked(event DistributionChunkOperationCompleted) error {
 	if err := event.Validate(); err != nil {
 		return err
@@ -2596,11 +2628,12 @@ func (i *Inventory) applyIOReadErrorFileLocked(event IOReadErrorFileObserved) er
 	identity := ioReadErrorIdentity{operation: event.Operation, driveID: event.DriveID, key: event.FileKey}
 	if _, exists := i.ioReadErrorFiles[identity]; !exists {
 		key := event.DriveID + "\x00" + event.Operation
-		if i.ioReadErrorUniqueByDriveOperation[key] == ^uint64(0) || i.ioReadErrorUniqueCount == ^uint64(0) {
+		if i.ioReadErrorUniqueByDriveOperation[key] == ^uint64(0) || i.ioReadErrorUniqueByOperation[event.Operation] == ^uint64(0) || i.ioReadErrorUniqueCount == ^uint64(0) {
 			return ErrInvalidInventoryEvent
 		}
 		i.ioReadErrorFiles[identity] = struct{}{}
 		i.ioReadErrorUniqueByDriveOperation[key]++
+		i.ioReadErrorUniqueByOperation[event.Operation]++
 		i.ioReadErrorUniqueCount++
 	}
 	i.ioReadErrorOccurrences[event.Operation] += occurrences
@@ -3255,15 +3288,17 @@ func (i *Inventory) GetDomainOperations(domain DiagnosticDomain, driveID string)
 	result := make(map[string]DomainOperationMetrics)
 	operations := i.domainOperations[domain]
 	if domain == DomainIO {
-		if driveID == "" {
-			return nil, ErrInvalidInventoryEvent
-		}
 		for _, name := range []string{"Read", "Write", "Delete", "ListChunks", "ScanHeaders", "Preserve", "Sync"} {
+			value := DomainOperationMetrics{DriveID: driveID, Name: name}
 			if state := operations[domainOperationMapKey(driveID, name)]; state != nil {
-				value := state.snapshot()
-				value.UniqueReadErrorFileCount = i.ioReadErrorUniqueByDriveOperation[domainOperationMapKey(driveID, name)]
-				result[name] = value
+				value = state.snapshot()
 			}
+			if driveID == "" {
+				value.UniqueReadErrorFileCount = i.ioReadErrorUniqueByOperation[name]
+			} else {
+				value.UniqueReadErrorFileCount = i.ioReadErrorUniqueByDriveOperation[domainOperationMapKey(driveID, name)]
+			}
+			result[name] = value
 		}
 		return result, nil
 	}
@@ -3461,7 +3496,11 @@ func (i *Inventory) GetSnapshot() (MetricsSnapshot, error) {
 		for name, state := range operations {
 			value := state.snapshot()
 			if domain == DomainIO {
-				value.UniqueReadErrorFileCount = i.ioReadErrorUniqueByDriveOperation[domainOperationMapKey(value.DriveID, value.Name)]
+				if value.DriveID == "" {
+					value.UniqueReadErrorFileCount = i.ioReadErrorUniqueByOperation[value.Name]
+				} else {
+					value.UniqueReadErrorFileCount = i.ioReadErrorUniqueByDriveOperation[domainOperationMapKey(value.DriveID, value.Name)]
+				}
 			}
 			copyOperations[name] = value
 		}

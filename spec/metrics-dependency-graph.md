@@ -230,3 +230,12 @@ Producer は source state の変更を所有する関数・分岐であり、Met
 - reducer の最終値を確認する semantic test
 
 現状の呼び出し箇所・不足しているイベント契約・必要 payload は spec/metrics-event-producer-inventory.md の Section 1–22 を参照する。表に記載した必要イベントは設計要求であり、Go 実装済みを意味しない。
+
+
+## I/O.GetMetrics / Management cross-drive aggregate
+
+| API field | Reducer state / handler | Event fact | Producer / projection |
+|---|---|---|---|
+| I/O per-drive operation metrics | `domainOperations[DomainIO][DriveID, Operation]`; `applyDomainOperationLocked` | `DomainOperationCompleted{DomainIO, DriveID, Name, ...}` | `pkg/io/metrics.go:recordOperation`; per-drive `GetMetrics` reads the drive-keyed state |
+| Management `IOMetricsAggregate.Operations` | `domainOperations[DomainIO][Operation]` (empty DriveID aggregate key); updated in the same reducer apply as the per-drive state | same per-drive `DomainOperationCompleted` fact | Reducer updates all-drive cumulative / recent windows and read-error counts at event acceptance; Management `snapshotIOMetricsAggregate` only projects the retained aggregate into the response type |
+| Cross-drive unique read-error files | `ioReadErrorUniqueByOperation`; `applyIOReadErrorFileLocked` | `IOReadErrorFileObserved{DriveID, Operation, FileKey}` | First observation of each `(DriveID, Operation, FileKey)` increments the corresponding all-drive operation unique count; Management does not sum per-drive unique counts |

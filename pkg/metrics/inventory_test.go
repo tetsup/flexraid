@@ -1420,8 +1420,8 @@ func TestInventoryReducesAllDiagnosticDomainEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	applyInventoryEventForTest(t, inventory, "domain-op-1", 1, DomainOperationCompleted{Domain: DomainIO, Name: "Read", DriveID: "drive-a", Duration: 5 * time.Millisecond, Success: true})
-	applyInventoryEventForTest(t, inventory, "domain-op-2", 2, DomainOperationCompleted{Domain: DomainIO, Name: "Read", DriveID: "drive-b", Duration: 7 * time.Millisecond, Success: false, ErrorType: "io_error"})
+	applyInventoryEventForTest(t, inventory, "domain-op-1", 1, DomainOperationCompleted{Domain: DomainIO, Name: "Read", DriveID: "drive-a", Duration: 5 * time.Millisecond, Success: true, ReadErrorCount: 2})
+	applyInventoryEventForTest(t, inventory, "domain-op-2", 2, DomainOperationCompleted{Domain: DomainIO, Name: "Read", DriveID: "drive-b", Duration: 7 * time.Millisecond, Success: false, ErrorType: "io_error", ReadErrorCount: 3})
 
 	validObjectID, idErr := shared.NewObjectID()
 	if idErr != nil {
@@ -1436,13 +1436,14 @@ func TestInventoryReducesAllDiagnosticDomainEvents(t *testing.T) {
 			return 1
 		}()})
 	}
-	applyInventoryEventForTest(t, inventory, "chunk-read", 5, DistributionChunkOperationCompleted{Operation: DistributionChunkRead, Success: true})
-	applyInventoryEventForTest(t, inventory, "chunk-read-fail", 6, DistributionChunkOperationCompleted{Operation: DistributionChunkRead, Success: false})
-	applyInventoryEventForTest(t, inventory, "chunk-write", 7, DistributionChunkOperationCompleted{Operation: DistributionChunkWrite, Success: true})
-	applyInventoryEventForTest(t, inventory, "integrity-1", 8, DistributionIntegrityErrorObserved{})
-	applyInventoryEventForTest(t, inventory, "integrity-2", 9, DistributionIntegrityErrorObserved{})
-	applyInventoryEventForTest(t, inventory, "recovery-ok", 10, DistributionRecoveryCompleted{Success: true})
-	applyInventoryEventForTest(t, inventory, "recovery-fail", 11, DistributionRecoveryCompleted{Success: false})
+	applyInventoryEventForTest(t, inventory, "io-read-error-drive-b", 5, IOReadErrorFileObserved{Operation: "Read", DriveID: "drive-b", FileKey: key, OccurrenceCount: 1})
+	applyInventoryEventForTest(t, inventory, "chunk-read", 6, DistributionChunkOperationCompleted{Operation: DistributionChunkRead, Success: true})
+	applyInventoryEventForTest(t, inventory, "chunk-read-fail", 7, DistributionChunkOperationCompleted{Operation: DistributionChunkRead, Success: false})
+	applyInventoryEventForTest(t, inventory, "chunk-write", 8, DistributionChunkOperationCompleted{Operation: DistributionChunkWrite, Success: true})
+	applyInventoryEventForTest(t, inventory, "integrity-1", 9, DistributionIntegrityErrorObserved{})
+	applyInventoryEventForTest(t, inventory, "integrity-2", 10, DistributionIntegrityErrorObserved{})
+	applyInventoryEventForTest(t, inventory, "recovery-ok", 11, DistributionRecoveryCompleted{Success: true})
+	applyInventoryEventForTest(t, inventory, "recovery-fail", 12, DistributionRecoveryCompleted{Success: false})
 
 	snapshot, err := inventory.GetSnapshot()
 	if err != nil {
@@ -1456,7 +1457,11 @@ func TestInventoryReducesAllDiagnosticDomainEvents(t *testing.T) {
 	if ioReadB.FailureCount != 1 {
 		t.Fatalf("drive-b IO metrics: %+v", ioReadB)
 	}
-	if snapshot.IOReadErrors.UniqueFileCount != 1 || snapshot.IOReadErrors.ByOperation["Read"] != 3 || snapshot.IOReadErrors.UniqueByDriveOperation["drive-a\x00Read"] != 1 {
+	ioAggregate := snapshot.DomainOperations[DomainIO]["Read"]
+	if ioAggregate.DriveID != "" || ioAggregate.SuccessCount != 1 || ioAggregate.FailureCount != 1 || ioAggregate.ReadErrorCount != 5 || ioAggregate.TotalDuration != 12*time.Millisecond || ioAggregate.Recent.ProcessedCount != 2 || ioAggregate.Recent.ReadErrorCount != 5 || ioAggregate.UniqueReadErrorFileCount != 2 {
+		t.Fatalf("cross-drive IO aggregate: %+v", ioAggregate)
+	}
+	if snapshot.IOReadErrors.UniqueFileCount != 2 || snapshot.IOReadErrors.ByOperation["Read"] != 4 || snapshot.IOReadErrors.UniqueByDriveOperation["drive-a\x00Read"] != 1 || snapshot.IOReadErrors.UniqueByDriveOperation["drive-b\x00Read"] != 1 {
 		t.Fatalf("IO read errors: %+v", snapshot.IOReadErrors)
 	}
 	chunk := snapshot.DistributionChunks[DistributionChunkRead]

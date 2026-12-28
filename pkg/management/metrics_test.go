@@ -88,6 +88,42 @@ func TestGetMetricsTracksPublicOperationResults(t *testing.T) {
 	}
 }
 
+func TestAggregateIOMetricsReadsReducerOwnedCrossDriveState(t *testing.T) {
+	layer, err := New(NewRequest{
+		Config:         Config{Disks: []DriveConfig{{Root: t.TempDir(), Mountpoint: t.TempDir(), WWN: "wwn-metrics"}}},
+		Initialization: InitializationTaskFunc(func(context.Context) (bool, error) { return true, nil }),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue := attachManagementMetricsReducer(t, layer)
+	ctx := context.Background()
+	for _, event := range []metrics.DomainOperationCompleted{
+		{Domain: metrics.DomainIO, Name: "Read", DriveID: "drive-a", Duration: 5 * time.Millisecond, Success: true, ReadErrorCount: 2},
+		{Domain: metrics.DomainIO, Name: "Read", DriveID: "drive-b", Duration: 7 * time.Millisecond, Success: false, ErrorType: "io_error", ReadErrorCount: 3},
+	} {
+		if err := queue.Publish(ctx, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := queue.WaitIdle(waitCtx); err != nil {
+		t.Fatal(err)
+	}
+	aggregate, err := layer.snapshotIOMetricsAggregate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := aggregate.Operations["Read"]
+	if read.SuccessCount != 1 || read.FailureCount != 1 || read.ReadErrorCount != 5 || read.TotalDuration != 12*time.Millisecond || read.Recent.ProcessedCount != 2 || read.Recent.ReadErrorCount != 5 {
+		t.Fatalf("reducer-owned cross-drive Read aggregate = %+v", read)
+	}
+	if len(aggregate.Operations) != 7 {
+		t.Fatalf("aggregate operation set has %d entries, want all 7 operation categories", len(aggregate.Operations))
+	}
+}
+
 func TestGetMetricsRequiresLiveContext(t *testing.T) {
 	layer, err := New(NewRequest{
 		Config:         Config{Disks: []DriveConfig{{Root: t.TempDir(), Mountpoint: t.TempDir(), WWN: "wwn-metrics"}}},

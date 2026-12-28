@@ -7,6 +7,7 @@ import (
 
 	"github.com/tetsup/flexraid/pkg/distribution"
 	physicalio "github.com/tetsup/flexraid/pkg/io"
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/orchestration"
 	"github.com/tetsup/flexraid/pkg/shared"
 )
@@ -293,7 +294,10 @@ func (layer *Management) GetDetailedStatus(request GetDetailedStatusRequest) (re
 		}
 		result.Drives = append(result.Drives, drive)
 	}
-	result.IOMetricsAggregate = aggregateIOMetrics(result.Drives)
+	result.IOMetricsAggregate, err = layer.snapshotIOMetricsAggregate()
+	if err != nil {
+		return GetDetailedStatusResponse{}, err
+	}
 	result.CapacityAggregate, result.CapacityDriveCount = aggregateCapacity(result.Drives)
 	return result, nil
 }
@@ -430,36 +434,36 @@ func (layer *Management) Inspect(request InspectRequest) (response InspectRespon
 			result.Status.Level = StatusDegraded
 		}
 	}
-	result.IOMetricsAggregate = aggregateIOMetrics(result.Drives)
+	result.IOMetricsAggregate, err = layer.snapshotIOMetricsAggregate()
+	if err != nil {
+		return InspectResponse{}, err
+	}
 	result.CapacityAggregate, result.CapacityDriveCount = aggregateCapacity(result.Drives)
 	return result, nil
 }
 
-func aggregateIOMetrics(drives []DriveMonitoringStatus) physicalio.GetMetricsResponse {
-	result := physicalio.GetMetricsResponse{Operations: make(map[physicalio.Operation]physicalio.OperationMetrics)}
-	for _, drive := range drives {
-		if !drive.IOMetricsAvailable {
-			continue
-		}
-		for operation, value := range drive.IOMetrics.Operations {
-			total := result.Operations[operation]
-			total.SuccessCount += value.SuccessCount
-			total.FailureCount += value.FailureCount
-			total.ReadErrorCount += value.ReadErrorCount
-			total.UniqueReadErrorFileCount += value.UniqueReadErrorFileCount
-			total.TotalDuration += value.TotalDuration
-			total.Recent.ProcessedCount += value.Recent.ProcessedCount
-			total.Recent.SuccessCount += value.Recent.SuccessCount
-			total.Recent.FailureCount += value.Recent.FailureCount
-			total.Recent.ReadErrorCount += value.Recent.ReadErrorCount
-			total.Recent.TotalDuration += value.Recent.TotalDuration
-			if value.Recent.MaxDuration > total.Recent.MaxDuration {
-				total.Recent.MaxDuration = value.Recent.MaxDuration
-			}
-			result.Operations[operation] = total
+func (layer *Management) snapshotIOMetricsAggregate() (physicalio.GetMetricsResponse, error) {
+	if layer.metricsQueue == nil {
+		return physicalio.GetMetricsResponse{}, fmt.Errorf("Management Metrics reducer is not initialized")
+	}
+	values, err := layer.metricsQueue.GetDomainOperations(metrics.DomainIO, "")
+	if err != nil {
+		return physicalio.GetMetricsResponse{}, err
+	}
+	result := physicalio.GetMetricsResponse{Operations: make(map[physicalio.Operation]physicalio.OperationMetrics, len(values))}
+	for name, value := range values {
+		result.Operations[physicalio.Operation(name)] = physicalio.OperationMetrics{
+			SuccessCount: value.SuccessCount, FailureCount: value.FailureCount,
+			ReadErrorCount: value.ReadErrorCount, UniqueReadErrorFileCount: value.UniqueReadErrorFileCount,
+			TotalDuration: value.TotalDuration,
+			Recent: physicalio.RecentOperationMetrics{
+				ProcessedCount: value.Recent.ProcessedCount, SuccessCount: value.Recent.SuccessCount,
+				FailureCount: value.Recent.FailureCount, ReadErrorCount: value.Recent.ReadErrorCount,
+				TotalDuration: value.Recent.TotalDuration, MaxDuration: value.Recent.MaxDuration,
+			},
 		}
 	}
-	return result
+	return result, nil
 }
 
 func aggregateCapacity(drives []DriveMonitoringStatus) (shared.Capacity, uint64) {
