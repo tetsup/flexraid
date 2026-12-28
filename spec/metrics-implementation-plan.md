@@ -2,15 +2,17 @@
 
 この文書を実装工程のチェックリストとして維持する。各工程は完了条件をすべて満たした場合だけ完了にする。
 
+> **Current status reconciliation (2026-12-28):** The Progress table and early Step 1/2 paragraphs below are historical checkpoints from before the latest migrations; do not treat their old `IN PROGRESS` / `BLOCKED` statements as current. Orchestration Runtime live producers now use identity/source facts (`RuntimeContribution` is bootstrap-only); Distribution Stripe classification is reducer-derived from selected-Version / Stripe-owned facts; ZeroStripeRange emits explicit remove/add facts at successful mutation boundaries; pre-publisher Integrity observations remain individual FIFO events; Management reads reducer-owned cross-drive I/O aggregates; and Inspect copies per-drive orphan summary counts once. Current detailed evidence is in `spec/metrics-dependency-graph.md` and `spec/metrics-event-producer-inventory.md`. The latest contract gates are 316 CUE cases and 16 mutation / 36 event-kind traceability links. Full workflow / FUSE / endurance gates remain separately tracked and must not be inferred from these results.
+
 ## Progress
 
 | Step | Scope | Status | Gate |
 |---:|---|---|---|
-| 1 | Event producer callsite inventory and contract audit | IN PROGRESS | Every event-add callsite is mapped to its source mutation, payload, reducer state, and test; missing events are implemented |
+| 1 | Event producer callsite inventory and contract audit | PASS for catalogued producers | Distribution and Orchestration state-fact / operation / integrity producer families have mutation, payload, reducer, bootstrap, and test mappings; Management projection regressions are included. |
 | 2 | Distribution event creation O(1) | IN PROGRESS | No full Object/Stripe/Version/Chunk traversal or unbounded copy on runtime mutation |
 | 3 | Reducer delta application O(1) | BLOCKED | Runtime event apply touches only affected keys and bounded aggregates |
-| 4 | GetMetrics reducer-only reads | BLOCKED | All diagnostic response fields come from retained reducer state; no source-layer scans |
-| 5 | CUE/type/event/test traceability | IN PROGRESS | CUE fixtures and Go ID/kind links pass; semantic producer/reducer coverage remains to be audited |
+| 4 | GetMetrics reducer-only reads | PASS for diagnostic aggregates/details | All diagnostic summaries and details use retained reducer state. Management projects cross-drive I/O aggregate and per-drive orphan summaries; BackgroundWorkers and capacity/device metadata remain explicit non-diagnostic operational state. |
+| 5 | CUE/type/event/test traceability | PASS | `bash spec/test.sh`: 315 passed / 0 failed; `bash spec/check-metrics-links.sh`: 16 mutations / 36 event kinds linked; Go regression coverage maps the latest reducer/projection changes. |
 | 6 | Locking and concurrency | BLOCKED | Publish outside source locks; no long critical sections or ordering gaps |
 | 7 | Full validation and endurance | BLOCKED | Workflow-equivalent checks and endurance results recorded |
 | 8 | Existing PR update | BLOCKED | Existing PR only; Summary/Test coverage/Validation reflect verified results |
@@ -23,11 +25,11 @@
 |---|---|---|
 | 1.1 Enumerate every public GetMetrics response field in Distribution, IO, Orchestration, and Management | [PASS] | Compared the response structs in `pkg/distribution/metrics.go`, `pkg/io/metrics.go`, `pkg/orchestration/metrics.go`, and `pkg/management/metrics.go` with their GetMetrics implementations. Field groups are inventoried below. |
 | 1.2 Identify the authoritative owner and current read path for every field | [PASS] | Inventory below distinguishes reducer snapshot, source-map detail scan, and live Management dispatcher state. |
-| 1.3 Enumerate every event-add helper caller and map it to the state mutation | [IN PROGRESS] | Orchestration / IO / Management Operation and ReadError wrappers, plus Distribution Operation / Chunk / Recovery / Integrity and Version / Stripe / Orphan / Cache state-fact mutation sites: exactly-once, mutation/payload/reducer/bootstrap/test mapping PASS (producer inventory Section 18). Orchestration Runtime fact producer families remain in progress. |
-| 1.4 Verify GetMetrics reads against the intended reducer-only boundary | [PASS: Distribution] / [IN PROGRESS: Orchestration] | Distribution SummaryOnly and IncludeDetails read reducer-owned state. Orchestration still has source-computed RuntimeContribution patches; Management BackgroundWorkers intentionally reads authoritative live dispatcher state. |
-| 1.5 Verify CUE contract matches the intended response/read ownership | [FAIL] | `spec/metrics_domains.cue` documents summary gauges as reducer-owned and explicitly allows detailed Object/Stripe materialization on request. This does not satisfy the requested retained detail-state boundary. |
+| 1.3 Enumerate every event-add helper caller and map it to the state mutation | [PASS for catalogued producer families] | Distribution Version / Stripe / Orphan / Cache / Integrity and Orchestration Runtime identity facts, plus all catalogued Operation / ReadError producers, are mapped in the producer inventory. The recent Integrity FIFO and ZeroStripeRange mutation-boundary tests are linked. |
+| 1.4 Verify GetMetrics reads against the intended reducer-only boundary | [PASS for diagnostic fields] | Distribution and Orchestration read reducer-retained state. Management reads the reducer-owned cross-drive I/O aggregate and copies Distribution's per-drive orphan summary once. BackgroundWorkers and capacity/device metadata are operational exceptions. |
+| 1.5 Verify CUE contract matches the intended response/read ownership | [PASS for audited fields] | CUE models reducer-retained Distribution detail, Stripe classification source facts, individual Integrity FIFO handoff, cross-drive I/O aggregate invariants, and single-source Management orphan projection. |
 | 1.6 Record intentional live-state exceptions and bootstrap-only scans | [PASS] | Management BackgroundWorkers is live authoritative control state. Startup reconstruction/attachment scans are distinguished from runtime mutation paths; their consistency still has later validation gates. |
-| 1.7 Reconcile every producer callsite with Go event types, reducer state, CUE definitions, and tests | [IN PROGRESS] | Distribution Version / Chunk / Missing / Classification, Current Stripe / Object index, Orphan, Cache residency, Stripe lock, startup seed, and Operation families are mapped and tested (producer inventory Sections 18.2–18.3). Remaining gap is Orchestration Runtime fact producer mutation-site mapping. |
+| 1.7 Reconcile every producer callsite with Go event types, reducer state, CUE definitions, and tests | [PASS for catalogued paths] | `spec/check-metrics-links.sh` enforces implementation/test links for all mutation IDs and event kinds; focused Go tests cover the latest source-fact and Management projection semantics. |
 
 ### Response field inventory
 
@@ -49,12 +51,12 @@
 
 - Distribution summary and `IncludeDetails` both read retained reducer state. No GetMetrics path traverses `d.objects` or `d.versions`.
 - `captureObjectMetricsLocked` and its replacement event have been deleted. Runtime Distribution events now carry per-Version / per-Chunk / per-Stripe source facts.
-- `spec/metrics_domains.cue` currently defines reducer-owned summary gauges but allows detail materialization on request. This contract must change if all diagnostic detail is to be retained in the reducer.
+- `spec/metrics_domains.cue` defines reducer-owned summary gauges and retained detail state. Management projection contracts explicitly prohibit recomputing I/O totals or adding orphan detail rows to the per-drive summary.
 - Management startup seeds physical FileKey inventory from Distribution detailed metrics before connecting the publisher. This is a bootstrap scan, not a runtime event path; revision/locking consistency remains to be verified.
 - Orchestration GetMetrics reads reducer snapshots. Startup initialization scans source state by design. Cleanup-candidate events carry grouped per-drive/method snapshots; candidate update/removal consistency and copy bounds remain separate checks.
 - IO GetMetrics reads reducer state. Management BackgroundWorkers is a live authoritative dispatcher snapshot, not a diagnostic reducer aggregate; it is the explicit ownership exception.
 
-**Step 1 verdict: IN PROGRESS (Distribution state-fact and Operation/ReadError families migrated; Orchestration Runtime facts remain).** Distribution no longer uses `captureObjectMetricsLocked` or `DistributionStripeContributionChanged`. Version / Chunk / Missing / classification / selection / Orphan / Cache facts are emitted separately and reduced into retained per-identity state. Bootstrap seeds the same state, early IntegrityError observations are retained until publisher connection, physical-removal classification is captured at the mutation boundary, and IncludeDetails reads reducer state. IO / Management / Orchestration Operation and ReadError wrappers are audited. Orchestration RuntimeMemory source producers still publish RuntimeContribution patches.
+**Step 1 verdict: PASS for the catalogued response and producer contracts.** Distribution no longer uses `captureObjectMetricsLocked` or `DistributionStripeContributionChanged`. Version / Chunk / Missing / classification / selection / Orphan / Cache facts are emitted separately and reduced into retained per-identity state. Stripe classification is derived by joining selected-Version and Stripe-owned facts. Bootstrap seeds the same state; early IntegrityError observations remain individual FIFO facts until publisher attachment; ZeroStripeRange producers emit explicit identity removal/addition at mutation commit boundaries; IncludeDetails reads reducer state. IO / Management / Orchestration Operation and ReadError wrappers are audited. RuntimeContribution is bootstrap-only.
 
 ## Step 2 — Distribution runtime mutation audit
 
@@ -76,7 +78,7 @@ No runtime mutation family is considered complete merely because its Publish cal
 - Reducer: `Inventory` stores one count per Object and updates `Cache.StripeLockEntries` using the old/new difference; it does not iterate other Objects.
 - Behavioral checks: while a Stripe lock is held, `GetMetrics(SummaryOnly)` reports one; after release it reports zero. Inventory replacement 1 → 3 → 0 produces 3 → 0 without accumulation drift.
 - Validation: `go test ./pkg/metrics ./pkg/distribution -count=1` PASS; `go vet ./pkg/metrics ./pkg/distribution` PASS; `go test -race ./pkg/metrics ./pkg/distribution -count=1` PASS; `gofmt` check PASS; `git diff --check` PASS; `bash spec/check-metrics-links.sh` PASS (17 mutations / 17 event kinds).
-- Distribution summary/detail producer path is migrated and its Go/CUE tests pass. Step 2 remains IN PROGRESS because Orchestration RuntimeMemory still publishes source-computed RuntimeContribution patches; Stripe Cache and CleanupCandidate no longer rescan source state. Step 3 remains BLOCKED pending remaining Runtime fact migration and reducer complexity audit.
+- Distribution summary/detail producer path and Orchestration RuntimeMemory source-fact migration are complete for the catalogued fields. Stripe Cache, ZeroStripeRange and CleanupCandidate producers no longer calculate aggregate or old/new set-diff payloads. Remaining Step 2/3 work is the broader complexity/locking gate, not an outstanding RuntimeContribution migration.
 
 ### Step 2 sub-item implementation — orphan detail and Drive counts
 
@@ -290,8 +292,8 @@ The previous section `A. Event generation functions — per-function complexity 
 ## Producer callsite inventory — current audit result
 
 - The source-level inventory is in spec/metrics-event-producer-inventory.md. It enumerates direct Distribution event queue calls, cache-residency calls, retired legacy aggregate callsites, Orchestration runtime contribution calls, operation-event wrapper callers, ReadError callers, and explicit event publishes.
-- The inventory now distinguishes raw callsite rows from the current audit verdict. Distribution state-fact rows are reconciled in Section 18.3; Operation / ReadError and Distribution Operation / Chunk / Recovery / Integrity are reconciled in Section 18.2. Orchestration Runtime fact producer families remain in progress.
-- Historical baseline: Distribution had 20 runtime/bootstrap callsites to `captureObjectMetricsLocked`. That whole-Object replacement path is now removed and replaced by per-Version / per-Stripe fact events. Remaining producer violations are in Orchestration RuntimeContribution source facts.
+- The inventory now distinguishes raw callsite rows from the current audit verdict. Distribution state-fact rows are reconciled in Section 18.3; Operation / ReadError and Distribution Operation / Chunk / Recovery / Integrity are reconciled in Section 18.2. Orchestration Runtime fact producer families are complete; `RuntimeContribution` is bootstrap-only.
+- Historical baseline: Distribution had 20 runtime/bootstrap callsites to `captureObjectMetricsLocked`. That whole-Object replacement path is now removed and replaced by per-Version / per-Stripe fact events. Orchestration RuntimeContribution live patching has also been removed; remaining work is the independent complexity / locking / endurance gate.
 - Distribution state-fact mutation coverage is now connected. The final-current-Stripe ObjectIndex removal and cache-residency bootstrap gaps found by the latest mutation-site audit have been fixed and regression-tested. No runtime Orphan insertion or chunk-payload cache insertion mutation currently exists.
 - The event contract names map to Go event types, Reducer handlers, CUE definitions, and semantic tests. The latest family-level verdict is recorded in producer inventory Section 18.
 

@@ -2444,6 +2444,70 @@ run_case \
   "spec/metrics.cue"
 
 run_case \
+  "metrics-distribution-stripe-state-rejects-derived-classification" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_stripe_state_derived_field_invalid.json" \
+  $'event: #MetricsDistributionStripeStateEvent' \
+  "reject" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-integrity-pending-fifo-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_integrity_pending_valid.json" \
+  $'handoff: #MetricsDistributionIntegrityPublisherQueueContract' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-integrity-pending-before-attach-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_integrity_pending_before_attach_valid.json" \
+  $'handoff: #MetricsDistributionIntegrityPublisherQueueContract' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-distribution-integrity-pending-counter-invalid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_distribution_integrity_pending_aggregated_invalid.json" \
+  $'handoff: #MetricsDistributionIntegrityPublisherQueueContract' \
+  "reject" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-io-cross-drive-aggregate-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_io_cross_drive_aggregate_valid.json" \
+  $'contract: #MetricsIOCrossDriveAggregateContract' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-io-cross-drive-aggregate-mismatch-invalid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_domains_io_cross_drive_aggregate_mismatch_invalid.json" \
+  $'contract: #MetricsIOCrossDriveAggregateContract' \
+  "reject" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-management-orphan-projection-valid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_management_orphan_projection_valid.json" \
+  $'projection: #MetricsManagementOrphanProjection' \
+  "pass" \
+  "spec/metrics.cue"
+
+run_case \
+  "metrics-management-orphan-projection-double-count-invalid" \
+  "spec/metrics_domains.cue" \
+  "spec/testdata/metrics_management_orphan_projection_double_count_invalid.json" \
+  $'projection: #MetricsManagementOrphanProjection' \
+  "reject" \
+  "spec/metrics.cue"
+
+run_case \
   "metrics-distribution-stripe-aggregate-valid" \
   "spec/metrics_domains.cue" \
   "spec/testdata/metrics_domains_distribution_stripe_aggregate_valid.json" \

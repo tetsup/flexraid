@@ -1,6 +1,6 @@
 {
   "contract": {
-    "runtimeMutationCount": 9,
+    "runtimeMutationCount": 10,
     "inventoryMutationCount": 6,
     "queuedEventKinds": [
       "orchestration-object-membership-changed",

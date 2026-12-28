@@ -299,24 +299,24 @@ Bootstrap snapshot は `RuntimeContribution` に各 identity collection を含�
 |---|---|---|---|
 | cleanup_physical_version.go:100 CleanupPhysicalVersion | 1 FileKey を Version.chunks / missing または orphans から削除。Version が空なら record も削除 | VersionChunkChanged、該当時 VersionMissingChanged、空になった場合 VersionStateChanged(present=false)、OrphanChanged | CacheResidency / VersionMembership / Orphan は一部あり。chunk/missing/detail event 不足 |
 | delete_object_physical_data.go:78 deleteObjectPhysicalData | Object の current Stripe、全 Version、全 orphan、payload を削除 | ObjectIndexChanged、CurrentStripeChanged、VersionStateChanged、VersionChunkChanged、VersionMissingChanged、OrphanChanged、CacheResidencyChanged | membership / orphan / cache は一部あり。Version/Stripe detail state の削除 event 不足 |
-| delete_physical_location.go:37 deletePhysicalLocation | FileKey に一致する Version/current Stripe chunk と orphan entry を削除。Version recoverable=false、空 Stripe は削除 | VersionChunkChanged、VersionMissingChanged、VersionClassificationChanged、VersionStateChanged(present=false)、CurrentStripeChanged(present=false)、OrphanChanged、CacheResidencyChanged | membership/cache/orphan は一部あり。chunk/missing/classification detail event 不足 |
+| delete_physical_location.go:37 deletePhysicalLocation | FileKey に一致する Version/current Stripe chunk と orphan entry を削除。Version recoverable=false、空 Stripe は削除 | VersionChunkChanged、VersionMissingChanged、VersionClassificationChanged、VersionStateChanged(present=false)、CurrentStripeChanged(present=false)、OrphanChanged、CacheResidencyChanged | 完了。現行 mutation-site audit は Section 18 / 24.5 を参照 |
 | distribution.go:293 selectObjectVersionsLocked | Object の current Stripe selection を全解除して Version candidates から再選択 | CurrentStripeChanged membership + StripeStateChanged + ObjectIndexChanged | membership event と旧 Object 集計のみ。既存 Stripe の selection replacement event 不足 |
-| distribution.go:519 SetMetricsPublisher | publisher 接続時の既存 Object / Stripe / Version / Orphan / lock 状態を seed | VersionStateChanged + VersionChunkChanged + VersionMissingChanged + VersionClassificationChanged + StripeStateChanged + membership/orphan/lock seed | Version membership / index / orphan / lock + 旧集計のみ。detail seed 不足 |
-| prepare_write_start.go:130 removeWriteStartVersion | 対象 Version の recoverable=false | VersionClassificationChanged | 旧集計置換のみ。分類 event 不足 |
-| read_stripe.go:127 ReadStripe | parity chunk 長不一致で Current Stripe corrupted=true | StripeStateChanged(corrupted=true) | 旧集計置換のみ |
-| read_stripe.go:137 ReadStripe | mirror chunk 長超過で Current Stripe corrupted=true | StripeStateChanged(corrupted=true) | 旧集計置換のみ |
-| read_stripe.go:149 ReadStripe | restoreStripe failure で Current Stripe corrupted=true | StripeStateChanged(corrupted=true) | 旧集計置換のみ |
-| read_stripe.go:163 ReadStripe | Missing chunk を検出した読み取り後、Current Stripe corrupted=true | StripeStateChanged(corrupted=true) | 旧集計置換のみ |
-| read_stripe.go:176 ReadStripe | recovery 後に対象 Version recoverable=true | VersionClassificationChanged(recoverable=true) | 旧集計置換のみ |
+| distribution.go:519 SetMetricsPublisher | publisher 接続時の既存 Object / Stripe / Version / Orphan / lock 状態を seed | VersionStateChanged + VersionChunkChanged + VersionMissingChanged + VersionClassificationChanged + StripeStateChanged + membership/orphan/lock seed | 完了。Version / Stripe / Orphan detail と source facts を seed。現行仕様は Section 18 / 24.5 を参照 |
+| prepare_write_start.go:130 removeWriteStartVersion | 対象 Version の recoverable=false | VersionClassificationChanged | 完了。変更後 Invalid / Recoverable facts を発行し Reducer が分類を置換 |
+| read_stripe.go:127 ReadStripe | parity chunk 長不一致で Current Stripe corrupted=true | StripeStateChanged(corrupted=true) | 完了。Stripe-owned Corrupted fact を発行 |
+| read_stripe.go:137 ReadStripe | mirror chunk 長超過で Current Stripe corrupted=true | StripeStateChanged(corrupted=true) | 完了。Stripe-owned Corrupted fact を発行 |
+| read_stripe.go:149 ReadStripe | restoreStripe failure で Current Stripe corrupted=true | StripeStateChanged(corrupted=true) | 完了。Stripe-owned Corrupted fact を発行 |
+| read_stripe.go:163 ReadStripe | Missing chunk を検出した読み取り後、Current Stripe corrupted=true | StripeStateChanged(corrupted=true) | 完了。Stripe-owned Corrupted fact を発行 |
+| read_stripe.go:176 ReadStripe | recovery 後に対象 Version recoverable=true | VersionClassificationChanged(recoverable=true) | 完了。Version source fact を発行し Reducer が selected Stripe 分類を更新 |
 | read_stripe.go:192 markChunkMissing | Version.missing[chunk]=true | VersionMissingChanged(missing=true) | PhysicalFileMissingConfirmed は ReadStripe で発行。detail Missing event 不足 |
 | read_stripe.go:203 markChunkPresent | Version.missing[chunk] を削除 | VersionMissingChanged(missing=false)。以前 missing なら PhysicalFileRestored | いずれも発行なし。外部復旧を Read で確認した場合の restored event も欠落 |
-| read_stripe.go:221 markStripeUnrecoverableLocked | Version.recoverable=false | VersionClassificationChanged(recoverable=false) | 旧集計置換のみ |
+| read_stripe.go:221 markStripeUnrecoverableLocked | Version.recoverable=false | VersionClassificationChanged(recoverable=false) | 完了。Version source fact を発行し Reducer が selected Stripe 分類を更新 |
 | read_stripe.go:293 repairStripe | 修復 Write 成功後、Current / Version chunks に location を登録し missing を削除 | VersionChunkChanged(present=true)、該当時 VersionMissingChanged(missing=false)、PhysicalFileRestored または PhysicalFileCreated | PhysicalFileRestored は wasMissing の場合のみ。chunk/missing event 不足 |
 | read_stripe.go:310 repairStripe | repair 完了後 Current Stripe corrupted=false | StripeStateChanged(corrupted=false) | 旧集計置換のみ |
 | write_stripe.go:157 writeStripeLocked | 不完全な既存 Version の全 chunk を削除し Version record を削除 | VersionChunkChanged(present=false)、VersionStateChanged(present=false)、membership/cache removal | CacheResidency / VersionMembership はあり。Version detail/chunk event 不足 |
 | write_stripe.go:194 writeStripeLocked | 部分書き込みの Version record を作成・置換。recoverable=false、written chunks を登録 | VersionStateChanged(present=true)、VersionChunkChanged(present=true) per chunk | VersionMembership / CacheResidency は一部あり。Version state/chunk event 不足 |
-| write_stripe.go:271 writeStripeLocked | Version record を recoverable=true で確定。Stripe 0 commit selection が失敗した分岐 | VersionStateChanged、VersionClassificationChanged、必要時 StripeStateChanged | 旧集計置換のみ |
-| write_stripe.go:276 writeStripeLocked | Version record を recoverable=true で確定し commitStripeIDs の Current Stripe selection を更新 | VersionStateChanged、VersionChunkChanged per chunk、VersionClassificationChanged、StripeStateChanged per selected Stripe | VersionMembership / PhysicalFileCreated / CurrentStripe membership は一部あり |
+| write_stripe.go:271 writeStripeLocked | Version record を recoverable=true で確定。Stripe 0 commit selection が失敗した分岐 | VersionStateChanged、VersionClassificationChanged、必要時 StripeStateChanged | 完了。Version / Stripe source facts を発行 |
+| write_stripe.go:276 writeStripeLocked | Version record を recoverable=true で確定し commitStripeIDs の Current Stripe selection を更新 | VersionStateChanged、VersionChunkChanged per chunk、VersionClassificationChanged、StripeStateChanged per selected Stripe | 完了。Version / Stripe source facts と current selection を発行 |
 
 ReadStripe の markChunkPresent は物理 read が成功し既存 Missing を解除した事実を検知できる境界。Missing が存在した場合は PhysicalFileRestored も同じ確定境界から発行する。repairStripe の FileKey inventory event は既存 Missing の復旧と新規登録を混同せず、実際の旧 inventory 状態に応じて選択する。
 
@@ -328,7 +328,7 @@ ReadStripe の markChunkPresent は物理 read が成功し既存 Missing を解
 - Runtime の Orphan 追加 mutation は存在せず、New の metadata scan を bootstrap seed する。Cache payload の通常追加 mutation も現行コードには存在せず、ReadStripe の decode bytes はローカルでのみ保持される。従って現状の CachedChunkCount は0が正しい。将来 cache map insertion を追加する場合はその境界で Present=true を発行する。
 - `VersionStateChanged(Present=false)` は Reducer 内でその Version の chunk / missing identity state も cascade delete する。Object 全削除で chunk ごとの削除 event を重複発行しない契約を確認。
 - `publishPhysicalFileRemoved` は呼び出し元で捕捉済みの `chunkLocation.missing` を使い、Version chunks の再走査をしない。
-- Orchestration / IO / Management の全61 Operation wrapper と Distribution の Operation / Chunk / Recovery / Integrity audit は上記のとおり完了。残る全体ゲートは Orchestration Runtime fact producer の mutation-site 突合等。
+- Orchestration / IO / Management の全61 Operation wrapper と Distribution の Operation / Chunk / Recovery / Integrity audit は完了。Orchestration Runtime fact producer の mutation-site / payload / reducer / bootstrap / test 突合も完了しており、RuntimeContribution は bootstrap container のみ。
 - Distribution の catalogued Operation wrapper 13箇所（12 public operation + package-private `writeStripe` test helper）は、開始時 defer による success / error / early-return exactly-once を監査済み。Exported coordination helpers `PrepareWriteStart` / `ObjectWatermark` / `StripeIOIndexes` と `GetMetrics` は CUE operation catalog の対象外であり、operation 計測対象の契約を別途確定する。
 
 ### Operation / ReadError exactly-once audit (2026-12-27)
@@ -352,7 +352,7 @@ ReadStripe の markChunkPresent は物理 read が成功し既存 Missing を解
 
 - Management の public operation wrapper と status / inspection / background dispatch worker wrapper は、admission error・validation error・worker error を含むすべての exit path を開始時登録の completion defer で一度だけ記録する。GetMetrics 自身は Management / IO では対象外。Orchestration.GetMetrics の自己計測は現行契約どおり一回記録するが、全レイヤーでの対象範囲の不一致は Section 19 の別契約課題として残す。
 - Regression tests: IO 全7 operation の nil-context / error completion、Orchestration success + early error exactly-once、OperationCompleted Publish 時の Object lock 解放、ReadErrorObserved の Object lock 解放前保留と解除後 exactly-once、cancel / deadline 除外。
-- Scope: Operation / ReadError、Distribution Operation / Chunk / Recovery / Integrity、および Distribution Version / Stripe / Orphan / Cache state-fact producer の mutation-site / reducer / bootstrap / test 対応を監査済み。Orchestration Runtime fact producer の網羅監査は未完了。
+- Scope: Operation / ReadError、Distribution Operation / Chunk / Recovery / Integrity、および Distribution Version / Stripe / Orphan / Cache state-fact producer の mutation-site / reducer / bootstrap / test 対応を監査済み。Orchestration Runtime fact producer の網羅監査も完了（2026-12-28）。`RuntimeContribution` は bootstrap container のみ。
 
 ### Distribution Version / Stripe / Orphan / Cache mutation-site audit (2026-12-27)
 
@@ -583,3 +583,24 @@ Directory entry は fact event 経路へ移行済み。残る Orchestration prod
 - `GetDetailedStatus` / `Inspect` no longer add per-drive `GetMetrics` responses. The all-drive operation aggregate is maintained inside the Metrics reducer from each accepted `DomainOperationCompleted{DomainIO, DriveID, Name, ...}` fact, including an independent last-1,000 window across all drives.
 - `IOReadErrorFileObserved` updates per-drive unique identities and a reducer-owned per-operation cross-drive unique count on first `(DriveID, Operation, FileKey)` observation.
 - Management only projects `GetDomainOperations(DomainIO, "")` into the public I/O response; capacity aggregation remains separate and unchanged.
+
+
+### Management / Reducer projection audit (2026-12-28)
+
+| Projection | Source / reducer ownership | Management responsibility | Test evidence |
+|---|---|---|---|
+| All-drive I/O operations | `DomainOperationCompleted{DomainIO, DriveID, Name, ...}` updates per-drive and empty-DriveID aggregate states atomically inside `applyDomainOperationLocked`; `IOReadErrorFileObserved` updates per-drive and cross-drive unique FileKey counts in the reducer. | `snapshotIOMetricsAggregate` reads `GetDomainOperations(DomainIO, "")` and converts the retained result. It does not sum per-drive responses. Capacity remains a separate operational aggregation. | `TestAggregateIOMetricsReadsReducerOwnedCrossDriveState`; `TestInventoryReducesAllDiagnosticDomainEvents` checks cumulative/recent/read-error and cross-drive unique counts. |
+| Inspect per-drive orphan count | Distribution reducer retains orphan identities, detail records, and `OrphanChunksByDrive` summary from the same `(DriveIndex, FileKey)` facts. | `Inspect` copies the matching summary row once. `OrphanChunks` details are output-only and are not added to `DriveMonitoringStatus.OrphanChunkCount`. | `TestInspectOrphanChunkCountUsesPerDriveAggregateOnce` creates one orphan per drive and checks details, summaries, and response counts all equal one. |
+| Integrity bootstrap | `DistributionIntegrityErrorObserved` is one payload-free observation; `Inventory.Apply` increments the diagnostic count once per accepted event. | Before Publisher attachment Distribution retains individual event values in FIFO order, then dispatches them after attachment. No local numeric pending counter or Count seed. | `TestIntegrityErrorsBeforePublisherAreRetainedAsIndividualFacts`; reducer event test checks exactly one increment per event. |
+
+### Orchestration ZeroStripeRange mutation-boundary audit (2026-12-28)
+
+- `replaceZeroStripeRangesLocked` is called only after the owning mutation has determined the committed replacement. It emits one `Present=false` fact per removed range and one `Present=true` fact per added range; it does not build old/new identity maps, sort, or calculate a set difference. An identical range sequence is a no-op.
+- Write materialization split emits the containing range removal and resulting range additions at the split commit boundary. Truncate / SetAttr / resize / persistence-clear paths emit the replacement facts at their successful mutation boundary.
+- Facts are captured while the File / Object lock group protects the committed state and dispatched only after the group unlock. Bootstrap seeds the current identity set. Go coverage includes range add/remove, duplicate/no-op, bootstrap, Write split, and Publish outside File / Stripe Cache / Object locks; CUE binds the event to `zero-stripe-range-changed`.
+
+### Distribution Stripe classification source-fact audit (2026-12-28)
+
+- `DistributionStripeStateChanged` carries only `(ObjectID, StripeID, selected Version, Present, Stripe-owned Corrupted)`. Producer paths do not read Version classification flags to construct Stripe metrics.
+- Reducer joins the retained selected-Version identity with `DistributionVersionStateChanged` / `DistributionVersionClassificationChanged` facts and replaces only that Stripe's Recoverable / Unrecoverable / Corrupted contribution. Version classification changes update a selected Stripe even when no new Stripe event arrives.
+- `TestDistributionVersionAndStripeFactsUpdateSummaryByDelta` verifies the Version fact can change the selected Stripe aggregate independently; `TestStripeStateEventRejectsInvalidIdentityAndRevision` / event validation and CUE's closed Stripe event schema ensure derived classification fields are not producer payload.

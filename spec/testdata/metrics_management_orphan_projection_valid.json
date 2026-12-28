@@ -1,0 +1,16 @@
+{
+  "projection": {
+    "orphanDetails": [
+      {"fileKey": "orphan-a", "driveIndex": 0},
+      {"fileKey": "orphan-b", "driveIndex": 1}
+    ],
+    "orphanCountsByDrive": [
+      {"driveIndex": 0, "orphanChunkCount": 1},
+      {"driveIndex": 1, "orphanChunkCount": 1}
+    ],
+    "drives": [
+      {"driveIndex": 0, "orphanChunkCount": 1},
+      {"driveIndex": 1, "orphanChunkCount": 1}
+    ]
+  }
+}

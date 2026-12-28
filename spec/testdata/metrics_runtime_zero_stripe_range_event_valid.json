@@ -6,6 +6,7 @@
       "start": 1,
       "end": 3
     },
-    "present": true
+    "present": true,
+    "mutationID": "zero-stripe-range-changed"
   }
 }

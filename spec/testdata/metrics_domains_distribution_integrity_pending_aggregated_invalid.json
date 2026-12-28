@@ -1,0 +1,14 @@
+{
+  "handoff": {
+    "publisherConnected": true,
+    "pendingFacts": [
+      {"eventKind": "distribution-integrity-error-observed"},
+      {"eventKind": "distribution-integrity-error-observed"}
+    ],
+    "dispatchedFacts": [
+      {"eventKind": "distribution-integrity-error-observed"},
+      {"eventKind": "distribution-integrity-error-observed"}
+    ],
+    "pendingCount": 2
+  }
+}

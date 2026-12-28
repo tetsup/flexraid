@@ -80,6 +80,7 @@ func TestGetMetricsTracksLogicalOperationsAndReadErrors(t *testing.T) {
 	}
 }
 
+// MetricsContractTest: zero-stripe-range-changed
 func TestZeroStripeRangeFactsTrackRangeMutationAndBootstrap(t *testing.T) {
 	fixture, _ := newMultiStripeWriteFixture(t, 16*1024, 5, 777)
 	layer := fixture.layer

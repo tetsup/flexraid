@@ -134,6 +134,20 @@
         "eventSource": "Orchestration per-Object physical Version reconciliation at File / Directory Header mutations and completed physical cleanup",
         "sourceIdentity": "(FileKey, DriveIndex, Method)",
         "payloadKind": "PhysicalFileIdentityMembership"
+      },
+      "zero-stripe-range-changed": {
+        "detectionPoint": "One zero-Stripe range identity is committed as removed or added",
+        "updateOwner": "Metrics.EventReducer",
+        "affectedFields": [
+          "zeroStripeRangeCount"
+        ],
+        "updatedFields": [
+          "zeroStripeRangeCount"
+        ],
+        "eventKind": "orchestration-zero-stripe-range-changed",
+        "eventSource": "Write materialization split and successful truncate/SetAttr/resize/persist-clear mutation boundaries",
+        "sourceIdentity": "(ObjectID, Range.Start, Range.End)",
+        "payloadKind": "RangeIdentityMembership"
       }
     }
   }

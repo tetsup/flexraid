@@ -515,6 +515,7 @@ func equalStripeRanges(left, right []stripeRange) bool {
 	return true
 }
 
+// MetricsMutation: zero-stripe-range-changed
 func (layer *Orchestration) enqueueZeroStripeRangeMutation(file *runtimeFile, item stripeRange, present bool, group *objectLockGroup) {
 	event := metrics.OrchestrationZeroStripeRangeChanged{
 		ObjectID: file.objectID,

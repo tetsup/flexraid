@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/tetsup/flexraid/pkg/metrics"
+	"github.com/tetsup/flexraid/pkg/shared"
+	"github.com/tetsup/flexraid/pkg/storage"
 )
 
 func attachManagementMetricsReducer(t *testing.T, layer *Management) *metrics.EventQueue {
@@ -88,6 +90,8 @@ func TestGetMetricsTracksPublicOperationResults(t *testing.T) {
 	}
 }
 
+// MetricsEventContractTest: domain-operation-completed
+// MetricsEventContractTest: io-read-error-file-observed
 func TestAggregateIOMetricsReadsReducerOwnedCrossDriveState(t *testing.T) {
 	layer, err := New(NewRequest{
 		Config:         Config{Disks: []DriveConfig{{Root: t.TempDir(), Mountpoint: t.TempDir(), WWN: "wwn-metrics"}}},
@@ -106,6 +110,16 @@ func TestAggregateIOMetricsReadsReducerOwnedCrossDriveState(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	objectID, err := shared.NewObjectID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	readErrorKey := storage.FileKey{ObjectID: objectID, StripeVersion: 1, StripeID: 1, LayoutID: storage.LayoutID{Type: 'M', DriveCount: 2, Role: storage.ChunkRoleData, Index: 1}}
+	for _, driveID := range []string{"drive-a", "drive-b"} {
+		if err := queue.Publish(ctx, metrics.IOReadErrorFileObserved{Operation: "Read", DriveID: driveID, FileKey: readErrorKey, OccurrenceCount: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err := queue.WaitIdle(waitCtx); err != nil {
@@ -116,7 +130,7 @@ func TestAggregateIOMetricsReadsReducerOwnedCrossDriveState(t *testing.T) {
 		t.Fatal(err)
 	}
 	read := aggregate.Operations["Read"]
-	if read.SuccessCount != 1 || read.FailureCount != 1 || read.ReadErrorCount != 5 || read.TotalDuration != 12*time.Millisecond || read.Recent.ProcessedCount != 2 || read.Recent.ReadErrorCount != 5 {
+	if read.SuccessCount != 1 || read.FailureCount != 1 || read.ReadErrorCount != 5 || read.TotalDuration != 12*time.Millisecond || read.Recent.ProcessedCount != 2 || read.Recent.ReadErrorCount != 5 || read.UniqueReadErrorFileCount != 2 {
 		t.Fatalf("reducer-owned cross-drive Read aggregate = %+v", read)
 	}
 	if len(aggregate.Operations) != 7 {

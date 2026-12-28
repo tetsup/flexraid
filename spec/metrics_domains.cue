@@ -219,6 +219,19 @@ import "list"
 #MetricsDistributionIntegrityEvent: close({
 	eventKind: "distribution-integrity-error-observed"
 })
+
+// Before a Metrics Publisher is attached, Distribution retains each observation
+// as an individual FIFO event. No numeric pending counter is a valid source.
+#MetricsDistributionIntegrityPublisherQueueContract: close({
+	publisherConnected: bool
+	pendingFacts: [...close({eventKind: "distribution-integrity-error-observed"})]
+	dispatchedFacts: [...close({eventKind: "distribution-integrity-error-observed"})]
+	_noDispatchBeforePublisher: true & (publisherConnected || len(dispatchedFacts) == 0)
+	_drainAfterPublisherAttach: true & (!publisherConnected || len(dispatchedFacts) == len(pendingFacts))
+	for index, event in dispatchedFacts {
+		_fifoOrder: event.eventKind == pendingFacts[index].eventKind
+	}
+})
 #MetricsDistributionRecoveryEvent: close({
 	eventKind: "distribution-recovery-completed"
 	success:   bool
@@ -291,6 +304,39 @@ import "list"
 		maxDurationNanos:   int & >=0
 	})
 	_recentOutcomesMatch: true & (recent.successCount+recent.failureCount == recent.processedCount)
+})
+
+// The empty DriveID entry is updated in the same reducer apply as the per-drive
+// operation state. Its cumulative counters are the cross-drive sums; its recent
+// window is independently maintained over global DomainIO event acceptance order.
+#MetricsIOCrossDriveAggregateContract: close({
+	perDrive: [...(#MetricsIOOperationState & {driveID: string & !=""})]
+	aggregate: #MetricsIOOperationState & {driveID: ""}
+	recentWindowScope: "GlobalDomainIOEventOrder"
+	for _, item in perDrive {
+		_sameOperation: true & (item.operationName == aggregate.operationName)
+	}
+	_aggregateSuccessCount: true & (aggregate.successCount == list.Sum([for _, item in perDrive {item.successCount}]))
+	_aggregateFailureCount: true & (aggregate.failureCount == list.Sum([for _, item in perDrive {item.failureCount}]))
+	_aggregateReadErrorCount: true & (aggregate.readErrorCount == list.Sum([for _, item in perDrive {item.readErrorCount}]))
+	_aggregateUniqueReadErrorFileCount: true & (aggregate.uniqueReadErrorFileCount == list.Sum([for _, item in perDrive {item.uniqueReadErrorFileCount}]))
+	_aggregateDuration: true & (aggregate.totalDurationNanos == list.Sum([for _, item in perDrive {item.totalDurationNanos}]))
+	_recentWindowBounded: true & (aggregate.recent.processedCount <= 1000)
+})
+
+// Inspect's per-drive orphan count is a projection of Distribution's summary.
+// The detail list describes those same identities and must never be added again.
+#MetricsManagementOrphanProjection: close({
+	orphanDetails: [...close({fileKey: string & !="", driveIndex: int & >=0})]
+	orphanCountsByDrive: [...close({driveIndex: int & >=0, orphanChunkCount: int & >0})]
+	drives: [...close({driveIndex: int & >=0, orphanChunkCount: int & >=0})]
+	_summaryCountMatchesDetails: true & (len(orphanCountsByDrive) == len([for _, detail in orphanDetails {"\(detail.driveIndex):\(detail.fileKey)": true}]))
+	_driveProjectionLengthMatches: true & (len(drives) == len(orphanCountsByDrive))
+	for index, summary in orphanCountsByDrive {
+		_summaryMatchesDetails: true & (summary.orphanChunkCount == len([for _, detail in orphanDetails if detail.driveIndex == summary.driveIndex {detail}]))
+		_driveIndexMatchesSummary: true & (drives[index].driveIndex == summary.driveIndex)
+		_driveCountCopiesSummaryOnce: true & (drives[index].orphanChunkCount == summary.orphanChunkCount)
+	}
 })
 
 // Management diagnostic operations are reducer observations. Background worker
@@ -499,15 +545,15 @@ import "list"
 		}
 		"distribution-stripe-state-changed": #MetricsDomainMutation & {
 			eventKind:      "distribution-stripe-state-changed"
-			publisher:      "Distribution current Stripe selection and Stripe corruption mutation paths; Version classification is joined by the Reducer"
-			detectionPoint: "One current Stripe selection or Stripe-owned corruption fact changes"
+			publisher:      "Distribution current Stripe selection and Stripe-owned corruption mutation paths; payload carries no Version-derived classification"
+			detectionPoint: "One current Stripe selection or raw Stripe-owned corruption fact changes; Reducer joins the selected Version's retained Invalid/Recoverable facts"
 			sourceIdentity: "Distribution.ObjectID+StripeID"
 		}
 		"distribution-integrity-error-observed": #MetricsDomainMutation & {
 			eventKind:      "distribution-integrity-error-observed"
-			publisher:      "Distribution integrity validation and recovery paths"
-			detectionPoint: "One independently observed integrity failure; each accepted event contributes exactly one occurrence"
-			sourceIdentity: "Distribution.IntegrityObservation"
+			publisher:      "Distribution integrity validation and recovery paths; New retains each payload-free event in a FIFO until Publisher attachment"
+			detectionPoint: "One independently observed integrity failure; each accepted event contributes exactly one occurrence, including pre-attachment observations"
+			sourceIdentity: "Distribution.IntegrityObservation (one event per observation; no producer counter)"
 		}
 		"distribution-recovery-completed": #MetricsDomainMutation & {
 			eventKind:      "distribution-recovery-completed"
@@ -517,9 +563,9 @@ import "list"
 		}
 		"io-read-error-file-observed": #MetricsDomainMutation & {
 			eventKind:      "io-read-error-file-observed"
-			publisher:      "IO read/list/scan paths"
-			detectionPoint: "A concrete physical FileKey is classified as a read error"
-			sourceIdentity: "IO.Operation+FileKey"
+			publisher:      "IO read/list/scan paths; Metrics reducer updates per-drive and cross-drive operation unique counts"
+			detectionPoint: "A concrete physical FileKey is classified as a read error; uniqueness is scoped by DriveID+Operation+FileKey"
+			sourceIdentity: "IO.DriveID+Operation+FileKey"
 		}
 	})
 })

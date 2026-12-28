@@ -2,7 +2,7 @@ package spec
 
 import "list"
 
-// Metrics values combine identity-derived Namespace facts, remaining runtime source contributions, and the physical inventory aggregate.
+// Metrics values combine identity-derived Namespace/runtime facts and the physical inventory aggregate. RuntimeContribution is bootstrap-only; live updates use source identity events.
 #MetricsValues: close({
 	namespaceObjectCount:             int & >=0
 	headerIndexEntries:               int & >=0
@@ -90,7 +90,7 @@ import "list"
 	namespaceIdentitySnapshotComplete?: bool
 })
 
-// Aggregate values must equal identity-derived Namespace facts plus the remaining source contributions and physical inventory aggregate.
+// Aggregate values must equal identity-derived Namespace/runtime facts plus the physical inventory aggregate.
 // [MetricsEagerAggregateRead]
 #MetricsEagerAggregateRead: close({
 	updateMode:                  "EagerDelta"
@@ -297,7 +297,7 @@ import "list"
 // contribution and computes the aggregate delta. Physical Missing classification
 // is exclusively owned by the inventory aggregate.
 // [MetricsMutationCoverage]
-#MetricsMutationID:       "namespace-object-created-removed" | "symlink-target-changed" |
+#MetricsMutationID:       "namespace-object-created-removed" | "symlink-target-changed" | "zero-stripe-range-changed" |
 	"stripe-cache-entry-changed" | "cache-lock-changed" |
 	"deletion-queue-entry-changed" | "cleanup-candidate-file-changed" | "writeback-queue-entry-changed" |
 	"protected-object-changed" | "initialization-warning-changed"
@@ -357,6 +357,15 @@ import "list"
 			payloadKind:    "StripeCacheLockIdentityMembership"
 			affectedFields: ["stripeCacheLockEntries"]
 			updatedFields: ["stripeCacheLockEntries"]
+		}
+		"zero-stripe-range-changed": #MetricsMutation & {
+			eventKind:      "orchestration-zero-stripe-range-changed"
+			detectionPoint: "One zero-Stripe range identity is committed as removed or added"
+			eventSource:    "Write materialization split and successful truncate/SetAttr/resize/persist-clear mutation boundaries"
+			sourceIdentity: "(ObjectID, Range.Start, Range.End)"
+			payloadKind:    "RangeIdentityMembership"
+			affectedFields: ["zeroStripeRangeCount"]
+			updatedFields: ["zeroStripeRangeCount"]
 		}
 		"deletion-queue-entry-changed": #MetricsMutation & {
 			eventKind:      "orchestration-deletion-queue-entry-changed"
@@ -455,6 +464,7 @@ import "list"
 })
 #MetricsZeroStripeRangeEvent: close({
 	eventKind: "orchestration-zero-stripe-range-changed"
+	mutationID: "zero-stripe-range-changed"
 	objectID: string & =~"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 	range: #MetricsZeroStripeRangeIdentity
 	present: bool

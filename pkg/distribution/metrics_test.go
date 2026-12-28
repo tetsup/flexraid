@@ -51,6 +51,7 @@ func waitDistributionMetricsReducer(t *testing.T, queue *metrics.EventQueue) {
 	}
 }
 
+// MetricsEventContractTest: distribution-integrity-error-observed
 func TestIntegrityErrorsBeforePublisherAreRetainedAsIndividualFacts(t *testing.T) {
 	created, err := New(NewRequest{IOs: makeIOs(t, 1)})
 	if err != nil {

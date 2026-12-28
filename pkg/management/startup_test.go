@@ -444,6 +444,7 @@ func TestInspectIncludesLogicalNamespaceSnapshot(t *testing.T) {
 	}
 }
 
+// MetricsEventContractTest: distribution-orphan-changed
 func TestInspectOrphanChunkCountUsesPerDriveAggregateOnce(t *testing.T) {
 	ctx := context.Background()
 	ioLayers := []*physicalio.IO{
