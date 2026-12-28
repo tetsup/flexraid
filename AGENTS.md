@@ -921,7 +921,7 @@ Version / Stripe の詳細状態遷移は専用 Go event type / producer / reduc
 - `Objects` detail の Object 集合: `d.objects` / `d.versions` / `d.orphans` に現れる ObjectID の union。`ObjectMetrics.StripeCount` はその ObjectID に属する `d.versions` の Stripe key 数 (Version 数ではなく key 数)。`ObjectMetrics.OrphanChunkCount` はその ObjectID の orphan location 数。
 - `Objects[].Stripes`: `d.versions` の各 (ObjectID, StripeID, Version) record。`ExpectedChunkCount` は distribution method が要求する chunk 数、`PresentChunkCount` は `len(version.chunks)`、`RegisteredFileKeys` は各 `version.chunks` location の FileKey、`MissingChunkIndexes` は `version.missing` の index。
 - `StripeVersionMetrics.Invalid` / `Recoverable` は Version record の各 flag。`Current` は `d.objects[ObjectID][StripeID].version == Version`。`Corrupted` は `version.invalid || !version.recoverable || (current Version && current.corrupted)`。
-- `OrphanChunks` は全 orphan location の `(DriveIndex, FileKey)`。`OrphanChunksByDrive` は DriveIndex ごとの orphan location 数を昇順 DriveIndex で返す。
+- `OrphanChunks` は全 orphan location の `(DriveIndex, FileKey)`。`OrphanChunksByDrive` は DriveIndex ごとの orphan location 数を昇順 DriveIndex で返す。 Management の Drive 別 `OrphanChunkCount` は `OrphanChunksByDrive` を唯一の集計元とし、`OrphanChunks` の詳細レコードを加算してはならない。詳細配列は監査表示用であり、Drive 別 summary と同じ orphan identity を表す。
 
 これらは旧 source map を GetMetrics 時に再走査することを許可するものではない。各定義をイベントで維持する Reducer の状態モデルとテストの期待値を明確にするための意味定義である。
 

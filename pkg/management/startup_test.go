@@ -444,6 +444,62 @@ func TestInspectIncludesLogicalNamespaceSnapshot(t *testing.T) {
 	}
 }
 
+func TestInspectOrphanChunkCountUsesPerDriveAggregateOnce(t *testing.T) {
+	ctx := context.Background()
+	ioLayers := []*physicalio.IO{
+		physicalio.New(physicalio.NewRequest{Root: t.TempDir()}).Layer,
+		physicalio.New(physicalio.NewRequest{Root: t.TempDir()}).Layer,
+	}
+	objectID, err := shared.NewObjectID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index, ioLayer := range ioLayers {
+		key := storage.FileKey{
+			ObjectID: objectID, StripeVersion: 1, StripeID: storage.StripeID(index + 1),
+			LayoutID: storage.LayoutID{Type: 'M', DriveCount: 2, Role: storage.ChunkRoleData, Index: uint8(index + 1)},
+		}
+		// A malformed physical chunk is retained as one orphan during the
+		// Distribution inventory scan.
+		if _, err := ioLayer.Write(physicalio.WriteRequest{Context: ctx, Key: key, Data: []byte("orphan")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	distributed, err := distribution.New(distribution.NewRequest{IOs: ioLayers})
+	if err != nil {
+		t.Fatal(err)
+	}
+	disks := []DriveConfig{
+		{Root: ioLayers[0].RootPath(), Mountpoint: t.TempDir(), WWN: "wwn-orphan-1"},
+		{Root: ioLayers[1].RootPath(), Mountpoint: t.TempDir(), WWN: "wwn-orphan-2"},
+	}
+	layer, err := New(NewRequest{
+		Distribution: distributed.Layer, IOs: ioLayers, Config: Config{Disks: disks, DisableCleanupWorker: true},
+		Initialization: InitializationTaskFunc(func(context.Context) (bool, error) { return true, nil }),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := layer.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := layer.WaitReady(ctx); err != nil {
+		t.Fatal(err)
+	}
+	audit, err := layer.Inspect(InspectRequest{Context: ctx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(audit.Distribution.OrphanChunks) != 2 || len(audit.Distribution.OrphanChunksByDrive) != 2 {
+		t.Fatalf("Distribution orphan detail/summary = %d/%d, want 2/2", len(audit.Distribution.OrphanChunks), len(audit.Distribution.OrphanChunksByDrive))
+	}
+	for index, drive := range audit.Drives {
+		if drive.OrphanChunkCount != 1 {
+			t.Fatalf("drive %d OrphanChunkCount = %d, want 1 (details=%+v summary=%+v)", index, drive.OrphanChunkCount, audit.Distribution.OrphanChunks, audit.Distribution.OrphanChunksByDrive)
+		}
+	}
+}
+
 func TestSetDistributionStartsMetricsEventQueueBeforeOperations(t *testing.T) {
 	ioLayers := make([]*physicalio.IO, 2)
 	for index := range ioLayers {

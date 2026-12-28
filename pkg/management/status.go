@@ -364,11 +364,6 @@ func (layer *Management) Inspect(request InspectRequest) (response InspectRespon
 		result.NamespaceError = "Orchestration layer is not initialized"
 		result.LogicalCapacityError = result.NamespaceError
 	}
-	for _, orphan := range result.Distribution.OrphanChunks {
-		if orphan.DriveIndex >= 0 && orphan.DriveIndex < len(layer.driveOrder) {
-			_ = orphan
-		}
-	}
 	for index, wwn := range layer.driveOrder {
 		if err := request.Context.Err(); err != nil {
 			return InspectResponse{}, err
@@ -384,11 +379,6 @@ func (layer *Management) Inspect(request InspectRequest) (response InspectRespon
 		if index < len(permissionSnapshot.Drives) {
 			drive.CleanupPermissions = permissionSnapshot.Drives[index]
 			drive.CleanupPermissionsAvailable = true
-		}
-		for _, orphan := range result.Distribution.OrphanChunks {
-			if orphan.DriveIndex == index {
-				drive.OrphanChunkCount++
-			}
 		}
 		if index < len(ios) && ios[index] != nil {
 			device, deviceErr := ios[index].GetDeviceStatus(physicalio.GetDeviceStatusRequest{Context: request.Context})
