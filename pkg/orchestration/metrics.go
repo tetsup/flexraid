@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"sort"
 	"sync"
 	"syscall"
 	"time"
@@ -487,60 +486,44 @@ func (layer *Orchestration) removeZeroStripeRangeLocked(file *runtimeFile, strip
 	}
 }
 
-// replaceZeroStripeRangesLocked captures only the range identities changed by a
-// committed range-set mutation. The caller holds file.mu; the Object lock group
-// publishes the immutable facts after all owner locks have been released.
+// replaceZeroStripeRangesLocked publishes the source facts at the successful
+// replacement boundary. The replacement operation explicitly removes the old
+// range identities and adds the new ones; it does not calculate a set diff.
+// The caller holds file.mu and the Object lock group dispatches after unlock.
 func (layer *Orchestration) replaceZeroStripeRangesLocked(file *runtimeFile, next []stripeRange, group *objectLockGroup) {
-	if file == nil {
+	if file == nil || equalStripeRanges(file.zeroStripeRanges, next) {
 		return
 	}
-	previous := make(map[metrics.ZeroStripeRangeIdentity]struct{}, len(file.zeroStripeRanges))
 	for _, item := range file.zeroStripeRanges {
-		previous[metrics.ZeroStripeRangeIdentity{Start: item.start, End: item.end}] = struct{}{}
+		layer.enqueueZeroStripeRangeMutation(file, item, false, group)
 	}
-	updated := make(map[metrics.ZeroStripeRangeIdentity]struct{}, len(next))
-	for _, item := range next {
-		updated[metrics.ZeroStripeRangeIdentity{Start: item.start, End: item.end}] = struct{}{}
-	}
-	removed := make([]metrics.ZeroStripeRangeIdentity, 0)
-	added := make([]metrics.ZeroStripeRangeIdentity, 0)
-	for identity := range previous {
-		if _, exists := updated[identity]; !exists {
-			removed = append(removed, identity)
-		}
-	}
-	for identity := range updated {
-		if _, exists := previous[identity]; !exists {
-			added = append(added, identity)
-		}
-	}
-	sort.Slice(removed, func(i, j int) bool {
-		if removed[i].Start != removed[j].Start {
-			return removed[i].Start < removed[j].Start
-		}
-		return removed[i].End < removed[j].End
-	})
-	sort.Slice(added, func(i, j int) bool {
-		if added[i].Start != added[j].Start {
-			return added[i].Start < added[j].Start
-		}
-		return added[i].End < added[j].End
-	})
 	file.zeroStripeRanges = next
-	for _, identity := range removed {
-		event := metrics.OrchestrationZeroStripeRangeChanged{ObjectID: file.objectID, Range: identity, Present: false}
-		if group != nil {
-			group.addMetricsEvent(event)
-		} else {
-			layer.enqueueRuntimeFactEventLocked(event)
+	for _, item := range next {
+		layer.enqueueZeroStripeRangeMutation(file, item, true, group)
+	}
+}
+
+func equalStripeRanges(left, right []stripeRange) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index] != right[index] {
+			return false
 		}
 	}
-	for _, identity := range added {
-		event := metrics.OrchestrationZeroStripeRangeChanged{ObjectID: file.objectID, Range: identity, Present: true}
-		if group != nil {
-			group.addMetricsEvent(event)
-		} else {
-			layer.enqueueRuntimeFactEventLocked(event)
-		}
+	return true
+}
+
+func (layer *Orchestration) enqueueZeroStripeRangeMutation(file *runtimeFile, item stripeRange, present bool, group *objectLockGroup) {
+	event := metrics.OrchestrationZeroStripeRangeChanged{
+		ObjectID: file.objectID,
+		Range:    metrics.ZeroStripeRangeIdentity{Start: item.start, End: item.end},
+		Present:  present,
+	}
+	if group != nil {
+		group.addMetricsEvent(event)
+	} else {
+		layer.enqueueRuntimeFactEventLocked(event)
 	}
 }
