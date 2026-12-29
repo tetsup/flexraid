@@ -1,0 +1,8 @@
+{
+  "event": {
+    "eventKind": "io-read-error-file-observed",
+    "operation": "Read",
+    "fileKey": "",
+    "driveID": "drive-a"
+  }
+}

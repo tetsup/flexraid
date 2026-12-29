@@ -1,0 +1,57 @@
+{
+  "transition": {
+    "event": {
+      "eventKind": "read-error-observed",
+      "objectID": "323e4567-e89b-42d3-a456-426614174002",
+      "errorType": "io"
+    },
+    "before": {
+      "occurrenceCount": 3,
+      "uniqueObjectCount": 2,
+      "byObject": [
+        {
+          "objectID": "123e4567-e89b-42d3-a456-426614174000",
+          "occurrenceCount": 2
+        },
+        {
+          "objectID": "223e4567-e89b-42d3-a456-426614174001",
+          "occurrenceCount": 1
+        }
+      ],
+      "recent": {
+        "occurrenceCount": 3,
+        "uniqueObjectCount": 2,
+        "errorTypes": {
+          "io": 2,
+          "checksum": 1
+        }
+      }
+    },
+    "after": {
+      "occurrenceCount": 4,
+      "uniqueObjectCount": 3,
+      "byObject": [
+        {
+          "objectID": "123e4567-e89b-42d3-a456-426614174000",
+          "occurrenceCount": 2
+        },
+        {
+          "objectID": "223e4567-e89b-42d3-a456-426614174001",
+          "occurrenceCount": 1
+        },
+        {
+          "objectID": "323e4567-e89b-42d3-a456-426614174002",
+          "occurrenceCount": 1
+        }
+      ],
+      "recent": {
+        "occurrenceCount": 4,
+        "uniqueObjectCount": 3,
+        "errorTypes": {
+          "io": 3,
+          "checksum": 1
+        }
+      }
+    }
+  }
+}

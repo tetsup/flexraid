@@ -25,16 +25,17 @@ type MkdirResponse struct {
 // Mkdir creates and persists a Directory before publishing it in its parent.
 func (layer *Orchestration) Mkdir(request MkdirRequest) (response MkdirResponse, err error) {
 	started := time.Now()
+	defer func() { layer.recordOperation("Mkdir", started, err) }()
 	group, lockErr := layer.lockObjects(objectLockMemberRequest{id: request.ParentID, mode: objectLockExclusive})
 	if lockErr != nil {
 		return response, lockErr
 	}
 	defer group.Unlock()
-	defer func() { layer.recordOperation("Mkdir", started, err) }()
-	return layer.mkdirLocked(request)
+	return layer.mkdirLocked(request, group)
 }
 
-func (layer *Orchestration) mkdirLocked(request MkdirRequest) (response MkdirResponse, err error) {
+// MetricsEventKind: orchestration-directory-entry-changed
+func (layer *Orchestration) mkdirLocked(request MkdirRequest, group *objectLockGroup) (response MkdirResponse, err error) {
 	started := time.Now()
 	ctx := request.Context
 	if ctx == nil {
@@ -97,10 +98,11 @@ func (layer *Orchestration) mkdirLocked(request MkdirRequest) (response MkdirRes
 	}
 
 	object := &runtimeObject{header: objectHeader, stripe0Cache: stripe0Cache, children: make(map[string]*runtimeObject)}
-	if err = layer.touchDirectoryLocked(ctx, parent, now); err != nil {
+	if err = layer.touchDirectoryLocked(ctx, parent, now, group); err != nil {
 		return response, fmt.Errorf("update parent directory timestamps: %w", err)
 	}
 	parent.children[request.Name] = object
+	layer.enqueueDirectoryEntryFact(parent, request.Name, object, true)
 	layer.putObject(objectID, object)
 	layer.putHeader(objectID, objectHeader)
 	return MkdirResponse{ObjectID: objectID}, nil

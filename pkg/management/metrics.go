@@ -3,11 +3,12 @@ package management
 import (
 	"context"
 	"errors"
-	"sync"
+	"fmt"
+	"log/slog"
 	"time"
-)
 
-const recentOperationLimit = 1000
+	"github.com/tetsup/flexraid/pkg/metrics"
+)
 
 type OperationMetrics struct {
 	SuccessCount  uint64
@@ -15,7 +16,6 @@ type OperationMetrics struct {
 	TotalDuration time.Duration
 	Recent        RecentOperationMetrics
 }
-
 type RecentOperationMetrics struct {
 	ProcessedCount uint64
 	SuccessCount   uint64
@@ -23,102 +23,28 @@ type RecentOperationMetrics struct {
 	TotalDuration  time.Duration
 	MaxDuration    time.Duration
 }
-
-type GetMetricsRequest struct {
-	Context context.Context
-}
-
+type GetMetricsRequest struct{ Context context.Context }
 type GetMetricsResponse struct {
 	Operations        map[string]OperationMetrics
 	BackgroundWorkers []BackgroundWorkerMetrics
 }
 
-type operationSample struct {
-	success  bool
-	duration time.Duration
-}
-
-type operationMetricState struct {
-	successCount  uint64
-	failureCount  uint64
-	totalDuration time.Duration
-	samples       [recentOperationLimit]operationSample
-	next          int
-	count         int
-}
-
-type metricsCollector struct {
-	mu         sync.RWMutex
-	operations map[string]*operationMetricState
-}
-
-func newMetricsCollector() *metricsCollector {
-	return &metricsCollector{operations: make(map[string]*operationMetricState)}
-}
-
 func (layer *Management) recordOperation(name string, started time.Time, err error) {
-	if layer.metrics == nil {
-		return
+	if layer.metricsQueue != nil {
+		event := metrics.DomainOperationCompleted{Domain: metrics.DomainManagement, Name: name, Duration: time.Since(started), Success: err == nil}
+		if err != nil {
+			event.ErrorType = fmt.Sprintf("%T", err)
+		}
+		if publishErr := layer.metricsQueue.Publish(context.Background(), event); publishErr != nil && !errors.Is(publishErr, metrics.ErrEventQueueClosed) {
+			slog.Error("publish Management metrics event failed", "operation", name, "error", publishErr)
+		}
 	}
-	layer.metrics.record(name, time.Since(started), err)
 	if layer.trace != nil {
 		layer.trace.Record(name, started, err)
 	}
 }
 
-func (collector *metricsCollector) record(name string, duration time.Duration, err error) {
-	collector.mu.Lock()
-	defer collector.mu.Unlock()
-
-	state := collector.operations[name]
-	if state == nil {
-		state = &operationMetricState{}
-		collector.operations[name] = state
-	}
-	if err == nil {
-		state.successCount++
-	} else {
-		state.failureCount++
-	}
-	state.totalDuration += duration
-	state.samples[state.next] = operationSample{success: err == nil, duration: duration}
-	state.next = (state.next + 1) % recentOperationLimit
-	if state.count < recentOperationLimit {
-		state.count++
-	}
-}
-
-func (collector *metricsCollector) snapshot() map[string]OperationMetrics {
-	collector.mu.RLock()
-	defer collector.mu.RUnlock()
-
-	result := make(map[string]OperationMetrics, len(collector.operations))
-	for name, state := range collector.operations {
-		value := OperationMetrics{
-			SuccessCount:  state.successCount,
-			FailureCount:  state.failureCount,
-			TotalDuration: state.totalDuration,
-		}
-		for i := 0; i < state.count; i++ {
-			index := (state.next - state.count + i + recentOperationLimit) % recentOperationLimit
-			sample := state.samples[index]
-			value.Recent.ProcessedCount++
-			if sample.success {
-				value.Recent.SuccessCount++
-			} else {
-				value.Recent.FailureCount++
-			}
-			value.Recent.TotalDuration += sample.duration
-			if sample.duration > value.Recent.MaxDuration {
-				value.Recent.MaxDuration = sample.duration
-			}
-		}
-		result[name] = value
-	}
-	return result
-}
-
-// GetMetrics returns an independent snapshot of Management-owned operations.
+// GetMetrics reads Management diagnostics from the shared Metrics reducer.
 func (layer *Management) GetMetrics(request GetMetricsRequest) (GetMetricsResponse, error) {
 	if err := layer.admit(operationNatureObservation); err != nil {
 		return GetMetricsResponse{}, err
@@ -126,11 +52,25 @@ func (layer *Management) GetMetrics(request GetMetricsRequest) (GetMetricsRespon
 	if request.Context == nil {
 		return GetMetricsResponse{}, errors.New("metrics context is required")
 	}
+	if layer.metricsQueue == nil {
+		return GetMetricsResponse{}, errors.New("Management Metrics reducer is not initialized")
+	}
 	if err := request.Context.Err(); err != nil {
 		return GetMetricsResponse{}, err
 	}
-	return GetMetricsResponse{
-		Operations:        layer.metrics.snapshot(),
-		BackgroundWorkers: layer.backgroundDispatcher.Metrics(),
-	}, nil
+	snapshot, err := layer.metricsQueue.GetMetrics(metrics.MetricsQuery{Context: request.Context, Command: metrics.MetricsCommandManagement})
+	if err != nil {
+		return GetMetricsResponse{}, err
+	}
+	operations := managementOperationsFromMetrics(snapshot.ManagementOperations)
+	workers := make([]BackgroundWorkerMetrics, 0, len(snapshot.BackgroundWorkers))
+	for _, state := range snapshot.BackgroundWorkers {
+		workers = append(workers, BackgroundWorkerMetrics{
+			ID: BackgroundWorkerID(state.ID), BasePriority: state.BasePriority, EffectivePriority: state.EffectivePriority,
+			DeferredToTail: state.DeferredToTail, RunCount: state.RunCount, CompletedUnits: state.CompletedUnits,
+			NoWorkCount: state.NoWorkCount, FailureCount: state.FailureCount, ConsecutiveFailures: state.ConsecutiveFailures,
+			TotalDuration: state.TotalDuration, LastDuration: state.LastDuration, LastRunAt: state.LastRunAt, LastError: state.LastError,
+		})
+	}
+	return GetMetricsResponse{Operations: operations, BackgroundWorkers: workers}, nil
 }

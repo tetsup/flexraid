@@ -23,24 +23,25 @@ type RmdirResponse struct{}
 // persisting a separate link-count field.
 func (layer *Orchestration) Rmdir(request RmdirRequest) (response RmdirResponse, err error) {
 	started := time.Now()
+	defer func() { layer.recordOperation("Rmdir", started, err) }()
 	group, lockErr := layer.lockNamespaceEntries(objectLockExclusive, false, namespaceLockEntry{parentID: request.ParentID, name: request.Name})
 	if lockErr != nil {
 		return response, lockErr
 	}
 	defer group.Unlock()
-	defer func() { layer.recordOperation("Rmdir", started, err) }()
-	response, err = layer.rmdirLocked(request)
+	response, err = layer.rmdirLocked(request, group)
 	if err != nil {
 		return response, err
 	}
 	parent := layer.getObject(request.ParentID)
-	if err = layer.touchDirectoryLocked(request.Context, parent, time.Now()); err != nil {
+	if err = layer.touchDirectoryLocked(request.Context, parent, time.Now(), group); err != nil {
 		return RmdirResponse{}, fmt.Errorf("update parent directory timestamps: %w", err)
 	}
 	return response, nil
 }
 
-func (layer *Orchestration) rmdirLocked(request RmdirRequest) (response RmdirResponse, err error) {
+// MetricsEventKind: orchestration-directory-entry-changed
+func (layer *Orchestration) rmdirLocked(request RmdirRequest, group *objectLockGroup) (response RmdirResponse, err error) {
 	ctx := request.Context
 	if ctx == nil {
 		ctx = context.Background()
@@ -84,13 +85,14 @@ func (layer *Orchestration) rmdirLocked(request RmdirRequest) (response RmdirRes
 	next := object.header
 	next.Deleted = true
 	next.Ctime = time.Now()
-	if err = layer.persistObjectHeader(ctx, next); err != nil {
+	if err = layer.persistObjectHeader(ctx, next, group); err != nil {
 		return response, fmt.Errorf("persist removed directory %q: %w", request.Name, err)
 	}
 
 	object.header = next
 	layer.putHeader(next.ObjectID, next)
 	delete(parent.children, request.Name)
+	layer.enqueueDirectoryEntryFact(parent, request.Name, object, false)
 	layer.enqueueDeletion(next.ObjectID)
 	return response, nil
 }

@@ -1,0 +1,69 @@
+{
+  "response": {
+    "cleanupCandidates": [
+      {
+        "method": 1,
+        "driveIndex": 0,
+        "fileCount": 2,
+        "fileBytes": 4096,
+        "reclaimableBytes": 4096
+      }
+    ],
+    "runtimeMemory": {
+      "namespaceObjectCount": 4,
+      "headerIndexEntries": 4,
+      "directoryEntryCount": 3,
+      "symlinkTargetBytes": 12,
+      "stripeCacheEntries": 2,
+      "stripeCacheDataBytes": 8192,
+      "zeroStripeRangeCount": 1,
+      "stripeCacheLockEntries": 1,
+      "deletionQueueEntries": 0,
+      "cleanupCandidateCount": 1,
+      "cleanupCandidateFileCount": 2,
+      "cleanupCandidateFileBytes": 4096,
+      "cleanupCandidateReclaimableBytes": 4096,
+      "writebackQueueEntries": 1,
+      "protectedObjectEntries": 0,
+      "initializationWarnings": 0,
+      "recoverableMissingFiles": 1,
+      "unrecoverableMissingFiles": 0
+    },
+    "operations": {
+      "Read": {
+        "successCount": 2,
+        "failureCount": 1,
+        "totalDurationNanos": 300,
+        "recent": {
+          "processedCount": 2,
+          "successCount": 1,
+          "failureCount": 1,
+          "totalDurationNanos": 200,
+          "maxDurationNanos": 150,
+          "errorTypes": {
+            "not_found": 1
+          }
+        }
+      }
+    },
+    "readErrors": {
+      "occurrenceCount": 1,
+      "uniqueObjectCount": 1,
+      "byObject": [
+        {
+          "objectID": "123e4567-e89b-42d3-a456-426614174000",
+          "occurrenceCount": 1
+        }
+      ],
+      "recent": {
+        "occurrenceCount": 1,
+        "uniqueObjectCount": 1,
+        "errorTypes": {
+          "not_found": 1
+        }
+      }
+    },
+    "recoverableMissingFileCount": 1,
+    "unrecoverableMissingFileCount": 0
+  }
+}

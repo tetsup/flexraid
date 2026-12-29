@@ -8,7 +8,7 @@ import (
 
 // touchDirectoryLocked persists mtime and ctime after a successful namespace
 // entry mutation. The caller must hold layer.mu.
-func (layer *Orchestration) touchDirectoryLocked(ctx context.Context, directory *runtimeObject, now time.Time) error {
+func (layer *Orchestration) touchDirectoryLocked(ctx context.Context, directory *runtimeObject, now time.Time, group *objectLockGroup) error {
 	if directory == nil || directory.header.Kind != objectKindDirectory {
 		return os.ErrInvalid
 	}
@@ -26,5 +26,8 @@ func (layer *Orchestration) touchDirectoryLocked(ctx context.Context, directory 
 	}
 	directory.header = next
 	layer.putHeader(next.ObjectID, next)
+	if err := layer.refreshCleanupCandidatesForObjectLocked(ctx, directory, group); err != nil && layer.logger != nil {
+		layer.logger.Error("refresh Cleanup candidate FileKeys after Directory Header update", "object_id", next.ObjectID.String(), "error", err)
+	}
 	return nil
 }

@@ -2,68 +2,15 @@ package distribution
 
 import (
 	"bytes"
-	"encoding/binary"
 	"testing"
 
 	"github.com/tetsup/flexraid/pkg/storage"
 )
 
-func TestDecodeChunk(t *testing.T) {
-	tests := []struct {
-		name    string
-		data    []byte
-		wantLen uint64
-		want    []byte
-		wantErr bool
-	}{
-		{name: "empty", data: nil, wantErr: true},
-		{name: "short length prefix", data: []byte{1, 2, 3, 4, 5, 6, 7}, wantErr: true},
-		{name: "zero length payload", data: make([]byte, 8), wantLen: 0, want: []byte{}},
-		{name: "payload", data: append(binary.BigEndian.AppendUint64(nil, 5), []byte("hello")...), wantLen: 5, want: []byte("hello")},
-		{name: "length differs from payload size", data: append(binary.BigEndian.AppendUint64(nil, 99), []byte("x")...), wantLen: 99, want: []byte("x")},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			gotLen, got, err := decodeChunk(tt.data)
-			if tt.wantErr {
-				if err == nil {
-					t.Fatal("expected error")
-				}
-				if got != nil {
-					t.Fatalf("got payload %q on error, want nil", got)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if gotLen != tt.wantLen {
-				t.Fatalf("got total length %d, want %d", gotLen, tt.wantLen)
-			}
-			if !bytes.Equal(got, tt.want) {
-				t.Fatalf("got payload %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestDecodeChunkReturnsPayloadCopy(t *testing.T) {
-	data := append(binary.BigEndian.AppendUint64(nil, 3), []byte("abc")...)
-	_, got, err := decodeChunk(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got[0] = 'x'
-	if !bytes.Equal(data[8:], []byte("abc")) {
-		t.Fatalf("decoded payload aliases input: %q", data[8:])
-	}
-}
-
 func TestCloneChunks(t *testing.T) {
 	source := map[chunkNo]chunkLocation{
-		0:          {ioIndex: 2, key: storage.FileKey{StripeVersion: 7}, data: []byte("alpha"), totalLength: 5},
-		parityFlag: {ioIndex: 3, key: storage.FileKey{StripeVersion: 8}, data: []byte("parity"), totalLength: 5},
+		0:          {ioIndex: 2, key: storage.FileKey{StripeVersion: 7}, data: []byte("alpha")},
+		parityFlag: {ioIndex: 3, key: storage.FileKey{StripeVersion: 8}, data: []byte("parity")},
 	}
 	got := cloneChunks(source)
 	if len(got) != len(source) {
@@ -74,7 +21,7 @@ func TestCloneChunks(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing chunk %v", no)
 		}
-		if actual.ioIndex != want.ioIndex || actual.key != want.key || actual.totalLength != want.totalLength || !bytes.Equal(actual.data, want.data) {
+		if actual.ioIndex != want.ioIndex || actual.key != want.key || !bytes.Equal(actual.data, want.data) {
 			t.Fatalf("chunk %v got %#v, want %#v", no, actual, want)
 		}
 	}

@@ -24,6 +24,14 @@ type LinkResponse struct {
 // Link creates a namespace entry that directly references the source File data object.
 func (layer *Orchestration) Link(request LinkRequest) (response LinkResponse, err error) {
 	started := time.Now()
+	defer func() {
+		layer.recordOperation("Link", started, err)
+		if err != nil {
+			if layer.logger != nil {
+				layer.logger.Error("namespace link creation failed", "source_id", request.SourceID.String(), "parent_id", request.ParentID.String(), "name", request.Name, "error", err)
+			}
+		}
+	}()
 	requests := []objectLockMemberRequest{{id: request.ParentID, mode: objectLockExclusive}, {id: request.SourceID, mode: objectLockShared}}
 	if source := layer.getObject(request.SourceID); source != nil {
 		source.mu.RLock()
@@ -37,25 +45,19 @@ func (layer *Orchestration) Link(request LinkRequest) (response LinkResponse, er
 		return response, lockErr
 	}
 	defer group.Unlock()
-	defer func() {
-		layer.recordOperation("Link", started, err)
-		if err != nil {
-			if layer.logger != nil {
-				layer.logger.Error("namespace link creation failed", "source_id", request.SourceID.String(), "parent_id", request.ParentID.String(), "name", request.Name, "error", err)
-			}
-		}
-	}()
+
 	response, err = layer.linkLocked(request)
 	if err != nil {
 		return response, err
 	}
 	parent := layer.getObject(request.ParentID)
-	if err = layer.touchDirectoryLocked(request.Context, parent, time.Now()); err != nil {
+	if err = layer.touchDirectoryLocked(request.Context, parent, time.Now(), group); err != nil {
 		return LinkResponse{}, fmt.Errorf("update parent directory timestamps: %w", err)
 	}
 	return response, nil
 }
 
+// MetricsEventKind: orchestration-directory-entry-changed
 func (layer *Orchestration) linkLocked(request LinkRequest) (response LinkResponse, err error) {
 	started := time.Now()
 	ctx := request.Context
@@ -151,6 +153,7 @@ func (layer *Orchestration) linkLocked(request LinkRequest) (response LinkRespon
 
 	newLink := &runtimeObject{header: linkHeader, stripe0Cache: stripe0Cache, file: file}
 	parent.children[request.Name] = newLink
+	layer.enqueueDirectoryEntryFact(parent, request.Name, newLink, true)
 	layer.putObject(linkID, newLink)
 	layer.putHeader(linkID, linkHeader)
 	file.linkCount++
@@ -174,6 +177,6 @@ func (layer *Orchestration) persistHeaderUpdateLocked(ctx context.Context, file 
 	if err := layer.stageHeaderUpdateLocked(ctx, file, next); err != nil {
 		return err
 	}
-	_, err := layer.persistDirtyStripesLocked(ctx, file)
+	_, err := layer.persistDirtyStripesLocked(ctx, file, false, nil)
 	return err
 }

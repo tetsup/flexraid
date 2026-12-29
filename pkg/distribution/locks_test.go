@@ -2,7 +2,6 @@ package distribution
 
 import (
 	"runtime"
-	"sync"
 	"testing"
 	"time"
 
@@ -11,7 +10,7 @@ import (
 )
 
 func TestStripeLockAllowsConcurrentReadsAndExcludesWrite(t *testing.T) {
-	layer := &Distribution{stripeLocks: make(map[stripeIDKey]*sync.RWMutex)}
+	layer := &Distribution{stripeLocks: make(map[stripeIDKey]*stripeLockEntry)}
 	key := stripeIDKey{objectID: shared.ObjectID{1}, stripeID: 7}
 	unlockRead1, unlockMap := layer.lockStripe(key, false)
 	unlockMap()
@@ -86,7 +85,7 @@ func TestVersionLockAllowsConcurrentReadsAndExcludesWrite(t *testing.T) {
 }
 
 func TestStripeLocksAreIndependentAcrossResources(t *testing.T) {
-	layer := &Distribution{stripeLocks: make(map[stripeIDKey]*sync.RWMutex)}
+	layer := &Distribution{stripeLocks: make(map[stripeIDKey]*stripeLockEntry)}
 	first := stripeIDKey{objectID: shared.ObjectID{1}, stripeID: 1}
 	secondStripe := stripeIDKey{objectID: shared.ObjectID{1}, stripeID: 2}
 	secondObject := stripeIDKey{objectID: shared.ObjectID{2}, stripeID: 1}
@@ -114,7 +113,7 @@ func TestStripeLocksAreIndependentAcrossResources(t *testing.T) {
 }
 
 func TestStripeLockWaitDoesNotRetainMapMutex(t *testing.T) {
-	layer := &Distribution{stripeLocks: make(map[stripeIDKey]*sync.RWMutex)}
+	layer := &Distribution{stripeLocks: make(map[stripeIDKey]*stripeLockEntry)}
 	key := stripeIDKey{objectID: shared.ObjectID{1}, stripeID: 4}
 	unlockHeld, unlockMap := layer.lockStripe(key, true)
 	unlockMap()
@@ -273,5 +272,60 @@ func TestVersionLockEntryIsRetainedForWaitersAndRemovedAfterLastRelease(t *testi
 	layer.mapMu.RUnlock()
 	if exists {
 		t.Fatal("Version lock entry remained after its final holder released")
+	}
+}
+
+func TestStripeLockEntryIsRetainedForWaitersAndRemovedAfterLastUnlock(t *testing.T) {
+	layer := &Distribution{stripeLocks: make(map[stripeIDKey]*stripeLockEntry)}
+	key := stripeIDKey{objectID: shared.ObjectID{1}, stripeID: 17}
+	heldUnlock, heldMapUnlock := layer.lockStripe(key, true)
+	heldMapUnlock()
+	waiterAcquired := make(chan func(), 1)
+	go func() {
+		unlock, unlockMap := layer.lockStripe(key, false)
+		unlockMap()
+		waiterAcquired <- unlock
+	}()
+
+	deadline := time.Now().Add(time.Second)
+	for {
+		layer.mapMu.RLock()
+		entry := layer.stripeLocks[key]
+		refs := uint64(0)
+		if entry != nil {
+			refs = entry.refs
+		}
+		layer.mapMu.RUnlock()
+		if refs == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			heldUnlock()
+			t.Fatalf("waiting Stripe lock did not retain its entry; refs=%d", refs)
+		}
+		runtime.Gosched()
+	}
+
+	heldUnlock()
+	var waiterUnlock func()
+	select {
+	case waiterUnlock = <-waiterAcquired:
+	case <-time.After(time.Second):
+		t.Fatal("waiting Stripe lock did not acquire after Unlock")
+	}
+	layer.mapMu.RLock()
+	entry := layer.stripeLocks[key]
+	if entry == nil || entry.refs != 1 {
+		layer.mapMu.RUnlock()
+		t.Fatalf("Stripe lock after first Unlock = %v, want one waiter reference", entry)
+	}
+	layer.mapMu.RUnlock()
+
+	waiterUnlock()
+	layer.mapMu.RLock()
+	_, exists := layer.stripeLocks[key]
+	layer.mapMu.RUnlock()
+	if exists {
+		t.Fatal("Stripe lock entry remained after its reference count reached zero")
 	}
 }

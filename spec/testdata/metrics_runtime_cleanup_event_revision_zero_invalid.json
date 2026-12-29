@@ -1,0 +1,18 @@
+{
+  "event": {
+    "eventKind": "orchestration-cleanup-candidate-file-changed",
+    "mutationID": "cleanup-candidate-file-changed",
+    "sourceID": "cleanup-candidates",
+    "fileKey": {
+      "objectID": "123e4567-e89b-42d3-a456-426614174000",
+      "stripeVersion": 1,
+      "layoutID": "M2D1",
+      "stripeID": 7
+    },
+    "driveIndex": 0,
+    "method": 1,
+    "sizeBytes": 4096,
+    "present": true,
+    "revision": 0
+  }
+}

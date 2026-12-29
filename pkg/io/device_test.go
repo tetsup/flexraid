@@ -5,6 +5,9 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/tetsup/flexraid/pkg/metrics"
+	"github.com/tetsup/flexraid/pkg/shared"
 )
 
 func TestDeviceRefreshDuePerObservation(t *testing.T) {
@@ -385,5 +388,68 @@ func TestInitializeDeviceProbeFailureDoesNotPublishDevice(t *testing.T) {
 	}
 	if layer.device != nil {
 		t.Fatal("failed probe published a device state")
+	}
+}
+
+type deviceObservationLockCheckingPublisher struct {
+	layer    *IO
+	delegate metrics.Publisher
+	failed   bool
+}
+
+func (publisher *deviceObservationLockCheckingPublisher) Publish(ctx context.Context, event metrics.Event) error {
+	if !publisher.layer.metricsMu.TryLock() {
+		publisher.failed = true
+	} else {
+		publisher.layer.metricsMu.Unlock()
+	}
+	if publisher.layer.device != nil {
+		if !publisher.layer.device.mu.TryLock() {
+			publisher.failed = true
+		} else {
+			publisher.layer.device.mu.Unlock()
+		}
+	}
+	return publisher.delegate.Publish(ctx, event)
+}
+
+func TestInitializeDevicePublishesMetricsObservation(t *testing.T) {
+	layer := New(NewRequest{Root: t.TempDir()}).Layer
+	inventory := metrics.NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	queue, err := metrics.NewEventQueue(inventory, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go queue.Run(context.Background())
+	t.Cleanup(func() {
+		queue.Close()
+		if err := queue.Wait(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	publisher := &deviceObservationLockCheckingPublisher{layer: layer, delegate: queue}
+	layer.SetMetricsPublisher(publisher, "wwn-observed")
+	layer.deviceProbe = func(context.Context, DeviceConfig) (DeviceStatus, error) {
+		return DeviceStatus{WWN: "wwn-observed", DeviceStatusAvailable: true, DeviceIdentityAvailable: true, Capacity: shared.Capacity{TotalBytes: 4096, FreeBytes: 2048, AvailableBytes: 1024}, CapacityAvailable: true, Capabilities: DeviceCapabilities{SMARTHealthProbeAvailable: true, TemperatureProbeAvailable: true}, SMARTHealth: DeviceValue[string]{Value: "passed", State: ObservationSupported, Source: "probe"}}, nil
+	}
+	if _, err := layer.InitializeDevice(InitializeDeviceRequest{Context: context.Background(), Config: DeviceConfig{Root: layer.RootPath(), Mountpoint: t.TempDir(), WWN: "wwn-observed"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := queue.WaitIdle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := queue.GetMetrics(metrics.MetricsQuery{Context: context.Background(), Command: metrics.MetricsCommandDetailedStatus, DriveIDs: []string{"wwn-observed"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := snapshot.DriveObservations["wwn-observed"]
+	if !ok || !got.CapacityAvailable || got.Capacity.AvailableBytes != 1024 || got.SMARTHealth.Value != "passed" || got.SMARTHealth.State != metrics.DeviceObservationSupported || !got.SMARTHealthProbeAvailable || !got.TemperatureProbeAvailable {
+		t.Fatalf("Metrics device observation = %+v (present=%t)", got, ok)
+	}
+	if publisher.failed {
+		t.Fatal("Device observation event was published while IO state or publisher lock was held")
 	}
 }

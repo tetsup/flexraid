@@ -25,12 +25,12 @@ type ReadLinkResponse struct {
 // The target is loaded during initialization, so this operation performs no I/O.
 func (layer *Orchestration) ReadLink(request ReadLinkRequest) (response ReadLinkResponse, err error) {
 	started := time.Now()
+	defer func() { layer.recordOperation("ReadLink", started, err) }()
 	group, lockErr := layer.lockObjects(objectLockMemberRequest{id: request.ObjectID, mode: objectLockShared})
 	if lockErr != nil {
 		return response, lockErr
 	}
 	defer group.Unlock()
-	defer func() { layer.recordOperation("ReadLink", started, err) }()
 	return layer.readLinkLocked(request)
 }
 

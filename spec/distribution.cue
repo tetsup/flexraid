@@ -36,8 +36,9 @@ import "list"
 })
 
 // #ChunkStructure describes one physical Chunk. Role and index are the
-// LayoutID components. payloadSize measures the Chunk payload; its byte-level
-// on-disk encoding is intentionally outside this state model.
+// LayoutID components. The physical file contains only raw Chunk payload bytes;
+// payloadSize is therefore the complete physical file size. Per-Chunk framing
+// or a repeated logical Stripe length is not part of the on-disk format.
 // [ChunkStructure]
 #ChunkStructure: close({
 	role:        "data" | "parity"
@@ -49,7 +50,8 @@ import "list"
 #VersionData: close({
 	layout:    #PhysicalLayout
 	chunkSize: int & >0
-	// Logical Stripe payload length before redundancy encoding.
+	// Logical Stripe payload length derived from the Stripe 0 Header and layout;
+	// this is not stored in any physical Chunk.
 	dataLength: int & >=0
 	chunks: [#ChunkStructure, ...#ChunkStructure]
 })

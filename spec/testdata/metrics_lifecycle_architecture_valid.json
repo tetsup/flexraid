@@ -1,0 +1,109 @@
+{
+  "architecture": {
+    "controlToMetrics": {
+      "controlOwnsAuthoritativeState": true,
+      "metricsOwnsEventsAndDiagnosticState": true,
+      "controlWaitsForAggregation": false,
+      "controlWaitsForMetricsAggregationLock": false,
+      "eventPublicationIsNonBlocking": true,
+      "eventLossIsSilent": false,
+      "eventHasStableIdentityAndRevision": true,
+      "controlReadsMetricsForCorrectnessDecisions": false,
+      "eventPayloadCapturedBeforeControlUnlock": true,
+      "eventPublicationOccursAfterControlUnlock": true
+    },
+    "metrics": {
+      "queueOwner": "Metrics",
+      "aggregationOwner": "Metrics",
+      "queueSynchronizationDomain": "MetricsEventQueue",
+      "aggregationSynchronizationDomain": "MetricsAggregation",
+      "queueAndAggregationLocksIndependent": true,
+      "aggregatorAcquiresControlLocks": false,
+      "aggregationMode": "Asynchronous",
+      "eventIdentityIsIdempotent": true,
+      "globalRevisionIsMonotonic": true,
+      "readersObservePartialAggregation": false,
+      "aggregateUpdateMode": "EagerDelta",
+      "readMode": "LockedAggregateRead",
+      "getMetricsComplexity": "O(1)",
+      "getMetricsTriggersAggregation": false,
+      "lazyEvaluationAllowed": false,
+      "getMetricsReadLock": "RLock",
+      "reducerWriteLock": "Lock",
+      "lockHoldWork": "BoundedDeltaOnly",
+      "initializationMayTraverse": true,
+      "queueImplementation": "UnboundedFIFO",
+      "queueConsumerCount": 1,
+      "publishCompletion": "AcceptedIntoQueue",
+      "eventRevisionAssignedBy": "Reducer",
+      "acceptedEventsDrainedOnClose": true,
+      "reducerErrorsAreReported": true,
+      "sourceStateLockHeldDuringPublish": false,
+      "eventPayloadCapturedBeforeUnlock": true,
+      "publisherCriticalSection": "QueueAppendOnly",
+      "sourceMutationOrderPreserved": true
+    },
+    "managementRead": {
+      "consumer": "Management",
+      "provider": "Metrics.GetMetrics",
+      "access": "ReadOnly",
+      "readsIntermediateAggregates": false,
+      "readsEventQueue": false,
+      "waitsForMetricsLock": true,
+      "waitsForAggregation": false,
+      "staleOrUnavailableAs": "Unknown",
+      "healthStates": [
+        "Healthy",
+        "Degraded",
+        "Critical",
+        "Unknown"
+      ]
+    },
+    "maintenance": {
+      "allowedLifecyclePhase": "Maintenance",
+      "requiresOrdinaryWorkDrained": true,
+      "mode": "Synchronous",
+      "mayInspectAuthoritativeControlState": true,
+      "mayChangeControlState": false,
+      "completionDeterminesRecoveryPolicy": false,
+      "recoveryApproval": "DefinedBySeparateContract"
+    },
+    "lifecycle": {
+      "lifecycleOwner": "Management",
+      "healthObservation": {
+        "consumer": "Management",
+        "provider": "Metrics.GetMetrics",
+        "access": "ReadOnly",
+        "readsIntermediateAggregates": false,
+        "readsEventQueue": false,
+        "waitsForMetricsLock": true,
+        "waitsForAggregation": false,
+        "staleOrUnavailableAs": "Unknown",
+        "healthStates": [
+          "Healthy",
+          "Degraded",
+          "Critical",
+          "Unknown"
+        ]
+      },
+      "healthCanMutateLifecycleDirectly": false,
+      "managementAppliesLifecyclePolicy": true,
+      "maintenanceDiagnosis": {
+        "allowedLifecyclePhase": "Maintenance",
+        "requiresOrdinaryWorkDrained": true,
+        "mode": "Synchronous",
+        "mayInspectAuthoritativeControlState": true,
+        "mayChangeControlState": false,
+        "completionDeterminesRecoveryPolicy": false,
+        "recoveryApproval": "DefinedBySeparateContract"
+      },
+      "recoveryConditions": "DefinedSeparately",
+      "maintenanceEntryTransition": {
+        "from": "Draining",
+        "to": "Maintenance",
+        "trigger": "ActiveWorkDrained"
+      },
+      "healthStateIsLifecyclePhase": false
+    }
+  }
+}

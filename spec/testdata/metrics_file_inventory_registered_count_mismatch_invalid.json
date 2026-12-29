@@ -1,0 +1,20 @@
+{
+  "snapshot": {
+    "sourceRevision": 45,
+    "complete": true,
+    "stripes": [
+      {
+        "objectID": "123e4567-e89b-42d3-a456-426614174000",
+        "stripeID": 0,
+        "registeredPhysicalFileCount": 2,
+        "registeredPhysicalFileKeys": [
+          "file-key-a"
+        ],
+        "confirmedMissingFileCount": 0,
+        "confirmedMissingFileKeys": [],
+        "recoverableMissing": false,
+        "unrecoverableMissing": false
+      }
+    ]
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "event": {
+    "eventKind": "orchestration-initialization-warning-changed",
+    "mutationID": "initialization-warning-changed",
+    "objectID": "123e4567-e89b-42d3-a456-426614174011",
+    "reason": "",
+    "present": true
+  }
+}

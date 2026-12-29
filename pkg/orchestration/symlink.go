@@ -28,16 +28,19 @@ type SymlinkResponse struct {
 // namespace entry only after all target-data stripes have been persisted.
 func (layer *Orchestration) Symlink(request SymlinkRequest) (response SymlinkResponse, err error) {
 	started := time.Now()
+	defer func() { layer.recordOperation("Symlink", started, err) }()
 	group, lockErr := layer.lockObjects(objectLockMemberRequest{id: request.ParentID, mode: objectLockExclusive})
 	if lockErr != nil {
 		return response, lockErr
 	}
 	defer group.Unlock()
-	defer func() { layer.recordOperation("Symlink", started, err) }()
-	return layer.symlinkLocked(request)
+	return layer.symlinkLocked(request, group)
 }
 
-func (layer *Orchestration) symlinkLocked(request SymlinkRequest) (response SymlinkResponse, err error) {
+// MetricsMutation: symlink-target-changed
+// MetricsEventKind: orchestration-symlink-target-changed
+// MetricsEventKind: orchestration-directory-entry-changed
+func (layer *Orchestration) symlinkLocked(request SymlinkRequest, group *objectLockGroup) (response SymlinkResponse, err error) {
 	started := time.Now()
 	ctx := request.Context
 	if ctx == nil {
@@ -107,11 +110,13 @@ func (layer *Orchestration) symlinkLocked(request SymlinkRequest) (response Syml
 	}
 
 	object := &runtimeObject{header: objectHeader, stripe0Cache: stripe0Cache, linkTarget: request.Target, linkTargetLoaded: true}
-	if err = layer.touchDirectoryLocked(ctx, parent, now); err != nil {
+	if err = layer.touchDirectoryLocked(ctx, parent, now, group); err != nil {
 		return response, fmt.Errorf("update parent directory timestamps: %w", err)
 	}
 	parent.children[request.Name] = object
+	layer.enqueueDirectoryEntryFact(parent, request.Name, object, true)
 	layer.putObject(objectID, object)
 	layer.putHeader(objectID, objectHeader)
+	layer.enqueueSymlinkTargetFact(objectID, uint64(len(request.Target)), true)
 	return SymlinkResponse{ObjectID: objectID}, nil
 }

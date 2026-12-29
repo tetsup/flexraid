@@ -51,12 +51,12 @@ type InspectNamespaceResponse struct {
 // call with filesystem operations so the returned object graph is consistent.
 func (layer *Orchestration) InspectNamespace(request InspectNamespaceRequest) (response InspectNamespaceResponse, err error) {
 	started := time.Now()
+	defer func() { layer.recordOperation("InspectNamespace", started, err) }()
 	group, lockErr := layer.lockAllObjects(objectLockShared)
 	if lockErr != nil {
 		return response, lockErr
 	}
 	defer group.Unlock()
-	defer func() { layer.recordOperation("InspectNamespace", started, err) }()
 	if request.Context == nil {
 		return InspectNamespaceResponse{}, fmt.Errorf("context is required")
 	}

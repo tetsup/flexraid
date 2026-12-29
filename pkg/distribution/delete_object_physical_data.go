@@ -5,32 +5,34 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/shared"
 )
 
-// deleteObjectPhysicalData owns the Version locks for one Object deletion.
-// It retains them across physical deletion, per-file index updates, and the
-// final removal of all remaining Distribution metadata for the Object.
+// deleteObjectPhysicalData deletes the supplied locations while holding only
+// their single Stripe Version lock. The caller supplies one Version key.
 func (d *Distribution) deleteObjectPhysicalData(ctx context.Context, objectID shared.ObjectID, work []objectDeleteLocation, versionKeys []versionIDKey) (int, error) {
 	sort.Slice(versionKeys, func(i, j int) bool {
 		left, right := versionKeys[i], versionKeys[j]
-		if left.objectID != right.objectID {
-			return left.objectID.String() < right.objectID.String()
-		}
 		if left.stripeID != right.stripeID {
 			return left.stripeID < right.stripeID
 		}
 		return left.version < right.version
 	})
-	versionUnlocks := make([]func(), 0, len(versionKeys))
-	defer func() {
-		for index := len(versionUnlocks) - 1; index >= 0; index-- {
-			versionUnlocks[index]()
-		}
-	}()
-	for _, key := range versionKeys {
-		versionUnlocks = append(versionUnlocks, d.lockVersion(key.stripeIDKey, key.version, true))
+	if len(versionKeys) > 1 {
+		return 0, fmt.Errorf("Object cleanup unit contains %d Stripe Versions; want exactly one", len(versionKeys))
 	}
+	var unlock func()
+	if len(versionKeys) == 1 {
+		key := versionKeys[0]
+		unlock = d.lockVersion(key.stripeIDKey, key.version, true)
+	}
+	defer func() {
+		if unlock != nil {
+			unlock()
+		}
+		d.publishObjectMetrics()
+	}()
 
 	deletedFiles := 0
 	for _, item := range work {
@@ -45,17 +47,50 @@ func (d *Distribution) deleteObjectPhysicalData(ctx context.Context, objectID sh
 			deletedFiles++
 		}
 	}
+	return deletedFiles, nil
+}
 
+func (d *Distribution) hasObjectDeleteLocations(objectID shared.ObjectID) bool {
+	d.mapMu.RLock()
+	defer d.mapMu.RUnlock()
+	return len(d.objects[objectID]) != 0 || len(d.versionKeysByObject[objectID]) != 0 || len(d.orphans[objectID]) != 0
+}
+
+// finalizeDeletedObject releases non-file metadata only after every physical
+// location for the Object has been removed by version-scoped work units.
+func (d *Distribution) finalizeDeletedObject(objectID shared.ObjectID) {
 	d.mapMu.Lock()
+	if _, exists := d.objects[objectID]; exists {
+		d.enqueueMetricsEvents(metrics.DistributionObjectIndexChanged{ObjectID: objectID, Present: false})
+	}
+	for stripeID, stripe := range d.objects[objectID] {
+		for chunk, location := range stripe.chunks {
+			d.enqueueChunkCacheResidency(objectID, stripeID, stripe.version, chunk, metrics.DistributionChunkCacheCurrent, location, false)
+		}
+		d.enqueueMetricsEvents(metrics.DistributionCurrentStripeChanged{ObjectID: objectID, StripeID: stripeID, Present: false})
+		d.enqueueStripeState(objectID, stripeID, stripe, false)
+	}
 	delete(d.objects, objectID)
 	delete(d.watermarks, objectID)
 	delete(d.failedObjects, objectID)
-	for key := range d.versions {
-		if key.objectID == objectID {
-			delete(d.versions, key)
+	stripeKeys := make(map[stripeIDKey]struct{})
+	for versionKey := range d.versionKeysByObject[objectID] {
+		stripeKeys[versionKey.stripeIDKey] = struct{}{}
+		if version := d.versions[versionKey.stripeIDKey][versionKey.version]; version != nil {
+			for chunk, location := range version.chunks {
+				d.enqueueChunkCacheResidency(objectID, versionKey.stripeID, versionKey.version, chunk, metrics.DistributionChunkCacheVersion, location, false)
+			}
+			d.enqueueVersionState(objectID, versionKey.stripeID, versionKey.version, version, false)
+			d.enqueueMetricsEvents(metrics.DistributionVersionMembershipChanged{ObjectID: objectID, StripeID: versionKey.stripeID, Version: versionKey.version, Present: false})
 		}
+	}
+	for key := range stripeKeys {
+		delete(d.versions, key)
+	}
+	delete(d.versionKeysByObject, objectID)
+	for _, location := range d.orphans[objectID] {
+		d.enqueueMetricsEvents(metrics.DistributionOrphanChanged{FileKey: location.key, DriveIndex: location.ioIndex, Present: false})
 	}
 	delete(d.orphans, objectID)
 	d.mapMu.Unlock()
-	return deletedFiles, nil
 }

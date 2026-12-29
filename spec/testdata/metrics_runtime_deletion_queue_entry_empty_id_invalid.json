@@ -1,0 +1,8 @@
+{
+  "event": {
+    "eventKind": "orchestration-deletion-queue-entry-changed",
+    "mutationID": "deletion-queue-entry-changed",
+    "objectID": "",
+    "present": true
+  }
+}

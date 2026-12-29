@@ -15,11 +15,11 @@
       },
       {
         "package": "pkg/distribution",
-        "name": "Distribution.GetCapacity"
+        "name": "Distribution.DeleteObjectVersion"
       },
       {
         "package": "pkg/distribution",
-        "name": "Distribution.GetMetrics"
+        "name": "Distribution.GetCapacity"
       },
       {
         "package": "pkg/distribution",
@@ -36,6 +36,10 @@
       {
         "package": "pkg/distribution",
         "name": "Distribution.ListStripeInfos"
+      },
+      {
+        "package": "pkg/distribution",
+        "name": "Distribution.NextObjectDeleteVersion"
       },
       {
         "package": "pkg/distribution",
@@ -100,10 +104,6 @@
       {
         "package": "pkg/io",
         "name": "IO.GetDeviceStatus"
-      },
-      {
-        "package": "pkg/io",
-        "name": "IO.GetMetrics"
       },
       {
         "package": "pkg/io",
@@ -502,6 +502,10 @@
         "name": "ValidateDriveMappings"
       },
       {
+        "package": "pkg/metrics",
+        "name": "EventQueue.GetMetrics"
+      },
+      {
         "package": "pkg/orchestration",
         "name": "CreateRoot"
       },
@@ -532,10 +536,6 @@
       {
         "package": "pkg/orchestration",
         "name": "Orchestration.GetAttr"
-      },
-      {
-        "package": "pkg/orchestration",
-        "name": "Orchestration.GetMetrics"
       },
       {
         "package": "pkg/orchestration",

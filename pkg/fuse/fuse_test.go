@@ -304,6 +304,13 @@ func TestStatfsMapsMaximumNameLength(t *testing.T) {
 	}
 }
 
+func TestToErrnoMapsCorruptedDataToIOError(t *testing.T) {
+	err := fmt.Errorf("read stripe: %w", distribution.ErrDataCorrupted)
+	if got := toErrno(err); got != syscall.EIO {
+		t.Fatalf("toErrno(ErrDataCorrupted) = %v, want EIO", got)
+	}
+}
+
 func TestToErrnoMapsCanceledRequestsToInterrupted(t *testing.T) {
 	if got := toErrno(context.Canceled); got != syscall.EINTR {
 		t.Fatalf("toErrno(context.Canceled) = %v, want EINTR", got)

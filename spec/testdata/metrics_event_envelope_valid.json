@@ -1,0 +1,12 @@
+{
+  "envelope": {
+    "id": "metrics-event-1",
+    "baseRevision": 4,
+    "targetRevision": 5,
+    "event": {
+      "eventKind": "orchestration-object-membership-changed",
+      "objectID": "123e4567-e89b-42d3-a456-426614174000",
+      "present": true
+    }
+  }
+}

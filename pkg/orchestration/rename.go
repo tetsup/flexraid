@@ -30,11 +30,6 @@ type RenameResponse struct {
 // and are not crash-atomic across multiple objects.
 func (layer *Orchestration) Rename(request RenameRequest) (response RenameResponse, err error) {
 	started := time.Now()
-	group, lockErr := layer.lockRenameEntries(request.SourceParentID, request.SourceName, request.DestinationParentID, request.DestinationName)
-	if lockErr != nil {
-		return response, lockErr
-	}
-	defer group.Unlock()
 	defer func() {
 		layer.recordOperation("Rename", started, err)
 		if err != nil {
@@ -43,25 +38,32 @@ func (layer *Orchestration) Rename(request RenameRequest) (response RenameRespon
 			}
 		}
 	}()
-	response, err = layer.renameLocked(request)
+	group, lockErr := layer.lockRenameEntries(request.SourceParentID, request.SourceName, request.DestinationParentID, request.DestinationName)
+	if lockErr != nil {
+		return response, lockErr
+	}
+	defer group.Unlock()
+
+	response, err = layer.renameLocked(request, group)
 	if err != nil || !response.Changed {
 		return response, err
 	}
 	now := time.Now()
 	sourceParent := layer.getObject(request.SourceParentID)
 	destinationParent := layer.getObject(request.DestinationParentID)
-	if err = layer.touchDirectoryLocked(request.Context, sourceParent, now); err != nil {
+	if err = layer.touchDirectoryLocked(request.Context, sourceParent, now, group); err != nil {
 		return RenameResponse{}, fmt.Errorf("update source parent directory timestamps: %w", err)
 	}
 	if destinationParent != sourceParent {
-		if err = layer.touchDirectoryLocked(request.Context, destinationParent, now); err != nil {
+		if err = layer.touchDirectoryLocked(request.Context, destinationParent, now, group); err != nil {
 			return RenameResponse{}, fmt.Errorf("update destination parent directory timestamps: %w", err)
 		}
 	}
 	return response, nil
 }
 
-func (layer *Orchestration) renameLocked(request RenameRequest) (response RenameResponse, err error) {
+// MetricsEventKind: orchestration-directory-entry-changed
+func (layer *Orchestration) renameLocked(request RenameRequest, group *objectLockGroup) (response RenameResponse, err error) {
 	ctx := request.Context
 	if ctx == nil {
 		ctx = context.Background()
@@ -129,7 +131,7 @@ func (layer *Orchestration) renameLocked(request RenameRequest) (response Rename
 	// unlink fails, both names remain available.
 	if source.header.Kind == objectKindFile || source.header.Kind == objectKindHardLink {
 		if destinationExists {
-			if err = layer.removeRenameDestination(ctx, destinationParent, destination); err != nil {
+			if err = layer.removeRenameDestination(ctx, destinationParent, destination, group); err != nil {
 				return response, fmt.Errorf("remove rename destination: %w", err)
 			}
 		}
@@ -141,7 +143,7 @@ func (layer *Orchestration) renameLocked(request RenameRequest) (response Rename
 		}
 		if _, err = layer.unlinkLocked(UnlinkRequest{
 			Context: ctx, ParentID: request.SourceParentID, Name: request.SourceName,
-		}); err != nil {
+		}, group); err != nil {
 			return response, fmt.Errorf("unlink rename source after destination link: %w", err)
 		}
 		response.Changed = true
@@ -151,7 +153,7 @@ func (layer *Orchestration) renameLocked(request RenameRequest) (response Rename
 	// Directly move namespace-only objects (directories and symlinks).
 	// Their metadata does not have a shareable file data object.
 	if destinationExists {
-		if err = layer.removeRenameDestination(ctx, destinationParent, destination); err != nil {
+		if err = layer.removeRenameDestination(ctx, destinationParent, destination, group); err != nil {
 			return response, fmt.Errorf("remove rename destination: %w", err)
 		}
 	}
@@ -168,11 +170,12 @@ func (layer *Orchestration) renameLocked(request RenameRequest) (response Rename
 	next.ParentID = &parentID
 	next.Name = request.DestinationName
 	next.Ctime = time.Now()
-	if err = layer.persistObjectHeader(ctx, next); err != nil {
+	if err = layer.persistObjectHeader(ctx, next, group); err != nil {
 		return response, fmt.Errorf("persist renamed object: %w", err)
 	}
 
 	delete(sourceParent.children, request.SourceName)
+	layer.enqueueDirectoryEntryFact(sourceParent, request.SourceName, source, false)
 	source.header = next
 	layer.putHeader(next.ObjectID, next)
 	if source.file != nil && next.Kind == objectKindFile {
@@ -182,6 +185,7 @@ func (layer *Orchestration) renameLocked(request RenameRequest) (response Rename
 		destinationParent.children = make(map[string]*runtimeObject)
 	}
 	destinationParent.children[request.DestinationName] = source
+	layer.enqueueDirectoryEntryFact(destinationParent, request.DestinationName, source, true)
 	response.Changed = true
 	return response, nil
 }
@@ -231,7 +235,7 @@ func (layer *Orchestration) validateRenameReplacement(source, destination *runti
 
 // removeRenameDestination unpublishes and logically removes the destination
 // entry using the same kind-specific lifecycle rules as Unlink.
-func (layer *Orchestration) removeRenameDestination(ctx context.Context, parent, object *runtimeObject) error {
+func (layer *Orchestration) removeRenameDestination(ctx context.Context, parent, object *runtimeObject, group *objectLockGroup) error {
 	if object.file != nil {
 		object.file.mu.Lock()
 		defer object.file.mu.Unlock()
@@ -239,21 +243,22 @@ func (layer *Orchestration) removeRenameDestination(ctx context.Context, parent,
 
 	switch object.header.Kind {
 	case objectKindFile:
-		return layer.unlinkFile(ctx, parent, object)
+		return layer.unlinkFile(ctx, parent, object, group)
 	case objectKindSymlink:
-		return layer.unlinkSymlink(ctx, parent, object)
+		return layer.unlinkSymlink(ctx, parent, object, group)
 	case objectKindHardLink:
-		return layer.unlinkHardLink(ctx, parent, object)
+		return layer.unlinkHardLink(ctx, parent, object, group)
 	case objectKindDirectory:
 		next := object.header
 		next.Deleted = true
 		next.Ctime = time.Now()
-		if err := layer.persistObjectHeader(ctx, next); err != nil {
+		if err := layer.persistObjectHeader(ctx, next, group); err != nil {
 			return err
 		}
 		object.header = next
 		layer.putHeader(next.ObjectID, next)
 		delete(parent.children, next.Name)
+		layer.enqueueDirectoryEntryFact(parent, object.header.Name, object, false)
 		layer.enqueueDeletion(next.ObjectID)
 		return nil
 	default:

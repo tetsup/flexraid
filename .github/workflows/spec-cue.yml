@@ -6,7 +6,9 @@ on:
       - main
     paths:
       - "spec/**"
-      - ".github/workflows/cue.yml"
+      - "pkg/orchestration/**"
+      - "AGENTS.md"
+      - ".github/workflows/spec-cue.yml"
   workflow_dispatch:
 
 permissions:
@@ -37,3 +39,6 @@ jobs:
 
       - name: Validate valid and invalid fixtures
         run: bash spec/test.sh
+
+      - name: Verify Metrics CUE-to-Go traceability
+        run: bash spec/check-metrics-links.sh

@@ -30,12 +30,12 @@ type StatFsResponse struct {
 // newly placed using the configured Mirror and Parity layouts.
 func (layer *Orchestration) StatFs(request StatFsRequest) (response StatFsResponse, err error) {
 	started := time.Now()
+	defer func() { layer.recordOperation("StatFs", started, err) }()
 	group, lockErr := layer.lockAllObjects(objectLockShared)
 	if lockErr != nil {
 		return response, lockErr
 	}
 	defer group.Unlock()
-	defer func() { layer.recordOperation("StatFs", started, err) }()
 	return layer.statFsLocked(request)
 }
 

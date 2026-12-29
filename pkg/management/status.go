@@ -7,6 +7,7 @@ import (
 
 	"github.com/tetsup/flexraid/pkg/distribution"
 	physicalio "github.com/tetsup/flexraid/pkg/io"
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/orchestration"
 	"github.com/tetsup/flexraid/pkg/shared"
 )
@@ -149,22 +150,26 @@ func (layer *Management) GetStatus(request GetStatusRequest) (response GetStatus
 		return GetStatusResponse{Lifecycle: phase}, nil
 	}
 	_, distributionLayer, _, backgroundProcessesStarted := layer.stateSnapshot()
+	if layer.metricsQueue == nil {
+		return GetStatusResponse{}, fmt.Errorf("Management Metrics reducer is not initialized")
+	}
+	metricsSnapshot, operationErr := layer.metricsQueue.GetMetrics(metrics.MetricsQuery{Context: request.Context, Command: metrics.MetricsCommandStatus})
+	if operationErr != nil {
+		return GetStatusResponse{}, operationErr
+	}
+	operations := managementOperationsFromMetrics(metricsSnapshot.ManagementOperations)
+	distributionSnapshot := distribution.GetMetricsResponse{IntegrityErrorCount: metricsSnapshot.IntegrityErrorCount, RecoveryFailureCount: metricsSnapshot.RecoveryFailureCount}
 	result := statusFromMetrics(phase, distribution.GetMetricsResponse{})
-	result.Operations = layer.metrics.snapshot()
+	result.Operations = operations
 	if distributionLayer == nil {
 		result.DistributionError = "Distribution layer is not initialized"
 	} else {
-		metrics, metricsErr := distributionLayer.GetMetrics(distribution.GetMetricsRequest{Context: request.Context, SummaryOnly: true})
-		if metricsErr != nil {
-			result.DistributionError = metricsErr.Error()
-		} else {
-			result.DistributionAvailable = true
-			result.IntegrityErrorCount = metrics.IntegrityErrorCount
-			result.RecoveryFailureCount = metrics.RecoveryFailureCount
-			result = statusFromMetrics(phase, metrics)
-			result.Operations = layer.metrics.snapshot()
-			result.DistributionAvailable = true
-		}
+		result.DistributionAvailable = true
+		result.IntegrityErrorCount = distributionSnapshot.IntegrityErrorCount
+		result.RecoveryFailureCount = distributionSnapshot.RecoveryFailureCount
+		result = statusFromMetrics(phase, distributionSnapshot)
+		result.Operations = operations
+		result.DistributionAvailable = true
 	}
 	result.CleanupWorkersStarted = backgroundProcessesStarted && !layer.disableCleanupWorker
 	if phase == LifecycleReady && ((!result.CleanupWorkersStarted && !layer.disableCleanupWorker) || !result.DistributionAvailable) {
@@ -185,19 +190,23 @@ func (layer *Management) GetDetailedStatus(request GetDetailedStatusRequest) (re
 		return GetDetailedStatusResponse{}, err
 	}
 	orchestrationLayer, distributionLayer, ios, backgroundProcessesStarted := layer.stateSnapshot()
-	result := GetDetailedStatusResponse{CollectedAt: time.Now(), Drives: make([]DriveMonitoringStatus, 0, len(layer.driveOrder)), Operations: layer.metrics.snapshot()}
+	if layer.metricsQueue == nil {
+		return GetDetailedStatusResponse{}, fmt.Errorf("Management Metrics reducer is not initialized")
+	}
+	metricsSnapshot, operationErr := layer.metricsQueue.GetMetrics(metrics.MetricsQuery{Context: request.Context, Command: metrics.MetricsCommandDetailedStatus, DriveIDs: metricsDriveIDs(layer.driveOrder, ios)})
+	if operationErr != nil {
+		return GetDetailedStatusResponse{}, operationErr
+	}
+	operations := managementOperationsFromMetrics(metricsSnapshot.ManagementOperations)
+	distributionSnapshot := distributionMetricsFromReducer(metricsSnapshot.Distribution, nil)
+	result := GetDetailedStatusResponse{CollectedAt: time.Now(), Drives: make([]DriveMonitoringStatus, 0, len(layer.driveOrder)), Operations: operations}
 	result.Status = statusFromMetrics(layer.Phase(), distribution.GetMetricsResponse{})
 	if distributionLayer == nil {
 		result.DistributionError = "Distribution layer is not initialized"
 	} else {
-		metrics, metricsErr := distributionLayer.GetMetrics(distribution.GetMetricsRequest{Context: request.Context})
-		if metricsErr != nil {
-			result.DistributionError = metricsErr.Error()
-		} else {
-			result.Distribution = metrics
-			result.DistributionAvailable = true
-			result.Status = statusFromMetrics(layer.Phase(), metrics)
-		}
+		result.Distribution = distributionSnapshot
+		result.DistributionAvailable = true
+		result.Status = statusFromMetrics(layer.Phase(), distributionSnapshot)
 	}
 	result.CleanupWorkersStarted = backgroundProcessesStarted && !layer.disableCleanupWorker
 	result.Status.CleanupWorkersStarted = result.CleanupWorkersStarted
@@ -207,22 +216,13 @@ func (layer *Management) GetDetailedStatus(request GetDetailedStatusRequest) (re
 		result.Status.Level = StatusDegraded
 	}
 	if orchestrationLayer != nil {
-		cache, cacheErr := orchestrationLayer.GetMetrics(orchestration.GetMetricsRequest{Context: request.Context, SummaryOnly: true})
-		if cacheErr != nil {
-			return GetDetailedStatusResponse{}, cacheErr
-		}
-		result.CleanupCandidateCount = cache.RuntimeMemory.CleanupCandidateCount
-		statfs, statErr := orchestrationLayer.StatFs(orchestration.StatFsRequest{Context: request.Context})
-		if statErr != nil {
-			result.LogicalCapacityError = statErr.Error()
-		} else {
-			result.LogicalFreeBytes = statfs.Bavail * statfs.Bsize
-			result.LogicalCapacityAvailable = true
-		}
+		result.CleanupCandidateCount = metricsSnapshot.CleanupCandidateCount
+		result.LogicalFreeBytes = metricsSnapshot.LogicalFreeBytes
+		result.LogicalCapacityAvailable = metricsSnapshot.LogicalCapacityAvailable
+		result.LogicalCapacityError = metricsSnapshot.LogicalCapacityError
 	} else {
 		result.LogicalCapacityError = "Orchestration layer is not initialized"
 	}
-	permissionSnapshot := layer.cleanupPermissionStore.Snapshot()
 	for index, wwn := range layer.driveOrder {
 		if err := request.Context.Err(); err != nil {
 			return GetDetailedStatusResponse{}, err
@@ -235,49 +235,41 @@ func (layer *Management) GetDetailedStatus(request GetDetailedStatusRequest) (re
 				break
 			}
 		}
-		if index < len(permissionSnapshot.Drives) {
-			drive.CleanupPermissions = permissionSnapshot.Drives[index]
+		controlReference, hasControlReference := metricsSnapshot.DriveControlReferences[wwn]
+		if hasControlReference {
+			drive.CleanupPermissions = shared.DriveCleanupPermission{DeleteDeprecatedVersionsAllowed: controlReference.DeleteDeprecatedVersionsAllowed, PreserveAbnormalDataAllowed: controlReference.PreserveAbnormalDataAllowed, DeleteLogicalObjectsAllowed: controlReference.DeleteLogicalObjectsAllowed}
 			drive.CleanupPermissionsAvailable = true
 		}
-		if index < len(ios) && ios[index] != nil {
-			device, deviceErr := ios[index].GetDeviceStatus(physicalio.GetDeviceStatusRequest{Context: request.Context})
-			if ctxErr := request.Context.Err(); ctxErr != nil {
-				return GetDetailedStatusResponse{}, ctxErr
-			}
-			if deviceErr != nil {
-				drive.DeviceStatusError = deviceErr.Error()
-				drive.DeviceIdentityError = deviceErr.Error()
-				drive.CapacityError = deviceErr.Error()
-			} else {
-				drive.Device = device.Status
-				drive.DeviceStatusAvailable = device.Status.DeviceStatusAvailable
-				drive.DeviceStatusError = device.Status.DeviceStatusError
-				drive.DevicePath = device.Status.DevicePath
-				drive.DeviceIdentityAvailable = device.Status.DeviceIdentityAvailable
-				drive.DeviceIdentityError = device.Status.DeviceIdentityError
-				drive.Capacity = device.Status.Capacity
-				drive.CapacityAvailable = device.Status.CapacityAvailable
-				drive.CapacityError = device.Status.CapacityError
-				drive.CapacitySource = device.Status.CapacitySource
-				drive.CapacityRetrievedAt = device.Status.CapacityRetrievedAt
-			}
-			drive.IOMetrics, deviceErr = ios[index].GetMetrics(physicalio.GetMetricsRequest{Context: request.Context})
-			if ctxErr := request.Context.Err(); ctxErr != nil {
-				return GetDetailedStatusResponse{}, ctxErr
-			}
-			if deviceErr != nil {
-				drive.IOMetricsError = deviceErr.Error()
-			} else {
-				drive.IOMetricsAvailable = true
-			}
+		if observation, exists := metricsSnapshot.DriveObservations[wwn]; exists {
+			drive.Device = deviceStatusFromMetrics(observation)
+			drive.DeviceStatusAvailable = observation.DeviceStatusAvailable
+			drive.DeviceStatusError = observation.DeviceStatusError
+			drive.DevicePath = observation.DevicePath
+			drive.DeviceIdentityAvailable = observation.DeviceIdentityAvailable
+			drive.DeviceIdentityError = observation.DeviceIdentityError
+			drive.Capacity = observation.Capacity
+			drive.CapacityAvailable = observation.CapacityAvailable
+			drive.CapacityError = observation.CapacityError
+			drive.CapacitySource = observation.CapacitySource
+			drive.CapacityRetrievedAt = observation.CapacityRetrievedAt
+			drive.IOMetrics = ioMetricsFromReducer(metricsSnapshot.IOByDrive[wwn])
+			drive.IOMetricsAvailable = true
 		} else {
-			drive.DeviceStatusError = "I/O device status source is not configured for this drive"
+			drive.DeviceStatusError = "No device observation has been published to Metrics"
 			drive.DeviceIdentityError = drive.DeviceStatusError
 			drive.CapacityError = drive.DeviceStatusError
-			drive.IOMetricsError = "I/O metrics source is not configured for this drive"
+			if index < len(ios) && ios[index] != nil {
+				drive.IOMetrics = ioMetricsFromReducer(metricsSnapshot.IOByDrive[wwn])
+				drive.IOMetricsAvailable = true
+			} else {
+				drive.IOMetricsError = "I/O metrics source is not configured for this drive"
+			}
 		}
-		drive.ControlState = deriveDriveControlState(wwn, drive.Device, drive.CleanupPermissions)
-		layer.storeDriveControlState(wwn, drive.ControlState)
+		if hasControlReference {
+			drive.ControlState = driveControlStateFromMetrics(wwn, drive.Device, controlReference)
+		} else {
+			drive.ControlState = DriveControlState{Observation: DriveRuntimeObservation{WWN: wwn}, OperationalState: DriveOperationalUnavailable, SMARTHealthAssessment: "Unknown"}
+		}
 		if !drive.DeviceIdentityAvailable || !drive.CapacityAvailable || !drive.IOMetricsAvailable {
 			if result.Status.Level == StatusHealthy {
 				result.Status.Level = StatusDegraded
@@ -285,8 +277,8 @@ func (layer *Management) GetDetailedStatus(request GetDetailedStatusRequest) (re
 		}
 		result.Drives = append(result.Drives, drive)
 	}
-	result.IOMetricsAggregate = aggregateIOMetrics(result.Drives)
-	result.CapacityAggregate, result.CapacityDriveCount = aggregateCapacity(result.Drives)
+	result.IOMetricsAggregate = ioMetricsFromReducer(metricsSnapshot.IOAggregate)
+	result.CapacityAggregate, result.CapacityDriveCount = metricsSnapshot.CapacityAggregate, metricsSnapshot.CapacityDriveCount
 	return result, nil
 }
 
@@ -302,19 +294,23 @@ func (layer *Management) Inspect(request InspectRequest) (response InspectRespon
 		return InspectResponse{}, err
 	}
 	orchestrationLayer, distributionLayer, ios, backgroundProcessesStarted := layer.stateSnapshot()
-	result := InspectResponse{CollectedAt: time.Now(), Drives: make([]DriveMonitoringStatus, 0, len(layer.driveOrder)), Operations: layer.metrics.snapshot()}
+	if layer.metricsQueue == nil {
+		return InspectResponse{}, fmt.Errorf("Management Metrics reducer is not initialized")
+	}
+	metricsSnapshot, operationErr := layer.metricsQueue.GetMetrics(metrics.MetricsQuery{Context: request.Context, Command: metrics.MetricsCommandInspect, DriveIDs: metricsDriveIDs(layer.driveOrder, ios)})
+	if operationErr != nil {
+		return InspectResponse{}, operationErr
+	}
+	operations := managementOperationsFromMetrics(metricsSnapshot.ManagementOperations)
+	distributionSnapshot := distributionMetricsFromReducer(metricsSnapshot.Distribution, &metricsSnapshot.DistributionDetails)
+	result := InspectResponse{CollectedAt: time.Now(), Drives: make([]DriveMonitoringStatus, 0, len(layer.driveOrder)), Operations: operations}
 	result.Status = statusFromMetrics(layer.Phase(), distribution.GetMetricsResponse{})
 	if distributionLayer == nil {
 		result.DistributionError = "Distribution layer is not initialized"
 	} else {
-		metrics, metricsErr := distributionLayer.GetMetrics(distribution.GetMetricsRequest{Context: request.Context, IncludeDetails: true})
-		if metricsErr != nil {
-			result.DistributionError = metricsErr.Error()
-		} else {
-			result.Distribution = metrics
-			result.DistributionAvailable = true
-			result.Status = statusFromMetrics(layer.Phase(), metrics)
-		}
+		result.Distribution = distributionSnapshot
+		result.DistributionAvailable = true
+		result.Status = statusFromMetrics(layer.Phase(), distributionSnapshot)
 	}
 	result.CleanupWorkersStarted = backgroundProcessesStarted && !layer.disableCleanupWorker
 	result.Status.CleanupWorkersStarted = result.CleanupWorkersStarted
@@ -323,35 +319,16 @@ func (layer *Management) Inspect(request InspectRequest) (response InspectRespon
 	if layer.Phase() == LifecycleReady && ((!layer.disableCleanupWorker && !result.CleanupWorkersStarted) || !result.DistributionAvailable) {
 		result.Status.Level = StatusDegraded
 	}
-	permissionSnapshot := layer.cleanupPermissionStore.Snapshot()
 	if orchestrationLayer != nil {
-		cleanupMetrics, cleanupMetricsErr := orchestrationLayer.GetMetrics(orchestration.GetMetricsRequest{Context: request.Context})
-		if cleanupMetricsErr != nil {
-			return InspectResponse{}, cleanupMetricsErr
-		}
-		result.CleanupCandidates = cleanupMetrics.CleanupCandidates
-		namespace, namespaceErr := orchestrationLayer.InspectNamespace(orchestration.InspectNamespaceRequest{Context: request.Context})
-		if namespaceErr != nil {
-			result.NamespaceError = namespaceErr.Error()
-		} else {
-			result.Namespace = namespace
-			result.NamespaceAvailable = true
-		}
-		statfs, statErr := orchestrationLayer.StatFs(orchestration.StatFsRequest{Context: request.Context})
-		if statErr != nil {
-			result.LogicalCapacityError = statErr.Error()
-		} else {
-			result.LogicalFreeBytes = statfs.Bavail * statfs.Bsize
-			result.LogicalCapacityAvailable = true
-		}
+		result.CleanupCandidates = cleanupCandidatesFromMetrics(metricsSnapshot.CleanupCandidates)
+		result.Namespace = namespaceFromMetrics(metricsSnapshot.Namespace)
+		result.NamespaceAvailable = true
+		result.LogicalFreeBytes = metricsSnapshot.LogicalFreeBytes
+		result.LogicalCapacityAvailable = metricsSnapshot.LogicalCapacityAvailable
+		result.LogicalCapacityError = metricsSnapshot.LogicalCapacityError
 	} else {
 		result.NamespaceError = "Orchestration layer is not initialized"
 		result.LogicalCapacityError = result.NamespaceError
-	}
-	for _, orphan := range result.Distribution.OrphanChunks {
-		if orphan.DriveIndex >= 0 && orphan.DriveIndex < len(layer.driveOrder) {
-			_ = orphan
-		}
 	}
 	for index, wwn := range layer.driveOrder {
 		if err := request.Context.Err(); err != nil {
@@ -365,110 +342,47 @@ func (layer *Management) Inspect(request InspectRequest) (response InspectRespon
 				break
 			}
 		}
-		if index < len(permissionSnapshot.Drives) {
-			drive.CleanupPermissions = permissionSnapshot.Drives[index]
+		controlReference, hasControlReference := metricsSnapshot.DriveControlReferences[wwn]
+		if hasControlReference {
+			drive.CleanupPermissions = shared.DriveCleanupPermission{DeleteDeprecatedVersionsAllowed: controlReference.DeleteDeprecatedVersionsAllowed, PreserveAbnormalDataAllowed: controlReference.PreserveAbnormalDataAllowed, DeleteLogicalObjectsAllowed: controlReference.DeleteLogicalObjectsAllowed}
 			drive.CleanupPermissionsAvailable = true
 		}
-		for _, orphan := range result.Distribution.OrphanChunks {
-			if orphan.DriveIndex == index {
-				drive.OrphanChunkCount++
-			}
-		}
-		if index < len(ios) && ios[index] != nil {
-			device, deviceErr := ios[index].GetDeviceStatus(physicalio.GetDeviceStatusRequest{Context: request.Context})
-			if ctxErr := request.Context.Err(); ctxErr != nil {
-				return InspectResponse{}, ctxErr
-			}
-			if deviceErr != nil {
-				drive.DeviceStatusError = deviceErr.Error()
-				drive.DeviceIdentityError = deviceErr.Error()
-				drive.CapacityError = deviceErr.Error()
-			} else {
-				drive.Device = device.Status
-				drive.DeviceStatusAvailable = device.Status.DeviceStatusAvailable
-				drive.DeviceStatusError = device.Status.DeviceStatusError
-				drive.DevicePath = device.Status.DevicePath
-				drive.DeviceIdentityAvailable = device.Status.DeviceIdentityAvailable
-				drive.DeviceIdentityError = device.Status.DeviceIdentityError
-				drive.Capacity = device.Status.Capacity
-				drive.CapacityAvailable = device.Status.CapacityAvailable
-				drive.CapacityError = device.Status.CapacityError
-				drive.CapacitySource = device.Status.CapacitySource
-				drive.CapacityRetrievedAt = device.Status.CapacityRetrievedAt
-			}
-			drive.IOMetrics, deviceErr = ios[index].GetMetrics(physicalio.GetMetricsRequest{Context: request.Context})
-			if ctxErr := request.Context.Err(); ctxErr != nil {
-				return InspectResponse{}, ctxErr
-			}
-			if deviceErr != nil {
-				drive.IOMetricsError = deviceErr.Error()
-			} else {
-				drive.IOMetricsAvailable = true
-			}
+		if observation, exists := metricsSnapshot.DriveObservations[wwn]; exists {
+			drive.Device = deviceStatusFromMetrics(observation)
+			drive.DeviceStatusAvailable = observation.DeviceStatusAvailable
+			drive.DeviceStatusError = observation.DeviceStatusError
+			drive.DevicePath = observation.DevicePath
+			drive.DeviceIdentityAvailable = observation.DeviceIdentityAvailable
+			drive.DeviceIdentityError = observation.DeviceIdentityError
+			drive.Capacity = observation.Capacity
+			drive.CapacityAvailable = observation.CapacityAvailable
+			drive.CapacityError = observation.CapacityError
+			drive.CapacitySource = observation.CapacitySource
+			drive.CapacityRetrievedAt = observation.CapacityRetrievedAt
+			drive.IOMetrics = ioMetricsFromReducer(metricsSnapshot.IOByDrive[wwn])
+			drive.IOMetricsAvailable = true
 		} else {
-			drive.DeviceStatusError = "I/O device status source is not configured for this drive"
+			drive.DeviceStatusError = "No device observation has been published to Metrics"
 			drive.DeviceIdentityError = drive.DeviceStatusError
 			drive.CapacityError = drive.DeviceStatusError
-			drive.IOMetricsError = "I/O metrics source is not configured for this drive"
+			if index < len(ios) && ios[index] != nil {
+				drive.IOMetrics = ioMetricsFromReducer(metricsSnapshot.IOByDrive[wwn])
+				drive.IOMetricsAvailable = true
+			} else {
+				drive.IOMetricsError = "I/O metrics source is not configured for this drive"
+			}
 		}
-		drive.ControlState = deriveDriveControlState(wwn, drive.Device, drive.CleanupPermissions)
-		layer.storeDriveControlState(wwn, drive.ControlState)
+		if hasControlReference {
+			drive.ControlState = driveControlStateFromMetrics(wwn, drive.Device, controlReference)
+		} else {
+			drive.ControlState = DriveControlState{Observation: DriveRuntimeObservation{WWN: wwn}, OperationalState: DriveOperationalUnavailable, SMARTHealthAssessment: "Unknown"}
+		}
 		result.Drives = append(result.Drives, drive)
 		if (!drive.DeviceIdentityAvailable || !drive.CapacityAvailable || !drive.IOMetricsAvailable) && result.Status.Level == StatusHealthy {
 			result.Status.Level = StatusDegraded
 		}
 	}
-	result.IOMetricsAggregate = aggregateIOMetrics(result.Drives)
-	result.CapacityAggregate, result.CapacityDriveCount = aggregateCapacity(result.Drives)
+	result.IOMetricsAggregate = ioMetricsFromReducer(metricsSnapshot.IOAggregate)
+	result.CapacityAggregate, result.CapacityDriveCount = metricsSnapshot.CapacityAggregate, metricsSnapshot.CapacityDriveCount
 	return result, nil
-}
-
-func aggregateIOMetrics(drives []DriveMonitoringStatus) physicalio.GetMetricsResponse {
-	result := physicalio.GetMetricsResponse{Operations: make(map[physicalio.Operation]physicalio.OperationMetrics)}
-	for _, drive := range drives {
-		if !drive.IOMetricsAvailable {
-			continue
-		}
-		for operation, value := range drive.IOMetrics.Operations {
-			total := result.Operations[operation]
-			total.SuccessCount += value.SuccessCount
-			total.FailureCount += value.FailureCount
-			total.ReadErrorCount += value.ReadErrorCount
-			total.UniqueReadErrorFileCount += value.UniqueReadErrorFileCount
-			total.TotalDuration += value.TotalDuration
-			total.Recent.ProcessedCount += value.Recent.ProcessedCount
-			total.Recent.SuccessCount += value.Recent.SuccessCount
-			total.Recent.FailureCount += value.Recent.FailureCount
-			total.Recent.ReadErrorCount += value.Recent.ReadErrorCount
-			total.Recent.TotalDuration += value.Recent.TotalDuration
-			if value.Recent.MaxDuration > total.Recent.MaxDuration {
-				total.Recent.MaxDuration = value.Recent.MaxDuration
-			}
-			result.Operations[operation] = total
-		}
-	}
-	return result
-}
-
-func aggregateCapacity(drives []DriveMonitoringStatus) (shared.Capacity, uint64) {
-	var result shared.Capacity
-	var count uint64
-	for _, drive := range drives {
-		if !drive.CapacityAvailable {
-			continue
-		}
-		result.TotalBytes = saturatingAddBytes(result.TotalBytes, drive.Capacity.TotalBytes)
-		result.FreeBytes = saturatingAddBytes(result.FreeBytes, drive.Capacity.FreeBytes)
-		result.AvailableBytes = saturatingAddBytes(result.AvailableBytes, drive.Capacity.AvailableBytes)
-		count++
-	}
-	return result, count
-}
-
-func saturatingAddBytes(a, b uint64) uint64 {
-	const maxUint64 = ^uint64(0)
-	if maxUint64-a < b {
-		return maxUint64
-	}
-	return a + b
 }
