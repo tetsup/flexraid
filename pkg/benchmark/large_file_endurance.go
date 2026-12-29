@@ -15,11 +15,20 @@ const largeFileEnduranceChunkBytes = 4 << 20
 // runLargeFileEnduranceWorkload exercises a single sparse logical file whose
 // written extents are distributed across the complete logical address range.
 // It writes a bounded dense working set and repeatedly updates selected extents.
-// Content verification is skipped only for deliberately lossy backing stores.
+// Sampled content checks are skipped only for deliberately lossy backing stores.
 func runLargeFileEnduranceWorkload(root string, logicalBytes, writeBytes int64, duration time.Duration, seed int64, recorder *enduranceRecorder, counters *enduranceCounters, evictCache func() error, checkPhysical func() (bool, error), checkMemory func() error, skipVerification bool) error {
+	return runLargeFileEnduranceWorkloadWithClock(root, logicalBytes, writeBytes, duration, seed, recorder, counters, evictCache, checkPhysical, checkMemory, skipVerification, time.Now)
+}
+
+var errLargeFileDurationReached = errors.New("large-file endurance duration reached")
+
+func runLargeFileEnduranceWorkloadWithClock(root string, logicalBytes, writeBytes int64, duration time.Duration, seed int64, recorder *enduranceRecorder, counters *enduranceCounters, evictCache func() error, checkPhysical func() (bool, error), checkMemory func() error, skipVerification bool, now func() time.Time) error {
 	if logicalBytes <= 0 || writeBytes <= 0 || writeBytes > logicalBytes || writeBytes%largeFileEnduranceChunkBytes != 0 {
 		return fmt.Errorf("invalid large-file sizes: logical=%d write=%d; write size must be a positive multiple of %d and no larger than logical size", logicalBytes, writeBytes, largeFileEnduranceChunkBytes)
 	}
+	started := now()
+	deadline := started.Add(duration)
+	deadlineReached := func() bool { return !now().Before(deadline) }
 	path := filepath.Join(root, "large-file-image.raw")
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0644)
 	if err != nil {
@@ -66,32 +75,69 @@ func runLargeFileEnduranceWorkload(root string, logicalBytes, writeBytes int64, 
 		offsets[index] = int64(permutation[index]) * largeFileEnduranceChunkBytes
 	}
 	hashes := make([][32]byte, chunkCount)
-	started := time.Now()
-	deadline := started.Add(duration)
+	stopAtDeadline := func() error {
+		stopStarted := now()
+		if err := file.Close(); err != nil {
+			return fmt.Errorf("close large image at duration deadline: %w", err)
+		}
+		file = nil
+		if err := os.Remove(path); err != nil {
+			return fmt.Errorf("remove large image at duration deadline: %w", err)
+		}
+		counters.deleted.Add(1)
+		counters.active.Add(-1)
+		counters.bytes.Add(-logicalBytes)
+		registered = false
+		if recorder != nil {
+			stoppedAt := now()
+			if err := recorder.Record(enduranceOperation{UnixTimeNS: stoppedAt.UnixNano(), StartedNS: stopStarted.UnixNano(), EndedNS: stoppedAt.UnixNano(), Phase: "large-file-endurance", Operation: "duration-deadline-stop", Bytes: counters.largeFileWrittenBytes.Load(), DurationNS: stoppedAt.Sub(stopStarted).Nanoseconds(), Status: "stopped"}); err != nil {
+				return err
+			}
+		}
+		return errLargeFileDurationReached
+	}
 	batchSize := min(64, chunkCount) // At most 256 MiB per initial batch.
 	buffer := make([]byte, largeFileEnduranceChunkBytes)
+	if deadlineReached() {
+		return stopAtDeadline()
+	}
 
 	for index := 0; index < chunkCount; index++ {
+		if deadlineReached() {
+			return stopAtDeadline()
+		}
 		if _, err := rng.Read(buffer); err != nil {
 			return fmt.Errorf("generate initial extent %d: %w", index, err)
 		}
 		hashes[index] = sha256.Sum256(buffer)
+		if deadlineReached() {
+			return stopAtDeadline()
+		}
 		if _, err := file.WriteAt(buffer, offsets[index]); err != nil {
 			return fmt.Errorf("write initial extent %d at offset %d: %w", index, offsets[index], err)
 		}
 		counters.largeFileWrittenBytes.Add(int64(len(buffer)))
+		if deadlineReached() {
+			return stopAtDeadline()
+		}
 		if (index+1)%batchSize == 0 || index+1 == chunkCount {
-			operationStarted := time.Now()
+			operationStarted := now()
 			if err := file.Sync(); err != nil {
 				return fmt.Errorf("commit initial extent batch ending at %d: %w", index, err)
 			}
 			if err := recordLargeFileOperation(recorder, "initial-write-sync", offsets[index], int64((index%batchSize+1)*largeFileEnduranceChunkBytes), operationStarted); err != nil {
 				return err
 			}
+			if deadlineReached() {
+				return stopAtDeadline()
+			}
 			if evictCache != nil {
 				if err := evictCache(); err != nil {
 					return fmt.Errorf("evict cache after initial extent batch: %w", err)
 				}
+			}
+			if deadlineReached() {
+				return stopAtDeadline()
 			}
 			if err := checkLargeFileGuards(checkPhysical, checkMemory); err != nil {
 				return err
@@ -101,15 +147,19 @@ func runLargeFileEnduranceWorkload(root string, logicalBytes, writeBytes int64, 
 
 	// Repeatedly update random extents. Four writes to the same extent are
 	// deliberately coalesced before Sync to exercise dirty-cache reuse.
-	firstUpdateBatch := true
-	for firstUpdateBatch || time.Now().Before(deadline) {
-		firstUpdateBatch = false
+	for !deadlineReached() {
 		var batchWrittenBytes int64
-		for update := 0; update < batchSize && (update == 0 || time.Now().Before(deadline)); update++ {
+		for update := 0; update < batchSize && !deadlineReached(); update++ {
 			index := rng.Intn(chunkCount)
 			for rewrite := 0; rewrite < 4; rewrite++ {
+				if deadlineReached() {
+					return stopAtDeadline()
+				}
 				if _, err := rng.Read(buffer); err != nil {
 					return fmt.Errorf("generate update payload: %w", err)
+				}
+				if deadlineReached() {
+					return stopAtDeadline()
 				}
 				if _, err := file.WriteAt(buffer, offsets[index]); err != nil {
 					return fmt.Errorf("update extent %d at offset %d: %w", index, offsets[index], err)
@@ -118,19 +168,31 @@ func runLargeFileEnduranceWorkload(root string, logicalBytes, writeBytes int64, 
 				counters.largeFileWrittenBytes.Add(int64(len(buffer)))
 				counters.largeFileUpdates.Add(1)
 				batchWrittenBytes += int64(len(buffer))
+				if deadlineReached() {
+					return stopAtDeadline()
+				}
 			}
 		}
-		operationStarted := time.Now()
+		if deadlineReached() {
+			return stopAtDeadline()
+		}
+		operationStarted := now()
 		if err := file.Sync(); err != nil {
 			return fmt.Errorf("sync updated extents: %w", err)
 		}
 		if err := recordLargeFileOperation(recorder, "random-update-sync", 0, batchWrittenBytes, operationStarted); err != nil {
 			return err
 		}
+		if deadlineReached() {
+			return stopAtDeadline()
+		}
 		if evictCache != nil {
 			if err := evictCache(); err != nil {
 				return fmt.Errorf("evict cache after random update batch: %w", err)
 			}
+		}
+		if deadlineReached() {
+			return stopAtDeadline()
 		}
 		if err := checkLargeFileGuards(checkPhysical, checkMemory); err != nil {
 			return err
@@ -138,48 +200,27 @@ func runLargeFileEnduranceWorkload(root string, logicalBytes, writeBytes int64, 
 		// Read recently updated extents before the next update batch. This
 		// alternates cache hits and post-eviction physical reads.
 		for sample := 0; sample < 8; sample++ {
+			if deadlineReached() {
+				return stopAtDeadline()
+			}
 			index := rng.Intn(chunkCount)
 			if _, err := file.ReadAt(buffer, offsets[index]); err != nil {
 				return fmt.Errorf("read extent %d at offset %d: %w", index, offsets[index], err)
 			}
 			counters.largeFileReadBytes.Add(int64(len(buffer)))
+			if deadlineReached() {
+				return stopAtDeadline()
+			}
 			if !skipVerification && sha256.Sum256(buffer) != hashes[index] {
 				return fmt.Errorf("data mismatch after update at extent %d offset %d", index, offsets[index])
 			}
 		}
 	}
 
-	// Verify written extents only when the backing store preserves data.
-	verificationStarted := time.Now()
-	if !skipVerification {
-		for index := range offsets {
-			if _, err := file.ReadAt(buffer, offsets[index]); err != nil {
-				return fmt.Errorf("verify extent %d at offset %d: %w", index, offsets[index], err)
-			}
-			counters.largeFileReadBytes.Add(int64(len(buffer)))
-			if sha256.Sum256(buffer) != hashes[index] {
-				return fmt.Errorf("final data integrity mismatch at extent %d offset %d", index, offsets[index])
-			}
-		}
-	}
-	if err := file.Sync(); err != nil {
-		return fmt.Errorf("final large image Sync: %w", err)
-	}
-	if err := file.Close(); err != nil {
-		return fmt.Errorf("close large image: %w", err)
-	}
-	file = nil
-	if err := os.Remove(path); err != nil {
-		return fmt.Errorf("remove verified large image: %w", err)
-	}
-	counters.deleted.Add(1)
-	counters.active.Add(-1)
-	counters.bytes.Add(-logicalBytes)
-	registered = false
-	if skipVerification {
-		return recordLargeFileOperation(recorder, "data-verification-skipped", 0, 0, verificationStarted)
-	}
-	return recordLargeFileOperation(recorder, "full-data-verification", 0, writeBytes, verificationStarted)
+	// The update loop runs until the duration deadline. Reaching it always
+	// returns through stopAtDeadline, so no verification I/O is started after
+	// the workload window has closed.
+	return stopAtDeadline()
 }
 
 func checkLargeFileGuards(checkPhysical func() (bool, error), checkMemory func() error) error {

@@ -3,6 +3,7 @@ package benchmark
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand"
 	"os"
@@ -602,7 +603,7 @@ func TestFilesystemEnduranceCycleCopiesAndRemovesTrees(t *testing.T) {
 	}
 }
 
-func TestLargeFileEnduranceWritesSparseImageAndVerifiesDenseExtents(t *testing.T) {
+func TestLargeFileEnduranceStopsAtDeadlineAndCleansSparseImage(t *testing.T) {
 	root := t.TempDir()
 	recorder, err := newEnduranceRecorder(filepath.Join(root, "operations.jsonl"))
 	if err != nil {
@@ -617,7 +618,16 @@ func TestLargeFileEnduranceWritesSparseImageAndVerifiesDenseExtents(t *testing.T
 	memoryChecks := 0
 	logicalBytes := int64(1 << 30)
 	writeBytes := int64(8 << 20)
-	if err := runLargeFileEnduranceWorkload(root, logicalBytes, writeBytes, time.Nanosecond, 19, recorder, counters, func() error {
+	base := time.Now()
+	clockCalls := 0
+	now := func() time.Time {
+		clockCalls++
+		if clockCalls > 100 {
+			return base.Add(2 * time.Second)
+		}
+		return base
+	}
+	err = runLargeFileEnduranceWorkloadWithClock(root, logicalBytes, writeBytes, time.Second, 19, recorder, counters, func() error {
 		evictions++
 		return nil
 	}, func() (bool, error) {
@@ -634,11 +644,12 @@ func TestLargeFileEnduranceWritesSparseImageAndVerifiesDenseExtents(t *testing.T
 	}, func() error {
 		memoryChecks++
 		return nil
-	}, false); err != nil {
-		t.Fatalf("runLargeFileEnduranceWorkload: %v", err)
+	}, false, now)
+	if !errors.Is(err, errLargeFileDurationReached) {
+		t.Fatalf("runLargeFileEnduranceWorkloadWithClock error = %v, want duration deadline", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "large-file-image.raw")); !os.IsNotExist(err) {
-		t.Fatalf("verified image was not removed after completion: %v", err)
+		t.Fatalf("deadline stop left image behind: %v", err)
 	}
 	if got := counters.largeFileLogicalBytes.Load(); got != logicalBytes || observedLogicalSize != logicalBytes {
 		t.Fatalf("logical image size recorded/observed = %d/%d, want %d", got, observedLogicalSize, logicalBytes)
@@ -649,20 +660,67 @@ func TestLargeFileEnduranceWritesSparseImageAndVerifiesDenseExtents(t *testing.T
 	if counters.active.Load() != 0 || counters.bytes.Load() != 0 {
 		t.Fatalf("large-file working set not drained: active=%d bytes=%d", counters.active.Load(), counters.bytes.Load())
 	}
-	if got := counters.largeFileWrittenBytes.Load(); got <= writeBytes {
-		t.Fatalf("bytes written including repeated updates = %d, want more than initial %d", got, writeBytes)
+	if got := counters.largeFileWrittenBytes.Load(); got == 0 {
+		t.Fatal("deadline stopped before any write was completed")
+	}
+	if got := counters.largeFileReadBytes.Load(); got == 0 {
+		t.Fatalf("expected sampled reads before deadline, got %d bytes", got)
 	}
 	if got := counters.largeFileUpdates.Load(); got == 0 {
-		t.Fatal("no repeated dirty-cache updates were performed")
-	}
-	if got := counters.largeFileReadBytes.Load(); got < writeBytes {
-		t.Fatalf("verified bytes read = %d, want at least %d", got, writeBytes)
-	}
-	if got := counters.largeFileExtents.Load(); got != uint64(writeBytes/largeFileEnduranceChunkBytes) {
-		t.Fatalf("written extents = %d", got)
+		t.Fatal("expected at least one update before deadline")
 	}
 	if evictions == 0 || physicalChecks == 0 || memoryChecks == 0 {
 		t.Fatalf("guard callbacks not exercised: evictions=%d physical=%d memory=%d", evictions, physicalChecks, memoryChecks)
+	}
+	operations, err := os.ReadFile(filepath.Join(root, "operations.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(operations), `"operation":"duration-deadline-stop"`) || !strings.Contains(string(operations), `"status":"stopped"`) {
+		t.Fatalf("deadline stop was not recorded: %s", operations)
+	}
+}
+
+func TestLargeFileEnduranceStopsInitialFillAtDeadline(t *testing.T) {
+	root := t.TempDir()
+	recorder, err := newEnduranceRecorder(filepath.Join(root, "operations.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer recorder.Close()
+	writeBytes := int64(8 * largeFileEnduranceChunkBytes)
+	counters := &enduranceCounters{}
+	base := time.Now()
+	clockCalls := 0
+	now := func() time.Time {
+		clockCalls++
+		if clockCalls > 4 {
+			return base.Add(2 * time.Second)
+		}
+		return base
+	}
+	err = runLargeFileEnduranceWorkloadWithClock(root, 1<<30, writeBytes, time.Second, 31, recorder, counters, nil, nil, nil, true, now)
+	if !errors.Is(err, errLargeFileDurationReached) {
+		t.Fatalf("runLargeFileEnduranceWorkloadWithClock error = %v, want duration deadline", err)
+	}
+	if got := counters.largeFileWrittenBytes.Load(); got != largeFileEnduranceChunkBytes {
+		t.Fatalf("initial bytes written before deadline = %d, want one extent (%d)", got, largeFileEnduranceChunkBytes)
+	}
+	if counters.largeFileUpdates.Load() != 0 || counters.largeFileReadBytes.Load() != 0 {
+		t.Fatalf("update/read phase started after initial-fill deadline: updates=%d read=%d", counters.largeFileUpdates.Load(), counters.largeFileReadBytes.Load())
+	}
+	if counters.active.Load() != 0 || counters.bytes.Load() != 0 {
+		t.Fatalf("deadline cleanup left working set: active=%d bytes=%d", counters.active.Load(), counters.bytes.Load())
+	}
+	if _, err := os.Stat(filepath.Join(root, "large-file-image.raw")); !os.IsNotExist(err) {
+		t.Fatalf("deadline stop left image behind: %v", err)
+	}
+	operations, err := os.ReadFile(filepath.Join(root, "operations.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(operations), `"operation":"initial-write-sync"`) || !strings.Contains(string(operations), `"operation":"duration-deadline-stop"`) {
+		t.Fatalf("deadline should skip the next Sync and record its stop: %s", operations)
 	}
 }
 
@@ -675,17 +733,21 @@ func TestLargeFileEnduranceRejectsInvalidSizes(t *testing.T) {
 	}
 }
 
-func TestLargeFileEnduranceCanSkipContentVerificationForLossyStorage(t *testing.T) {
+func TestLargeFileEnduranceDeadlineBeforeFirstWriteStillCleansUp(t *testing.T) {
 	writeBytes := int64(largeFileEnduranceChunkBytes)
+	root := t.TempDir()
 	counters := &enduranceCounters{}
-	if err := runLargeFileEnduranceWorkload(t.TempDir(), writeBytes, writeBytes, time.Nanosecond, 23, nil, counters, nil, nil, nil, true); err != nil {
-		t.Fatalf("runLargeFileEnduranceWorkload with verification skipped: %v", err)
+	err := runLargeFileEnduranceWorkload(root, writeBytes, writeBytes, time.Nanosecond, 23, nil, counters, nil, nil, nil, true)
+	if !errors.Is(err, errLargeFileDurationReached) {
+		t.Fatalf("runLargeFileEnduranceWorkload error = %v, want duration deadline", err)
 	}
-	wantReadBytes := int64(8 * largeFileEnduranceChunkBytes)
-	if got := counters.largeFileReadBytes.Load(); got != wantReadBytes {
-		t.Fatalf("read bytes = %d, want sampled reads only (%d)", got, wantReadBytes)
+	if counters.largeFileWrittenBytes.Load() != 0 || counters.largeFileReadBytes.Load() != 0 || counters.largeFileUpdates.Load() != 0 {
+		t.Fatalf("I/O occurred after deadline: written=%d read=%d updates=%d", counters.largeFileWrittenBytes.Load(), counters.largeFileReadBytes.Load(), counters.largeFileUpdates.Load())
 	}
 	if counters.active.Load() != 0 || counters.bytes.Load() != 0 {
 		t.Fatalf("large-file workload not cleaned up: active=%d bytes=%d", counters.active.Load(), counters.bytes.Load())
+	}
+	if _, err := os.Stat(filepath.Join(root, "large-file-image.raw")); !os.IsNotExist(err) {
+		t.Fatalf("deadline stop left image behind: %v", err)
 	}
 }

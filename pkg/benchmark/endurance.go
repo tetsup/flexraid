@@ -472,9 +472,9 @@ func runEndurance(args []string) (runErr error) {
 	} else if opts.largeFileWorkload && !counters.physicalLimitHit.Load() {
 		phase.Store("large-file-endurance")
 		if opts.skipLargeFileVerification {
-			currentOperation.Store("single large image write/update/read; content verification skipped")
+			currentOperation.Store("single large image write/update/read until duration deadline; sampled checks disabled")
 		} else {
-			currentOperation.Store("single large image write/update/verify")
+			currentOperation.Store("single large image write/update/read until duration deadline")
 		}
 		if err := runLargeFileEnduranceWorkload(workDirs[0], opts.targetBytes, opts.largeFileWriteBytes, opts.duration, opts.seed, recorder, counters, func() error {
 			if !opts.disableCacheCleanup {
@@ -495,7 +495,10 @@ func runEndurance(args []string) (runErr error) {
 			}
 			return nil
 		}, opts.skipLargeFileVerification); err != nil {
-			if strings.Contains(err.Error(), "physical storage limit reached") {
+			if errors.Is(err, errLargeFileDurationReached) {
+				phase.Store("duration-deadline-stop")
+				currentOperation.Store("large-file workload stopped at duration deadline")
+			} else if strings.Contains(err.Error(), "physical storage limit reached") {
 				counters.physicalLimitHit.Store(true)
 				phase.Store("physical-storage-limit-stop")
 			} else if strings.Contains(err.Error(), "Worker RSS safety guard reached") {
