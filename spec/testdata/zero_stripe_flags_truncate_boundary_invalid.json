@@ -1,0 +1,10 @@
+{
+  "truncate": {
+    "newFullStripeCount": 0,
+    "newFullStripesFlaggedZero": false,
+    "extensionWithinExistingStripe": true,
+    "existingBoundaryHasData": true,
+    "boundaryStripeFlag": 1,
+    "boundaryPayloadMaterialized": false
+  }
+}

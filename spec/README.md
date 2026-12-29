@@ -823,3 +823,28 @@ runtime observation, not persistent filesystem data.
 `#OrchestrationAuxiliaryStateLockCatalog` defines synchronization for mutable
 non-map state. Initialization warnings use a dedicated RWMutex and are exposed
 through detached snapshots or a locked count.
+
+
+### Sparse logical-zero Stripe flags
+
+`#ZeroStripeFlagLayout` defines the inline 512-byte bitmap (Stripe IDs 1–4096)
+and the variable-length extension for Stripe IDs 4097 and above. The extension
+length is derived from the maximum logical Stripe ID and rounded up to bytes;
+when all extended bits are zero, the flag file is omitted. `#ZeroStripeFlagVersion`
+requires a present flag file to match the Header Version exactly and forbids
+fallback to an older flag-file Version. `#ZeroStripeFlagCommit` keeps Header /
+Stripe 0 as the commit point after the flag file is persisted. `#ZeroStripeFlagLock`
+requires both metadata locks to be acquired as one lock group. The read and write
+contracts specify zero synthesis without a data-Stripe cache entry and
+zero-initialized partial writes. `#ZeroStripeFlagTruncate` distinguishes newly
+introduced full zero Stripes from an existing partial tail Stripe, whose old
+prefix must be preserved when a truncate extends within that same Stripe.
+
+The Go implementation is intentionally not prescribed by these contracts yet.
+Before implementation, the persistent identity of the companion flag file must
+be selected: a separate internal Object or an auxiliary record attached to the
+backing Object. Either representation must support exact target-Version
+presence checks, share the Header's redundancy mode and lock group, and leave the
+Header / Stripe 0 as the sole commit point. It must not introduce an independent
+commit watermark; otherwise an omitted flag file could incorrectly fall back to
+an older Version.

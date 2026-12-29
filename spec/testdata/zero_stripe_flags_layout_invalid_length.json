@@ -1,0 +1,9 @@
+{
+  "layout": {
+    "maxStripeID": 4104,
+    "extendedBitCount": 8,
+    "extendedByteLength": 2,
+    "extendedFlagsAllZero": false,
+    "flagFilePresent": true
+  }
+}
