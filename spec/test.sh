@@ -2844,9 +2844,9 @@ run_case \
   "pass"
 
 run_case \
-  "lifecycle-admission-cache-limited-posix-rejected" \
+  "lifecycle-admission-cache-limited-posix-valid" \
   "spec/lifecycle.cue" \
-  "spec/testdata/lifecycle_admission_cache_limited_posix_invalid.json" \
+  "spec/testdata/lifecycle_admission_cache_limited_posix_valid.json" \
   "$admission_harness" \
   "pass"
 

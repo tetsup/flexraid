@@ -19,7 +19,7 @@ func TestLifecycleAdmissionMatchesCUEOperationProfiles(t *testing.T) {
 		LifecycleFailed,
 	}
 	profiles := map[operationNature][]LifecyclePhase{
-		operationNaturePOSIX:                 {LifecycleReady},
+		operationNaturePOSIX:                 {LifecycleReady, LifecycleCacheLimited},
 		operationNatureCacheRead:             {LifecycleReady, LifecycleCacheLimited},
 		operationNatureBookkeeping:           {LifecycleReady, LifecycleCacheLimited, LifecycleDraining, LifecycleMaintenance, LifecycleFailed},
 		operationNatureStatus:                phases,

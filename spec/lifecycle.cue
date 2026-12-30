@@ -41,8 +41,9 @@ import "list"
 // [ExecutionAdmission]
 // The scheduler-level gate admits work in Ready and CacheLimited; the generated
 // Phase × OperationNature matrix remains the operation-specific authority.
-// In CacheLimited, only CacheRead and Bookkeeping Foreground work, plus the
-// CacheLimited-enabled Background profiles, pass that matrix. New Foreground
+// In CacheLimited, ordinary POSIX / CacheRead / Bookkeeping Foreground work and
+// the CacheLimited-enabled Background profiles pass that matrix. Cache growth is
+// enforced separately at cache mutation boundaries. New Foreground
 // requests are rejected after Exclusive / Stop closes admission, except
 // Bookkeeping operations. Requests registered before closure remain
 // admissible even if their queue publication races behind the Exclusive request.
@@ -165,8 +166,9 @@ import "list"
 // [OperationProfiles]
 // Every nature has exactly one execution profile; operations inherit it through their nature.
 #OperationProfiles: close({
+	// [CacheLimitedAdmission] Ordinary POSIX operations retain Ready admission in CacheLimited.
 	POSIX: #ExecutionProfile & {
-		condition: ["Ready"]
+		condition: ["Ready", "CacheLimited"]
 		mode:     "Foreground"
 		response: "Synchronous"
 	}
@@ -459,8 +461,10 @@ transitions: #TransitionSet & [
 // Reinitialize: Maintenance -> Initializing only; Ready follows only on successful initialization.
 // Stop: request Worker shutdown at a safe boundary; Foreground / Synchronous in every phase.
 // During Initializing, only Status and Stop are admitted; the FUSE mount is deferred until Ready.
-// CacheLimited admits CacheRead requests and Bookkeeping. Read uses normal per-Stripe cache lookup;
-// Distribution reads after a cache miss are rejected. Other POSIX operations are rejected. Writeback and Cleanup continue.
+// CacheLimited admits ordinary POSIX operations with the same lifecycle execution profile as Ready.
+// Cache growth is independently denied at cache mutation boundaries, including new entries and
+// increased retained payload; Read / Write cache misses are rejected before Distribution I/O.
+// Existing cache entries, metadata operations, writes that do not grow cache, Writeback, and Cleanup remain available.
 // TaskControl: cancel a foreground Task at a safe boundary; task progress queries are Observation.
 // CleanupExecution: synchronous Foreground request to Cleanup; it does not select Background candidates,
 // bypass Object lock ownership, or become a Management Task.

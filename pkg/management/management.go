@@ -237,11 +237,17 @@ func (layer *Management) Cleanup(request orchestration.CleanupRequest) (response
 func (layer *Management) Create(request orchestration.CreateRequest) (response orchestration.CreateResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Create", started, err) }()
+	if layer.Phase() == LifecycleCacheLimited {
+		return orchestration.CreateResponse{}, distribution.ErrCacheLimited
+	}
 	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNaturePOSIX)
 	if admissionErr != nil {
 		return orchestration.CreateResponse{}, admissionErr
 	}
 	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+		if layer.Phase() == LifecycleCacheLimited {
+			return distribution.ErrCacheLimited
+		}
 		request.Context = operationContext
 		response, err = orchestrationLayer.Create(request)
 		return err
@@ -297,11 +303,17 @@ func (layer *Management) GetAttr(request orchestration.GetAttrRequest) (response
 func (layer *Management) Link(request orchestration.LinkRequest) (response orchestration.LinkResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Link", started, err) }()
+	if layer.Phase() == LifecycleCacheLimited {
+		return orchestration.LinkResponse{}, distribution.ErrCacheLimited
+	}
 	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNaturePOSIX)
 	if admissionErr != nil {
 		return orchestration.LinkResponse{}, admissionErr
 	}
 	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+		if layer.Phase() == LifecycleCacheLimited {
+			return distribution.ErrCacheLimited
+		}
 		request.Context = operationContext
 		response, err = orchestrationLayer.Link(request)
 		return err
@@ -327,11 +339,17 @@ func (layer *Management) Lookup(request orchestration.LookupRequest) (response o
 func (layer *Management) Mkdir(request orchestration.MkdirRequest) (response orchestration.MkdirResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Mkdir", started, err) }()
+	if layer.Phase() == LifecycleCacheLimited {
+		return orchestration.MkdirResponse{}, distribution.ErrCacheLimited
+	}
 	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNaturePOSIX)
 	if admissionErr != nil {
 		return orchestration.MkdirResponse{}, admissionErr
 	}
 	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+		if layer.Phase() == LifecycleCacheLimited {
+			return distribution.ErrCacheLimited
+		}
 		request.Context = operationContext
 		response, err = orchestrationLayer.Mkdir(request)
 		return err
@@ -454,6 +472,7 @@ func (layer *Management) SetAttr(request orchestration.SetAttrRequest) (response
 	}
 	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
 		request.Context = operationContext
+		request.DenyCacheGrowth = func() bool { return layer.Phase() == LifecycleCacheLimited }
 		response, err = orchestrationLayer.SetAttr(request)
 		return err
 	})
@@ -478,11 +497,17 @@ func (layer *Management) StatFs(request orchestration.StatFsRequest) (response o
 func (layer *Management) Symlink(request orchestration.SymlinkRequest) (response orchestration.SymlinkResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Symlink", started, err) }()
+	if layer.Phase() == LifecycleCacheLimited {
+		return orchestration.SymlinkResponse{}, distribution.ErrCacheLimited
+	}
 	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNaturePOSIX)
 	if admissionErr != nil {
 		return orchestration.SymlinkResponse{}, admissionErr
 	}
 	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+		if layer.Phase() == LifecycleCacheLimited {
+			return distribution.ErrCacheLimited
+		}
 		request.Context = operationContext
 		response, err = orchestrationLayer.Symlink(request)
 		return err
@@ -499,6 +524,7 @@ func (layer *Management) Truncate(request orchestration.TruncateRequest) (respon
 	}
 	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
 		request.Context = operationContext
+		request.DenyCacheGrowth = func() bool { return layer.Phase() == LifecycleCacheLimited }
 		response, err = orchestrationLayer.Truncate(request)
 		return err
 	})
@@ -529,6 +555,7 @@ func (layer *Management) Write(request orchestration.WriteRequest) (response orc
 	}
 	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
 		request.Context = operationContext
+		request.DenyCacheGrowth = func() bool { return layer.Phase() == LifecycleCacheLimited }
 		response, err = orchestrationLayer.Write(request)
 		return err
 	})

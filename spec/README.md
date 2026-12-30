@@ -744,10 +744,12 @@ recovery uses hysteresis. Defaults target a 16 GiB GitHub-hosted Linux runner:
 Cache growth is denied in CacheLimited. Read continues through the normal
 per-Stripe cache lookup path: cache hits are returned, while a cache miss is
 rejected at the Distribution read boundary before persistent I/O or cache fill.
-No whole-range preflight is required. Other POSIX filesystem operations are rejected.
-Background Writeback and Cleanup continue so dirty cache can be persisted and
-obsolete entries can be released. Bookkeeping and lifecycle Status remain
-available.
+No whole-range preflight is required. All other POSIX filesystem operations retain
+Ready admission; an operation that would add a cache entry or increase retained cache
+payload is rejected at the cache mutation boundary. Existing cache entries remain usable
+and mutable where the operation does not increase retained cache payload. Background Writeback and Cleanup continue so
+dirty cache can be persisted and obsolete entries can be released. Bookkeeping and
+lifecycle Status remain available.
 
 Lifecycle operations are classified by `OperationNature`, based on their effect and
 safety boundary rather than CLI namespace. `#OperationCatalog` maps each concrete

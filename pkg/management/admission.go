@@ -32,7 +32,7 @@ const (
 
 // lifecycleAdmission mirrors spec/lifecycle.cue's generated Phase × OperationNature matrix.
 var lifecycleAdmission = map[operationNature]map[LifecyclePhase]bool{
-	operationNaturePOSIX:                 {LifecycleReady: true},
+	operationNaturePOSIX:                 {LifecycleReady: true, LifecycleCacheLimited: true},
 	operationNatureCacheRead:             {LifecycleReady: true, LifecycleCacheLimited: true},
 	operationNatureBookkeeping:           {LifecycleReady: true, LifecycleCacheLimited: true, LifecycleDraining: true, LifecycleMaintenance: true, LifecycleFailed: true},
 	operationNatureStatus:                {LifecycleInitializing: true, LifecycleReady: true, LifecycleCacheLimited: true, LifecycleDraining: true, LifecycleMaintenance: true, LifecycleFailed: true},

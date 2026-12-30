@@ -233,7 +233,7 @@ func TestInvalidEventsDoNotMutateInputState(t *testing.T) {
 	}
 }
 
-func TestLifecycleCacheLimitedAdmitsOnlyCacheReadAndBookkeeping(t *testing.T) {
+func TestLifecycleCacheLimitedAdmitsNormalOperationsAndBookkeeping(t *testing.T) {
 	state := LifecycleState{Phase: LifecycleCacheLimited}
 	for _, test := range []struct {
 		name     string
@@ -242,7 +242,8 @@ func TestLifecycleCacheLimitedAdmitsOnlyCacheReadAndBookkeeping(t *testing.T) {
 	}{
 		{name: "cache read", input: NormalOperationRequested{ID: "read", CacheRead: true}, admitted: true},
 		{name: "bookkeeping", input: NormalOperationRequested{ID: "release", Bookkeeping: true}, admitted: true},
-		{name: "ordinary POSIX", input: NormalOperationRequested{ID: "write"}, admitted: false},
+		{name: "ordinary POSIX write", input: NormalOperationRequested{ID: "write"}, admitted: true},
+		{name: "ordinary POSIX metadata", input: NormalOperationRequested{ID: "rename"}, admitted: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			_, outputs, err := (LifecycleMachine{}).Transition(state, test.input)
@@ -293,7 +294,7 @@ func TestLifecycleOperationAdmissionByPhase(t *testing.T) {
 	}{
 		{name: "initializing", phase: LifecycleInitializing, maintenanceOK: true, stopOK: true},
 		{name: "ready", phase: LifecycleReady, normalAdmitted: true, backgroundStarts: true, maintenanceOK: true, stopOK: true},
-		{name: "cache-limited", phase: LifecycleCacheLimited, backgroundStarts: true, maintenanceOK: true, stopOK: true},
+		{name: "cache-limited", phase: LifecycleCacheLimited, normalAdmitted: true, backgroundStarts: true, maintenanceOK: true, stopOK: true},
 		{name: "draining", phase: LifecycleDraining, maintenanceOK: true, stopOK: true},
 		{name: "maintenance", phase: LifecycleMaintenance, maintenanceOK: true, stopOK: true},
 		{name: "failed", phase: LifecycleFailed, stopOK: true},

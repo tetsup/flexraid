@@ -342,7 +342,7 @@ func TestResizeGrowthWithinImplicitZeroStripeKeepsItUnmaterialized(t *testing.T)
 	if len(plan) != 3 || plan[2].ChunkSize != fileHeader.Layout.ChunkSize {
 		t.Fatalf("resize plan = %+v, want three stripes with unchanged chunk size", plan)
 	}
-	if err := (&Orchestration{}).rebuildFileCacheFromStripes(context.Background(), file, file, fileHeader, nextHeader, plan, ^uint64(0), nil, nil); err != nil {
+	if err := (&Orchestration{}).rebuildFileCacheFromStripes(context.Background(), file, file, fileHeader, nextHeader, plan, ^uint64(0), nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !containsStripeRange(file.zeroStripeRanges, 2) {

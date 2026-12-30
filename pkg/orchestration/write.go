@@ -14,11 +14,12 @@ import (
 )
 
 type WriteRequest struct {
-	Context  context.Context
-	Handle   *FileHandle
-	ObjectID shared.ObjectID
-	Offset   uint64
-	Data     []byte
+	Context         context.Context
+	Handle          *FileHandle
+	ObjectID        shared.ObjectID
+	Offset          uint64
+	Data            []byte
+	DenyCacheGrowth func() bool
 }
 
 type WriteResponse struct {
@@ -157,7 +158,7 @@ func (layer *Orchestration) writeLocked(request WriteRequest, group *objectLockG
 		staged.stripeCache = file.stripeCache
 		staged.zeroStripeRanges = file.zeroStripeRanges
 		finishResizeRebuild := layer.startTraceSpan("WriteResizeRebuild")
-		err = layer.rebuildFileCacheFromStripes(ctx, staged, file, oldHeader, nextHeader, plan, writeOffset, request.Data, group)
+		err = layer.rebuildFileCacheFromStripes(ctx, staged, file, oldHeader, nextHeader, plan, writeOffset, request.Data, request.DenyCacheGrowth, group)
 		finishResizeRebuild(err)
 		if err != nil {
 			return response, err
@@ -182,7 +183,7 @@ func (layer *Orchestration) writeLocked(request WriteRequest, group *objectLockG
 		dirty := make(map[uint64]*stripeCacheEntry)
 		for len(remaining) > 0 {
 			g := geometry
-			entry, loadErr := layer.loadStripeForWriteLocked(ctx, file, g, group)
+			entry, loadErr := layer.loadStripeForWriteWithPolicyLocked(ctx, file, g, request.DenyCacheGrowth, group)
 			if loadErr != nil {
 				return response, loadErr
 			}
@@ -217,7 +218,7 @@ func (layer *Orchestration) writeLocked(request WriteRequest, group *objectLockG
 		headerEntry := dirty[0]
 		if headerEntry == nil {
 			var loadErr error
-			headerEntry, loadErr = layer.loadStripeForWriteLocked(ctx, file, mustGeometry(nextHeader, 0), group)
+			headerEntry, loadErr = layer.loadStripeForWriteWithPolicyLocked(ctx, file, mustGeometry(nextHeader, 0), request.DenyCacheGrowth, group)
 			if loadErr != nil {
 				return response, loadErr
 			}
@@ -235,6 +236,10 @@ func (layer *Orchestration) writeLocked(request WriteRequest, group *objectLockG
 		staged.header = nextHeader
 		finishCacheUpdate(nil)
 		cacheUpdateFinished = true
+	}
+
+	if request.DenyCacheGrowth != nil && request.DenyCacheGrowth() && stripeCacheWouldGrow(file.stripeCache, staged.stripeCache) {
+		return response, distribution.ErrCacheLimited
 	}
 
 	if handle.syncMode != SyncModeNone {
@@ -356,7 +361,30 @@ func mustGeometry(h header, id storage.StripeID) stripeGeometry {
 }
 
 func (layer *Orchestration) loadStripeForWriteLocked(ctx context.Context, file *runtimeFile, g stripeGeometry, groups ...*objectLockGroup) (*stripeCacheEntry, error) {
-	return layer.readStripeCacheEntryLocked(ctx, file, g, file.header, true, nil, groups...)
+	return layer.loadStripeForWriteWithPolicyLocked(ctx, file, g, nil, groups...)
+}
+
+func (layer *Orchestration) loadStripeForWriteWithPolicyLocked(ctx context.Context, file *runtimeFile, g stripeGeometry, denyCacheGrowth func() bool, groups ...*objectLockGroup) (*stripeCacheEntry, error) {
+	return layer.readStripeCacheEntryLocked(ctx, file, g, file.header, true, denyCacheGrowth, groups...)
+}
+
+func stripeCachePayloadBytes(cache map[uint64]*stripeCacheEntry) uint64 {
+	var total uint64
+	for _, entry := range cache {
+		if entry != nil {
+			total += uint64(len(entry.data))
+		}
+	}
+	return total
+}
+
+func stripeCacheWouldGrow(current, next map[uint64]*stripeCacheEntry) bool {
+	for stripeID := range next {
+		if _, exists := current[stripeID]; !exists {
+			return true
+		}
+	}
+	return stripeCachePayloadBytes(next) > stripeCachePayloadBytes(current)
 }
 
 // [PlacementResizeTransition]
@@ -371,6 +399,7 @@ func (layer *Orchestration) rebuildFileCacheFromStripes(
 	plan []stripePlacement,
 	writeOffset uint64,
 	writeData []byte,
+	denyCacheGrowth func() bool,
 	group *objectLockGroup,
 ) error {
 	headerBytes, err := newHeader.MarshalBinary()
@@ -448,7 +477,7 @@ func (layer *Orchestration) rebuildFileCacheFromStripes(
 		var preserved []byte
 		if destinationOffset < preserveEnd {
 			var readErr error
-			preserved, readErr = layer.readLogicalRangeLocked(ctx, source, oldHeader, destinationOffset, preserveEnd-destinationOffset, group)
+			preserved, readErr = layer.readLogicalRangeLocked(ctx, source, oldHeader, destinationOffset, preserveEnd-destinationOffset, denyCacheGrowth, group)
 			if readErr != nil {
 				return fmt.Errorf("read source range for stripe %d: %w", placement.StripeID, readErr)
 			}
@@ -491,6 +520,7 @@ func (layer *Orchestration) readLogicalRangeLocked(
 	file *runtimeFile,
 	h header,
 	offset, size uint64,
+	denyCacheGrowth func() bool,
 	groups ...*objectLockGroup,
 ) ([]byte, error) {
 	if size == 0 {
@@ -512,7 +542,7 @@ func (layer *Orchestration) readLogicalRangeLocked(
 		if err != nil {
 			return nil, err
 		}
-		entry, readErr := layer.readStripeCacheEntryLocked(ctx, file, geometry, h, true, nil, groups...)
+		entry, readErr := layer.readStripeCacheEntryLocked(ctx, file, geometry, h, true, denyCacheGrowth, groups...)
 		if readErr != nil {
 			return nil, readErr
 		}

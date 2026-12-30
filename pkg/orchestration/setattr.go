@@ -20,14 +20,15 @@ type SetAttrRequest struct {
 	ObjectID shared.ObjectID
 	Handle   *FileHandle
 
-	Mode     *uint32
-	UID      *uint32
-	GID      *uint32
-	Size     *uint64
-	Atime    *time.Time
-	Mtime    *time.Time
-	AtimeNow bool
-	MtimeNow bool
+	Mode            *uint32
+	UID             *uint32
+	GID             *uint32
+	Size            *uint64
+	Atime           *time.Time
+	Mtime           *time.Time
+	AtimeNow        bool
+	MtimeNow        bool
+	DenyCacheGrowth func() bool
 }
 
 type SetAttrResponse struct{}
@@ -139,7 +140,7 @@ func (layer *Orchestration) setAttrLocked(request SetAttrRequest, group *objectL
 				return response, err
 			}
 			staged.stripeCache = file.stripeCache
-			if err = layer.rebuildFileCacheFromStripes(ctx, staged, file, file.header, next, plan, ^uint64(0), nil, group); err != nil {
+			if err = layer.rebuildFileCacheFromStripes(ctx, staged, file, file.header, next, plan, ^uint64(0), nil, request.DenyCacheGrowth, group); err != nil {
 				return response, err
 			}
 		} else {
@@ -156,6 +157,9 @@ func (layer *Orchestration) setAttrLocked(request SetAttrRequest, group *objectL
 		}
 
 		staged.header = next
+		if request.DenyCacheGrowth != nil && request.DenyCacheGrowth() && stripeCacheWouldGrow(file.stripeCache, staged.stripeCache) {
+			return response, distribution.ErrCacheLimited
+		}
 		if handle == nil {
 			if _, err = layer.persistDirtyStripesLocked(ctx, staged, false, nil); err != nil {
 				return response, err

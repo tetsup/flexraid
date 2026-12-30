@@ -228,8 +228,8 @@ func (LifecycleMachine) Transition(state LifecycleState, input LifecycleInput) (
 		}
 		acceptedDuringExclusiveDrain := event.AcceptedBeforeClosure &&
 			(state.Phase == LifecycleDraining || state.Phase == LifecycleMaintenance)
-		cacheReadInLimited := state.Phase == LifecycleCacheLimited && event.CacheRead
-		if state.Phase != LifecycleReady && !cacheReadInLimited && ((!event.Bookkeeping && !acceptedDuringExclusiveDrain) || state.Phase == LifecycleInitializing) {
+		operationalInLimited := state.Phase == LifecycleCacheLimited
+		if state.Phase != LifecycleReady && !operationalInLimited && ((!event.Bookkeeping && !acceptedDuringExclusiveDrain) || state.Phase == LifecycleInitializing) {
 			errno := syscall.EBUSY
 			if state.Phase == LifecycleFailed && !event.Bookkeeping {
 				errno = syscall.EIO
