@@ -13,7 +13,7 @@ import (
 
 // validateHeaderStripeLayouts checks every stripe that belongs to the logical
 // file. Physical stripes beyond EOF are deliberately ignored.
-func validateHeaderStripeLayouts(ctx context.Context, layer *distribution.Distribution, objectID shared.ObjectID, h header) error {
+func validateHeaderStripeLayouts(ctx context.Context, layer *distribution.Distribution, objectID shared.ObjectID, h header, zeroRanges ...[]stripeRange) error {
 	first, err := geometryFor(h, 0)
 	if err != nil {
 		return err
@@ -41,17 +41,29 @@ func validateHeaderStripeLayouts(ctx context.Context, layer *distribution.Distri
 	if err != nil {
 		return err
 	}
-	var validated uint64
+	infos := make(map[uint64]distribution.StripeInfo, len(stripes.Stripes))
 	for _, info := range stripes.Stripes {
 		id := uint64(info.StripeID)
-		if id >= count {
-			// A physical stripe left behind by a previous larger layout is stale.
-			continue
+		if id < count {
+			infos[id] = info
 		}
+	}
+	var zero []stripeRange
+	if len(zeroRanges) > 0 {
+		zero = zeroRanges[0]
+	}
+	for id := uint64(0); id < count; id++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		geometry, err := geometryFor(h, info.StripeID)
+		if id > 0 && containsStripeRange(zero, id) {
+			continue
+		}
+		info, exists := infos[id]
+		if !exists {
+			return fmt.Errorf("%w: Header requires Stripe %d but it is neither persisted nor flagged zero", distribution.ErrDataCorrupted, id)
+		}
+		geometry, err := geometryFor(h, storage.StripeID(id))
 		if err != nil {
 			return fmt.Errorf("invalid header geometry for stripe %d: %w", id, err)
 		}
@@ -59,18 +71,10 @@ func validateHeaderStripeLayouts(ctx context.Context, layer *distribution.Distri
 			return fmt.Errorf("%w: stripe %d layout %v does not match header layout %v",
 				distribution.ErrDataCorrupted, id, info.Layout, geometry.Layout)
 		}
-		// Mirror is only used for stripe zero. Its on-disk payload length is
-		// the logical data length, so the physical chunk size cannot be inferred
-		// from a scan; stripe zero always uses MinimumChunkSize.
 		if id > 0 && info.ChunkSize != geometry.ChunkSize {
 			return fmt.Errorf("%w: stripe %d chunk size %d does not match header chunk size %d",
 				distribution.ErrDataCorrupted, id, info.ChunkSize, geometry.ChunkSize)
 		}
-		validated++
-	}
-	if validated != count {
-		return fmt.Errorf("%w: header requires %d stripes but only %d recoverable stripes are present",
-			distribution.ErrDataCorrupted, count, validated)
 	}
 	return nil
 }

@@ -1,0 +1,10 @@
+{
+  "version": {
+    "headerVersion": 12,
+    "headerRedundancyMode": "Mirror",
+    "flagFilePresent": false,
+    "olderFlagFileVersionFallback": false,
+    "missingFlagFileMeansZero": true,
+    "exactVersionLookup": true
+  }
+}

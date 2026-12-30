@@ -647,6 +647,23 @@ func (layer *Orchestration) cleanupCandidatesForObjectLocked(ctx context.Context
 	for _, version := range inventory.Versions {
 		byStripe[version.StripeID] = append(byStripe[version.StripeID], version)
 	}
+	flagStripeID, maxStripeID, flagErr := zeroStripeFlagFileID(latestHeader)
+	if flagErr != nil {
+		return result, nil
+	}
+	hasCurrentFlagStripe := false
+	if maxStripeID >= extendedZeroStripeFirstID {
+		for _, candidate := range byStripe[flagStripeID] {
+			if candidate.Version != watermark {
+				continue
+			}
+			if !candidate.Recoverable || candidate.Invalid {
+				return nil, fmt.Errorf("extended flag Stripe %d at committed Version %d is not recoverable: %w", flagStripeID, watermark, distribution.ErrDataCorrupted)
+			}
+			hasCurrentFlagStripe = true
+			break
+		}
+	}
 	stripeIDs := make([]storage.StripeID, 0, len(byStripe))
 	for stripeID := range byStripe {
 		stripeIDs = append(stripeIDs, stripeID)
@@ -669,11 +686,19 @@ func (layer *Orchestration) cleanupCandidatesForObjectLocked(ctx context.Context
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		outsideLogicalRange := uint64(stripeID) >= logicalStripes
+		isFlagStripe := hasCurrentFlagStripe && stripeID == flagStripeID
+		outsideLogicalRange := uint64(stripeID) >= logicalStripes && !isFlagStripe
 		var selected storage.StripeVersion
 		selectedFound := false
 		if !outsideLogicalRange {
-			if stripeID == 0 {
+			if isFlagStripe {
+				for _, candidate := range versions {
+					if candidate.Version == watermark && candidate.Recoverable && !candidate.Invalid {
+						selected, selectedFound = watermark, true
+						break
+					}
+				}
+			} else if stripeID == 0 {
 				for _, candidate := range versions {
 					if candidate.Version == watermark && candidate.Recoverable && !candidate.Invalid {
 						selected, selectedFound = watermark, true

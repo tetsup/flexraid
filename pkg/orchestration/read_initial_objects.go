@@ -2,6 +2,7 @@ package orchestration
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/tetsup/flexraid/pkg/distribution"
@@ -11,10 +12,11 @@ import (
 )
 
 type initialObject struct {
-	objectID       shared.ObjectID
-	data           []byte
-	stripe0Data    []byte
-	stripe0Version storage.StripeVersion
+	objectID         shared.ObjectID
+	data             []byte
+	stripe0Data      []byte
+	stripe0Version   storage.StripeVersion
+	zeroStripeRanges []stripeRange
 }
 
 func readInitialObjects(ctx context.Context, layer *distribution.Distribution) ([]initialObject, error) {
@@ -33,8 +35,15 @@ func readInitialObjects(ctx context.Context, layer *distribution.Distribution) (
 		if err != nil {
 			return nil, err
 		}
+		var zeroRanges []stripeRange
+		if !objectHeader.Deleted && objectHeader.Kind == objectKindFile {
+			zeroRanges, err = readInitialZeroStripeFlags(ctx, layer, objectID, objectHeader, stripe0Version, data)
+			if err != nil {
+				return nil, fmt.Errorf("read zero-Stripe flags for object %s: %w", objectID.String(), err)
+			}
+		}
 		if !objectHeader.Deleted && (objectHeader.Kind == objectKindFile || objectHeader.Kind == objectKindSymlink) {
-			if err := validateHeaderStripeLayouts(ctx, layer, objectID, objectHeader); err != nil {
+			if err := validateHeaderStripeLayouts(ctx, layer, objectID, objectHeader, zeroRanges); err != nil {
 				if ctx.Err() != nil {
 					return nil, ctx.Err()
 				}
@@ -43,7 +52,7 @@ func readInitialObjects(ctx context.Context, layer *distribution.Distribution) (
 				}
 				// A broken symlink target is a localized namespace problem.
 				// Keep its Header so initialize can protect and hide the link.
-				initialObjects = append(initialObjects, initialObject{objectID: objectID, data: data, stripe0Data: append([]byte(nil), data...), stripe0Version: stripe0Version})
+				initialObjects = append(initialObjects, initialObject{objectID: objectID, data: data, stripe0Data: append([]byte(nil), data...), stripe0Version: stripe0Version, zeroStripeRanges: zeroRanges})
 				continue
 			}
 		}
@@ -51,7 +60,7 @@ func readInitialObjects(ctx context.Context, layer *distribution.Distribution) (
 			if objectHeader.Size > uint64(int(^uint(0)>>1))-cfg.HeaderReservedSize {
 				// Preserve the Header so initialization can exclude and protect the
 				// symlink instead of making the entire namespace unavailable.
-				initialObjects = append(initialObjects, initialObject{objectID: objectID, data: data, stripe0Data: append([]byte(nil), data...), stripe0Version: stripe0Version})
+				initialObjects = append(initialObjects, initialObject{objectID: objectID, data: data, stripe0Data: append([]byte(nil), data...), stripe0Version: stripe0Version, zeroStripeRanges: zeroRanges})
 				continue
 			}
 			targetData, targetErr := readInitialObjectData(ctx, layer, objectID, int(cfg.HeaderReservedSize)+int(objectHeader.Size), objectHeader.Layout.ChunkSize)
@@ -65,9 +74,52 @@ func readInitialObjects(ctx context.Context, layer *distribution.Distribution) (
 				data = targetData
 			}
 		}
-		initialObjects = append(initialObjects, initialObject{objectID: objectID, data: data, stripe0Data: append([]byte(nil), data...), stripe0Version: stripe0Version})
+		initialObjects = append(initialObjects, initialObject{objectID: objectID, data: data, stripe0Data: append([]byte(nil), data...), stripe0Version: stripe0Version, zeroStripeRanges: zeroRanges})
 	}
 	return initialObjects, nil
+}
+
+func readInitialZeroStripeFlags(
+	ctx context.Context,
+	layer *distribution.Distribution,
+	objectID shared.ObjectID,
+	h header,
+	headerVersion storage.StripeVersion,
+	stripe0Data []byte,
+) ([]stripeRange, error) {
+	flagStripeID, maxStripeID, err := zeroStripeFlagFileID(h)
+	if err != nil {
+		return nil, err
+	}
+	var extended []byte
+	if length := extendedZeroStripeFlagLength(maxStripeID); length > 0 {
+		info, infoErr := layer.GetStripeInfo(distribution.GetStripeInfoRequest{
+			Context: ctx, ObjectID: objectID, StripeID: flagStripeID, Version: headerVersion,
+		})
+		if infoErr != nil && !errors.Is(infoErr, distribution.ErrStripeNotFound) {
+			return nil, infoErr
+		}
+		if infoErr == nil {
+			geometry, geometryErr := zeroStripeFlagGeometry(h)
+			if geometryErr != nil {
+				return nil, geometryErr
+			}
+			if info.Layout != geometry.Layout || info.ChunkSize != geometry.ChunkSize {
+				return nil, fmt.Errorf("extended flag Stripe %d has an incompatible layout: %w", flagStripeID, distribution.ErrDataCorrupted)
+			}
+			read, readErr := layer.ReadStripe(distribution.ReadStripeRequest{
+				Context: ctx, ObjectID: objectID, StripeID: flagStripeID, ChunkSize: geometry.ChunkSize,
+			})
+			if readErr != nil {
+				return nil, readErr
+			}
+			if read.Version != headerVersion || len(read.Data) < length {
+				return nil, fmt.Errorf("extended flag Stripe %d does not match Header Version or minimum length: %w", flagStripeID, distribution.ErrDataCorrupted)
+			}
+			extended = read.Data[:length]
+		}
+	}
+	return decodeZeroStripeFlags(stripe0Data, extended, maxStripeID)
 }
 
 func readInitialHeaderData(ctx context.Context, layer *distribution.Distribution, objectID shared.ObjectID) ([]byte, storage.StripeVersion, error) {

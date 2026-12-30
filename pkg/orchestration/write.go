@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"sort"
 	"time"
 
 	"github.com/tetsup/flexraid/pkg/distribution"
@@ -276,12 +277,19 @@ func (layer *Orchestration) writeLocked(request WriteRequest, group *objectLockG
 }
 
 func (layer *Orchestration) writeCacheStripeIDs(h header, newSize, offset, length uint64) ([]uint64, error) {
+	ids := []uint64{0}
+	nextHeader := h
+	nextHeader.Size = newSize
 	if newSize != h.Size {
 		plan, err := planPlacementForResize(h, newSize)
 		if err != nil {
 			return nil, err
 		}
-		ids := make([]uint64, 0, len(plan))
+		if len(plan) > 1 {
+			nextHeader.Layout.ChunkSize = plan[1].ChunkSize
+		} else {
+			nextHeader.Layout.ChunkSize = cfg.MinimumChunkSize
+		}
 		var destinationOffset uint64
 		writeEnd := offset + length
 		for _, placement := range plan {
@@ -306,26 +314,40 @@ func (layer *Orchestration) writeCacheStripeIDs(h header, newSize, offset, lengt
 			}
 			destinationOffset = destinationEnd
 		}
-		return ids, nil
-	}
-	ids := []uint64{0}
-	end := offset + length
-	if end < offset {
-		return nil, os.ErrInvalid
-	}
-	for position := offset; position < end; {
-		geometry, _, err := locateFileOffset(h, position)
-		if err != nil {
-			return nil, err
+	} else {
+		end := offset + length
+		if end < offset {
+			return nil, os.ErrInvalid
 		}
-		ids = append(ids, uint64(geometry.StripeID))
-		stripeEnd := geometry.FileOffset + geometry.Capacity
-		if stripeEnd <= position {
-			return nil, fmt.Errorf("invalid Stripe geometry for Stripe %d", geometry.StripeID)
+		for position := offset; position < end; {
+			geometry, _, err := locateFileOffset(h, position)
+			if err != nil {
+				return nil, err
+			}
+			ids = append(ids, uint64(geometry.StripeID))
+			stripeEnd := geometry.FileOffset + geometry.Capacity
+			if stripeEnd <= position {
+				return nil, fmt.Errorf("invalid Stripe geometry for Stripe %d", geometry.StripeID)
+			}
+			position = stripeEnd
 		}
-		position = stripeEnd
 	}
-	return ids, nil
+
+	// The extended flag Stripe is Header-owned metadata. Its old and new
+	// locations join the same Object lock group as Stripe 0 and data Stripes.
+	for _, candidate := range []header{h, nextHeader} {
+		if flagID, maxID, err := zeroStripeFlagFileID(candidate); err == nil && maxID >= extendedZeroStripeFirstID {
+			ids = append(ids, uint64(flagID))
+		}
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	unique := ids[:0]
+	for _, id := range ids {
+		if len(unique) == 0 || unique[len(unique)-1] != id {
+			unique = append(unique, id)
+		}
+	}
+	return unique, nil
 }
 
 func mustGeometry(h header, id storage.StripeID) stripeGeometry {
@@ -385,6 +407,20 @@ func (layer *Orchestration) rebuildFileCacheFromStripes(
 			overlapEnd = writeEnd
 		}
 		hasWrite := overlapStart < overlapEnd
+
+		// A previously implicit-zero Stripe can remain implicit when growth
+		// extends its tail, provided the Stripe's logical origin and physical
+		// geometry are unchanged. No existing non-zero prefix needs preserving.
+		if placement.StripeID > 0 && !hasWrite && containsStripeRange(source.zeroStripeRanges, placement.StripeID) {
+			oldGeometry, geometryErr := geometryFor(oldHeader, storage.StripeID(placement.StripeID))
+			newLayout, layoutErr := distributionLayout(placement.Layout)
+			if geometryErr == nil && layoutErr == nil && oldGeometry.FileOffset == destinationOffset &&
+				oldGeometry.ChunkSize == placement.ChunkSize && oldGeometry.Layout == newLayout {
+				zeroRanges = appendStripeRange(zeroRanges, placement.StripeID)
+				destinationOffset += placement.DataSize
+				continue
+			}
+		}
 
 		// If this regular stripe is wholly inside the old EOF, its geometry is
 		// unchanged, and no caller data touches it, retain its existing version.

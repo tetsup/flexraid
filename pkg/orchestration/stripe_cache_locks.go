@@ -160,13 +160,19 @@ func dirtyStripeCacheIDs(file *runtimeFile) []uint64 {
 			ids = append(ids, id)
 		}
 	}
-	for _, item := range file.zeroStripeRanges {
-		for id := item.start; ; id++ {
-			ids = append(ids, id)
-			if id == item.end || id == ^uint64(0) {
-				break
-			}
+	if len(ids) > 0 {
+		ids = append(ids, 0)
+		if flagID, maxStripeID, err := zeroStripeFlagFileID(file.header); err == nil &&
+			hasExtendedZeroStripeFlags(file.zeroStripeRanges, maxStripeID) {
+			ids = append(ids, uint64(flagID))
 		}
 	}
-	return ids
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	unique := ids[:0]
+	for _, id := range ids {
+		if len(unique) == 0 || unique[len(unique)-1] != id {
+			unique = append(unique, id)
+		}
+	}
+	return unique
 }

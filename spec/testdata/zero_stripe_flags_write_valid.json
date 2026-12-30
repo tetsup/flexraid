@@ -1,0 +1,9 @@
+{
+  "write": {
+    "flagBefore": 1,
+    "zeroInitializedPayload": true,
+    "callerDataOverlaid": true,
+    "flagAfter": 0,
+    "stripeDirty": true
+  }
+}

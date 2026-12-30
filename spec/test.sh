@@ -1683,6 +1683,109 @@ run_case \
 
 
 run_case \
+  "zero-stripe-flags-layout-valid" \
+  "spec/zero_stripe_flags.cue" \
+  "spec/testdata/zero_stripe_flags_layout_valid.json" \
+  "layout: #ZeroStripeFlagLayout" \
+  "pass"
+run_case \
+  "zero-stripe-flags-layout-absent-valid" \
+  "spec/zero_stripe_flags.cue" \
+  "spec/testdata/zero_stripe_flags_layout_absent_valid.json" \
+  "layout: #ZeroStripeFlagLayout" \
+  "pass"
+run_case \
+  "zero-stripe-flags-layout-invalid-length" \
+  "spec/zero_stripe_flags.cue" \
+  "spec/testdata/zero_stripe_flags_layout_invalid_length.json" \
+  "layout: #ZeroStripeFlagLayout" \
+  "reject"
+run_case \
+  "zero-stripe-flags-layout-invalid-flag-stripe-id" \
+  "spec/zero_stripe_flags.cue" \
+  "spec/testdata/zero_stripe_flags_layout_invalid_flag_stripe_id.json" \
+  "layout: #ZeroStripeFlagLayout" \
+  "reject"
+run_case \
+  "zero-stripe-flags-commit-valid" \
+  "spec/zero_stripe_flags.cue" \
+  "spec/testdata/zero_stripe_flags_commit_valid.json" \
+  "commit: #ZeroStripeFlagCommit" \
+  "pass"
+run_case \
+  "zero-stripe-flags-commit-flag-write-failure-valid" \
+  "spec/zero_stripe_flags.cue" \
+  "spec/testdata/zero_stripe_flags_commit_flag_failure_valid.json" \
+  "commit: #ZeroStripeFlagCommit" \
+  "pass"
+run_case \
+  "zero-stripe-flags-commit-invalid-order" \
+  "spec/zero_stripe_flags.cue" \
+  "spec/testdata/zero_stripe_flags_commit_invalid_order.json" \
+  "commit: #ZeroStripeFlagCommit" \
+  "reject"
+run_case \
+  "zero-stripe-flags-version-valid" \
+  "spec/zero_stripe_flags.cue" \
+  "spec/testdata/zero_stripe_flags_version_valid.json" \
+  "version: #ZeroStripeFlagVersion" \
+  "pass"
+run_case \
+  "zero-stripe-flags-version-absent-valid" \
+  "spec/zero_stripe_flags.cue" \
+  "spec/testdata/zero_stripe_flags_version_absent_valid.json" \
+  "version: #ZeroStripeFlagVersion" \
+  "pass"
+run_case \
+  "zero-stripe-flags-version-invalid-redundancy" \
+  "spec/zero_stripe_flags.cue" \
+  "spec/testdata/zero_stripe_flags_version_invalid_redundancy.json" \
+  "version: #ZeroStripeFlagVersion" \
+  "reject"
+run_case \
+  "zero-stripe-flags-version-invalid-old" \
+  "spec/zero_stripe_flags.cue" \
+  "spec/testdata/zero_stripe_flags_version_invalid_old.json" \
+  "version: #ZeroStripeFlagVersion" \
+  "reject"
+run_case \
+  "zero-stripe-flags-commit-header-failure-valid" \
+  "spec/zero_stripe_flags.cue" \
+  "spec/testdata/zero_stripe_flags_commit_header_failure_valid.json" \
+  "commit: #ZeroStripeFlagCommit" \
+  "pass"
+run_case \
+  "zero-stripe-flags-lock-invalid-partial" \
+  "spec/zero_stripe_flags.cue" \
+  "spec/testdata/zero_stripe_flags_lock_invalid_partial.json" \
+  "lock: #ZeroStripeFlagLock" \
+  "reject"
+run_case \
+  "zero-stripe-flags-read-valid" \
+  "spec/zero_stripe_flags.cue" \
+  "spec/testdata/zero_stripe_flags_read_valid.json" \
+  "read: #ZeroStripeFlagRead" \
+  "pass"
+run_case \
+  "zero-stripe-flags-truncate-boundary-valid" \
+  "spec/zero_stripe_flags.cue" \
+  "spec/testdata/zero_stripe_flags_truncate_boundary_valid.json" \
+  "truncate: #ZeroStripeFlagTruncate" \
+  "pass"
+run_case \
+  "zero-stripe-flags-truncate-boundary-invalid" \
+  "spec/zero_stripe_flags.cue" \
+  "spec/testdata/zero_stripe_flags_truncate_boundary_invalid.json" \
+  "truncate: #ZeroStripeFlagTruncate" \
+  "reject"
+run_case \
+  "zero-stripe-flags-write-valid" \
+  "spec/zero_stripe_flags.cue" \
+  "spec/testdata/zero_stripe_flags_write_valid.json" \
+  "write: #ZeroStripeFlagWrite" \
+  "pass"
+
+run_case \
   "metrics-aggregate-valid" \
   "spec/metrics.cue" \
   "spec/testdata/metrics_aggregate_valid.json" \

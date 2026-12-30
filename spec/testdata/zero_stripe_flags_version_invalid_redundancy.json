@@ -1,0 +1,11 @@
+{
+  "version": {
+    "headerVersion": 12,
+    "headerRedundancyMode": "Stripe",
+    "flagFilePresent": true,
+    "flagFileVersion": 12,
+    "flagFileRedundancyMode": "Mirror",
+    "olderFlagFileVersionFallback": false,
+    "missingFlagFileMeansZero": true
+  }
+}

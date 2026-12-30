@@ -47,6 +47,10 @@ func (layer *Orchestration) reserveDirtyStripePlacement(
 	}
 	requiredByDrive := make(map[string]uint64)
 	plan.indexesByStripe = make(map[uint64][]int)
+	flagStripeID, _, flagIDErr := zeroStripeFlagFileID(file.header)
+	if flagIDErr != nil {
+		return stripeReservationPlan{}, flagIDErr
+	}
 	for _, item := range ranges {
 		for id := item.start; ; id++ {
 			entry := file.stripeCache[id]
@@ -58,6 +62,9 @@ func (layer *Orchestration) reserveDirtyStripePlacement(
 				continue
 			}
 			geometry, geometryErr := geometryFor(file.header, storage.StripeID(id))
+			if storage.StripeID(id) == flagStripeID {
+				geometry, geometryErr = zeroStripeFlagGeometry(file.header)
+			}
 			if geometryErr != nil {
 				return stripeReservationPlan{}, geometryErr
 			}

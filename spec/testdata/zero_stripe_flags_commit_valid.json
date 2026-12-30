@@ -1,0 +1,12 @@
+{
+  "commit": {
+    "watermarkBefore": 7,
+    "targetVersion": 8,
+    "flagFilePresent": true,
+    "flagFileWriteSucceeded": true,
+    "flagFileWrittenBeforeHeader": true,
+    "headerWriteSucceeded": true,
+    "headerCommitSucceeded": true,
+    "watermarkAfter": 8
+  }
+}

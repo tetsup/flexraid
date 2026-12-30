@@ -64,6 +64,9 @@ func (layer *Orchestration) initialize(initialObjects []initialObject) error {
 		if object == nil || len(initial.stripe0Data) == 0 {
 			continue
 		}
+		if object.file != nil {
+			object.file.zeroStripeRanges = cloneStripeRanges(initial.zeroStripeRanges)
+		}
 		entry := &stripeCacheEntry{
 			data: append([]byte(nil), initial.stripe0Data...), version: initial.stripe0Version, state: stripeCacheClean,
 		}

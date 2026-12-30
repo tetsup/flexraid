@@ -890,3 +890,32 @@ for proving runtime behavior.
 `#OrchestrationAuxiliaryStateLockCatalog` defines synchronization for mutable
 non-map state. Initialization warnings use a dedicated RWMutex and are exposed
 through detached snapshots or a locked count.
+
+
+### Sparse logical-zero Stripe flags
+
+`#ZeroStripeFlagLayout` defines the inline 512-byte bitmap (Stripe IDs 1–4096)
+and the variable-length extension for Stripe IDs 4097 and above. The extension
+length is derived from the maximum logical Stripe ID and rounded up to bytes;
+when all extended bits are zero, the flag file is omitted. `#ZeroStripeFlagVersion`
+requires a present flag file to match the Header Version exactly and forbids
+fallback to an older flag-file Version. `#ZeroStripeFlagCommit` keeps Header /
+Stripe 0 as the commit point after the flag file is persisted. `#ZeroStripeFlagLock`
+requires both metadata locks to be acquired as one lock group. The read and write
+contracts specify zero synthesis without a data-Stripe cache entry and
+zero-initialized partial writes. `#ZeroStripeFlagTruncate` distinguishes newly
+introduced full zero Stripes from an existing partial tail Stripe, whose old
+prefix must be preserved when a truncate extends within that same Stripe.
+
+The Go implementation stores the extension as an additional Stripe in the
+same Distribution Object, using the reserved StripeID `MaxInt64`. The metadata
+Stripe uses the same layout and chunk geometry as the Object's regular data
+Stripes, and is persisted in the same `WriteStripeSet` Version as Stripe 0.
+Stripe 0 remains the sole commit point. Startup uses an exact-Version metadata
+lookup; if the extension is absent from the committed Version, all extended
+flags are interpreted as zero and no older extension Version is selected.
+
+The current implementation supports one extension Stripe. If the encoded flag
+payload exceeds that Stripe's logical capacity, persistence returns an explicit
+error rather than truncating the bitmap. Supporting multiple extension Stripes
+would require a separate contract change.
