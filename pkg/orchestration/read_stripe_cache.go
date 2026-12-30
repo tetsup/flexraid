@@ -61,6 +61,9 @@ func (layer *Orchestration) readStripeCacheEntryLocked(
 	if err != nil {
 		return nil, err
 	}
+	if denyDistributionRead != nil && denyDistributionRead() {
+		return nil, distribution.ErrCacheLimited
+	}
 	entry := &stripeCacheEntry{data: append([]byte(nil), data...), version: version, state: stripeCacheClean}
 
 	file.stripeCacheMu.Lock()
