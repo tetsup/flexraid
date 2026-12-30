@@ -101,11 +101,6 @@ func (layer *Management) observeCacheSafety(ctx context.Context) (CacheSafetyObs
 		return CacheSafetyObservation{}, err
 	}
 	cacheBytes := snapshot.Runtime.StripeCacheDataBytes
-	if ^uint64(0)-cacheBytes < snapshot.DistributionAggregate.Cache.CachedChunkBytes {
-		cacheBytes = ^uint64(0)
-	} else {
-		cacheBytes += snapshot.DistributionAggregate.Cache.CachedChunkBytes
-	}
 	availableBytes, err := readHostMemoryAvailableBytes()
 	if err != nil {
 		return CacheSafetyObservation{}, err
