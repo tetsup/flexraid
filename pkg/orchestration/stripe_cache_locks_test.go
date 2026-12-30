@@ -59,7 +59,7 @@ func TestStripeCacheLockExcludesWriterButAllowsReaders(t *testing.T) {
 	}
 }
 
-func TestDirtyStripeCacheIDsIncludeZeroRanges(t *testing.T) {
+func TestDirtyStripeCacheIDsExcludeImplicitZeroStripes(t *testing.T) {
 	file := &runtimeFile{
 		stripeCache: map[uint64]*stripeCacheEntry{
 			0: {state: stripeCacheDirty},
@@ -69,7 +69,7 @@ func TestDirtyStripeCacheIDsIncludeZeroRanges(t *testing.T) {
 		zeroStripeRanges: []stripeRange{{start: 2, end: 3}, {start: 9, end: 9}},
 	}
 	got := dirtyStripeCacheIDs(file)
-	want := []uint64{0, 7, 2, 3, 9}
+	want := []uint64{0, 7}
 	if len(got) != len(want) {
 		t.Fatalf("dirty Stripe IDs = %v, want %v", got, want)
 	}

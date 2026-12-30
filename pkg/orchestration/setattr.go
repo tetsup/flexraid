@@ -134,6 +134,7 @@ func (layer *Orchestration) setAttrLocked(request SetAttrRequest) (response SetA
 				return response, err
 			}
 			staged.stripeCache = file.stripeCache
+			staged.zeroStripeRanges = cloneStripeRanges(file.zeroStripeRanges)
 			if err = layer.rebuildFileCacheFromStripes(ctx, staged, file.header, next, plan, ^uint64(0), nil); err != nil {
 				return response, err
 			}
@@ -255,7 +256,24 @@ func (layer *Orchestration) persistDirtyStripesLocked(ctx context.Context, file 
 	if file.stripeCache == nil {
 		file.stripeCache = make(map[uint64]*stripeCacheEntry)
 	}
-	work := append([]stripeRange(nil), file.zeroStripeRanges...)
+	flagStripeID, maxStripeID, err := zeroStripeFlagFileID(file.header)
+	if err != nil {
+		return 0, err
+	}
+	extendedFlags := encodeExtendedZeroStripeFlags(file.zeroStripeRanges, maxStripeID)
+	if len(extendedFlags) > 0 {
+		flagGeometry, geometryErr := zeroStripeFlagGeometry(file.header)
+		if geometryErr != nil {
+			return 0, geometryErr
+		}
+		if uint64(len(extendedFlags)) > flagGeometry.Capacity {
+			return 0, fmt.Errorf("extended zero-Stripe flag file length %d exceeds one Stripe capacity %d", len(extendedFlags), flagGeometry.Capacity)
+		}
+	}
+	if len(extendedFlags) == 0 {
+		delete(file.stripeCache, uint64(flagStripeID))
+	}
+	work := make([]stripeRange, 0, len(file.stripeCache)+1)
 	for id, entry := range file.stripeCache {
 		if entry != nil && entry.state == stripeCacheDirty {
 			work = append(work, stripeRange{start: id, end: id})
@@ -296,6 +314,26 @@ func (layer *Orchestration) persistDirtyStripesLocked(ctx context.Context, file 
 		file.stripeCache[0] = stripe0
 		merged = append(merged, stripeRange{start: 0, end: 0})
 		sort.Slice(merged, func(i, j int) bool { return merged[i].start < merged[j].start })
+	}
+
+	stripe0 := file.stripeCache[0]
+	if stripe0 == nil {
+		return 0, fmt.Errorf("Stripe 0 cache is missing for Object %s: %w", file.objectID.String(), distribution.ErrDataCorrupted)
+	}
+	if len(stripe0.data) < int(cfg.HeaderReservedSize) {
+		stripe0.data = append(stripe0.data, make([]byte, int(cfg.HeaderReservedSize)-len(stripe0.data))...)
+	}
+	if err := encodeInlineZeroStripeFlags(stripe0.data, file.zeroStripeRanges); err != nil {
+		return 0, err
+	}
+	stripe0.state = stripeCacheDirty
+	file.stripeCache[0] = stripe0
+	if len(extendedFlags) > 0 {
+		file.stripeCache[uint64(flagStripeID)] = &stripeCacheEntry{data: extendedFlags, state: stripeCacheDirty}
+		merged = append(merged, stripeRange{start: uint64(flagStripeID), end: uint64(flagStripeID)})
+		sort.Slice(merged, func(i, j int) bool { return merged[i].start < merged[j].start })
+	} else {
+		delete(file.stripeCache, uint64(flagStripeID))
 	}
 
 	targetVersion := storage.StripeVersion(1)
@@ -344,6 +382,9 @@ func (layer *Orchestration) persistDirtyStripesLocked(ctx context.Context, file 
 		for _, stripeID := range stripeIDs {
 			id := uint64(stripeID)
 			geometry, geometryErr := geometryFor(file.header, stripeID)
+			if stripeID == flagStripeID {
+				geometry, geometryErr = zeroStripeFlagGeometry(file.header)
+			}
 			if geometryErr != nil {
 				return 0, geometryErr
 			}
@@ -380,6 +421,9 @@ func (layer *Orchestration) persistDirtyStripesLocked(ctx context.Context, file 
 			entry := file.stripeCache[id]
 			isZero := containsStripeRange(file.zeroStripeRanges, id)
 			geometry, geometryErr := geometryFor(file.header, stripeID)
+			if stripeID == flagStripeID {
+				geometry, geometryErr = zeroStripeFlagGeometry(file.header)
+			}
 			if geometryErr != nil {
 				return distribution.WriteStripeRequest{}, geometryErr
 			}
@@ -425,6 +469,6 @@ func (layer *Orchestration) persistDirtyStripesLocked(ctx context.Context, file 
 			entry.state = stripeCacheClean
 		}
 	}
-	file.zeroStripeRanges = nil
+	delete(file.stripeCache, uint64(flagStripeID))
 	return writeResponse.WrittenStripes, nil
 }

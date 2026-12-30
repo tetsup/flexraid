@@ -24,6 +24,21 @@ func (layer *Orchestration) readStripeCacheEntryLocked(
 	defer func() { finishLookup(err) }()
 	key := uint64(geometry.StripeID)
 	file.stripeCacheMu.Lock()
+	if key > 0 && containsStripeRange(file.zeroStripeRanges, key) {
+		finishZero := layer.startTraceSpan("StripeCacheZeroRange")
+		if consumeZeroRange {
+			file.zeroStripeRanges = removeStripeFromRanges(file.zeroStripeRanges, key)
+		}
+		file.stripeCacheMu.Unlock()
+		finishZero(nil)
+		zeroLength := geometry.Capacity
+		if geometry.FileOffset >= header.Size {
+			zeroLength = 0
+		} else if remaining := header.Size - geometry.FileOffset; remaining < zeroLength {
+			zeroLength = remaining
+		}
+		return &stripeCacheEntry{data: make([]byte, int(zeroLength)), state: stripeCacheClean}, nil
+	}
 	if cached := file.stripeCache[key]; cached != nil {
 		finishHit := layer.startTraceSpan("StripeCacheHitClone")
 		entry := cloneStripeCacheEntry(cached)
@@ -38,15 +53,6 @@ func (layer *Orchestration) readStripeCacheEntryLocked(
 	if key == 0 {
 		file.stripeCacheMu.Unlock()
 		return nil, fmt.Errorf("Stripe 0 cache is missing for Object %s: %w", file.objectID.String(), distribution.ErrDataCorrupted)
-	}
-	if containsStripeRange(file.zeroStripeRanges, key) {
-		finishZero := layer.startTraceSpan("StripeCacheZeroRange")
-		if consumeZeroRange {
-			file.zeroStripeRanges = removeStripeFromRanges(file.zeroStripeRanges, key)
-		}
-		file.stripeCacheMu.Unlock()
-		finishZero(nil)
-		return &stripeCacheEntry{data: make([]byte, int(geometry.Capacity)), state: stripeCacheClean}, nil
 	}
 	file.stripeCacheMu.Unlock()
 

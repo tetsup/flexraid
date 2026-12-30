@@ -55,9 +55,6 @@ func (o *Orchestration) Flush(r FlushRequest) (response FlushResponse, err error
 }
 
 func hasDirtyStripeCacheLocked(file *runtimeFile) bool {
-	if len(file.zeroStripeRanges) > 0 {
-		return true
-	}
 	file.stripeCacheMu.Lock()
 	defer file.stripeCacheMu.Unlock()
 	for _, entry := range file.stripeCache {
@@ -97,7 +94,7 @@ func (o *Orchestration) flushLocked(r FlushRequest) (FlushResponse, error) {
 		return out, err
 	}
 
-	hasPendingWrites := len(f.zeroStripeRanges) > 0
+	hasPendingWrites := false
 	for _, entry := range f.stripeCache {
 		if entry != nil && entry.state == stripeCacheDirty {
 			hasPendingWrites = true

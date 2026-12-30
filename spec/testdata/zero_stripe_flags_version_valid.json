@@ -6,6 +6,7 @@
     "olderFlagFileVersionFallback": false,
     "missingFlagFileMeansZero": true,
     "headerRedundancyMode": "Stripe",
-    "flagFileRedundancyMode": "Stripe"
+    "flagFileRedundancyMode": "Stripe",
+    "exactVersionLookup": true
   }
 }

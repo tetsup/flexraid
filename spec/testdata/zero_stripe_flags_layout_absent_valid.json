@@ -4,6 +4,7 @@
     "extendedBitCount": 4096,
     "extendedByteLength": 0,
     "extendedFlagsAllZero": true,
-    "flagFilePresent": false
+    "flagFilePresent": false,
+    "flagStripeID": 9223372036854775807
   }
 }

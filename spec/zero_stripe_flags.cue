@@ -9,6 +9,7 @@ import "math"
 // extended bits are zero, not that an older file Version may be selected.
 #ZeroStripeFlagLayout: close({
 	maxStripeID:          int & >=0
+	flagStripeID:         9223372036854775807 & >maxStripeID
 	extendedBitCount:     int & >=0
 	extendedByteLength:   int & >=0
 	extendedFlagsAllZero: bool
@@ -45,6 +46,7 @@ import "math"
 	flagFileVersion?:             int & >=1
 	flagFileRedundancyMode?:      "Mirror" | "Stripe"
 	olderFlagFileVersionFallback: false
+	exactVersionLookup:           true
 	missingFlagFileMeansZero:     true
 
 	if flagFilePresent {

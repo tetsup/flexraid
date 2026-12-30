@@ -1687,6 +1687,12 @@ run_case \
   "layout: #ZeroStripeFlagLayout" \
   "reject"
 run_case \
+  "zero-stripe-flags-layout-invalid-flag-stripe-id" \
+  "spec/zero_stripe_flags.cue" \
+  "spec/testdata/zero_stripe_flags_layout_invalid_flag_stripe_id.json" \
+  "layout: #ZeroStripeFlagLayout" \
+  "reject"
+run_case \
   "zero-stripe-flags-commit-valid" \
   "spec/zero_stripe_flags.cue" \
   "spec/testdata/zero_stripe_flags_commit_valid.json" \

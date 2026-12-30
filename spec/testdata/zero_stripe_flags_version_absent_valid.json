@@ -4,6 +4,7 @@
     "headerRedundancyMode": "Mirror",
     "flagFilePresent": false,
     "olderFlagFileVersionFallback": false,
-    "missingFlagFileMeansZero": true
+    "missingFlagFileMeansZero": true,
+    "exactVersionLookup": true
   }
 }
