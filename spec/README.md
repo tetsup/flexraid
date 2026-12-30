@@ -413,9 +413,10 @@ second. Exclusive / Stop drains the active Background unit.
 
 `#ObjectStripeRead` is the normal read-through rule: use a Stripe's cache
 entry when present, otherwise read it from persistent storage, and retain the
-resolved Stripe in cache. In CacheLimited, `#CacheLimitedReadAdmission`
-restricts Read to ranges whose every Stripe is already cached; the whole range
-is checked before a cache miss can be loaded. `#CacheLimitObservation` uses an
+resolved Stripe in cache. In CacheLimited, Read follows the same per-Stripe
+cache lookup path. A cache hit is returned normally; when a Stripe misses, the
+subsequent Distribution read is rejected before persistent I/O or cache fill.
+No whole-range preflight is performed. `#CacheLimitObservation` uses an
 OR trigger for the two independent safety thresholds and requires both to clear
 before returning to Ready. `#CacheGrowthAdmission` disallows cache growth while
 CacheLimited. Every operation-specific contract validates
@@ -727,9 +728,10 @@ CacheLimited is a runtime safety state separate from Ready. It is entered when
 either Runtime Object Cache usage reaches the configured FlexRAID cache limit
 or available host RAM reaches its configured minimum. It returns to Ready only
 when cache usage is below its limit and available RAM is above its minimum.
-Cache growth is denied in CacheLimited. A Read is admitted only if every Stripe
-in the complete requested range is already cached; the range is checked before
-any cache miss can be loaded. Other POSIX filesystem operations are rejected.
+Cache growth is denied in CacheLimited. Read continues through the normal
+per-Stripe cache lookup path: cache hits are returned, while a cache miss is
+rejected at the Distribution read boundary before persistent I/O or cache fill.
+No whole-range preflight is required. Other POSIX filesystem operations are rejected.
 Background Writeback and Cleanup continue so dirty cache can be persisted and
 obsolete entries can be released. Bookkeeping and lifecycle Status remain
 available.

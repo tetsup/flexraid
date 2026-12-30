@@ -1,7 +1,5 @@
 package spec
 
-import "list"
-
 // #CacheEvictionEligibility defines when a Runtime Object Cache entry may be
 // released. Dirty entries and entries whose Object is locked are not eligible.
 // [CacheEvictionEligibility]
@@ -44,14 +42,10 @@ import "list"
 	cacheGrowthAllowed: phase == "Ready" && !limits.cacheLimited
 })
 
-// [CacheLimitedReadAdmission]
-// Check the whole requested range before loading any missing Stripe.
-#CacheLimitedReadAdmission: close({
-	phase: "CacheLimited"
-	requestedStripeIDs: [...string]
-	cachedStripeIDs: [...string]
-	allRequestedStripesCached: len([for stripeID in requestedStripeIDs if list.Contains(cachedStripeIDs, stripeID) {
-		stripeID
-	}]) == len(requestedStripeIDs)
-	admitted: allRequestedStripesCached
+// [CacheLimitedDistributionReadAdmission]
+// CacheLimited allows normal per-Stripe cache lookup. If that lookup misses,
+// the subsequent Distribution read is denied before persistent I/O or cache fill.
+#CacheLimitedDistributionReadAdmission: close({
+	phase:                   #LifecyclePhase
+	distributionReadAllowed: phase == "Ready"
 })

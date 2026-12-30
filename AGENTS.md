@@ -172,7 +172,7 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - [SystemFailureCondition] Failed 判定は読み書き可能な Drive が0台、または MapIntegrityCounter のいずれかが閾値に到達した場合に成立する。個別 Object の読み出し不能、配置不能、Stripe の Degraded は、それだけではシステム全体の Failed 条件にしない。
 - [CacheLimitObservation] Runtime Object Cache 使用量が FlexRAID の設定上限以上、または OS が報告する利用可能 RAM が設定下限以下の場合に CacheLimited とする。二条件は OR で判定し、Ready への復帰はキャッシュ使用量が上限未満かつ利用可能 RAM が下限超過となった場合に限る。数値の既定値は実装ポリシーとする。
 - [CacheGrowthAdmission] CacheLimited 中は新たな Runtime Object Cache entry の追加を認めない。既存 entry の読み出し・解放、通常の eviction、Dirty Cache の永続化は継続できる。
-- [CacheLimitedReadAdmission] CacheLimited 中の Read は、要求範囲に含まれる全 Stripe が既に Cache に存在する場合に限り受け付ける。要求範囲全体の residency を確認してから実データの読み込みを開始し、一部だけ cache miss を処理してから拒否することを禁止する。
+- [CacheLimitedReadAdmission] CacheLimited 中の Read は通常どおり Stripe 単位で Cache を参照する。Cache hit は許可し、Cache miss 後に Distribution から永続データを読み込む段階で拒否する。要求範囲全体の事前走査は行わない。
 - Stop は最優先の Exclusive 要求として安全単位の境界で実行し、Lifecycle に停止専用の状態を追加しない。
 - [Transition] Lifecycle の遷移条件は定義された from / to / trigger の組み合わせに従う。Ready は CacheSafetyLimitReached で CacheLimited へ移行し、CacheLimited は CacheLimitsRecovered で Ready へ戻る。Ready / CacheLimited / Failed から Maintenance への同一の遷移要求は Draining を経由する。Ready / CacheLimited では受付済み処理の完了を待ち、Failed では既に処理停止済みとして Draining を直ちに完了させる。CacheLimited も Ready と同様にシステム Failed 条件を優先する。Maintenance から Ready へは必ず Initializing を経由し、初期化完了時だけ Ready とする。初期化失敗時は、システム Failed 条件に該当すれば Failed、該当しない回復可能な失敗なら Maintenance に留まる。
 - [TransitionSet] 実際の遷移は StateMachine の状態判断と、副作用を実行する Transition Coordinator / Hook Executor を分離して扱う。
@@ -206,7 +206,7 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - TaskControl: Recovery / Scrub の進捗照会は Observation、キャンセル要求は TaskControl として扱う。TaskControl は Foreground / Synchronous で初期化完了後に受け付け、安全な実行境界でキャンセルを反映する。Worker Stop とは別操作とする。
 - Recovery: 明示的な全体 Recovery workflow は Foreground / Task かつ Maintenance 専用とする。Distribution Read 中の Stripe 再構築・同一 Version 内 repair は通常 Read の一部であり、この Recovery workflow とは区別する。Ready からの要求で自動的に Maintenance へ遷移させず、MaintenanceRequest と Reinitialize を明示的に別操作として扱う。
 - Scrub: Scrub は現時点では保守的に Foreground / Task かつ Maintenance 専用とする。走査・修復の詳細と通常 I/O との排他要件が確定し、安全な共存を証明できた場合にのみ condition を Ready へ広げる。Ready からの要求で自動的に Maintenance へ遷移させない。
-- CacheRead: Read は Ready / CacheLimited で受け付ける。CacheLimited では要求範囲全体が既存 Cache だけで満たせる場合に限り、キャッシュミスを伴う物理読み込み・Cache 追加へ進まない。
+- CacheRead: Read は Ready / CacheLimited で受け付ける。CacheLimited では Stripe 単位の Cache hit を許可し、Cache miss 後の Distribution read を拒否する。
 - OrchestrationWriteback / OrchestrationCleanup: Background として Ready / CacheLimited 中に実行する。CacheLimited でも Dirty Cache の永続化と不要 Cache / Version の Cleanup を止めない。
 - OrchestrationCleanup: Orchestration の Cleanup は Background として Ready / CacheLimited 中に実行し、旧 Version の削除・異常 Version の保全・論理削除 Object の物理削除を含む全候補・queue・処理判断を Orchestration が所有する。Distribution は次に削除する物理 Version とその Drive を Snapshot として返し、指定された一 Version の処理だけを実行する。
 - ManagementBackgroundWork: Management 所有の Background work は Ready 中に実行する。`MaintenancePolicy` / `MaintenanceExecutor` は Lifecycle の Maintenance Phase と同義ではない。

@@ -2751,19 +2751,19 @@ run_case \
   "spec/lifecycle.cue"
 
 run_case \
-  "cache-limited-whole-range-cache-hit-valid" \
+  "cache-limited-distribution-read-ready-valid" \
   "spec/cache_lifecycle.cue" \
-  "spec/testdata/cache_limited_read_hit_valid.json" \
-  $'read: #CacheLimitedReadAdmission\ncheck: true & read.admitted' \
+  "spec/testdata/cache_limited_distribution_read_ready_valid.json" \
+  "read: #CacheLimitedDistributionReadAdmission" \
   "pass" \
   "spec/lifecycle.cue"
 
 run_case \
-  "cache-limited-partial-cache-miss-rejected" \
+  "cache-limited-distribution-read-denied" \
   "spec/cache_lifecycle.cue" \
-  "spec/testdata/cache_limited_read_miss_invalid.json" \
-  $'read: #CacheLimitedReadAdmission\ncheck: true & read.admitted' \
-  "reject" \
+  "spec/testdata/cache_limited_distribution_read_denied.json" \
+  "read: #CacheLimitedDistributionReadAdmission" \
+  "pass" \
   "spec/lifecycle.cue"
 
 run_case \

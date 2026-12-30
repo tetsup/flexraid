@@ -258,7 +258,7 @@ import "list"
 
 // [OperationCatalog]
 // FilesystemRead is distinct from other POSIX filesystem operations so CacheLimited
-// can admit only reads and apply a whole-range cache-residency preflight.
+// can admit Read requests; Distribution denies cache-miss reads per Stripe.
 #OperationCatalog: close({
 	FilesystemOther: #OperationDefinition & {nature: "POSIX"}
 	FilesystemRead: #OperationDefinition & {nature: "CacheRead"}
@@ -459,8 +459,8 @@ transitions: #TransitionSet & [
 // Reinitialize: Maintenance -> Initializing only; Ready follows only on successful initialization.
 // Stop: request Worker shutdown at a safe boundary; Foreground / Synchronous in every phase.
 // During Initializing, only Status and Stop are admitted; the FUSE mount is deferred until Ready.
-// CacheLimited admits only CacheRead requests whose entire range is already cached, plus Bookkeeping;
-// cache-miss reads and all other POSIX operations are rejected. Writeback and Cleanup continue.
+// CacheLimited admits CacheRead requests and Bookkeeping. Read uses normal per-Stripe cache lookup;
+// Distribution reads after a cache miss are rejected. Other POSIX operations are rejected. Writeback and Cleanup continue.
 // TaskControl: cancel a foreground Task at a safe boundary; task progress queries are Observation.
 // CleanupExecution: synchronous Foreground request to Cleanup; it does not select Background candidates,
 // bypass Object lock ownership, or become a Management Task.
