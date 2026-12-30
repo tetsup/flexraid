@@ -2709,6 +2709,112 @@ run_case \
   "event: #MetricsRuntimeIdentityEvent" \
   "reject"
 
+
+run_case \
+  "cache-limit-flexraid-threshold-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_limit_observation_limited.json" \
+  "observation: #CacheLimitObservation" \
+  "pass" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "cache-limit-host-memory-threshold-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_limit_observation_host_limited.json" \
+  "observation: #CacheLimitObservation" \
+  "pass" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "cache-limit-both-thresholds-recovered-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_limit_observation_recovered.json" \
+  "observation: #CacheLimitObservation" \
+  "pass" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "cache-growth-ready-allowed-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_growth_ready_allowed_valid.json" \
+  "admission: #CacheGrowthAdmission" \
+  "pass" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "cache-growth-cache-limited-denied-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_growth_cache_limited_denied_valid.json" \
+  "admission: #CacheGrowthAdmission" \
+  "pass" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "cache-limited-whole-range-cache-hit-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_limited_read_hit_valid.json" \
+  $'read: #CacheLimitedReadAdmission\ncheck: true & read.admitted' \
+  "pass" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "cache-limited-partial-cache-miss-rejected" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_limited_read_miss_invalid.json" \
+  $'read: #CacheLimitedReadAdmission\ncheck: true & read.admitted' \
+  "reject" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "lifecycle-transition-ready-to-cache-limited-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_transition_ready_to_cache_limited_valid.json" \
+  "transition: #Transition" \
+  "pass"
+
+run_case \
+  "lifecycle-transition-cache-limited-to-ready-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_transition_cache_limited_to_ready_valid.json" \
+  "transition: #Transition" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-cache-limited-cached-read-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_cache_limited_cached_read_valid.json" \
+  "$admission_harness" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-cache-limited-posix-rejected" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_cache_limited_posix_invalid.json" \
+  "$admission_harness" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-cache-limited-writeback-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_cache_limited_writeback_valid.json" \
+  "$admission_harness" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-cache-limited-cleanup-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_cache_limited_cleanup_valid.json" \
+  "$admission_harness" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-cache-limited-management-background-rejected" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_cache_limited_management_background_invalid.json" \
+  "$admission_harness" \
+  "pass"
+
 echo "CUE validation: ${passed} passed, ${failed} failed"
 if (( failed > 0 )); then
   exit 1

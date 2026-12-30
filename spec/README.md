@@ -411,9 +411,14 @@ starts immediately. It continues between safe units without a delay while no
 Foreground request is active or waiting. If all queues report no work, idle queues are rechecked once per
 second. Exclusive / Stop drains the active Background unit.
 
-`#ObjectStripeRead` is the shared read-through rule: use a Stripe's cache
+`#ObjectStripeRead` is the normal read-through rule: use a Stripe's cache
 entry when present, otherwise read it from persistent storage, and retain the
-resolved Stripe in cache. Every operation-specific contract validates
+resolved Stripe in cache. In CacheLimited, `#CacheLimitedReadAdmission`
+restricts Read to ranges whose every Stripe is already cached; the whole range
+is checked before a cache miss can be loaded. `#CacheLimitObservation` uses an
+OR trigger for the two independent safety thresholds and requires both to clear
+before returning to Ready. `#CacheGrowthAdmission` disallows cache growth while
+CacheLimited. Every operation-specific contract validates
 selected Versions against the Distribution selection derived from the Stripe
 0 watermark. `#CacheEvictionEligibility` and `#CacheMemoryBound` separately
 define when entries may be evicted and the implementation-independent memory
@@ -709,13 +714,25 @@ Drive is sufficient to avoid the Drive-count failure condition; degraded
 redundancy alone is not a Failed condition. Intermittent anomalies below the
 threshold remain metrics rather than Lifecycle triggers.
 
-Lifecycle transitions use one Maintenance request from either Ready or Failed.
-Ready enters Draining and waits for admitted work to finish; Failed enters the
-same Draining phase but completes it immediately because work is already
-stopped. Both then enter Maintenance. Returning to service always follows
-Maintenance → Initializing → Ready; Ready is reached only after initialization
-completes. An initialization failure enters Failed when a system-wide Failed
-condition holds, otherwise it returns to Maintenance as a recoverable failure.
+Lifecycle transitions use one Maintenance request from Ready, CacheLimited, or
+Failed. Ready and CacheLimited enter Draining and wait for admitted work to
+finish; Failed enters the same Draining phase but completes it immediately
+because work is already stopped. Both then enter Maintenance. Returning to
+service always follows Maintenance → Initializing → Ready; Ready is reached
+only after initialization completes. An initialization failure enters Failed
+when a system-wide Failed condition holds, otherwise it returns to Maintenance
+as a recoverable failure.
+
+CacheLimited is a runtime safety state separate from Ready. It is entered when
+either Runtime Object Cache usage reaches the configured FlexRAID cache limit
+or available host RAM reaches its configured minimum. It returns to Ready only
+when cache usage is below its limit and available RAM is above its minimum.
+Cache growth is denied in CacheLimited. A Read is admitted only if every Stripe
+in the complete requested range is already cached; the range is checked before
+any cache miss can be loaded. Other POSIX filesystem operations are rejected.
+Background Writeback and Cleanup continue so dirty cache can be persisted and
+obsolete entries can be released. Bookkeeping and lifecycle Status remain
+available.
 
 Lifecycle operations are classified by `OperationNature`, based on their effect and
 safety boundary rather than CLI namespace. `#OperationCatalog` maps each concrete

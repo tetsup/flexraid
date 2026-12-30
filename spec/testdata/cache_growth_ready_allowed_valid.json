@@ -1,0 +1,1 @@
+{"admission":{"phase":"Ready","limits":{"cacheUsageBytes":512,"flexraidCacheLimitBytes":1024,"hostMemoryAvailableBytes":8192,"hostMemoryMinimumBytes":4096,"cacheLimited":false,"cacheLimitsRecovered":true},"cacheGrowthAllowed":true}}
