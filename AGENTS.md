@@ -172,7 +172,7 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - [SystemFailureCondition] Failed 判定は読み書き可能な Drive が0台、または MapIntegrityCounter のいずれかが閾値に到達した場合に成立する。個別 Object の読み出し不能、配置不能、Stripe の Degraded は、それだけではシステム全体の Failed 条件にしない。
 - [CacheLimitObservation] Runtime Object Cache 使用量が FlexRAID の設定上限以上、または OS が報告する利用可能 RAM が設定下限以下の場合に CacheLimited とする。二条件は OR で判定し、Ready への復帰はキャッシュ使用量が上限未満かつ利用可能 RAM が下限超過となった場合に限る。数値の既定値は実装ポリシーとする。
 - [CacheGrowthAdmission] CacheLimited 中は新たな Runtime Object Cache entry の追加を認めない。既存 entry の読み出し・解放、通常の eviction、Dirty Cache の永続化は継続できる。
-- [CacheLimitedReadAdmission] CacheLimited 中の Read は通常どおり Stripe 単位で Cache を参照する。Cache hit は許可し、Cache miss 後に Distribution から永続データを読み込む段階で拒否する。要求範囲全体の事前走査は行わない。
+- [CacheLimitedReadAdmission] CacheLimited 中の Read は通常どおり Stripe 単位で Cache を参照する。Cache hit は許可し、Cache miss 後に Distribution から永続データを読み込む段階で拒否する。要求範囲全体の事前走査や、Orchestration での事前 Cache residency 判定は行わない。
 - Stop は最優先の Exclusive 要求として安全単位の境界で実行し、Lifecycle に停止専用の状態を追加しない。
 - [Transition] Lifecycle の遷移条件は定義された from / to / trigger の組み合わせに従う。Ready は CacheSafetyLimitReached で CacheLimited へ移行し、CacheLimited は CacheLimitsRecovered で Ready へ戻る。Ready / CacheLimited / Failed から Maintenance への同一の遷移要求は Draining を経由する。Ready / CacheLimited では受付済み処理の完了を待ち、Failed では既に処理停止済みとして Draining を直ちに完了させる。CacheLimited も Ready と同様にシステム Failed 条件を優先する。Maintenance から Ready へは必ず Initializing を経由し、初期化完了時だけ Ready とする。初期化失敗時は、システム Failed 条件に該当すれば Failed、該当しない回復可能な失敗なら Maintenance に留まる。
 - [TransitionSet] 実際の遷移は StateMachine の状態判断と、副作用を実行する Transition Coordinator / Hook Executor を分離して扱う。
@@ -194,7 +194,7 @@ Namespace を構成する各 Object は CUE の NamespaceObject 定義に従う�
 - Hook は StateMachine 内部の状態 Mutex を保持したまま実行しない。遷移の直列化は別の仕組みで保証し、Hook から Lifecycle / Management API を呼び出しても状態 Mutex の自己デッドロックを起こさないようにする。
 - Lifecycle に依存する worker は `OperationProfile.condition` に含まれる Phase の間だけ稼働する。Ready と CacheLimited の両方を許可する Writeback / Cleanup worker は両状態間の遷移で停止せず、Ready 専用 worker は CacheLimited への遷移時に停止する。gRPC サーバーは Ready 依存 worker ではなく、Lifecycle Hook で起動・停止しない。初期化処理は Ready への遷移前に完了させる。main や FUSE mount 処理に worker の個別起動・停止順序を重複して持たせず、main は Management の Lifecycle 開始・停止 API を呼び出す。Initializing 中は Stop と Lifecycle Phase のみを返す Status だけを受け付け、FUSE は Ready への遷移後に mount する。
 
-- [OperationNature] 操作の性質は、処理効果と安全境界に基づいて分類する。通常の POSIX 操作と、CacheLimited 中にキャッシュヒットのみ許可する Read は `POSIX` / `CacheRead` に分ける。Nature の集合は `spec/lifecycle.cue` の `#OperationNature` を正とする。
+- [OperationNature] 操作の性質は、処理効果と安全境界に基づいて分類する。通常の POSIX 操作と、CacheLimited 中も Read 要求として受け付けて Stripe 単位の Cache lookup を行う Read は `POSIX` / `CacheRead` に分ける。Cache miss 後の Distribution read は別途拒否する。Nature の集合は `spec/lifecycle.cue` の `#OperationNature` を正とする。
 - [OperationProfiles] 各 Nature に対応する実行 Profile は一つだけとし、`spec/lifecycle.cue` の `#OperationProfiles` を正とする。
 - [OperationCatalog] 個々の業務と Nature の対応は `spec/lifecycle.cue` の `#OperationCatalog` を正とし、一つの業務に複数の Nature を割り当てない。FilesystemRead は CacheRead、その他の POSIX filesystem 操作は FilesystemOther とする。
 - [ExecutionProfile] 各 OperationNature は `condition` と `mode` を並列に持つ。`condition` は実行可能 Lifecycle Phase、`mode` は Background / Foreground。Foreground の `response` は Synchronous / Task のいずれかであり、Background に要求単位の response / Task は持たせない。
