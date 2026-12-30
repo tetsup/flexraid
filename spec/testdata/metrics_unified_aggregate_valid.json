@@ -1,0 +1,34 @@
+{
+  "aggregate": {
+    "runtimeValues": {
+      "namespaceObjectCount": 0,
+      "headerIndexEntries": 0,
+      "directoryEntryCount": 0,
+      "symlinkTargetBytes": 0,
+      "stripeCacheEntries": 0,
+      "stripeCacheDataBytes": 0,
+      "zeroStripeRangeCount": 0,
+      "stripeCacheLockEntries": 0,
+      "deletionQueueEntries": 0,
+      "cleanupCandidateCount": 0,
+      "cleanupCandidateFileCount": 0,
+      "cleanupCandidateFileBytes": 0,
+      "cleanupCandidateReclaimableBytes": 0,
+      "writebackQueueEntries": 0,
+      "protectedObjectEntries": 0,
+      "initializationWarnings": 0,
+      "recoverableMissingFiles": 2,
+      "unrecoverableMissingFiles": 3
+    },
+    "inventory": {
+      "complete": true,
+      "revision": 5,
+      "stripeCount": 8,
+      "objectCount": 6,
+      "registeredPhysicalFileCount": 80,
+      "confirmedMissingFileCount": 5,
+      "recoverableMissingFiles": 2,
+      "unrecoverableMissingFiles": 3
+    }
+  }
+}

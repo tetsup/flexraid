@@ -1,0 +1,11 @@
+{
+  "event": {
+    "eventKind": "orchestration-stripe-cache-entry-changed",
+    "mutationID": "stripe-cache-entry-changed",
+    "objectID": "123e4567-e89b-42d3-a456-426614174000",
+    "stripeID": 4,
+    "sizeBytes": 4096,
+    "present": true,
+    "revision": 0
+  }
+}

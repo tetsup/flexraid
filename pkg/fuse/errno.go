@@ -6,6 +6,7 @@ import (
 	"syscall"
 
 	"github.com/hanwen/go-fuse/v2/fs"
+	"github.com/tetsup/flexraid/pkg/distribution"
 )
 
 // toErrno preserves POSIX interruption semantics for requests canceled by the
@@ -17,6 +18,8 @@ func toErrno(err error) syscall.Errno {
 		return syscall.EINTR
 	case errors.Is(err, context.DeadlineExceeded):
 		return syscall.ETIMEDOUT
+	case errors.Is(err, distribution.ErrDataCorrupted):
+		return syscall.EIO
 	default:
 		return fs.ToErrno(err)
 	}

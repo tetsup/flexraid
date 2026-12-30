@@ -70,23 +70,30 @@ func (layer *Management) updateDriveCleanupPermission(ctx context.Context, wwn s
 		return err
 	}
 	layer.cleanupPermissionUpdateMu.Lock()
-	defer layer.cleanupPermissionUpdateMu.Unlock()
 	if _, ok := layer.drives[wwn]; !ok {
+		layer.cleanupPermissionUpdateMu.Unlock()
 		return fmt.Errorf("WWN %q is not configured", wwn)
 	}
 	index := layer.cleanupDriveIndex(wwn)
 	if index < 0 {
+		layer.cleanupPermissionUpdateMu.Unlock()
 		return fmt.Errorf("cleanup permissions for WWN %q are not initialized", wwn)
 	}
 	snapshot := layer.cleanupPermissionStore.Snapshot()
 	if index >= len(snapshot.Drives) {
+		layer.cleanupPermissionUpdateMu.Unlock()
 		return fmt.Errorf("cleanup permission index %d is out of range", index)
 	}
 	update(&snapshot.Drives[index])
 	if err := layer.cleanupPermissionStore.Replace(snapshot.Drives); err != nil {
+		layer.cleanupPermissionUpdateMu.Unlock()
 		return err
 	}
-	layer.updateDriveControlStateCleanupPolicy(wwn, snapshot.Drives[index])
+	state, exists := layer.replaceDriveControlStateCleanupPolicy(wwn, snapshot.Drives[index])
+	layer.cleanupPermissionUpdateMu.Unlock()
+	if exists {
+		layer.publishDriveControlReference(wwn, state)
+	}
 	return nil
 }
 

@@ -1,9 +1,13 @@
 package management
 
 import (
+	"context"
+	"errors"
+	"log/slog"
 	"time"
 
 	physicalio "github.com/tetsup/flexraid/pkg/io"
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/shared"
 )
 
@@ -91,16 +95,20 @@ func applyDriveCleanupPolicy(state *DriveControlState, policy shared.DriveCleanu
 }
 
 // storeDriveControlState replaces the latest derived state for one configured drive.
+// MetricsMutation: drive-control-reference-changed
 func (layer *Management) storeDriveControlState(wwn string, state DriveControlState) {
+	layer.cleanupPermissionUpdateMu.Lock()
 	layer.placementReservationMu.Lock()
-	defer layer.placementReservationMu.Unlock()
 	layer.driveControlStateMu.Lock()
-	defer layer.driveControlStateMu.Unlock()
 	layer.reconcileObservedReservationsLocked(wwn, state.Observation)
 	if layer.driveControlStates == nil {
 		layer.driveControlStates = make(map[string]DriveControlState)
 	}
 	layer.driveControlStates[wwn] = state
+	layer.driveControlStateMu.Unlock()
+	layer.placementReservationMu.Unlock()
+	layer.cleanupPermissionUpdateMu.Unlock()
+	layer.publishDriveControlReference(wwn, state)
 }
 
 // driveControlStateSnapshot returns an independent copy of the latest per-drive states.
@@ -116,14 +124,36 @@ func (layer *Management) driveControlStateSnapshot() map[string]DriveControlStat
 
 // updateDriveControlStateCleanupPolicy keeps the retained projection aligned with Management's policy store.
 func (layer *Management) updateDriveControlStateCleanupPolicy(wwn string, policy shared.DriveCleanupPermission) {
+	layer.cleanupPermissionUpdateMu.Lock()
+	state, exists := layer.replaceDriveControlStateCleanupPolicy(wwn, policy)
+	layer.cleanupPermissionUpdateMu.Unlock()
+	if exists {
+		layer.publishDriveControlReference(wwn, state)
+	}
+}
+
+// MetricsMutation: drive-control-reference-changed
+func (layer *Management) replaceDriveControlStateCleanupPolicy(wwn string, policy shared.DriveCleanupPermission) (DriveControlState, bool) {
 	layer.placementReservationMu.Lock()
-	defer layer.placementReservationMu.Unlock()
 	layer.driveControlStateMu.Lock()
-	defer layer.driveControlStateMu.Unlock()
 	state, exists := layer.driveControlStates[wwn]
-	if !exists {
+	if exists {
+		applyDriveCleanupPolicy(&state, policy)
+		layer.driveControlStates[wwn] = state
+	}
+	layer.driveControlStateMu.Unlock()
+	layer.placementReservationMu.Unlock()
+	return state, exists
+}
+
+// MetricsMutation: drive-control-reference-changed
+func (layer *Management) publishDriveControlReference(wwn string, state DriveControlState) {
+	if layer.metricsQueue == nil {
 		return
 	}
-	applyDriveCleanupPolicy(&state, policy)
-	layer.driveControlStates[wwn] = state
+	policy := state.Observation.CleanupPolicy
+	event := metrics.DriveControlReferenceChanged{WWN: wwn, OperationalState: string(state.OperationalState), PlacementAvailableBytes: state.PlacementAvailableBytes, SMARTHealthAssessment: state.SMARTHealthAssessment, DeleteDeprecatedVersionsAllowed: policy.DeleteDeprecatedVersionsAllowed, PreserveAbnormalDataAllowed: policy.PreserveAbnormalDataAllowed, DeleteLogicalObjectsAllowed: policy.DeleteLogicalObjectsAllowed}
+	if err := layer.metricsQueue.Publish(context.Background(), event); err != nil && !errors.Is(err, metrics.ErrEventQueueClosed) {
+		slog.Error("publish Drive control reference failed", "drive", wwn, "error", err)
+	}
 }

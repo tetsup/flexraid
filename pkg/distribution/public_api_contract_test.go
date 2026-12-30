@@ -39,6 +39,7 @@ func TestObjectWatermarkReportsOnlyCommittedStripeZeroVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	attachDistributionMetricsReducer(t, created.Layer)
 	objectID := testObjectID()
 	if _, err := created.Layer.ObjectWatermark(ObjectWatermarkRequest{Context: ctx, ObjectID: objectID}); !errors.Is(err, ErrStripeNotFound) {
 		t.Fatalf("missing watermark error = %v, want ErrStripeNotFound", err)
@@ -240,6 +241,7 @@ func TestReadOnlyMetadataAPIsShareDistributionMapReadLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	attachDistributionMetricsReducer(t, created.Layer)
 	objectID := testObjectID()
 	if _, err := created.Layer.ListObjects(ListObjectsRequest{}); err != nil {
 		t.Fatalf("ListObjects with nil context: %v", err)

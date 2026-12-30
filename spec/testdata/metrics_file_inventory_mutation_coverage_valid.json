@@ -1,0 +1,118 @@
+{
+  "coverage": {
+    "mutations": {
+      "physical-file-created": {
+        "detectionPoint": "Distribution commits a new physical file",
+        "affectedFields": [
+          "recoverableMissingFiles",
+          "unrecoverableMissingFiles",
+          "registeredPhysicalFileCount",
+          "registeredPhysicalFileKeys"
+        ],
+        "updatedFields": [
+          "recoverableMissingFiles",
+          "unrecoverableMissingFiles",
+          "registeredPhysicalFileCount",
+          "registeredPhysicalFileKeys"
+        ],
+        "eventSource": "Distribution.writeStripeLocked",
+        "eventKind": "physical-file-created",
+        "payloadKind": "PhysicalFileKey",
+        "updateOwner": "Metrics.EventReducer"
+      },
+      "physical-file-removed-present": {
+        "detectionPoint": "Distribution commits deletion of a registered file not marked missing",
+        "affectedFields": [
+          "recoverableMissingFiles",
+          "unrecoverableMissingFiles",
+          "registeredPhysicalFileCount",
+          "registeredPhysicalFileKeys"
+        ],
+        "updatedFields": [
+          "recoverableMissingFiles",
+          "unrecoverableMissingFiles",
+          "registeredPhysicalFileCount",
+          "registeredPhysicalFileKeys"
+        ],
+        "eventSource": "Distribution.deletePhysicalLocation; Distribution.CleanupPhysicalVersion; Distribution.writeStripeLocked",
+        "eventKind": "physical-file-removed-present",
+        "payloadKind": "PhysicalFileKey",
+        "updateOwner": "Metrics.EventReducer"
+      },
+      "physical-file-removed-missing": {
+        "detectionPoint": "Distribution commits deletion of a file already marked missing",
+        "affectedFields": [
+          "recoverableMissingFiles",
+          "unrecoverableMissingFiles",
+          "registeredPhysicalFileCount",
+          "registeredPhysicalFileKeys",
+          "confirmedMissingFileKeys",
+          "confirmedMissingFileCount"
+        ],
+        "updatedFields": [
+          "recoverableMissingFiles",
+          "unrecoverableMissingFiles",
+          "registeredPhysicalFileCount",
+          "registeredPhysicalFileKeys",
+          "confirmedMissingFileKeys",
+          "confirmedMissingFileCount"
+        ],
+        "eventSource": "Distribution.deletePhysicalLocation; Distribution.CleanupPhysicalVersion; Distribution.writeStripeLocked",
+        "eventKind": "physical-file-removed-missing",
+        "payloadKind": "PhysicalFileKey",
+        "updateOwner": "Metrics.EventReducer"
+      },
+      "physical-file-read-failed": {
+        "detectionPoint": "Normal read path confirms a physical file is missing",
+        "affectedFields": [
+          "recoverableMissingFiles",
+          "unrecoverableMissingFiles",
+          "confirmedMissingFileKeys",
+          "confirmedMissingFileCount",
+          "recoverability"
+        ],
+        "updatedFields": [
+          "recoverableMissingFiles",
+          "unrecoverableMissingFiles",
+          "confirmedMissingFileKeys",
+          "confirmedMissingFileCount",
+          "recoverability"
+        ],
+        "eventSource": "Distribution.ReadStripe (os.ErrNotExist only)",
+        "eventKind": "physical-file-read-failed",
+        "payloadKind": "PhysicalFileKey",
+        "updateOwner": "Metrics.EventReducer"
+      },
+      "physical-file-restored": {
+        "detectionPoint": "Distribution commits repair or replacement of a previously missing physical file",
+        "affectedFields": [
+          "recoverableMissingFiles",
+          "unrecoverableMissingFiles",
+          "confirmedMissingFileKeys",
+          "confirmedMissingFileCount",
+          "recoverability"
+        ],
+        "updatedFields": [
+          "recoverableMissingFiles",
+          "unrecoverableMissingFiles",
+          "confirmedMissingFileKeys",
+          "confirmedMissingFileCount",
+          "recoverability"
+        ],
+        "eventSource": "Distribution.repairStripe",
+        "eventKind": "physical-file-restored",
+        "payloadKind": "PhysicalFileKey",
+        "updateOwner": "Metrics.EventReducer"
+      },
+      "namespace-unlinked": {
+        "detectionPoint": "Namespace removes reachability; physical inventory is unchanged until physical deletion commits",
+        "affectedFields": [],
+        "updatedFields": [],
+        "eventSource": "Orchestration.Unlink",
+        "eventKind": "namespace-unlinked",
+        "payloadKind": "NamespaceObjectID",
+        "updateOwner": "Metrics.EventReducer"
+      }
+    }
+  }
+}

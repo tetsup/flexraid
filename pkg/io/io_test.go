@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -76,6 +77,105 @@ func TestReadWriteDelete(t *testing.T) {
 	}
 }
 
+func TestWriteSparseZeroTailUsesTruncate(t *testing.T) {
+	root := t.TempDir()
+	layer := newTestLayer(t, root)
+	ctx := context.Background()
+	data := make([]byte, 8+(64<<20))
+	copy(data[:8], []byte("length!!"))
+	written, err := layer.Write(WriteRequest{
+		Context: ctx, Key: testFileKey(1), Data: data, SparseTailOffset: 8,
+	})
+	if err != nil {
+		t.Fatalf("Write sparse zero tail: %v", err)
+	}
+	if written.BytesWritten != 8 {
+		t.Fatalf("BytesWritten = %d, want only the 8-byte prefix", written.BytesWritten)
+	}
+	read, err := layer.Read(ReadRequest{Context: ctx, Key: testFileKey(1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(read.Data, data) {
+		t.Fatal("sparse-tail write did not preserve the complete logical contents")
+	}
+	path, err := layer.filePath(testFileKey(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != int64(len(data)) {
+		t.Fatalf("sparse file size = %d, want %d", info.Size(), len(data))
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatal("file stat does not expose allocated block count")
+	}
+	if stat.Blocks*512 >= info.Size() {
+		t.Fatalf("sparse file allocated %d bytes for %d logical bytes", stat.Blocks*512, info.Size())
+	}
+}
+
+func TestWriteAllZeroPayloadCreatesUnallocatedSparseFile(t *testing.T) {
+	root := t.TempDir()
+	layer := newTestLayer(t, root)
+	data := make([]byte, 4096)
+	written, err := layer.Write(WriteRequest{Context: context.Background(), Key: testFileKey(2), Data: data, Sparse: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if written.BytesWritten != 0 {
+		t.Fatalf("BytesWritten = %d, want 0 for an all-sparse payload", written.BytesWritten)
+	}
+	path, err := layer.filePath(testFileKey(2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != int64(len(data)) {
+		t.Fatalf("sparse file size = %d, want %d", info.Size(), len(data))
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatal("file stat does not expose allocated block count")
+	}
+	if stat.Blocks != 0 {
+		t.Fatalf("all-zero sparse file allocated %d bytes", stat.Blocks*512)
+	}
+	read, err := layer.Read(ReadRequest{Context: context.Background(), Key: testFileKey(2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(read.Data, data) {
+		t.Fatal("all-zero sparse payload did not read back as zeroes")
+	}
+}
+
+func TestWriteSparseTailRejectsNonzeroPayload(t *testing.T) {
+	root := t.TempDir()
+	layer := newTestLayer(t, root)
+	_, err := layer.Write(WriteRequest{
+		Context: context.Background(), Key: testFileKey(2),
+		Data: []byte{1, 2, 3, 4}, SparseTailOffset: 2,
+	})
+	if !errors.Is(err, os.ErrInvalid) {
+		t.Fatalf("Write with nonzero sparse tail = %v, want os.ErrInvalid", err)
+	}
+	path, pathErr := layer.filePath(testFileKey(2))
+	if pathErr != nil {
+		t.Fatal(pathErr)
+	}
+	if _, statErr := os.Stat(path); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("invalid sparse write left a file behind: %v", statErr)
+	}
+}
+
 func TestScanHeadersOnlyStripeZero(t *testing.T) {
 	layer := newTestLayer(t, t.TempDir())
 	ctx := context.Background()
@@ -126,14 +226,12 @@ func TestListChunksIncludesEveryStripe(t *testing.T) {
 	}
 }
 
-func TestListChunksMetadataOnlyReadsEncodedLengthPrefix(t *testing.T) {
+func TestListChunksMetadataOnlyDoesNotReadPayload(t *testing.T) {
 	layer := newTestLayer(t, t.TempDir())
 	ctx := context.Background()
 	key := testFileKey(3)
 	payload := []byte("payload that must not be loaded during metadata scan")
-	encoded := make([]byte, 8+len(payload))
-	copy(encoded[8:], payload)
-	if _, err := layer.Write(WriteRequest{Context: ctx, Key: key, Data: encoded}); err != nil {
+	if _, err := layer.Write(WriteRequest{Context: ctx, Key: key, Data: payload}); err != nil {
 		t.Fatal(err)
 	}
 	var found ScanEntry
@@ -144,8 +242,8 @@ func TestListChunksMetadataOnlyReadsEncodedLengthPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(found.Data) != 8 || found.SizeBytes != uint64(len(encoded)) {
-		t.Fatalf("metadata entry = data %d bytes, size %d; want 8-byte prefix and %d-byte file size", len(found.Data), found.SizeBytes, len(encoded))
+	if len(found.Data) != 0 || found.SizeBytes != uint64(len(payload)) {
+		t.Fatalf("metadata entry = data %d bytes, size %d; want no payload and %d-byte file size", len(found.Data), found.SizeBytes, len(payload))
 	}
 }
 

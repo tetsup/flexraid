@@ -82,7 +82,7 @@ func (layer *Orchestration) initialize(initialObjects []initialObject) error {
 	state.rebuildHardLinkCounts()
 
 	if layer.metrics == nil {
-		layer.metrics = newMetricsCollector()
+		layer.metrics = newRuntimeMetricsSources()
 	}
 	layer.headers = state.headers
 	layer.objects = state.objects

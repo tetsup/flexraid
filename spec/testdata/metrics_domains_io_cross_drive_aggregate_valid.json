@@ -1,0 +1,28 @@
+{
+  "contract": {
+    "recentWindowScope": "GlobalDomainIOEventOrder",
+    "perDrive": [
+      {
+        "driveID": "drive-a", "operationName": "Read",
+        "successCount": 1, "failureCount": 0, "readErrorCount": 2,
+        "uniqueReadErrorFileCount": 1, "minDurationNanos": 5000000,
+        "maxDurationNanos": 5000000, "totalDurationNanos": 5000000,
+        "recent": {"processedCount": 1, "successCount": 1, "failureCount": 0, "readErrorCount": 2, "totalDurationNanos": 5000000, "minDurationNanos": 5000000, "maxDurationNanos": 5000000}
+      },
+      {
+        "driveID": "drive-b", "operationName": "Read",
+        "successCount": 0, "failureCount": 1, "readErrorCount": 3,
+        "uniqueReadErrorFileCount": 1, "minDurationNanos": 7000000,
+        "maxDurationNanos": 7000000, "totalDurationNanos": 7000000,
+        "recent": {"processedCount": 1, "successCount": 0, "failureCount": 1, "readErrorCount": 3, "totalDurationNanos": 7000000, "minDurationNanos": 7000000, "maxDurationNanos": 7000000}
+      }
+    ],
+    "aggregate": {
+      "driveID": "", "operationName": "Read",
+      "successCount": 1, "failureCount": 1, "readErrorCount": 5,
+      "uniqueReadErrorFileCount": 2, "minDurationNanos": 5000000,
+      "maxDurationNanos": 7000000, "totalDurationNanos": 12000000,
+      "recent": {"processedCount": 2, "successCount": 1, "failureCount": 1, "readErrorCount": 5, "totalDurationNanos": 12000000, "minDurationNanos": 5000000, "maxDurationNanos": 7000000}
+    }
+  }
+}

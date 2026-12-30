@@ -58,6 +58,12 @@ func (layer *Management) Stop(ctx context.Context) error {
 	if layer.scheduler != nil {
 		stopErr = layer.scheduler.Stop(ctx)
 	}
+	if layer.metricsQueue != nil {
+		layer.metricsQueue.Close()
+		if queueErr := layer.metricsQueue.Wait(ctx); queueErr != nil {
+			stopErr = errors.Join(stopErr, queueErr)
+		}
+	}
 	return errors.Join(stopErr, layer.stopGRPCServer(ctx))
 }
 
@@ -76,6 +82,11 @@ func (layer *Management) SetOrchestration(orchestrationLayer *orchestration.Orch
 	layer.stateMu.RUnlock()
 	if alreadySet {
 		return fmt.Errorf("Orchestration layer is already set")
+	}
+	if layer.metricsQueue != nil {
+		if err := orchestrationLayer.SetMetricsPublisher(layer.metricsQueue); err != nil {
+			return err
+		}
 	}
 	if err := orchestrationLayer.SetCleanupPermissionStore(layer.cleanupPermissionStore); err != nil {
 		return err

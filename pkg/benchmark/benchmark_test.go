@@ -135,17 +135,17 @@ func TestValidateBenchmarkCapacityRejectsOverflow(t *testing.T) {
 
 func TestRenderWorkerConfigUsesIsolatedRootsAndEnablesGRPC(t *testing.T) {
 	disks := []management.DriveConfig{
-		{Root: "/original/disk1", Mountpoint: "/mnt/disk1", WWN: "drive-1"},
-		{Root: "/original/disk2", Mountpoint: "/mnt/disk2", WWN: "drive-2"},
-		{Root: "/original/disk3", Mountpoint: "/mnt/disk3", WWN: "drive-3"},
-		{Root: "/original/disk4", Mountpoint: "/mnt/disk4", WWN: "drive-4"},
+		{Root: "/original/disk1", Mountpoint: "/mnt/disk1", WWN: "drive-1", CleanupDeleteDeprecatedVersionsAllowed: true, CleanupPreserveAbnormalDataAllowed: true, CleanupDeleteLogicalObjectsAllowed: true},
+		{Root: "/original/disk2", Mountpoint: "/mnt/disk2", WWN: "drive-2", CleanupDeleteDeprecatedVersionsAllowed: true, CleanupPreserveAbnormalDataAllowed: true, CleanupDeleteLogicalObjectsAllowed: true},
+		{Root: "/original/disk3", Mountpoint: "/mnt/disk3", WWN: "drive-3", CleanupDeleteDeprecatedVersionsAllowed: true, CleanupPreserveAbnormalDataAllowed: true, CleanupDeleteLogicalObjectsAllowed: true},
+		{Root: "/original/disk4", Mountpoint: "/mnt/disk4", WWN: "drive-4", CleanupDeleteDeprecatedVersionsAllowed: true, CleanupPreserveAbnormalDataAllowed: true, CleanupDeleteLogicalObjectsAllowed: true},
 	}
 	roots := []string{"/mnt/disk1/temp", "/mnt/disk2/temp", "/mnt/disk3/temp", "/mnt/disk4/temp"}
 	config, err := renderWorkerConfig(disks, roots, "/tmp/fuse-mount", "/tmp/worker.sock", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []string{"root: /mnt/disk1/temp", "mountpoint: /mnt/disk4", "wwn: drive-4", "mountpoint: /tmp/fuse-mount", "grpc_socket_path: /tmp/worker.sock", "grpc_enabled: true"} {
+	for _, expected := range []string{"root: /mnt/disk1/temp", "mountpoint: /mnt/disk4", "wwn: drive-4", "mountpoint: /tmp/fuse-mount", "grpc_socket_path: /tmp/worker.sock", "grpc_enabled: true", "cleanup_delete_deprecated_versions_allowed: true", "cleanup_preserve_abnormal_data_allowed: true", "cleanup_delete_logical_objects_allowed: true"} {
 		if !strings.Contains(config, expected) {
 			t.Fatalf("missing %q:\n%s", expected, config)
 		}

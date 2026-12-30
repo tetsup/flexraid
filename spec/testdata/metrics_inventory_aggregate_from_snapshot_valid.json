@@ -1,0 +1,35 @@
+{
+  "value": {
+    "snapshot": {
+      "sourceRevision": 9,
+      "complete": true,
+      "stripes": [
+        {
+          "objectID": "123e4567-e89b-42d3-a456-426614174000",
+          "stripeID": 1,
+          "registeredPhysicalFileCount": 2,
+          "registeredPhysicalFileKeys": [
+            "file-a",
+            "file-b"
+          ],
+          "confirmedMissingFileCount": 1,
+          "confirmedMissingFileKeys": [
+            "file-a"
+          ],
+          "recoverableMissing": true,
+          "unrecoverableMissing": false
+        }
+      ]
+    },
+    "aggregate": {
+      "complete": true,
+      "revision": 9,
+      "stripeCount": 1,
+      "objectCount": 1,
+      "registeredPhysicalFileCount": 2,
+      "confirmedMissingFileCount": 1,
+      "recoverableMissingFiles": 1,
+      "unrecoverableMissingFiles": 0
+    }
+  }
+}

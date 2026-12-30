@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"time"
+
+	"github.com/tetsup/flexraid/pkg/shared"
 )
 
 type FlushRequest struct {
@@ -23,16 +25,16 @@ func (o *Orchestration) Flush(r FlushRequest) (response FlushResponse, err error
 			return response, lockErr
 		}
 		defer group.Unlock()
-		return o.flushLocked(r)
+		return o.flushLocked(r, group)
 	}
 
 	if r.Handle == nil {
-		return o.flushLocked(r)
+		return o.flushLocked(r, nil)
 	}
 	r.Handle.mu.RLock()
 	if r.Handle.closed || r.Handle.runtimeFile == nil {
 		r.Handle.mu.RUnlock()
-		return o.flushLocked(r)
+		return o.flushLocked(r, nil)
 	}
 	file := r.Handle.runtimeFile
 	r.Handle.mu.RUnlock()
@@ -51,7 +53,7 @@ func (o *Orchestration) Flush(r FlushRequest) (response FlushResponse, err error
 		return response, lockErr
 	}
 	defer group.Unlock()
-	return o.flushLocked(r)
+	return o.flushLocked(r, group)
 }
 
 func hasDirtyStripeCacheLocked(file *runtimeFile) bool {
@@ -65,7 +67,7 @@ func hasDirtyStripeCacheLocked(file *runtimeFile) bool {
 	return false
 }
 
-func (o *Orchestration) flushLocked(r FlushRequest) (FlushResponse, error) {
+func (o *Orchestration) flushLocked(r FlushRequest, group *objectLockGroup) (FlushResponse, error) {
 	var out FlushResponse
 	ctx := r.Context
 	if ctx == nil {
@@ -81,8 +83,12 @@ func (o *Orchestration) flushLocked(r FlushRequest) (FlushResponse, error) {
 		return out, os.ErrInvalid
 	}
 	f := h.runtimeFile
+	finishFileLockWait := o.startTraceSpan("FlushFileLockWait")
 	f.mu.Lock()
+	finishFileLockWait(nil)
 	defer f.mu.Unlock()
+	finishFileLockHold := o.startTraceSpan("FlushFileLockHold")
+	defer finishFileLockHold(nil)
 
 	// FUSE may interrupt a redundant Flush after a preceding Fsync has
 	// already persisted every dirty stripe. A clean, non-syncing Flush has
@@ -102,18 +108,32 @@ func (o *Orchestration) flushLocked(r FlushRequest) (FlushResponse, error) {
 		}
 	}
 	if hasPendingWrites {
-		if err := o.prepareFileWriteLocked(ctx, f); err != nil {
+		finishPrepare := o.startTraceSpan("FlushPrepareFileWrite")
+		err := o.prepareFileWriteLocked(ctx, f)
+		finishPrepare(err)
+		if err != nil {
 			return out, err
 		}
 	}
 	dirtyStripeIDs := dirtyStripeCacheIDs(f)
-	stripeUnlocks := lockStripeCacheIDs(f, dirtyStripeIDs, true)
+	finishStripeLockWait := o.startTraceSpan("FlushStripeCacheLockWait")
+	stripeUnlocks := lockStripeCacheIDs(f, dirtyStripeIDs, true, group)
+	finishStripeLockWait(nil)
 	defer unlockStripeCacheIDs(stripeUnlocks)
-	persisted, err := o.persistDirtyStripesLocked(ctx, f, true)
+	finishStripeLockHold := o.startTraceSpan("FlushStripeCacheLockHold")
+	defer finishStripeLockHold(nil)
+	finishPersist := o.startTraceSpan("FlushPersistDirtyStripes")
+	persisted, err := o.persistDirtyStripesLocked(ctx, f, true, group)
+	finishPersist(err)
+	out.PersistedStripes = persisted
 	if err != nil {
 		return out, err
 	}
-	out.PersistedStripes = persisted
+	if candidateObject := o.getObject(f.objectID); candidateObject != nil {
+		if refreshErr := o.refreshCleanupCandidatesForObjectLocked(ctx, candidateObject, group); refreshErr != nil && o.logger != nil {
+			o.logger.Error("refresh Cleanup candidate FileKeys after Flush", "object_id", f.objectID.String(), "error", refreshErr)
+		}
+	}
 	return out, nil
 }
 
@@ -125,27 +145,26 @@ type FsyncResponse struct{ PersistedStripes uint32 }
 
 func (o *Orchestration) Fsync(r FsyncRequest) (response FsyncResponse, err error) {
 	started := time.Now()
+	objectID := ""
+	defer func() {
+		o.recordOperationWithMetadata("Fsync", started, err, shared.TraceMetadata{ObjectID: objectID})
+		if err != nil && o.logger != nil {
+			o.logger.Error("file fsync failed", "object_id", objectID, "error", err)
+		}
+	}()
 	group, lockErr := o.lockHandleObject(r.Handle, objectLockExclusive)
 	if lockErr != nil {
 		return response, lockErr
 	}
+	if r.Handle != nil && r.Handle.runtimeFile != nil {
+		objectID = r.Handle.runtimeFile.objectID.String()
+	}
+
 	defer group.Unlock()
-	defer func() {
-		o.recordOperation("Fsync", started, err)
-		if err != nil {
-			objectID := ""
-			if r.Handle != nil && r.Handle.runtimeFile != nil {
-				objectID = r.Handle.runtimeFile.objectID.String()
-			}
-			if o.logger != nil {
-				o.logger.Error("file fsync failed", "object_id", objectID, "error", err)
-			}
-		}
-	}()
-	return o.fsyncLocked(r)
+	return o.fsyncLocked(r, group)
 }
 
-func (o *Orchestration) fsyncLocked(r FsyncRequest) (FsyncResponse, error) {
-	result, err := o.flushLocked(FlushRequest{Context: r.Context, Handle: r.Handle, Sync: true})
+func (o *Orchestration) fsyncLocked(r FsyncRequest, group *objectLockGroup) (FsyncResponse, error) {
+	result, err := o.flushLocked(FlushRequest{Context: r.Context, Handle: r.Handle, Sync: true}, group)
 	return FsyncResponse{PersistedStripes: result.PersistedStripes}, err
 }

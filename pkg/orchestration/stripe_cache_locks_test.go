@@ -1,8 +1,11 @@
 package orchestration
 
 import (
+	"runtime"
 	"testing"
 	"time"
+
+	"github.com/tetsup/flexraid/pkg/metrics"
 )
 
 func TestStripeCacheLocksAreIndependentAcrossStripes(t *testing.T) {
@@ -116,10 +119,19 @@ func TestWriteLocksOnlyAffectedStripeCachesInAscendingOrder(t *testing.T) {
 		finished <- writeErr
 	}()
 
-	stripe0 := stripeCacheLock(file, 0)
+	set := stripeCacheLockSetFor(file)
 	deadline := time.Now().Add(time.Second)
-	for stripe0.TryLock() {
-		stripe0.Unlock()
+	for {
+		set.mu.Lock()
+		entry := set.locks[0]
+		stripe0Held := entry != nil && !entry.mu.TryLock()
+		if entry != nil && !stripe0Held {
+			entry.mu.Unlock()
+		}
+		set.mu.Unlock()
+		if stripe0Held {
+			break
+		}
 		if time.Now().After(deadline) {
 			unlockStripeCacheIDs(held)
 			t.Fatal("Write did not acquire Stripe 0 before the blocked data Stripe")
@@ -127,12 +139,8 @@ func TestWriteLocksOnlyAffectedStripeCachesInAscendingOrder(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 
-	unrelated := stripeCacheLock(file, blockedStripe+100)
-	if !unrelated.TryLock() {
-		unlockStripeCacheIDs(held)
-		t.Fatal("Write locked a Stripe outside its changed range")
-	}
-	unrelated.Unlock()
+	unrelated := lockStripeCacheIDs(file, []uint64{blockedStripe + 100}, true)
+	unlockStripeCacheIDs(unrelated)
 
 	unlockStripeCacheIDs(held)
 	select {
@@ -216,12 +224,16 @@ func TestFlushLocksOnlyDirtyStripeCacheSet(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	unrelated := stripeCacheLock(file, 1)
-	if !unrelated.TryLock() {
+	set := stripeCacheLockSetFor(file)
+	set.mu.Lock()
+	entry := set.locks[1]
+	set.mu.Unlock()
+	if entry != nil && !entry.mu.TryLock() {
 		unlockStripeCacheIDs(held)
 		t.Fatal("Flush locked a clean Stripe Cache")
+	} else if entry != nil {
+		entry.mu.Unlock()
 	}
-	unrelated.Unlock()
 	unlockStripeCacheIDs(held)
 	select {
 	case err := <-finished:
@@ -230,5 +242,165 @@ func TestFlushLocksOnlyDirtyStripeCacheSet(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("Flush did not continue after dirty Stripe lock release")
+	}
+}
+
+func TestStripeCacheLockEntryIsRetainedForWaitersAndRemovedAfterLastUnlock(t *testing.T) {
+	file := &runtimeFile{}
+	held := stripeCacheLock(file, 17)
+	held.Lock()
+	waiterAcquired := make(chan *stripeCacheLockHandle, 1)
+	go func() {
+		waiter := stripeCacheLock(file, 17)
+		waiter.RLock()
+		waiterAcquired <- waiter
+	}()
+
+	set := stripeCacheLockSetFor(file)
+	deadline := time.Now().Add(time.Second)
+	for {
+		set.mu.Lock()
+		entry := set.locks[17]
+		refs := uint64(0)
+		if entry != nil {
+			refs = entry.refs
+		}
+		set.mu.Unlock()
+		if refs == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			held.Unlock()
+			t.Fatalf("waiting Stripe lock did not retain its entry; refs=%d", refs)
+		}
+		runtime.Gosched()
+	}
+
+	held.Unlock()
+	var waiter *stripeCacheLockHandle
+	select {
+	case waiter = <-waiterAcquired:
+	case <-time.After(time.Second):
+		t.Fatal("waiting Stripe Cache lock did not acquire after Unlock")
+	}
+	set.mu.Lock()
+	entry := set.locks[17]
+	if entry == nil || entry.refs != 1 {
+		set.mu.Unlock()
+		t.Fatalf("Stripe lock after first Unlock = %v, want one waiter reference", entry)
+	}
+	set.mu.Unlock()
+
+	waiter.RUnlock()
+	set.mu.Lock()
+	_, exists := set.locks[17]
+	set.mu.Unlock()
+	if exists {
+		t.Fatal("Stripe lock entry remained after its reference count reached zero")
+	}
+}
+
+func stripeCacheLockEntryCount(file *runtimeFile) uint64 {
+	file.stripeLockSetMu.Lock()
+	set := file.stripeLockSet
+	file.stripeLockSetMu.Unlock()
+	if set == nil {
+		return 0
+	}
+	set.mu.Lock()
+	count := uint64(len(set.locks))
+	set.mu.Unlock()
+	return count
+}
+
+func TestStripeCacheLockEntryCount(t *testing.T) {
+	file := &runtimeFile{}
+	if got := stripeCacheLockEntryCount(file); got != 0 {
+		t.Fatalf("empty lock set count = %d, want 0", got)
+	}
+	handle := stripeCacheLock(file, 12)
+	handle.RLock()
+	if got := stripeCacheLockEntryCount(file); got != 1 {
+		t.Fatalf("active lock set count = %d, want 1", got)
+	}
+	handle.RUnlock()
+	if got := stripeCacheLockEntryCount(file); got != 0 {
+		t.Fatalf("released lock set count = %d, want 0", got)
+	}
+}
+
+// MetricsContractTest: cache-lock-changed
+// MetricsEventContractTest: orchestration-stripe-cache-lock-changed
+func TestStripeCacheLockFactsStayInObjectLockGroupBatch(t *testing.T) {
+	file := &runtimeFile{}
+	group := &objectLockGroup{}
+	file.metricsLockIdentityChanged = func(uint64, bool, uint64) { t.Fatal("group-owned lock fact bypassed the Object lock event batch") }
+	file.metricsDispatch = func() { t.Fatal("group-owned lock fact dispatched before Object lock group release") }
+	lock := stripeCacheLock(file, 12, group)
+	lock.RLock()
+	lock.RUnlock()
+	if len(group.metricsEvents) != 2 {
+		t.Fatalf("group lock facts = %d, want add/remove", len(group.metricsEvents))
+	}
+	added, ok := group.metricsEvents[0].(metrics.OrchestrationStripeCacheLockChanged)
+	if !ok || !added.Present || added.Revision != 1 {
+		t.Fatalf("add fact = %#v", group.metricsEvents[0])
+	}
+	removed, ok := group.metricsEvents[1].(metrics.OrchestrationStripeCacheLockChanged)
+	if !ok || removed.Present || removed.Revision != 2 {
+		t.Fatalf("remove fact = %#v", group.metricsEvents[1])
+	}
+}
+
+func TestStripeCacheLockIdentityFactsTrackMembership(t *testing.T) {
+	file := &runtimeFile{}
+	var changes []struct {
+		stripeID uint64
+		present  bool
+		revision uint64
+	}
+	var dispatches int
+	file.metricsLockIdentityChanged = func(stripeID uint64, present bool, revision uint64) {
+		set := stripeCacheLockSetFor(file)
+		set.mu.Lock()
+		set.mu.Unlock()
+		changes = append(changes, struct {
+			stripeID uint64
+			present  bool
+			revision uint64
+		}{stripeID, present, revision})
+	}
+	file.metricsDispatch = func() {
+		set := stripeCacheLockSetFor(file)
+		set.mu.Lock()
+		set.mu.Unlock()
+		dispatches++
+	}
+
+	first := stripeCacheLock(file, 4)
+	first.RLock()
+	second := stripeCacheLock(file, 4)
+	second.RLock()
+	third := stripeCacheLock(file, 9)
+	third.Lock()
+	second.RUnlock()
+	first.RUnlock()
+	third.Unlock()
+
+	want := []struct {
+		stripeID uint64
+		present  bool
+		revision uint64
+	}{{4, true, 1}, {9, true, 2}, {4, false, 3}, {9, false, 4}}
+	if len(changes) != len(want) {
+		t.Fatalf("lock identity facts = %+v, want %+v", changes, want)
+	}
+	for index := range want {
+		if changes[index] != want[index] {
+			t.Fatalf("lock identity facts = %+v, want %+v", changes, want)
+		}
+	}
+	if dispatches != len(want) {
+		t.Fatalf("dispatches = %d, want %d", dispatches, len(want))
 	}
 }

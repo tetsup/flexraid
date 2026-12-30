@@ -113,10 +113,10 @@ func readInitialZeroStripeFlags(
 			if readErr != nil {
 				return nil, readErr
 			}
-			if read.Version != headerVersion || len(read.Data) != length {
-				return nil, fmt.Errorf("extended flag Stripe %d does not match Header Version or length: %w", flagStripeID, distribution.ErrDataCorrupted)
+			if read.Version != headerVersion || len(read.Data) < length {
+				return nil, fmt.Errorf("extended flag Stripe %d does not match Header Version or minimum length: %w", flagStripeID, distribution.ErrDataCorrupted)
 			}
-			extended = read.Data
+			extended = read.Data[:length]
 		}
 	}
 	return decodeZeroStripeFlags(stripe0Data, extended, maxStripeID)

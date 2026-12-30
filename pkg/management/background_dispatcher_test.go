@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/tetsup/flexraid/pkg/metrics"
 )
 
 func TestBackgroundDispatcherSelectsPriorityPerSafeUnit(t *testing.T) {
@@ -156,7 +158,7 @@ func TestBackgroundDispatcherEvaluatesPriorityForEverySafeUnit(t *testing.T) {
 	if !reflect.DeepEqual(calls, []string{"cleanup", "writeback"}) {
 		t.Fatalf("worker selection order = %v", calls)
 	}
-	metrics := dispatcher.Metrics()
+	metrics := dispatcher.snapshotWorkerState()
 	if len(metrics) != 2 || metrics[0].CompletedUnits != 1 || metrics[1].CompletedUnits != 1 {
 		t.Fatalf("worker metrics = %+v; want one completed unit per worker", metrics)
 	}
@@ -191,7 +193,7 @@ func TestBackgroundDispatcherDefersFailedWorkerAndContinuesOtherWorkers(t *testi
 	if done, err := dispatcher.Next(context.Background()); done || err == nil {
 		t.Fatalf("first Next() = (%t, %v); want cleanup work and the writeback error", done, err)
 	}
-	for _, metric := range dispatcher.Metrics() {
+	for _, metric := range dispatcher.snapshotWorkerState() {
 		if metric.ID == "writeback" && !metric.DeferredToTail {
 			t.Fatalf("failed worker was not moved to the tail: %+v", metric)
 		}
@@ -205,7 +207,7 @@ func TestBackgroundDispatcherDefersFailedWorkerAndContinuesOtherWorkers(t *testi
 	if !reflect.DeepEqual(calls, []string{"writeback", "cleanup", "cleanup", "cleanup", "writeback"}) {
 		t.Fatalf("worker execution order = %v", calls)
 	}
-	metrics := dispatcher.Metrics()
+	metrics := dispatcher.snapshotWorkerState()
 	for _, metric := range metrics {
 		if metric.ID == "writeback" && (metric.FailureCount != 1 || metric.ConsecutiveFailures != 0 || metric.CompletedUnits != 1 || metric.DeferredToTail) {
 			t.Fatalf("writeback metrics = %+v", metric)
@@ -244,4 +246,38 @@ func TestManagementCanRegisterBackgroundWorkerDuringInitializationAfterScheduler
 		t.Fatalf("WaitReady: %v", err)
 	}
 	waitSignal(t, workerStarted, "worker registered during initialization")
+}
+
+type dispatcherLockCheckingPublisher struct {
+	dispatcher *BackgroundDispatcher
+	failed     atomic.Bool
+}
+
+func (publisher *dispatcherLockCheckingPublisher) Publish(_ context.Context, _ metrics.Event) error {
+	if !publisher.dispatcher.mu.TryLock() {
+		publisher.failed.Store(true)
+	} else {
+		publisher.dispatcher.mu.Unlock()
+	}
+	if !publisher.dispatcher.runMu.TryLock() {
+		publisher.failed.Store(true)
+	} else {
+		publisher.dispatcher.runMu.Unlock()
+	}
+	return nil
+}
+
+func TestBackgroundWorkerReferencePublishesAfterDispatcherLocksRelease(t *testing.T) {
+	dispatcher := NewBackgroundDispatcher()
+	publisher := &dispatcherLockCheckingPublisher{dispatcher: dispatcher}
+	dispatcher.SetMetricsPublisher(publisher)
+	if err := dispatcher.Register("cleanup", BackgroundPriorityCleanup, BackgroundWorkerFunc(func(context.Context) (bool, error) { return true, nil })); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dispatcher.Next(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if publisher.failed.Load() {
+		t.Fatal("BackgroundWorker reference event was published while dispatcher state or run lock was held")
+	}
 }

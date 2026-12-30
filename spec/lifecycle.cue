@@ -127,7 +127,7 @@ import "list"
 	backgroundQueuesDrainBeforeExclusive:    true
 	foregroundRegistration:                  "AtomicBeforeWaiting"
 	backgroundBoundary:                      "MinimumSafeUnit"
-	orchestrationCleanupUnit:                "ObjectIDPhysicalVersionCandidatesOrLogicalDeletedObject"
+	orchestrationCleanupUnit:                "ObjectIDPhysicalVersionCandidatesOrOneDeletedObjectStripeVersion"
 	maintenanceWorkUnit:                     "ProviderMinimumSafeUnit"
 	preemption:                              "BetweenUnitsOnly"
 	exclusiveAdmission:                      "CloseBeforeEnqueue"

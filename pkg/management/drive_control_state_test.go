@@ -1,11 +1,13 @@
 package management
 
 import (
+	"context"
 	"sync"
 	"testing"
 	"time"
 
 	physicalio "github.com/tetsup/flexraid/pkg/io"
+	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/shared"
 )
 
@@ -280,5 +282,45 @@ func TestDriveControlStateConcurrentSnapshotAndPolicyUpdates(t *testing.T) {
 
 	if got := layer.driveControlStateSnapshot()["wwn-1"]; got.Observation.WWN != "wwn-1" || got.OperationalState != DriveOperationalAvailable {
 		t.Fatalf("final concurrent snapshot is invalid: %+v", got)
+	}
+}
+
+func TestDriveControlReferencePreservesConfiguredPolicyWhenDriveUnavailable(t *testing.T) {
+	inventory := metrics.NewInventory()
+	if err := inventory.Initialize(nil); err != nil {
+		t.Fatal(err)
+	}
+	queue, err := metrics.NewEventQueue(inventory, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go queue.Run(context.Background())
+	t.Cleanup(func() {
+		queue.Close()
+		if err := queue.Wait(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	layer := &Management{metricsQueue: queue}
+	policy := shared.DriveCleanupPermission{DeleteDeprecatedVersionsAllowed: true, PreserveAbnormalDataAllowed: true, DeleteLogicalObjectsAllowed: true}
+	state := deriveDriveControlState("wwn-unavailable", physicalio.DeviceStatus{}, policy)
+	if state.OperationalState != DriveOperationalUnavailable || state.CleanupPermission != (shared.DriveCleanupPermission{}) {
+		t.Fatalf("initial control state = %+v", state)
+	}
+	layer.storeDriveControlState("wwn-unavailable", state)
+	if err := queue.WaitIdle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := queue.GetMetrics(metrics.MetricsQuery{Context: context.Background(), Command: metrics.MetricsCommandDetailedStatus, DriveIDs: []string{"wwn-unavailable"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reference, ok := snapshot.DriveControlReferences["wwn-unavailable"]
+	if !ok || !reference.DeleteDeprecatedVersionsAllowed || !reference.PreserveAbnormalDataAllowed || !reference.DeleteLogicalObjectsAllowed {
+		t.Fatalf("configured policy reference = %+v (present=%t)", reference, ok)
+	}
+	projected := driveControlStateFromMetrics("wwn-unavailable", physicalio.DeviceStatus{}, reference)
+	if projected.Observation.CleanupPolicy != policy || projected.CleanupPermission != (shared.DriveCleanupPermission{}) {
+		t.Fatalf("unavailable projected policy = %+v", projected)
 	}
 }

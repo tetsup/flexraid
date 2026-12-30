@@ -110,26 +110,24 @@ package spec
 
 // [DeletedObjectCleanupEligibility]
 #DeletedObjectCleanupEligibility: {
-	objectLockAcquired: bool
-	_objectLockHeld:    objectLockAcquired == true
-	headerReadable:     bool
-	headerDeleted:      bool
+	headerReadable: bool
+	headerDeleted: bool
 	namespaceProtected: bool
-	openHandleCount:    int & >=0
-	requiredDrives: [int & >=0, ...int & >=0]
-	drivePermissions: [#DriveCleanupPermission, ...#DriveCleanupPermission]
+	openHandleCount: int & >=0
+	requiredDrives: [...int & >=0]
+	drivePermissions: [...#DriveCleanupPermission]
+	versionUnitSelected: bool
+	noPhysicalVersionsRemaining: bool
 
 	let requiredDriveSet = {for _, drive in requiredDrives {"\(drive)": true}}
 	let requiredDrivePermissionRecords = [for _, drive in requiredDrives {drivePermissions[drive]}]
 	let deniedDrives = [for _, drive in requiredDrives if !drivePermissions[drive].deleteLogicalObjectsAllowed {drive}]
 	_requiredDrivesUnique:          len(requiredDriveSet) == len(requiredDrives)
-	_requiredDrivesNonEmpty:        len(requiredDrives) > 0
 	_requiredDrivePermissionsExist: requiredDrivePermissionRecords
-	// A Deleted Header takes precedence over Namespace validation. For an
-	// undeleted Object, a Namespace-protected state must never be reclaimed.
-	namespaceProtectionApplies:   !headerDeleted
-	effectiveNamespaceProtection: namespaceProtected && !headerDeleted
-	eligible:                     objectLockAcquired && headerReadable && headerDeleted && openHandleCount == 0 && len(deniedDrives) == 0 && !effectiveNamespaceProtection
+	namespaceProtectionApplies:     !headerDeleted
+	effectiveNamespaceProtection:   namespaceProtected && !headerDeleted
+	eligible: headerReadable && headerDeleted && openHandleCount == 0 && len(deniedDrives) == 0 &&
+		!effectiveNamespaceProtection && (versionUnitSelected || noPhysicalVersionsRemaining)
 }
 
 // [StripeRecoveryState]

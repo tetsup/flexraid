@@ -96,6 +96,9 @@ type workerProcess struct {
 
 // Run measures an isolated temporary FlexRAID Worker and FUSE mount.
 func Run(args []string) (runErr error) {
+	if len(args) > 0 && args[0] == "endurance" {
+		return runEndurance(args[1:])
+	}
 	if len(args) > 0 && args[0] == "raw" {
 		return runRaw(args[1:])
 	}
@@ -237,7 +240,7 @@ func Run(args []string) (runErr error) {
 		return fmt.Errorf("write temporary Worker configuration: %w", err)
 	}
 	opts.workerSocket = socketPath
-	worker, err = startWorker(workerMountpoint, workerConfigPath, workerLogPath)
+	worker, err = startWorker(workerMountpoint, workerConfigPath, workerLogPath, false)
 	if err != nil {
 		return err
 	}
@@ -564,6 +567,9 @@ func renderWorkerConfig(disks []management.DriveConfig, roots []string, mountpoi
 		fmt.Fprintf(&builder, "  - root: %s\n", roots[index])
 		fmt.Fprintf(&builder, "    mountpoint: %s\n", disk.Mountpoint)
 		fmt.Fprintf(&builder, "    wwn: %s\n", disk.WWN)
+		fmt.Fprintf(&builder, "    cleanup_delete_deprecated_versions_allowed: %t\n", disk.CleanupDeleteDeprecatedVersionsAllowed)
+		fmt.Fprintf(&builder, "    cleanup_preserve_abnormal_data_allowed: %t\n", disk.CleanupPreserveAbnormalDataAllowed)
+		fmt.Fprintf(&builder, "    cleanup_delete_logical_objects_allowed: %t\n", disk.CleanupDeleteLogicalObjectsAllowed)
 	}
 	if strings.ContainsAny(mountpoint+socketPath, "\r\n") {
 		return "", errors.New("temporary Worker paths contain a newline")
@@ -577,7 +583,7 @@ func renderWorkerConfig(disks []management.DriveConfig, roots []string, mountpoi
 	return builder.String(), nil
 }
 
-func startWorker(mountpoint, configPath, logPath string) (*workerProcess, error) {
+func startWorker(mountpoint, configPath, logPath string, enableObjectLockDiagnostics bool) (*workerProcess, error) {
 	executable, err := os.Executable()
 	if err != nil {
 		return nil, fmt.Errorf("resolve Worker executable: %w", err)
@@ -587,6 +593,16 @@ func startWorker(mountpoint, configPath, logPath string) (*workerProcess, error)
 		return nil, fmt.Errorf("create temporary Worker log: %w", err)
 	}
 	command := exec.Command(executable, "--config", configPath)
+	workerEnvironment := os.Environ()
+	for index := len(workerEnvironment) - 1; index >= 0; index-- {
+		if strings.HasPrefix(workerEnvironment[index], "FLEXRAID_OBJECT_LOCK_DIAGNOSTICS=") {
+			workerEnvironment = append(workerEnvironment[:index], workerEnvironment[index+1:]...)
+		}
+	}
+	if enableObjectLockDiagnostics {
+		workerEnvironment = append(workerEnvironment, "FLEXRAID_OBJECT_LOCK_DIAGNOSTICS=1")
+	}
+	command.Env = workerEnvironment
 	command.Stdout = logFile
 	command.Stderr = logFile
 	if err := command.Start(); err != nil {
@@ -1185,11 +1201,46 @@ func saveWorkerTrace(socketPath, outputDir string) error {
 	if err := connection.Invoke(ctx, "/flexraid.worker.v1.WorkerService/StopTrace", &emptypb.Empty{}, stopResponse); err != nil {
 		return err
 	}
-	traceResponse := new(structpb.Struct)
-	if err := connection.Invoke(ctx, "/flexraid.worker.v1.WorkerService/GetTrace", &emptypb.Empty{}, traceResponse); err != nil {
-		return err
+	var traceDocument map[string]any
+	var allSpans []any
+	for offset := 0; ; {
+		request, requestErr := structpb.NewStruct(map[string]any{"offset": float64(offset), "limit": float64(10_000)})
+		if requestErr != nil {
+			return requestErr
+		}
+		traceResponse := new(structpb.Struct)
+		if err := connection.Invoke(ctx, "/flexraid.worker.v1.WorkerService/GetTrace", request, traceResponse); err != nil {
+			return fmt.Errorf("get Worker trace page at offset %d: %w", offset, err)
+		}
+		page := traceResponse.AsMap()
+		trace, ok := page["Trace"].(map[string]any)
+		if !ok {
+			return fmt.Errorf("Worker trace page %d has no Trace object", offset)
+		}
+		spans, ok := trace["spans"].([]any)
+		if !ok {
+			return fmt.Errorf("Worker trace page %d has no spans array", offset)
+		}
+		if traceDocument == nil {
+			traceDocument = make(map[string]any, len(trace)+1)
+			for key, value := range trace {
+				if key != "spans" {
+					traceDocument[key] = value
+				}
+			}
+		}
+		allSpans = append(allSpans, spans...)
+		total := int(page["TotalSpans"].(float64))
+		if len(allSpans) >= total {
+			break
+		}
+		if len(spans) == 0 {
+			return fmt.Errorf("Worker trace pagination stopped at %d of %d spans", len(allSpans), total)
+		}
+		offset += len(spans)
 	}
-	encoded, err := json.MarshalIndent(traceResponse.AsMap(), "", "  ")
+	traceDocument["spans"] = allSpans
+	encoded, err := json.MarshalIndent(map[string]any{"Trace": traceDocument}, "", "  ")
 	if err != nil {
 		return err
 	}

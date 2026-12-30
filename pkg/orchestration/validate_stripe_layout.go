@@ -7,6 +7,7 @@ import (
 
 	"github.com/tetsup/flexraid/pkg/distribution"
 	"github.com/tetsup/flexraid/pkg/shared"
+	cfg "github.com/tetsup/flexraid/pkg/shared/config"
 	"github.com/tetsup/flexraid/pkg/storage"
 )
 
@@ -79,30 +80,47 @@ func validateHeaderStripeLayouts(ctx context.Context, layer *distribution.Distri
 }
 
 func (layer *Orchestration) readStripeValidated(ctx context.Context, objectID shared.ObjectID, h header, geometry stripeGeometry) ([]byte, error) {
-	data, _, err := layer.readStripeValidatedWithVersion(ctx, objectID, h, geometry)
+	data, _, _, err := layer.readStripeValidatedWithVersion(ctx, objectID, h, geometry)
 	return data, err
 }
 
-func (layer *Orchestration) readStripeValidatedWithVersion(ctx context.Context, objectID shared.ObjectID, h header, geometry stripeGeometry) (data []byte, version storage.StripeVersion, err error) {
+func (layer *Orchestration) readStripeValidatedWithVersion(ctx context.Context, objectID shared.ObjectID, h header, geometry stripeGeometry) (data []byte, version storage.StripeVersion, repaired bool, err error) {
 	defer func() { layer.recordReadError(objectID, err) }()
 	info, err := layer.distribution.GetStripeInfo(distribution.GetStripeInfoRequest{
 		Context: ctx, ObjectID: objectID, StripeID: geometry.StripeID,
 	})
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, false, err
 	}
 	if info.Layout != geometry.Layout {
-		return nil, 0, fmt.Errorf("%w: stripe %d layout does not match header", distribution.ErrDataCorrupted, geometry.StripeID)
+		return nil, 0, false, fmt.Errorf("%w: stripe %d layout does not match header", distribution.ErrDataCorrupted, geometry.StripeID)
 	}
 	if geometry.StripeID > 0 && info.ChunkSize != geometry.ChunkSize {
-		return nil, 0, fmt.Errorf("%w: stripe %d chunk size %d does not match header chunk size %d",
+		return nil, 0, false, fmt.Errorf("%w: stripe %d chunk size %d does not match header chunk size %d",
 			distribution.ErrDataCorrupted, geometry.StripeID, info.ChunkSize, geometry.ChunkSize)
 	}
 	stripe, err := layer.distribution.ReadStripe(distribution.ReadStripeRequest{
 		Context: ctx, ObjectID: objectID, StripeID: geometry.StripeID, ChunkSize: geometry.ChunkSize,
 	})
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, false, err
 	}
-	return stripe.Data, stripe.Version, nil
+	logicalLength := uint64(0)
+	if geometry.StripeID == 0 {
+		logicalLength = cfg.HeaderReservedSize
+		if remaining := h.Size; remaining < geometry.Capacity {
+			logicalLength += remaining
+		} else {
+			logicalLength += geometry.Capacity
+		}
+	} else if geometry.FileOffset < h.Size {
+		logicalLength = h.Size - geometry.FileOffset
+		if logicalLength > geometry.Capacity {
+			logicalLength = geometry.Capacity
+		}
+	}
+	if logicalLength > uint64(len(stripe.Data)) {
+		return nil, 0, false, fmt.Errorf("%w: stripe %d restored %d bytes, header requires %d", distribution.ErrDataCorrupted, geometry.StripeID, len(stripe.Data), logicalLength)
+	}
+	return stripe.Data[:int(logicalLength)], stripe.Version, stripe.Repaired, nil
 }

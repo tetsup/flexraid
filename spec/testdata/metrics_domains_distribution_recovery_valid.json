@@ -1,0 +1,6 @@
+{
+  "event": {
+    "eventKind": "distribution-recovery-completed",
+    "success": false
+  }
+}

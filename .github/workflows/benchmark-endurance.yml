@@ -1,0 +1,303 @@
+name: Benchmark / Cache endurance
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/benchmark-endurance.yml"
+      - "pkg/benchmark/**"
+      - "cmd/flexraid/**"
+      - "pkg/management/**"
+      - "api/worker/v1/**"
+      - "pkg/distribution/**"
+      - "pkg/orchestration/**"
+      - "pkg/io/**"
+      - "pkg/platform/**"
+      - "pkg/shared/**"
+      - "pkg/fuse/**"
+      - "pkg/storage/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  endurance:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: 3-minute randomized cache endurance
+            artifact_suffix: endurance-smoke
+            filesystem_workload: false
+            large_file_workload: false
+            large_file_write_bytes: 8589934592
+            target_logical_bytes: 1073741824
+            cache_limit_bytes: 268435456
+            max_physical_bytes: 3500000000
+            file_size: 16777216
+            duration: 3m
+            sample_interval: 2s
+            ops_per_second: 5
+            timeout: 12m
+          - name: 30-minute filesystem lifecycle endurance
+            artifact_suffix: endurance
+            filesystem_workload: true
+            large_file_workload: false
+            large_file_write_bytes: 8589934592
+            target_logical_bytes: 12884901888
+            cache_limit_bytes: 2147483648
+            max_physical_bytes: 36000000000
+            file_size: 67108864
+            duration: 30m
+            sample_interval: 5s
+            ops_per_second: 5
+            timeout: 60m
+          - name: 30-minute large-file and cache endurance
+            artifact_suffix: endurance-large-file
+            filesystem_workload: false
+            large_file_workload: true
+            large_file_write_bytes: 8589934592
+            target_logical_bytes: 274877906944
+            cache_limit_bytes: 2147483648
+            max_physical_bytes: 36000000000
+            file_size: 67108864
+            duration: 30m
+            sample_interval: 5s
+            ops_per_second: 0
+            timeout: 60m
+    # Leave time after the bounded workload for diagnostics and artifact upload.
+    timeout-minutes: 75
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install FUSE tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fuse3 util-linux
+
+      - name: Build Worker
+        run: |
+          mkdir -p bin "benchmark-results/${{ matrix.artifact_suffix }}"
+          go build -o bin/flexraid ./cmd/flexraid
+          go build -o bin/flexraid-testfs ./cmd/flexraid-testfs
+
+      - name: Mount four bounded virtual filesystems
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo modprobe fuse
+          # The Worker runs as root while TestFS is mounted by the runner user.
+          # Permit access by other users (including root) on this isolated runner.
+          if ! grep -qE '^[[:space:]]*user_allow_other([[:space:]]|$)' /etc/fuse.conf; then
+            echo user_allow_other | sudo tee -a /etc/fuse.conf >/dev/null
+          fi
+          sudo modprobe loop max_loop=64
+          sudo mkdir -p /dev/disk/by-id
+          : > "$RUNNER_TEMP/flexraid-endurance-testfs-pids"
+          : > "$RUNNER_TEMP/flexraid-endurance-mounts"
+          : > "$RUNNER_TEMP/flexraid-endurance-loop-devices"
+          : > "$RUNNER_TEMP/flexraid-endurance-loop-links"
+          # Loop devices provide only the whole-block-device identity required by FlexRAID.
+          # All storage files are served by the bounded FUSE mounts below.
+          for disk_number in 1 2 3 4; do
+            backing="$RUNNER_TEMP/flexraid-drive-identity-$disk_number.img"
+            truncate -s 1G "$backing"
+            device="$(sudo losetup --find --show "$backing")"
+            link="/dev/disk/by-id/wwn-flexraid-endurance-$disk_number"
+            sudo ln -s "$device" "$link"
+            echo "$device" >> "$RUNNER_TEMP/flexraid-endurance-loop-devices"
+            echo "$link" >> "$RUNNER_TEMP/flexraid-endurance-loop-links"
+          done
+          for disk_number in 1 2 3 4; do
+            mount="$RUNNER_TEMP/flexraid-endurance-disk-$disk_number"
+            mkdir -p "$mount"
+            ./bin/flexraid-testfs --mount "$mount" --logical-bytes 17592186044416 \
+              --retained-bytes 536870912 >"$RUNNER_TEMP/flexraid-testfs-$disk_number.log" 2>&1 &
+            echo "$!" >> "$RUNNER_TEMP/flexraid-endurance-testfs-pids"
+            echo "$mount" >> "$RUNNER_TEMP/flexraid-endurance-mounts"
+            for attempt in {1..100}; do
+              mountpoint -q "$mount" && break
+              if ! kill -0 "$!" 2>/dev/null; then cat "$RUNNER_TEMP/flexraid-testfs-$disk_number.log"; exit 1; fi
+              sleep 0.1
+            done
+            mountpoint -q "$mount" || { cat "$RUNNER_TEMP/flexraid-testfs-$disk_number.log"; exit 1; }
+            mkdir "$mount/flexraid-data"
+          done
+          echo "--- virtual storage capacity and host allocation"
+          for disk_number in {1..4}; do
+            mount="$RUNNER_TEMP/flexraid-endurance-disk-$disk_number"
+            df -h "$mount"
+          done
+          df -h "$RUNNER_TEMP"
+
+      - name: Run selected endurance workload
+        shell: bash
+        run: |
+          set -euo pipefail
+          debug_log="$GITHUB_WORKSPACE/benchmark-results/runner-debug.log"
+          monitor_pid=""
+          stop_monitor() {
+            if [[ -n "$monitor_pid" ]]; then
+              kill "$monitor_pid" 2>/dev/null || true
+              wait "$monitor_pid" 2>/dev/null || true
+            fi
+          }
+          trap stop_monitor EXIT
+          (
+            set +e
+            while true; do
+              {
+                echo "===== runner resource snapshot $(date -u +%FT%TZ) ====="
+                free -b
+                for file in /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.events /sys/fs/cgroup/memory.stat /sys/fs/cgroup/memory.pressure /sys/fs/cgroup/memory/memory.usage_in_bytes /sys/fs/cgroup/memory/memory.limit_in_bytes /sys/fs/cgroup/memory/memory.failcnt /sys/fs/cgroup/memory/memory.oom_control /proc/self/cgroup /proc/pressure/memory; do
+                  echo "--- $file"
+                  cat "$file" 2>&1
+                done
+                echo "--- per-drive free space"
+                for disk_number in {1..4}; do
+                  mount="$RUNNER_TEMP/flexraid-endurance-disk-$disk_number"
+                  df -B1 "$mount" 2>&1
+                done
+                echo "--- bounded filesystem mount usage"
+                for disk_number in {1..4}; do
+                  mount="$RUNNER_TEMP/flexraid-endurance-disk-$disk_number"
+                  df -B1 "$mount" 2>&1
+                done
+                echo "--- relevant processes: pid ppid comm rss_kib vsz_kib state args"
+                ps -eo pid,ppid,comm,rss,vsz,stat,args | grep -E '(^ *PID|flexraid|Runner.Listener|Worker.Worker)' | grep -v grep
+                echo "--- kernel OOM messages"
+                sudo dmesg -T 2>&1 | grep -Ei 'out of memory|oom-kill|killed process|memory cgroup out of memory' | tail -n 20 || echo 'No OOM messages matched dmesg'
+              } | tee -a "$debug_log"
+              sleep 15
+            done
+          ) &
+          monitor_pid=$!
+          echo "Runner resource monitor PID: $monitor_pid"
+          worker_config="$RUNNER_TEMP/flexraid-endurance.yaml"
+          cat > "$worker_config" <<YAML
+          disks:
+            - root: $RUNNER_TEMP/flexraid-endurance-disk-1/flexraid-data
+              mountpoint: $RUNNER_TEMP/flexraid-endurance-disk-1
+              wwn: flexraid-endurance-1
+            - root: $RUNNER_TEMP/flexraid-endurance-disk-2/flexraid-data
+              mountpoint: $RUNNER_TEMP/flexraid-endurance-disk-2
+              wwn: flexraid-endurance-2
+            - root: $RUNNER_TEMP/flexraid-endurance-disk-3/flexraid-data
+              mountpoint: $RUNNER_TEMP/flexraid-endurance-disk-3
+              wwn: flexraid-endurance-3
+            - root: $RUNNER_TEMP/flexraid-endurance-disk-4/flexraid-data
+              mountpoint: $RUNNER_TEMP/flexraid-endurance-disk-4
+              wwn: flexraid-endurance-4
+          mountpoint: $RUNNER_TEMP/flexraid-endurance-worker-mount
+          grpc_socket_path: $RUNNER_TEMP/flexraid-endurance-worker.sock
+          grpc_enabled: true
+          YAML
+          sudo mkdir -p "$RUNNER_TEMP/flexraid-endurance-worker-mount"
+          sudo chmod 0777 "$RUNNER_TEMP/flexraid-endurance-worker-mount"
+          # A stuck FUSE operation must not consume the entire job timeout. The
+          # timeout leaves the always() diagnostics and artifact steps runnable.
+          endurance_script="$RUNNER_TEMP/run-flexraid-endurance.sh"
+          cat > "$endurance_script" <<'SCRIPT'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          output_dir="$1"
+          worker_config="$2"
+          benchmark_pid=""
+          on_timeout() {
+            worker_pid_file="$output_dir/worker.pid"
+            if [[ -s "$worker_pid_file" ]]; then
+              worker_pid="$(cat "$worker_pid_file")"
+              echo "Requesting Go goroutine dump from Worker PID $worker_pid" >&2
+              kill -QUIT "$worker_pid" 2>/dev/null || true
+              sleep 2
+            else
+              echo "Worker PID file unavailable; goroutine dump not requested" >&2
+            fi
+            if [[ -n "$benchmark_pid" ]]; then
+              kill -TERM "$benchmark_pid" 2>/dev/null || true
+              wait "$benchmark_pid" 2>/dev/null || true
+            fi
+          }
+          trap on_timeout TERM INT
+          ./bin/flexraid benchmark endurance --config "$worker_config" --output "$output_dir" \
+            --target-logical-bytes "${{ matrix.target_logical_bytes }}" \
+            --cache-limit-bytes "${{ matrix.cache_limit_bytes }}" \
+            --max-physical-bytes "${{ matrix.max_physical_bytes }}" \
+            --file-size "${{ matrix.file_size }}" \
+            --duration "${{ matrix.duration }}" \
+            --sample-interval "${{ matrix.sample_interval }}" \
+            --ops-per-second "${{ matrix.ops_per_second }}" \
+            --read-percent 74 --write-percent 25 --replace-percent 1 ${{ matrix.filesystem_workload && '--filesystem-workload' || '' }} ${{ matrix.large_file_workload && '--large-file-workload' || '' }} ${{ matrix.large_file_workload && '--skip-large-file-verification' || '' }} --large-file-write-bytes '${{ matrix.large_file_write_bytes }}' --debug &
+          benchmark_pid=$!
+          wait "$benchmark_pid"
+          SCRIPT
+          chmod +x "$endurance_script"
+          sudo timeout --foreground --signal=TERM --kill-after=30s "${{ matrix.timeout }}" "$endurance_script" \
+            "$GITHUB_WORKSPACE/benchmark-results/${{ matrix.artifact_suffix }}" "$worker_config"
+
+      - name: Capture runner and kernel diagnostics
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          mkdir -p benchmark-results
+          {
+            echo "===== final diagnostics $(date -u +%FT%TZ) ====="
+            free -b
+            for file in /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.events /sys/fs/cgroup/memory.stat /sys/fs/cgroup/memory.pressure /sys/fs/cgroup/memory/memory.usage_in_bytes /sys/fs/cgroup/memory/memory.limit_in_bytes /sys/fs/cgroup/memory/memory.failcnt /sys/fs/cgroup/memory/memory.oom_control /proc/self/cgroup /proc/pressure/memory /proc/meminfo; do
+              echo "--- $file"
+              cat "$file" 2>&1
+            done
+            echo "--- processes"
+            ps -eo pid,ppid,comm,rss,vsz,stat,args
+            echo "--- kernel log"
+            sudo dmesg -T 2>&1 | tail -n 500
+            echo "--- kernel OOM summary"
+            sudo journalctl -k --no-pager 2>&1 | grep -Ei 'out of memory|oom-kill|killed process|memory cgroup out of memory' | tail -n 100 || echo 'No OOM messages matched journal'
+          } > benchmark-results/final-runner-diagnostics.log 2>&1
+
+      - name: Collect virtual filesystem metrics and unmount
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          mkdir -p benchmark-results
+          if [[ -f "$RUNNER_TEMP/flexraid-endurance-mounts" ]]; then
+            while IFS= read -r mount; do fusermount3 -u "$mount" 2>/dev/null || fusermount -u "$mount" 2>/dev/null || true; done < "$RUNNER_TEMP/flexraid-endurance-mounts"
+          fi
+          if [[ -f "$RUNNER_TEMP/flexraid-endurance-testfs-pids" ]]; then
+            while IFS= read -r pid; do kill "$pid" 2>/dev/null || true; done < "$RUNNER_TEMP/flexraid-endurance-testfs-pids"
+          fi
+          for log in "$RUNNER_TEMP"/flexraid-testfs-*.log; do
+            [[ -f "$log" ]] && cp "$log" benchmark-results/
+          done
+          if [[ -f "$RUNNER_TEMP/flexraid-endurance-loop-links" ]]; then
+            while IFS= read -r link; do sudo rm -f "$link"; done < "$RUNNER_TEMP/flexraid-endurance-loop-links"
+          fi
+          if [[ -f "$RUNNER_TEMP/flexraid-endurance-loop-devices" ]]; then
+            while IFS= read -r device; do sudo losetup -d "$device"; done < "$RUNNER_TEMP/flexraid-endurance-loop-devices"
+          fi
+
+      - name: Make result files readable by artifact uploader
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" benchmark-results || true
+
+      - name: Upload endurance results and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: benchmark-cache-${{ matrix.artifact_suffix }}
+          path: benchmark-results/**
+          if-no-files-found: warn
+          retention-days: 30

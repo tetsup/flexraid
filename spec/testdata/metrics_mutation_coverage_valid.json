@@ -1,0 +1,154 @@
+{
+  "coverage": {
+    "mutations": {
+      "namespace-object-created-removed": {
+        "detectionPoint": "Successful Namespace Object insertion/removal",
+        "updateOwner": "Metrics.EventReducer",
+        "affectedFields": [
+          "namespaceObjectCount"
+        ],
+        "updatedFields": [
+          "namespaceObjectCount"
+        ],
+        "eventKind": "orchestration-object-membership-changed",
+        "eventSource": "Orchestration putObject/deleteObject and putHeader/deleteHeader commit boundaries",
+        "sourceIdentity": "ObjectID",
+        "payloadKind": "ObjectIdentityMembership"
+      },
+      "symlink-target-changed": {
+        "detectionPoint": "Successful Symlink target publication/removal",
+        "updateOwner": "Metrics.EventReducer",
+        "affectedFields": [
+          "symlinkTargetBytes"
+        ],
+        "updatedFields": [
+          "symlinkTargetBytes"
+        ],
+        "eventKind": "orchestration-symlink-target-changed",
+        "eventSource": "Orchestration Symlink and Unlink commit boundaries",
+        "sourceIdentity": "ObjectID",
+        "payloadKind": "ObjectIdentityAndTargetLength"
+      },
+      "stripe-cache-entry-changed": {
+        "detectionPoint": "One Stripe Cache map entry inserted, replaced or removed",
+        "updateOwner": "Metrics.EventReducer",
+        "affectedFields": [
+          "stripeCacheEntries",
+          "stripeCacheDataBytes"
+        ],
+        "updatedFields": [
+          "stripeCacheEntries",
+          "stripeCacheDataBytes"
+        ],
+        "eventKind": "orchestration-stripe-cache-entry-changed",
+        "eventSource": "Orchestration file Cache mutation and eviction commit boundaries",
+        "sourceIdentity": "(ObjectID, StripeID)",
+        "payloadKind": "StripeCacheEntryIdentityMembership"
+      },
+      "cache-lock-changed": {
+        "detectionPoint": "One active Stripe Cache lock identity inserted or removed",
+        "updateOwner": "Metrics.EventReducer",
+        "affectedFields": [
+          "stripeCacheLockEntries"
+        ],
+        "updatedFields": [
+          "stripeCacheLockEntries"
+        ],
+        "eventKind": "orchestration-stripe-cache-lock-changed",
+        "eventSource": "Orchestration Stripe Cache lock-set mutation commit boundaries",
+        "sourceIdentity": "(ObjectID, StripeID)",
+        "payloadKind": "StripeCacheLockIdentityMembership"
+      },
+      "deletion-queue-entry-changed": {
+        "detectionPoint": "DeletionQueue ObjectID membership inserted or removed",
+        "updateOwner": "Metrics.EventReducer",
+        "affectedFields": [
+          "deletionQueueEntries"
+        ],
+        "updatedFields": [
+          "deletionQueueEntries"
+        ],
+        "eventKind": "orchestration-deletion-queue-entry-changed",
+        "eventSource": "Orchestration enqueueDeletion and removeDeletion commit boundaries",
+        "sourceIdentity": "DeletionQueueMap:<ObjectID>",
+        "payloadKind": "ObjectIdentityMembership"
+      },
+      "writeback-queue-entry-changed": {
+        "detectionPoint": "A FIFO Writeback notification occurrence is enqueued, dequeued or retried",
+        "updateOwner": "Metrics.EventReducer",
+        "affectedFields": [
+          "writebackQueueEntries"
+        ],
+        "updatedFields": [
+          "writebackQueueEntries"
+        ],
+        "eventKind": "orchestration-writeback-queue-entry-changed",
+        "eventSource": "Orchestration enqueueDirtyWritebackLocked, dequeueWriteback and requeueWriteback commit boundaries",
+        "sourceIdentity": "WritebackQueue:<QueueEntryID>",
+        "payloadKind": "QueueEntryAndObjectIdentityMembership"
+      },
+      "protected-object-changed": {
+        "detectionPoint": "ObjectID inserted into protected-object set",
+        "updateOwner": "Metrics.EventReducer",
+        "affectedFields": [
+          "protectedObjectEntries"
+        ],
+        "updatedFields": [
+          "protectedObjectEntries"
+        ],
+        "eventKind": "orchestration-protected-object-changed",
+        "eventSource": "Orchestration.addProtected; current lifecycle has no in-process release branch",
+        "sourceIdentity": "protected-objects",
+        "payloadKind": "ObjectIdentityMembership"
+      },
+      "initialization-warning-changed": {
+        "detectionPoint": "(ObjectID, reason) warning identity inserted",
+        "updateOwner": "Metrics.EventReducer",
+        "affectedFields": [
+          "initializationWarnings"
+        ],
+        "updatedFields": [
+          "initializationWarnings"
+        ],
+        "eventKind": "orchestration-initialization-warning-changed",
+        "eventSource": "Orchestration.addInitializationWarning; current lifecycle has no in-process resolution branch",
+        "sourceIdentity": "initialization-warnings",
+        "payloadKind": "ObjectIdentityAndReasonMembership"
+      },
+      "cleanup-candidate-file-changed": {
+        "detectionPoint": "One eligible physical FileKey is added, removed or its retained size is replaced",
+        "updateOwner": "Metrics.EventReducer",
+        "affectedFields": [
+          "cleanupCandidateCount",
+          "cleanupCandidateFileCount",
+          "cleanupCandidateFileBytes",
+          "cleanupCandidateReclaimableBytes"
+        ],
+        "updatedFields": [
+          "cleanupCandidateCount",
+          "cleanupCandidateFileCount",
+          "cleanupCandidateFileBytes",
+          "cleanupCandidateReclaimableBytes"
+        ],
+        "eventKind": "orchestration-cleanup-candidate-file-changed",
+        "eventSource": "Orchestration per-Object physical Version reconciliation at File / Directory Header mutations and completed physical cleanup",
+        "sourceIdentity": "(FileKey, DriveIndex, Method)",
+        "payloadKind": "PhysicalFileIdentityMembership"
+      },
+      "zero-stripe-range-changed": {
+        "detectionPoint": "One zero-Stripe range identity is committed as removed or added",
+        "updateOwner": "Metrics.EventReducer",
+        "affectedFields": [
+          "zeroStripeRangeCount"
+        ],
+        "updatedFields": [
+          "zeroStripeRangeCount"
+        ],
+        "eventKind": "orchestration-zero-stripe-range-changed",
+        "eventSource": "Write materialization split and successful truncate/SetAttr/resize/persist-clear mutation boundaries",
+        "sourceIdentity": "(ObjectID, Range.Start, Range.End)",
+        "payloadKind": "RangeIdentityMembership"
+      }
+    }
+  }
+}

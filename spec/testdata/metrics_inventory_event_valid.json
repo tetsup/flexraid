@@ -1,0 +1,12 @@
+{
+  "event": {
+    "mutationID": "physical-file-created",
+    "fileKey": {
+      "objectID": "123e4567-e89b-42d3-a456-426614174000",
+      "stripeVersion": 7,
+      "layoutID": "M2D1",
+      "stripeID": 1
+    },
+    "eventKind": "physical-file-created"
+  }
+}

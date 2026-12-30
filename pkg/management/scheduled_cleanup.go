@@ -25,5 +25,9 @@ func (layer *Management) SetDistribution(distributed *distribution.Distribution)
 	}
 	distributed.SetTraceRecorder(layer.trace)
 	layer.distribution = distributed
+	if err := layer.initializeMetricsQueue(distributed); err != nil {
+		layer.distribution = nil
+		return fmt.Errorf("initialize Metrics event queue: %w", err)
+	}
 	return nil
 }

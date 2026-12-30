@@ -2,7 +2,6 @@ package io
 
 import (
 	"context"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -59,18 +58,6 @@ func (layer *IO) walkFiles(
 		var data []byte
 		if readData {
 			data, err = os.ReadFile(path)
-		} else {
-			data = make([]byte, 8)
-			file, openErr := os.Open(path)
-			if openErr != nil {
-				err = openErr
-			} else {
-				_, err = io.ReadFull(file, data)
-				closeErr := file.Close()
-				if err == nil {
-					err = closeErr
-				}
-			}
 		}
 		readErr := err
 		if readErr != nil {

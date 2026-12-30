@@ -95,7 +95,7 @@ func TestExtendedZeroStripeFlagsPersistWithHeaderVersionAndRestore(t *testing.T)
 		},
 		zeroStripeRanges: []stripeRange{{start: 1, end: 4097}},
 	}
-	if _, err := fixture.layer.persistDirtyStripesLocked(context.Background(), file, true); err != nil {
+	if _, err := fixture.layer.persistDirtyStripesLocked(context.Background(), file, true, nil); err != nil {
 		t.Fatalf("persist sparse Header and flag Stripe: %v", err)
 	}
 
@@ -145,16 +145,17 @@ func TestExtendedZeroStripeFlagsPersistWithHeaderVersionAndRestore(t *testing.T)
 	if err := fixture.layer.SetCleanupPermissionStore(shared.NewCleanupPermissionStore(permissions)); err != nil {
 		t.Fatal(err)
 	}
-	candidates, err := fixture.layer.cleanupCandidatesForObjectLocked(context.Background(), objectID, file)
+	object := &runtimeObject{header: fileHeader, file: file}
+	candidates, err := fixture.layer.cleanupCandidatesForObjectLocked(context.Background(), objectID, object)
 	if err != nil {
 		t.Fatalf("classify flag Stripe for Cleanup: %v", err)
 	}
 	foundOldHeaderVersion := false
 	for candidate := range candidates {
-		if candidate.stripeID == flagID && candidate.version == stripe0Read.Version+1 {
+		if candidate.fileKey.StripeID == flagID && candidate.fileKey.StripeVersion == stripe0Read.Version+1 {
 			t.Fatalf("committed flag Stripe was classified for Cleanup: %+v", candidate)
 		}
-		if candidate.stripeID == 0 && candidate.version == stripe0Read.Version {
+		if candidate.fileKey.StripeID == 0 && candidate.fileKey.StripeVersion == stripe0Read.Version {
 			foundOldHeaderVersion = true
 		}
 	}
@@ -241,7 +242,7 @@ func TestZeroStripeReadUsesLogicalTailLengthAndBypassesStaleCache(t *testing.T) 
 		stripeCache:      map[uint64]*stripeCacheEntry{1: stale},
 		zeroStripeRanges: []stripeRange{{start: 1, end: 1}},
 	}
-	entry, err := (&Orchestration{}).readStripeCacheEntryLocked(context.Background(), file, geometry, fileHeader, true, false)
+	entry, err := (&Orchestration{}).readStripeCacheEntryLocked(context.Background(), file, geometry, fileHeader, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +299,7 @@ func TestPersistOmitsExtendedFlagStripeWhenAllExtendedBitsAreZero(t *testing.T) 
 		},
 		zeroStripeRanges: []stripeRange{{start: 1, end: 4096}},
 	}
-	if _, err := fixture.layer.persistDirtyStripesLocked(context.Background(), file, true); err != nil {
+	if _, err := fixture.layer.persistDirtyStripesLocked(context.Background(), file, true, nil); err != nil {
 		t.Fatalf("persist inline-only flags: %v", err)
 	}
 	if _, err := fixture.layer.distribution.GetStripeInfo(distribution.GetStripeInfoRequest{
@@ -341,7 +342,7 @@ func TestResizeGrowthWithinImplicitZeroStripeKeepsItUnmaterialized(t *testing.T)
 	if len(plan) != 3 || plan[2].ChunkSize != fileHeader.Layout.ChunkSize {
 		t.Fatalf("resize plan = %+v, want three stripes with unchanged chunk size", plan)
 	}
-	if err := (&Orchestration{}).rebuildFileCacheFromStripes(context.Background(), file, fileHeader, nextHeader, plan, ^uint64(0), nil); err != nil {
+	if err := (&Orchestration{}).rebuildFileCacheFromStripes(context.Background(), file, file, fileHeader, nextHeader, plan, ^uint64(0), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !containsStripeRange(file.zeroStripeRanges, 2) {

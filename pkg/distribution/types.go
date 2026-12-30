@@ -91,7 +91,6 @@ type chunkDataWithInfo struct {
 	distributionMethod distributionMethod
 	chunkNo            chunkNo
 	data               []byte
-	totalLength        uint64
 }
 
 var (

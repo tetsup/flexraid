@@ -10,6 +10,7 @@ import (
 
 	"github.com/tetsup/flexraid/pkg/distribution"
 	physicalio "github.com/tetsup/flexraid/pkg/io"
+	metrics "github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/orchestration"
 	"github.com/tetsup/flexraid/pkg/shared"
 )
@@ -17,33 +18,34 @@ import (
 type foregroundContextKey struct{}
 
 type Management struct {
-	stateMu                       sync.RWMutex
-	workerLifecycleMu             sync.Mutex
-	placementReservationMu        sync.Mutex
-	driveControlStateMu           sync.RWMutex
-	cleanupPermissionUpdateMu     sync.Mutex
-	orchestration                 *orchestration.Orchestration
-	distribution                  *distribution.Distribution
-	ios                           []*physicalio.IO
-	driveOrder                    []string
-	drives                        map[string]DriveConfig
-	driveControlStates            map[string]DriveControlState
-	driveReservations             map[string]map[string]uint64
-	driveReservationBaseline      map[string]map[string]uint64
-	placementReservationCompleted map[string]time.Time
-	cleanupPermissionStore        *shared.CleanupPermissionStore
-	backgroundProcessesStarted    bool
-	scheduler                     *Scheduler
-	foregroundSequence            atomic.Uint64
-	metrics                       *metricsCollector
-	trace                         *traceRecorder
-	grpcMu                        sync.Mutex
-	grpcServer                    grpcServer
-	grpcSocketPath                string
-	disableCleanupWorker          bool
-	backgroundDispatcher          *BackgroundDispatcher
-	backgroundRunCancel           context.CancelFunc
-	backgroundRunDone             chan struct{}
+	stateMu                        sync.RWMutex
+	workerLifecycleMu              sync.Mutex
+	placementReservationMu         sync.Mutex
+	driveControlStateMu            sync.RWMutex
+	cleanupPermissionUpdateMu      sync.Mutex
+	orchestration                  *orchestration.Orchestration
+	distribution                   *distribution.Distribution
+	ios                            []*physicalio.IO
+	driveOrder                     []string
+	drives                         map[string]DriveConfig
+	driveControlStates             map[string]DriveControlState
+	driveReservations              map[string]map[string]uint64
+	driveReservationBaseline       map[string]map[string]uint64
+	placementReservationCompleted  map[string]time.Time
+	cleanupPermissionStore         *shared.CleanupPermissionStore
+	backgroundProcessesStarted     bool
+	scheduler                      *Scheduler
+	foregroundSequence             atomic.Uint64
+	metricsQueue                   *metrics.EventQueue
+	metricsDistributionInitialized bool
+	trace                          *traceRecorder
+	grpcMu                         sync.Mutex
+	grpcServer                     grpcServer
+	grpcSocketPath                 string
+	disableCleanupWorker           bool
+	backgroundDispatcher           *BackgroundDispatcher
+	backgroundRunCancel            context.CancelFunc
+	backgroundRunDone              chan struct{}
 }
 
 func New(request NewRequest) (*Management, error) {
@@ -80,7 +82,6 @@ func New(request NewRequest) (*Management, error) {
 		driveReservationBaseline:      make(map[string]map[string]uint64, len(driveOrder)),
 		placementReservationCompleted: make(map[string]time.Time),
 		cleanupPermissionStore:        permissionStore,
-		metrics:                       newMetricsCollector(),
 		trace:                         newTraceRecorder(),
 		grpcSocketPath:                request.Config.GRPCSocketPath,
 		disableCleanupWorker:          request.Config.DisableCleanupWorker,
@@ -122,6 +123,31 @@ func New(request NewRequest) (*Management, error) {
 		)
 	}
 
+	if err := layer.initializeMetricsQueue(request.Distribution); err != nil {
+		if layer.metricsQueue != nil {
+			layer.metricsQueue.Close()
+			_ = layer.metricsQueue.Wait(context.Background())
+		}
+		return nil, err
+	}
+	if request.Orchestration != nil {
+		if err := request.Orchestration.SetMetricsPublisher(layer.metricsQueue); err != nil {
+			layer.metricsQueue.Close()
+			_ = layer.metricsQueue.Wait(context.Background())
+			return nil, err
+		}
+	}
+	layer.backgroundDispatcher.SetMetricsPublisher(layer.metricsQueue)
+	for _, wwn := range layer.driveOrder {
+		config := layer.drives[wwn]
+		policy := shared.DriveCleanupPermission{DeleteDeprecatedVersionsAllowed: config.CleanupDeleteDeprecatedVersionsAllowed, PreserveAbnormalDataAllowed: config.CleanupPreserveAbnormalDataAllowed, DeleteLogicalObjectsAllowed: config.CleanupDeleteLogicalObjectsAllowed}
+		state := DriveControlState{Observation: DriveRuntimeObservation{WWN: wwn}, OperationalState: DriveOperationalUnavailable, SMARTHealthAssessment: "Unknown"}
+		applyDriveCleanupPolicy(&state, policy)
+		layer.storeDriveControlState(wwn, state)
+	}
+	if err := layer.metricsQueue.WaitIdle(context.Background()); err != nil {
+		return nil, fmt.Errorf("apply initial Management reference events: %w", err)
+	}
 	return layer, nil
 }
 

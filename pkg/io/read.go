@@ -2,6 +2,7 @@ package io
 
 import (
 	"context"
+	"errors"
 	"os"
 	"time"
 
@@ -30,6 +31,10 @@ func (layer *IO) Read(request ReadRequest) (response ReadResponse, err error) {
 			"bytes", len(response.Data))
 	}()
 
+	if request.Context == nil {
+		err = errors.New("context is required")
+		return response, err
+	}
 	if err = request.Context.Err(); err != nil {
 		return response, err
 	}
