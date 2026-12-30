@@ -100,6 +100,7 @@ type foregroundRequest struct {
 	run                      ForegroundOperation
 	handle                   *ForegroundHandle
 	bookkeeping              bool
+	cacheRead                bool
 	foregroundGateRegistered bool
 	accepted                 chan error
 }
@@ -153,6 +154,7 @@ type Scheduler struct {
 	initialization          InitializationTask
 	background              BackgroundTask
 	stateHooks              StateHookRegistry
+	cacheSafetyCheck        func(context.Context) (CacheSafetyObservation, error)
 	execution               sync.Mutex
 	commands                chan any
 	backgroundPermitChanged chan struct{}
@@ -208,6 +210,15 @@ func NewSchedulerWithLifecycleHooks(initialization InitializationTask, backgroun
 	return scheduler
 }
 
+// SetCacheSafetyCheck configures periodic cache/host-memory observation before Start.
+func (scheduler *Scheduler) SetCacheSafetyCheck(check func(context.Context) (CacheSafetyObservation, error)) {
+	scheduler.mu.Lock()
+	defer scheduler.mu.Unlock()
+	if !scheduler.started {
+		scheduler.cacheSafetyCheck = check
+	}
+}
+
 // Start starts the scheduler coordinator.
 func (scheduler *Scheduler) Start() error {
 	scheduler.mu.Lock()
@@ -259,7 +270,7 @@ func (scheduler *Scheduler) SubmitForeground(
 	id string,
 	run ForegroundOperation,
 ) (*ForegroundHandle, error) {
-	return scheduler.submitForeground(ctx, id, run, false)
+	return scheduler.submitForeground(ctx, id, run, false, false)
 }
 
 // [ExecutionAdmission]
@@ -268,6 +279,7 @@ func (scheduler *Scheduler) submitForeground(
 	id string,
 	run ForegroundOperation,
 	bookkeeping bool,
+	cacheRead bool,
 ) (*ForegroundHandle, error) {
 	if ctx == nil {
 		return nil, errors.New("operation context is required")
@@ -302,6 +314,7 @@ func (scheduler *Scheduler) submitForeground(
 		run:                      run,
 		handle:                   handle,
 		bookkeeping:              bookkeeping,
+		cacheRead:                cacheRead,
 		foregroundGateRegistered: gateRegistered,
 		accepted:                 make(chan error, 1),
 	}
@@ -604,7 +617,7 @@ func (scheduler *Scheduler) run() {
 
 		canDrainBackground := state.Phase == LifecycleDraining && len(state.ExclusiveQueue) > 0 && !state.BackgroundQueuesEmpty
 		if (!stopping || canDrainBackground) && backgroundMore && !backgroundActive && len(activeForeground) == 0 &&
-			(state.Phase == LifecycleReady || canDrainBackground) && state.BackgroundUnit == "" &&
+			(state.Phase == LifecycleReady || state.Phase == LifecycleCacheLimited || canDrainBackground) && state.BackgroundUnit == "" &&
 			scheduler.pendingForeground() == 0 && scheduler.pendingExclusive() == 0 && len(scheduler.commands) == 0 {
 			if !scheduler.tryAcquireBackgroundPermit(state.Phase == LifecycleDraining) {
 				return
@@ -642,7 +655,18 @@ func (scheduler *Scheduler) run() {
 				backgroundMore = true
 			}
 		case <-backgroundPoll.C:
-			if scheduler.background != nil && (state.Phase == LifecycleReady || (state.Phase == LifecycleDraining && !state.BackgroundQueuesEmpty)) && !backgroundMore {
+			scheduler.mu.Lock()
+			stopRequested := scheduler.stopRequested
+			scheduler.mu.Unlock()
+			if check := scheduler.cacheSafetyCheck; check != nil && !stopping && !stopRequested && (state.Phase == LifecycleReady || state.Phase == LifecycleCacheLimited) {
+				observation, err := check(context.Background())
+				if err != nil {
+					// An unavailable safety sample must not reopen cache growth.
+					observation.LimitReached = true
+				}
+				_, _ = transition(CacheSafetyObserved{LimitReached: observation.LimitReached, LimitsRecovered: observation.LimitsRecovered})
+			}
+			if scheduler.background != nil && (state.Phase == LifecycleReady || state.Phase == LifecycleCacheLimited || (state.Phase == LifecycleDraining && !state.BackgroundQueuesEmpty)) && !backgroundMore {
 				backgroundMore = true
 			}
 		}
@@ -664,7 +688,7 @@ func (scheduler *Scheduler) run() {
 				event.foregroundGateRegistered = scheduler.registerForegroundWaiter(true)
 			}
 			outputs, err := transition(NormalOperationRequested{
-				ID: event.id, Bookkeeping: event.bookkeeping,
+				ID: event.id, Bookkeeping: event.bookkeeping, CacheRead: event.cacheRead,
 				AcceptedBeforeClosure: event.foregroundGateRegistered && scheduler.foregroundAdmissionClosed() && !event.bookkeeping,
 			})
 			if err == nil {
@@ -738,7 +762,7 @@ func (scheduler *Scheduler) run() {
 				event.err = errors.Join(event.err, err)
 			}
 			finishForeground(event.handle, event.err)
-			if state.Phase == LifecycleReady || (state.Phase == LifecycleDraining && !state.BackgroundQueuesEmpty) {
+			if state.Phase == LifecycleReady || state.Phase == LifecycleCacheLimited || (state.Phase == LifecycleDraining && !state.BackgroundQueuesEmpty) {
 				backgroundMore = true
 			}
 

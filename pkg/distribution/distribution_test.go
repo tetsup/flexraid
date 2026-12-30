@@ -28,6 +28,20 @@ func makeIOs(t *testing.T, count int) []*physicalio.IO {
 	return result
 }
 
+func TestReadStripeRejectsPersistentReadWhenCacheLimited(t *testing.T) {
+	created, err := New(NewRequest{IOs: makeIOs(t, 2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = created.Layer.ReadStripe(ReadStripeRequest{
+		Context: context.Background(), ObjectID: testObjectID(), StripeID: 0,
+		ChunkSize: 16, DenyPersistentRead: func() bool { return true },
+	})
+	if !errors.Is(err, ErrCacheLimited) {
+		t.Fatalf("ReadStripe error = %v, want ErrCacheLimited", err)
+	}
+}
+
 func TestWriteReadMirrorAndRestart(t *testing.T) {
 	ctx := context.Background()
 	ios := makeIOs(t, 2)

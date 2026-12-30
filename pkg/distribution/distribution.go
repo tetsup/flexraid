@@ -14,6 +14,8 @@ import (
 	"github.com/tetsup/flexraid/pkg/storage"
 )
 
+var ErrCacheLimited = errors.New("Distribution read denied while cache is limited")
+
 type NewRequest struct {
 	Context  context.Context
 	IOs      []*physicalio.IO

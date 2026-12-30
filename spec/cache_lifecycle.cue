@@ -52,7 +52,7 @@ package spec
 	cacheLimited:              cacheLimitReached || hostMemoryMinimumReached
 	cacheRecovered:            cacheUsageBytes <= flexraidCacheLimitBytes-cacheHysteresisBytes
 	hostMemoryRecovered:       hostMemoryAvailableBytes >= hostMemoryMinimumBytes+hostMemoryHysteresisBytes
-	cacheLimitsRecovered:      cacheRecovered && hostMemoryRecovered
+	cacheLimitsRecovered:      cacheRecovered && hostMemoryRecovered && !cacheLimited
 })
 
 // [CacheGrowthAdmission]

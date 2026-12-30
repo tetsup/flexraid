@@ -39,7 +39,7 @@ func (executor LifecycleTransitionExecutor) Transition(
 	if err != nil {
 		return cloneLifecycleState(state), nil, err
 	}
-	if state.Phase == next.Phase {
+	if state.Phase == next.Phase || lifecyclePhasesShareRuntime(state.Phase, next.Phase) {
 		return next, outputs, nil
 	}
 
@@ -96,4 +96,11 @@ func failedLifecycleState(next LifecycleState, target LifecyclePhase) LifecycleS
 		failed.RunningExclusive = nil
 	}
 	return failed
+}
+
+// Ready and CacheLimited are both operational phases. Crossing between them
+// must not stop and restart device monitoring or other phase-scoped services.
+func lifecyclePhasesShareRuntime(from, to LifecyclePhase) bool {
+	return (from == LifecycleReady && to == LifecycleCacheLimited) ||
+		(from == LifecycleCacheLimited && to == LifecycleReady)
 }

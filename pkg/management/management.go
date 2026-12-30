@@ -44,6 +44,7 @@ type Management struct {
 	grpcSocketPath                 string
 	disableCleanupWorker           bool
 	backgroundDispatcher           *BackgroundDispatcher
+	cacheSafetyPolicy              CacheSafetyPolicy
 	backgroundRunCancel            context.CancelFunc
 	backgroundRunDone              chan struct{}
 }
@@ -51,6 +52,13 @@ type Management struct {
 func New(request NewRequest) (*Management, error) {
 	if request.Orchestration == nil && request.Initialization == nil && request.Config.GRPCSocketPath == "" {
 		return nil, fmt.Errorf("Orchestration layer or initialization task is required")
+	}
+	policy := DefaultCacheSafetyPolicy()
+	if request.Config.CacheSafetyPolicy != nil {
+		policy = *request.Config.CacheSafetyPolicy
+	}
+	if err := policy.validate(); err != nil {
+		return nil, fmt.Errorf("invalid cache safety policy: %w", err)
 	}
 	drives, err := validateDriveConfig(request.Config.Disks)
 	if err != nil {
@@ -86,6 +94,7 @@ func New(request NewRequest) (*Management, error) {
 		grpcSocketPath:                request.Config.GRPCSocketPath,
 		disableCleanupWorker:          request.Config.DisableCleanupWorker,
 		backgroundDispatcher:          dispatcher,
+		cacheSafetyPolicy:             policy,
 	}
 	if request.Distribution != nil {
 		request.Distribution.SetTraceRecorder(layer.trace)
@@ -121,6 +130,7 @@ func New(request NewRequest) (*Management, error) {
 			BackgroundTaskFunc(layer.nextBackgroundUnit),
 			layer.lifecycleHooks(),
 		)
+		layer.scheduler.SetCacheSafetyCheck(layer.observeCacheSafety)
 	}
 
 	if err := layer.initializeMetricsQueue(request.Distribution); err != nil {
@@ -179,7 +189,7 @@ func (layer *Management) runForeground(ctx context.Context, run ForegroundOperat
 	return layer.runForegroundMode(ctx, run, false)
 }
 
-func (layer *Management) runForegroundMode(ctx context.Context, run ForegroundOperation, bookkeeping bool) error {
+func (layer *Management) runForegroundMode(ctx context.Context, run ForegroundOperation, bookkeeping bool, cacheRead ...bool) error {
 	if run == nil {
 		return fmt.Errorf("foreground operation is required")
 	}
@@ -201,7 +211,8 @@ func (layer *Management) runForegroundMode(ctx context.Context, run ForegroundOp
 		return fmt.Errorf("foreground operation context is required")
 	}
 	id := fmt.Sprintf("management-foreground-%d", layer.foregroundSequence.Add(1))
-	handle, err := layer.scheduler.submitForeground(ctx, id, run, bookkeeping)
+	isCacheRead := len(cacheRead) > 0 && cacheRead[0]
+	handle, err := layer.scheduler.submitForeground(ctx, id, run, bookkeeping, isCacheRead)
 	if err != nil {
 		return err
 	}
@@ -361,15 +372,16 @@ func (layer *Management) Release(request orchestration.ReleaseRequest) (response
 func (layer *Management) Read(request orchestration.ReadRequest) (response orchestration.ReadResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Read", started, err) }()
-	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNaturePOSIX)
+	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNatureCacheRead)
 	if admissionErr != nil {
 		return orchestration.ReadResponse{}, admissionErr
 	}
-	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+	err = layer.runForegroundMode(request.Context, func(operationContext context.Context) error {
 		request.Context = operationContext
+		request.DenyDistributionRead = func() bool { return layer.Phase() == LifecycleCacheLimited }
 		response, err = orchestrationLayer.Read(request)
 		return err
-	})
+	}, false, true)
 	return response, err
 }
 

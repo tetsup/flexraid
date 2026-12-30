@@ -356,7 +356,7 @@ func mustGeometry(h header, id storage.StripeID) stripeGeometry {
 }
 
 func (layer *Orchestration) loadStripeForWriteLocked(ctx context.Context, file *runtimeFile, g stripeGeometry, groups ...*objectLockGroup) (*stripeCacheEntry, error) {
-	return layer.readStripeCacheEntryLocked(ctx, file, g, file.header, true, groups...)
+	return layer.readStripeCacheEntryLocked(ctx, file, g, file.header, true, nil, groups...)
 }
 
 // [PlacementResizeTransition]
@@ -512,7 +512,7 @@ func (layer *Orchestration) readLogicalRangeLocked(
 		if err != nil {
 			return nil, err
 		}
-		entry, readErr := layer.readStripeCacheEntryLocked(ctx, file, geometry, h, true, groups...)
+		entry, readErr := layer.readStripeCacheEntryLocked(ctx, file, geometry, h, true, nil, groups...)
 		if readErr != nil {
 			return nil, readErr
 		}

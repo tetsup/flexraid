@@ -242,7 +242,7 @@ func TestZeroStripeReadUsesLogicalTailLengthAndBypassesStaleCache(t *testing.T) 
 		stripeCache:      map[uint64]*stripeCacheEntry{1: stale},
 		zeroStripeRanges: []stripeRange{{start: 1, end: 1}},
 	}
-	entry, err := (&Orchestration{}).readStripeCacheEntryLocked(context.Background(), file, geometry, fileHeader, true)
+	entry, err := (&Orchestration{}).readStripeCacheEntryLocked(context.Background(), file, geometry, fileHeader, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

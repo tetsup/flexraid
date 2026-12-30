@@ -11,6 +11,7 @@ type LifecyclePhase uint8
 const (
 	LifecycleInitializing LifecyclePhase = iota
 	LifecycleReady
+	LifecycleCacheLimited
 	LifecycleDraining
 	LifecycleMaintenance
 	LifecycleFailed
@@ -66,6 +67,7 @@ type InitializationFailed struct {
 type NormalOperationRequested struct {
 	ID                    string
 	Bookkeeping           bool
+	CacheRead             bool
 	AcceptedBeforeClosure bool
 }
 type NormalOperationCompleted struct {
@@ -95,6 +97,12 @@ type ExclusiveFailed struct {
 
 type FatalError struct {
 	Reason string
+}
+
+// CacheSafetyObserved carries one periodic resource observation into the lifecycle reducer.
+type CacheSafetyObserved struct {
+	LimitReached    bool
+	LimitsRecovered bool
 }
 
 type AdmitNormalOperation struct {
@@ -143,6 +151,7 @@ func (ExclusiveRequested) isLifecycleInput()          {}
 func (ExclusiveUnitCompleted) isLifecycleInput()      {}
 func (ExclusiveFailed) isLifecycleInput()             {}
 func (FatalError) isLifecycleInput()                  {}
+func (CacheSafetyObserved) isLifecycleInput()         {}
 
 func (AdmitNormalOperation) isLifecycleOutput()         {}
 func (RejectNormalOperation) isLifecycleOutput()        {}
@@ -219,7 +228,8 @@ func (LifecycleMachine) Transition(state LifecycleState, input LifecycleInput) (
 		}
 		acceptedDuringExclusiveDrain := event.AcceptedBeforeClosure &&
 			(state.Phase == LifecycleDraining || state.Phase == LifecycleMaintenance)
-		if state.Phase != LifecycleReady && ((!event.Bookkeeping && !acceptedDuringExclusiveDrain) || state.Phase == LifecycleInitializing) {
+		cacheReadInLimited := state.Phase == LifecycleCacheLimited && event.CacheRead
+		if state.Phase != LifecycleReady && !cacheReadInLimited && ((!event.Bookkeeping && !acceptedDuringExclusiveDrain) || state.Phase == LifecycleInitializing) {
 			errno := syscall.EBUSY
 			if state.Phase == LifecycleFailed && !event.Bookkeeping {
 				errno = syscall.EIO
@@ -249,7 +259,7 @@ func (LifecycleMachine) Transition(state LifecycleState, input LifecycleInput) (
 			return cloneLifecycleState(state), nil, fmt.Errorf("background task ID is required")
 		}
 		canRunWhileDraining := state.Phase == LifecycleDraining && len(state.ExclusiveQueue) > 0 && !state.BackgroundQueuesEmpty
-		if (state.Phase != LifecycleReady && !canRunWhileDraining) || len(state.ActiveOperations) != 0 || state.BackgroundUnit != "" {
+		if (state.Phase != LifecycleReady && state.Phase != LifecycleCacheLimited && !canRunWhileDraining) || len(state.ActiveOperations) != 0 || state.BackgroundUnit != "" {
 			break
 		}
 		next.BackgroundUnit = event.TaskID
@@ -281,7 +291,7 @@ func (LifecycleMachine) Transition(state LifecycleState, input LifecycleInput) (
 		}
 		if state.Phase == LifecycleInitializing {
 			next.BackgroundQueuesEmpty = true
-		} else if state.Phase == LifecycleReady || state.Phase == LifecycleDraining {
+		} else if state.Phase == LifecycleReady || state.Phase == LifecycleCacheLimited || state.Phase == LifecycleDraining {
 			next.BackgroundQueuesEmpty = event.BackgroundQueuesEmpty
 		}
 		if request.Kind == ExclusiveStop {
@@ -298,7 +308,7 @@ func (LifecycleMachine) Transition(state LifecycleState, input LifecycleInput) (
 		} else {
 			next.ExclusiveQueue = append(next.ExclusiveQueue, request)
 		}
-		if state.Phase == LifecycleReady {
+		if state.Phase == LifecycleReady || state.Phase == LifecycleCacheLimited {
 			next.Phase = LifecycleDraining
 			outputs = append(outputs, LifecycleChanged{From: state.Phase, To: next.Phase}, PauseBackground{})
 		}
@@ -347,6 +357,19 @@ func (LifecycleMachine) Transition(state LifecycleState, input LifecycleInput) (
 		}
 		outputs = append(outputs, startNextExclusive(&next)...)
 		outputs = append(outputs, settleLifecycle(&next)...)
+
+	case CacheSafetyObserved:
+		if state.StopRequested || state.Phase == LifecycleFailed || state.Phase == LifecycleInitializing ||
+			state.Phase == LifecycleDraining || state.Phase == LifecycleMaintenance {
+			break
+		}
+		if state.Phase == LifecycleReady && event.LimitReached {
+			next.Phase = LifecycleCacheLimited
+			outputs = append(outputs, LifecycleChanged{From: state.Phase, To: next.Phase})
+		} else if state.Phase == LifecycleCacheLimited && event.LimitsRecovered && !event.LimitReached {
+			next.Phase = LifecycleReady
+			outputs = append(outputs, LifecycleChanged{From: state.Phase, To: next.Phase})
+		}
 
 	case FatalError:
 		if state.Phase == LifecycleFailed {

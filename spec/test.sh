@@ -2735,6 +2735,14 @@ run_case \
   "spec/lifecycle.cue"
 
 run_case \
+  "cache-limit-zero-hysteresis-stop-priority-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_limit_observation_zero_hysteresis_stop_priority.json" \
+  "observation: #CacheLimitObservation" \
+  "pass" \
+  "spec/lifecycle.cue"
+
+run_case \
   "cache-limit-hysteresis-band-valid" \
   "spec/cache_lifecycle.cue" \
   "spec/testdata/cache_limit_observation_hysteresis_band.json" \

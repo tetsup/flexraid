@@ -424,7 +424,10 @@ at or above its minimum plus its width. The stop-side decision never waits for
 a recovery timer or hysteresis. `#DefaultCacheSafetyPolicy` targets a
 GitHub-hosted Linux runner with 16 GiB RAM: 2 GiB cache limit with 256 MiB
 hysteresis, and 2 GiB available-RAM minimum with 1 GiB hysteresis. All four
-values are independently configurable. `#CacheGrowthAdmission` disallows cache
+values are independently configurable. The current Scheduler implementation
+performs the observation from its existing periodic poll branch; the poll
+interval is an implementation detail, not a CacheSafety contract, and need not
+remain coupled to Background worker cadence. An unavailable safety observation fails closed and does not reopen cache growth. `#CacheGrowthAdmission` disallows cache
 growth while CacheLimited. Every operation-specific contract validates
 selected Versions against the Distribution selection derived from the Stripe
 0 watermark. `#CacheEvictionEligibility` and `#CacheMemoryBound` separately

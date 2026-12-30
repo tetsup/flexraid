@@ -33,7 +33,7 @@ func (worker *orchestrationWritebackWorker) RunUnit(ctx context.Context) (worked
 		return false, fmt.Errorf("Orchestration Writeback context is required")
 	}
 	layer := worker.management
-	if layer.Phase() != LifecycleReady {
+	if phase := layer.Phase(); phase != LifecycleReady && phase != LifecycleCacheLimited {
 		return false, nil
 	}
 	layer.stateMu.RLock()

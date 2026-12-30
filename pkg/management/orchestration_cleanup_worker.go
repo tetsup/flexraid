@@ -25,7 +25,7 @@ func (worker *orchestrationCleanupWorker) RunUnit(ctx context.Context) (worked b
 		return false, fmt.Errorf("Orchestration Cleanup worker is not initialized")
 	}
 	layer := worker.management
-	if layer.Phase() != LifecycleReady {
+	if phase := layer.Phase(); phase != LifecycleReady && phase != LifecycleCacheLimited {
 		return false, nil
 	}
 	layer.stateMu.RLock()
