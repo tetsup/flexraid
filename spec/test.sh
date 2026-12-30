@@ -2735,6 +2735,54 @@ run_case \
   "spec/lifecycle.cue"
 
 run_case \
+  "cache-limit-hysteresis-band-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_limit_observation_hysteresis_band.json" \
+  "observation: #CacheLimitObservation" \
+  "pass" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "cache-limit-cache-recovered-host-not-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_limit_observation_cache_recovered_host_not.json" \
+  "observation: #CacheLimitObservation" \
+  "pass" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "cache-limit-host-recovered-cache-not-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_limit_observation_host_recovered_cache_not.json" \
+  "observation: #CacheLimitObservation" \
+  "pass" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "cache-safety-policy-default-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_safety_policy_default_valid.json" \
+  "policy: #CacheSafetyPolicy" \
+  "pass" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "cache-safety-policy-default-values-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_safety_policy_defaults_valid.json" \
+  "policy: #DefaultCacheSafetyPolicy" \
+  "pass" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "cache-safety-policy-invalid-width" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_safety_policy_invalid_width.json" \
+  "policy: #CacheSafetyPolicy" \
+  "reject" \
+  "spec/lifecycle.cue"
+
+run_case \
   "cache-growth-ready-allowed-valid" \
   "spec/cache_lifecycle.cue" \
   "spec/testdata/cache_growth_ready_allowed_valid.json" \

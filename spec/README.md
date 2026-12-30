@@ -416,10 +416,16 @@ entry when present, otherwise read it from persistent storage, and retain the
 resolved Stripe in cache. In CacheLimited, Read follows the same per-Stripe
 cache lookup path. A cache hit is returned normally; when a Stripe misses, the
 subsequent Distribution read is rejected before persistent I/O or cache fill.
-No whole-range preflight is performed. `#CacheLimitObservation` uses an
-OR trigger for the two independent safety thresholds and requires both to clear
-before returning to Ready. `#CacheGrowthAdmission` disallows cache growth while
-CacheLimited. Every operation-specific contract validates
+No whole-range preflight is performed. `#CacheLimitObservation` enters
+CacheLimited immediately when either safety threshold is reached (OR). Recovery
+uses independent hysteresis widths and requires both recovery thresholds (AND):
+cache usage at or below the cache limit minus its width, and available host RAM
+at or above its minimum plus its width. The stop-side decision never waits for
+a recovery timer or hysteresis. `#DefaultCacheSafetyPolicy` targets a
+GitHub-hosted Linux runner with 16 GiB RAM: 2 GiB cache limit with 256 MiB
+hysteresis, and 2 GiB available-RAM minimum with 1 GiB hysteresis. All four
+values are independently configurable. `#CacheGrowthAdmission` disallows cache
+growth while CacheLimited. Every operation-specific contract validates
 selected Versions against the Distribution selection derived from the Stripe
 0 watermark. `#CacheEvictionEligibility` and `#CacheMemoryBound` separately
 define when entries may be evicted and the implementation-independent memory
@@ -726,8 +732,12 @@ as a recoverable failure.
 
 CacheLimited is a runtime safety state separate from Ready. It is entered when
 either Runtime Object Cache usage reaches the configured FlexRAID cache limit
-or available host RAM reaches its configured minimum. It returns to Ready only
-when cache usage is below its limit and available RAM is above its minimum.
+or available host RAM reaches its configured minimum. It returns to Ready only when cache usage is at or below the cache limit
+minus its configured hysteresis width and available RAM is at or above its
+minimum plus its independently configured hysteresis width. Entry is immediate; only
+recovery uses hysteresis. Defaults target a 16 GiB GitHub-hosted Linux runner:
+2 GiB cache limit / 256 MiB cache hysteresis and 2 GiB available-RAM minimum /
+1 GiB RAM hysteresis.
 Cache growth is denied in CacheLimited. Read continues through the normal
 per-Stripe cache lookup path: cache hits are returned, while a cache miss is
 rejected at the Distribution read boundary before persistent I/O or cache fill.
