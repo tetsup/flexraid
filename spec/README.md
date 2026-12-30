@@ -907,11 +907,15 @@ zero-initialized partial writes. `#ZeroStripeFlagTruncate` distinguishes newly
 introduced full zero Stripes from an existing partial tail Stripe, whose old
 prefix must be preserved when a truncate extends within that same Stripe.
 
-The Go implementation is intentionally not prescribed by these contracts yet.
-Before implementation, the persistent identity of the companion flag file must
-be selected: a separate internal Object or an auxiliary record attached to the
-backing Object. Either representation must support exact target-Version
-presence checks, share the Header's redundancy mode and lock group, and leave the
-Header / Stripe 0 as the sole commit point. It must not introduce an independent
-commit watermark; otherwise an omitted flag file could incorrectly fall back to
-an older Version.
+The Go implementation stores the extension as an additional Stripe in the
+same Distribution Object, using the reserved StripeID `MaxInt64`. The metadata
+Stripe uses the same layout and chunk geometry as the Object's regular data
+Stripes, and is persisted in the same `WriteStripeSet` Version as Stripe 0.
+Stripe 0 remains the sole commit point. Startup uses an exact-Version metadata
+lookup; if the extension is absent from the committed Version, all extended
+flags are interpreted as zero and no older extension Version is selected.
+
+The current implementation supports one extension Stripe. If the encoded flag
+payload exceeds that Stripe's logical capacity, persistence returns an explicit
+error rather than truncating the bitmap. Supporting multiple extension Stripes
+would require a separate contract change.
