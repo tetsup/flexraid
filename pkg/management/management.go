@@ -30,7 +30,6 @@ type Management struct {
 	drives                         map[string]DriveConfig
 	driveControlStates             map[string]DriveControlState
 	driveReservations              map[string]map[string]uint64
-	driveReservationBaseline       map[string]map[string]uint64
 	placementReservationCompleted  map[string]time.Time
 	cleanupPermissionStore         *shared.CleanupPermissionStore
 	backgroundProcessesStarted     bool
@@ -87,7 +86,6 @@ func New(request NewRequest) (*Management, error) {
 		drives:                        drives,
 		driveControlStates:            make(map[string]DriveControlState, len(driveOrder)),
 		driveReservations:             make(map[string]map[string]uint64, len(driveOrder)),
-		driveReservationBaseline:      make(map[string]map[string]uint64, len(driveOrder)),
 		placementReservationCompleted: make(map[string]time.Time),
 		cleanupPermissionStore:        permissionStore,
 		trace:                         newTraceRecorder(),

@@ -20,6 +20,8 @@ func toErrno(err error) syscall.Errno {
 		return syscall.ETIMEDOUT
 	case errors.Is(err, distribution.ErrDataCorrupted):
 		return syscall.EIO
+	case errors.Is(err, distribution.ErrCacheLimited):
+		return syscall.EAGAIN
 	default:
 		return fs.ToErrno(err)
 	}

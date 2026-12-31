@@ -93,6 +93,10 @@ import "list"
 }
 
 // [VersionPlacementPlan]
+// A completed reservation is held until every participating Drive provides
+// an AvailableBytes observation newer than write completion. The observation
+// accounts for net physical state, including concurrent reclamation; a net
+// decrease is not required to release the reservation.
 #VersionPlacementPlan: {
 	version:    int & >=0
 	objectPlan: #ObjectPlacementPlan

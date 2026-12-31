@@ -510,12 +510,15 @@ The previous committed Version remains retained while a new Version is planned,
 reserved, or written. It may be released only after the new Version commits.
 Existing committed Version placement is immutable: changing its physical Drive
 assignment is a separate relocation lifecycle, not an in-place plan mutation.
-After commit, the reservation remains held until the new physical allocation
-is reflected in a fresh AvailableBytes observation; it is then transferred from
-reserved capacity to observed used capacity. On abort, unused reservations
-may be released. If partial physical writes remain, their reservation must stay
-held until those bytes are removed or their consumption is reflected in a
-fresh capacity observation; they must never become allocatable twice.
+After commit, the reservation remains held until each Drive supplies an
+AvailableBytes observation newer than the write completion; it is then
+transferred from reserved capacity to the observed net physical state. The
+observation need not show a net decrease: concurrent Cleanup may offset newly
+allocated bytes, and the fresh snapshot already reflects that combined state.
+On abort, unused reservations may be released. If partial physical writes
+remain, their reservation must stay held until a fresh capacity observation
+accounts for their net physical effect; they must never become allocatable
+twice.
 
 Planning-time insufficient capacity and execution-time write failure are
 different outcomes. A plan that does not fit must be rejected before writing.

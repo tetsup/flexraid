@@ -111,10 +111,6 @@ func (layer *Management) reservePlacementCapacity(ctx context.Context, reservati
 			layer.driveReservations[wwn] = make(map[string]uint64)
 		}
 		layer.driveReservations[wwn][reservationID] = requiredBytesByDrive[wwn]
-		if layer.driveReservationBaseline[wwn] == nil {
-			layer.driveReservationBaseline[wwn] = make(map[string]uint64)
-		}
-		layer.driveReservationBaseline[wwn][reservationID] = layer.driveControlStates[wwn].PlacementAvailableBytes
 	}
 	return nil
 }
@@ -129,10 +125,9 @@ func (layer *Management) releasePlacementCapacity(reservationID string) bool {
 	defer layer.placementReservationMu.Unlock()
 
 	removed := false
-	for wwn, reservations := range layer.driveReservations {
+	for _, reservations := range layer.driveReservations {
 		if _, exists := reservations[reservationID]; exists {
 			delete(reservations, reservationID)
-			delete(layer.driveReservationBaseline[wwn], reservationID)
 			removed = true
 		}
 	}
@@ -142,7 +137,7 @@ func (layer *Management) releasePlacementCapacity(reservationID string) bool {
 
 // [VersionPlacementPlan]
 // CompletePlacementReservation marks the write attempt complete. Its reservation
-// remains held until each Drive supplies a newer capacity observation.
+// remains held until each participating Drive supplies a newer capacity observation.
 func (layer *Management) CompletePlacementReservation(reservationID string) {
 	if reservationID == "" {
 		return
@@ -213,9 +208,12 @@ func (layer *Management) refreshDriveControlStates(ctx context.Context) error {
 }
 
 // [VersionPlacementPlan]
-// reconcileObservedReservationsLocked releases completed reservations only
-// after this Drive reports a capacity snapshot newer than the write completion.
-// The caller holds placementReservationMu and driveControlStateMu for writing.
+// reconcileObservedReservationsLocked releases this Drive's completed
+// reservations after a capacity snapshot newer than write completion. The
+// fresh snapshot accounts for the net physical state, including concurrent
+// reclamation; requiring AvailableBytes to decrease can retain reservations
+// forever when cleanup offsets newly allocated bytes. The caller holds
+// placementReservationMu and driveControlStateMu for writing.
 func (layer *Management) reconcileObservedReservationsLocked(wwn string, observation DriveRuntimeObservation) {
 	if !observation.FilesystemCapacityAvailable || observation.CapacityRetrievedAt.IsZero() {
 		return
@@ -224,12 +222,10 @@ func (layer *Management) reconcileObservedReservationsLocked(wwn string, observa
 		if !observation.CapacityRetrievedAt.After(completedAt) {
 			continue
 		}
-		baseline, hasBaseline := layer.driveReservationBaseline[wwn][reservationID]
-		if !hasBaseline || observation.Capacity.AvailableBytes >= baseline {
+		if _, reserved := layer.driveReservations[wwn][reservationID]; !reserved {
 			continue
 		}
 		delete(layer.driveReservations[wwn], reservationID)
-		delete(layer.driveReservationBaseline[wwn], reservationID)
 		stillReserved := false
 		for _, reservations := range layer.driveReservations {
 			if _, exists := reservations[reservationID]; exists {

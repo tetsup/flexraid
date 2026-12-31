@@ -298,7 +298,7 @@ func TestCompletedReservationWaitsForFreshObservationOnEveryDrive(t *testing.T) 
 	}
 }
 
-func TestCompletedReservationRemainsWhenCapacityHasNotDecreased(t *testing.T) {
+func TestCompletedReservationReleasesAfterFreshObservationWithoutCapacityDecrease(t *testing.T) {
 	layer := newPlacementCapacityManagement(t, 1)
 	now := time.Now()
 	store := func(available uint64, at time.Time) {
@@ -317,12 +317,45 @@ func TestCompletedReservationRemainsWhenCapacityHasNotDecreased(t *testing.T) {
 	}
 	layer.CompletePlacementReservation("plan-a")
 	store(1000, now.Add(time.Second))
-	if got := layer.placementCapacitySnapshot()["wwn-0"].ReservedBytes; got != 400 {
-		t.Fatalf("reservation released without observed capacity reduction: %d", got)
-	}
-	store(600, now.Add(2*time.Second))
 	if got := layer.placementCapacitySnapshot()["wwn-0"].ReservedBytes; got != 0 {
-		t.Fatalf("reservation remained after capacity reduction: %d", got)
+		t.Fatalf("fresh post-completion observation retained reservation despite unchanged net capacity: %d", got)
+	}
+	if len(layer.placementReservationCompleted) != 0 {
+		t.Fatalf("completed reservation ledger retained %d entries", len(layer.placementReservationCompleted))
+	}
+}
+
+func TestCompletedReservationsDoNotAccumulateAcrossFreshObservations(t *testing.T) {
+	layer := newPlacementCapacityManagement(t, 1)
+	now := time.Now()
+	layer.storeDriveControlState("wwn-0", DriveControlState{
+		OperationalState:        DriveOperationalAvailable,
+		PlacementAvailableBytes: 1000,
+		Observation: DriveRuntimeObservation{
+			WWN: "wwn-0", FilesystemCapacityAvailable: true,
+			Capacity: shared.Capacity{AvailableBytes: 1000}, CapacityRetrievedAt: now,
+		},
+	})
+	for index := 0; index < 1000; index++ {
+		id := fmt.Sprintf("plan-%d", index)
+		if err := layer.reservePlacementCapacity(context.Background(), id, map[string]uint64{"wwn-0": 1}); err != nil {
+			t.Fatalf("reserve %s: %v", id, err)
+		}
+		layer.CompletePlacementReservation(id)
+		layer.storeDriveControlState("wwn-0", DriveControlState{
+			OperationalState:        DriveOperationalAvailable,
+			PlacementAvailableBytes: 1000,
+			Observation: DriveRuntimeObservation{
+				WWN: "wwn-0", FilesystemCapacityAvailable: true,
+				Capacity: shared.Capacity{AvailableBytes: 1000}, CapacityRetrievedAt: now.Add(time.Duration(index+1) * time.Second),
+			},
+		})
+		if len(layer.placementReservationCompleted) != 0 {
+			t.Fatalf("completed reservation ledger grew at iteration %d: %d entries", index, len(layer.placementReservationCompleted))
+		}
+	}
+	if got := layer.placementCapacitySnapshot()["wwn-0"].ReservedBytes; got != 0 {
+		t.Fatalf("reserved bytes after 1000 completed plans = %d, want 0", got)
 	}
 }
 

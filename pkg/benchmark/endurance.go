@@ -342,13 +342,7 @@ func runEndurance(args []string) (runErr error) {
 	if err != nil {
 		return err
 	}
-	if opts.cacheSafetyWorkload {
-		hysteresis := opts.cacheLimitBytes / 4
-		if hysteresis == 0 {
-			hysteresis = 1
-		}
-		workerConfig += fmt.Sprintf("flexraid_cache_limit_bytes: %d\ncache_hysteresis_bytes: %d\nhost_memory_minimum_bytes: 1\nhost_memory_hysteresis_bytes: 0\n", opts.cacheLimitBytes, hysteresis)
-	}
+	workerConfig = configureEnduranceWorkerCacheSafety(workerConfig, opts.cacheSafetyWorkload, opts.cacheLimitBytes)
 	if err := os.WriteFile(workerConfigPath, []byte(workerConfig), 0600); err != nil {
 		return fmt.Errorf("write temporary Worker configuration: %w", err)
 	}
@@ -936,6 +930,20 @@ func getEnduranceCacheBytes(socketPath string) (int64, error) {
 		return 0, err
 	}
 	return enduranceCachePayloadBytes(metrics), nil
+}
+
+func configureEnduranceWorkerCacheSafety(workerConfig string, cacheSafetyWorkload bool, cacheLimitBytes int64) string {
+	if cacheSafetyWorkload {
+		hysteresis := cacheLimitBytes / 4
+		if hysteresis == 0 {
+			hysteresis = 1
+		}
+		return workerConfig + fmt.Sprintf("flexraid_cache_limit_bytes: %d\ncache_hysteresis_bytes: %d\nhost_memory_minimum_bytes: 1\nhost_memory_hysteresis_bytes: 0\n", cacheLimitBytes, hysteresis)
+	}
+	// Ordinary endurance profiles exercise the benchmark's explicit cache
+	// eviction controller. Keep the production CacheLimited transition out of
+	// these profiles; its FUSE behavior is covered by cache-safety-workload.
+	return workerConfig + fmt.Sprintf("flexraid_cache_limit_bytes: %d\ncache_hysteresis_bytes: 0\nhost_memory_minimum_bytes: 1\nhost_memory_hysteresis_bytes: 0\n", ^uint64(0))
 }
 
 func cacheSafetyMaxFillWrites(limit, writeUnit int64) int64 {

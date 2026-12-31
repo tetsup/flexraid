@@ -269,3 +269,50 @@ func TestAppendPhaseEventWritesTimestampedJSONL(t *testing.T) {
 		t.Fatalf("phase event = %+v, want %+v", got, event)
 	}
 }
+
+func TestConfigureEnduranceWorkerCacheSafety(t *testing.T) {
+	disks := []management.DriveConfig{
+		{Root: "/original/disk1", Mountpoint: "/mnt/disk1", WWN: "drive-1"},
+		{Root: "/original/disk2", Mountpoint: "/mnt/disk2", WWN: "drive-2"},
+		{Root: "/original/disk3", Mountpoint: "/mnt/disk3", WWN: "drive-3"},
+		{Root: "/original/disk4", Mountpoint: "/mnt/disk4", WWN: "drive-4"},
+	}
+	roots := []string{"/mnt/disk1/temp", "/mnt/disk2/temp", "/mnt/disk3/temp", "/mnt/disk4/temp"}
+	base, err := renderWorkerConfig(disks, roots, "/tmp/fuse-mount", "/tmp/worker.sock", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ordinary := configureEnduranceWorkerCacheSafety(base, false, 2<<30)
+	for _, expected := range []string{
+		"flexraid_cache_limit_bytes: 18446744073709551615",
+		"cache_hysteresis_bytes: 0",
+		"host_memory_minimum_bytes: 1",
+		"host_memory_hysteresis_bytes: 0",
+	} {
+		if !strings.Contains(ordinary, expected) {
+			t.Errorf("ordinary endurance policy missing %q: %s", expected, ordinary)
+		}
+	}
+	ordinaryPath := filepath.Join(t.TempDir(), "worker.yaml")
+	if err := os.WriteFile(ordinaryPath, []byte(ordinary), 0600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := management.LoadConfig(ordinaryPath)
+	if err != nil {
+		t.Fatalf("LoadConfig for ordinary endurance policy: %v", err)
+	}
+	if loaded.CacheSafetyPolicy == nil || loaded.CacheSafetyPolicy.FlexRAIDCacheLimitBytes != ^uint64(0) {
+		t.Fatalf("ordinary endurance cache safety policy = %+v, want disabled max limit", loaded.CacheSafetyPolicy)
+	}
+	safety := configureEnduranceWorkerCacheSafety(base, true, 64<<20)
+	for _, expected := range []string{
+		"flexraid_cache_limit_bytes: 67108864",
+		"cache_hysteresis_bytes: 16777216",
+		"host_memory_minimum_bytes: 1",
+		"host_memory_hysteresis_bytes: 0",
+	} {
+		if !strings.Contains(safety, expected) {
+			t.Errorf("cache safety policy missing %q: %s", expected, safety)
+		}
+	}
+}
