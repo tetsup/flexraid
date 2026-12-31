@@ -778,6 +778,126 @@ run_case \
   "spec/physical_layout.cue"
 
 run_case \
+  "placement-reservation-admission-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_reservation_admission_valid.json" \
+  "reservation: #PlacementReservationAdmission" \
+  "pass" \
+  "spec/drive_state.cue" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-reservation-rejection-atomic-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_reservation_rejection_atomic_valid.json" \
+  "reservation: #PlacementReservationAdmission" \
+  "pass" \
+  "spec/drive_state.cue" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-reservation-partial-admission-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_reservation_partial_admission_invalid.json" \
+  "reservation: #PlacementReservationAdmission" \
+  "reject" \
+  "spec/drive_state.cue" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-reservation-duplicate-id-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_reservation_duplicate_id_invalid.json" \
+  "reservation: #PlacementReservationAdmission" \
+  "reject" \
+  "spec/drive_state.cue" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-aborted-partial-write-capacity-accounted-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_aborted_partial_write_capacity_accounted_valid.json" \
+  "plan: #VersionPlacementPlan" \
+  "pass" \
+  "spec/drive_state.cue" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-committed-write-reservation-released-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_committed_write_reservation_released_valid.json" \
+  "plan: #VersionPlacementPlan" \
+  "pass" \
+  "spec/drive_state.cue" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-committed-write-reservation-retained-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_committed_write_reservation_retained_invalid.json" \
+  "plan: #VersionPlacementPlan" \
+  "reject" \
+  "spec/drive_state.cue" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-physical-chunk-reservation-size-short-mirror-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_physical_chunk_reservation_size_short_mirror_valid.json" \
+  "physicalChunk: #PhysicalChunkReservationSize" \
+  "pass" \
+  "spec/drive_state.cue" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-physical-chunk-reservation-size-underreserved-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_physical_chunk_reservation_size_underreserved_invalid.json" \
+  "physicalChunk: #PhysicalChunkReservationSize" \
+  "reject" \
+  "spec/drive_state.cue" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-physical-file-release-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_physical_file_release_valid.json" \
+  "release: #PhysicalFileReservationRelease" \
+  "pass" \
+  "spec/drive_state.cue" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-physical-file-release-other-entry-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_physical_file_release_other_entry_invalid.json" \
+  "release: #PhysicalFileReservationRelease" \
+  "reject" \
+  "spec/drive_state.cue" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-reservation-unavailable-io-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_reservation_unavailable_drive_invalid.json" \
+  "reservation: #PlacementReservationAdmission" \
+  "reject" \
+  "spec/drive_state.cue" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
   "layout-flexraid-format-constants-valid" \
   "spec/layout.cue" \
   "spec/testdata/layout_flexraid_format_constants_valid.json" \

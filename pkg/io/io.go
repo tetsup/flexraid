@@ -6,27 +6,38 @@ import (
 	"os"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/tetsup/flexraid/pkg/metrics"
 	"github.com/tetsup/flexraid/pkg/shared"
 	"github.com/tetsup/flexraid/pkg/storage"
 )
 
+// [IOPhysicalFileReservationLedger]
+// IO owns the physical capacity observation and its per-file reservation ledger.
 type IO struct {
-	root             string
-	preservationRoot string
-	logger           *slog.Logger
-	metricsPublisher metrics.Publisher
-	metricsDriveID   string
-	metricsMu        sync.RWMutex
-	trace            shared.TraceRecorder
-	lastAccess       atomic.Int64
-	device           *deviceState
-	deviceProbe      func(context.Context, DeviceConfig) (DeviceStatus, error)
-	monitorMu        sync.Mutex
-	monitorWake      chan struct{}
-	monitorDone      chan struct{}
-	monitorCancel    context.CancelCauseFunc
+	capacityMu           sync.Mutex
+	capacityRefreshMu    sync.Mutex
+	capacityReservations map[string]capacityReservationEntry
+	reservedBytes        uint64
+	physicalCapacity     shared.Capacity
+	capacityAvailable    bool
+	capacityRetrievedAt  time.Time
+	allocatableBytes     uint64
+	root                 string
+	preservationRoot     string
+	logger               *slog.Logger
+	metricsPublisher     metrics.Publisher
+	metricsDriveID       string
+	metricsMu            sync.RWMutex
+	trace                shared.TraceRecorder
+	lastAccess           atomic.Int64
+	device               *deviceState
+	deviceProbe          func(context.Context, DeviceConfig) (DeviceStatus, error)
+	monitorMu            sync.Mutex
+	monitorWake          chan struct{}
+	monitorDone          chan struct{}
+	monitorCancel        context.CancelCauseFunc
 }
 
 type ScanEntry struct {

@@ -25,7 +25,7 @@ produce, recover, and maintain those states.
 - `logical_object.cue`: composition of selected Distribution Versions with the recovered logical-file layout.
 - `lifecycle.cue`: Lifecycle phases and transitions; OperationNature catalog (including lifecycle-only Status); parallel execution condition / Background-or-Foreground mode / Foreground response profile; Management-owned Foreground-priority admission between Background processing units; callback-scoped Foreground registration; Exclusive / Stop admission closure and drain; Bookkeeping execution between Exclusive units; AdmissionMatrix derived from the same execution conditions; phase-specific Snapshot integrity; per-Map-entry consecutive integrity-anomaly counters; and system-wide Failed conditions.
 - `drive_state.cue`: per-drive physical observations, observation certainty, and derived I/O / Cleanup control permissions.
-- `placement.cue`: Object placement policy, per-Stripe physical placement capacity checks, per-Version capacity reservations, atomic multi-Drive reservation admission, and write outcome separation.
+- `placement.cue`: Object placement policy, per-Stripe physical placement capacity checks, per-physical-file I/O capacity reservations and atomic per-I/O batch admission, and write outcome separation.
 - `test.sh`: valid/invalid fixture runner and exported API lock-catalog validator used locally and by CI.
 - `testdata/`: input fixtures for the specifications.
 
@@ -457,9 +457,10 @@ The cache fixtures exercise the contract boundaries independently:
 
 `placement.cue` separates the Object-wide placement policy from the physical
 Drive assignment of each Stripe and the capacity reservation for a Version.
-`#DrivePlacementCapacity` consumes the `#DrivePlacementProjection` exposed by
-`#DriveControlState` and derives allocatable capacity from its
-`placementAvailableBytes` and outstanding reservations. An Unavailable Drive contributes
+`#DrivePlacementCapacity` combines the `#DrivePlacementProjection` exposed by
+`#DriveControlState` with the reserved and allocatable totals read from the
+owning I/O instance. The I/O instance derives allocatable capacity from its
+latest physical AvailableBytes and its own outstanding physical-file reservations. An Unavailable Drive contributes
 zero placement capacity; a Drive with zero allocatable bytes cannot satisfy a
 positive allocation. A concrete Stripe placement must name only Available
 Drives and must fit each Drive's unreserved capacity. Capacity is checked
@@ -473,19 +474,17 @@ maximum ChunkSize for StripeID 2 onward; it does not select physical Drives.
 `#GeometryBackedObjectPlacementPlan` requires this logical plan to match the
 calculated geometry's N, mode, Stripe count, and Chunk sizes.
 `#GeometryBackedVersionPlacementPlan` then requires Version-specific physical
-placements to cover exactly that logical Stripe set. `#VersionPlacementPlan`
-maps each Stripe to its physical Drive set and allows a new Version to use a
-placement distinct from earlier Versions.
-The aggregate per-Drive requirement must equal the sum of that Version's
-per-Stripe physical requirements. `#CommittedVersionPlacementImmutable` prevents changing
-the Object layout or Stripe-to-Drive assignments of an already committed
-Version while allowing a new Version number to use a different Drive set. The
-aggregate per-Drive requirement is reserved while
-the Version is Reserved or Writing, so concurrent plans cannot spend the same
-observed free capacity. The reservation ledger must be updated atomically with
-plan admission; a stale capacity observation alone is not a reservation. The
-capacity values embedded in a placement plan are the evidence snapshot used
-when that plan was evaluated, not a live Drive status feed.
+placements to cover exactly that logical Stripe set. `#VersionPlacementPlan` maps each Stripe to its physical Drive set and allows a
+new Version to use a placement distinct from earlier Versions. The aggregate
+per-Drive requirement must equal the sum of that Version's per-Stripe Chunk
+payload requirements. It is used to choose feasible Drive assignments; it is
+not the reservation ledger. Each physical file reserves its physical Chunk
+allocation size, including a full 4 KiB allocation unit for a short mirror
+payload. Raw file bytes contain no per-file length prefix. `#CommittedVersionPlacementImmutable` prevents
+changing the Object layout or Stripe-to-Drive assignments of an already
+committed Version while allowing a new Version number to use a different
+Drive set. The capacity values embedded in a placement plan are the evidence
+snapshot used when that plan was evaluated, not a live Drive status feed.
 
 `#PlacementResizeTransition` models the old and newly derived geometry for a
 file-size change. Its `changes` map covers the union of the old and new Stripe
@@ -497,28 +496,35 @@ physical data is released. Runtime resize paths
 recompute the plan for size-changing Write / SetAttr / Truncate operations and
 rebuild only the ranges that require it; same-size overwrites do not replan.
 
-`#DriveReservationLedger` records outstanding reservations by plan identity
-and derives its reserved total from those entries. `#PlacementReservationAdmission`
-checks a complete multi-Drive request against the pre-admission ledgers and
-constrains the resulting ledgers as one transition: every requested Drive is
-reserved, or none is. A rejected request leaves all Drive ledgers unchanged;
-a reservation identity cannot be reused while it is outstanding. This defines
-the atomicity contract, while the runtime implementation supplies the
-synchronization that makes the transition atomic under concurrent plans.
+`#IOPhysicalFileReservationLedger` models the single reservation Map owned by
+one I/O instance. Each entry represents one physical file, `reservedBytes` is
+derived from the Map, and `allocatableBytes` is recomputed from the latest
+physical AvailableBytes minus the reserved total. The I/O capacity mutex
+protects the Map and derived values; a separate refresh mutex serializes
+filesystem observations and Write completion. The lock order is refresh then
+capacity, and the capacity mutex is never held while waiting for a refresh.
+Management does not keep a second reservation ledger.
+`#PlacementReservationAdmission` validates a batch of physical-file
+reservations against one I/O ledger. Duplicate IDs, unavailable capacity, or
+insufficient capacity reject the entire batch without mutation.
+`#PhysicalChunkReservationSize` requires at least one full Chunk allocation
+unit even when a Mirror payload is shorter. `#PhysicalFileReservationRelease`
+validates one-ID release and idempotent no-op behavior without changing
+unrelated file reservations.
+After admission, a reservation is released or consumed one physical file at a
+time. A physical Write refreshes the actual filesystem capacity and removes
+that file's reservation in the same ledger critical section; Delete refreshes
+the actual capacity and recomputes allocatable bytes. Orchestration plans all
+physical files for a Version before writing, groups reservations by owning I/O,
+and Management forwards each batch to its I/O owner. If a later I/O rejects
+its batch, previously accepted per-file reservations are rolled back. Read
+repair also reserves each target physical file before attempting its write. No
+Management-owned reservation map or plan-level completion state is retained.
 
 The previous committed Version remains retained while a new Version is planned,
 reserved, or written. It may be released only after the new Version commits.
 Existing committed Version placement is immutable: changing its physical Drive
 assignment is a separate relocation lifecycle, not an in-place plan mutation.
-After commit, the reservation remains held until each Drive supplies an
-AvailableBytes observation newer than the write completion; it is then
-transferred from reserved capacity to the observed net physical state. The
-observation need not show a net decrease: concurrent Cleanup may offset newly
-allocated bytes, and the fresh snapshot already reflects that combined state.
-On abort, unused reservations may be released. If partial physical writes
-remain, their reservation must stay held until a fresh capacity observation
-accounts for their net physical effect; they must never become allocatable
-twice.
 
 Planning-time insufficient capacity and execution-time write failure are
 different outcomes. A plan that does not fit must be rejected before writing.

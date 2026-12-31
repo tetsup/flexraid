@@ -376,13 +376,10 @@ func (layer *Orchestration) persistDirtyStripesLocked(ctx context.Context, file 
 	if err != nil {
 		return 0, err
 	}
-	attemptedWrite := false
-	if placementPlan.reservationID != "" {
+	if len(placementPlan.reservations) > 0 {
 		defer func() {
-			if attemptedWrite {
-				layer.placementReservations.CompletePlacementReservation(placementPlan.reservationID)
-			} else {
-				layer.placementReservations.ReleasePlacementCapacity(placementPlan.reservationID)
+			for _, reservation := range placementPlan.reservations {
+				layer.placementReservations.ReleasePlacementFile(reservation.IOIndex, reservation.ID)
 			}
 		}()
 	}
@@ -474,14 +471,11 @@ func (layer *Orchestration) persistDirtyStripesLocked(ctx context.Context, file 
 			return distribution.WriteStripeRequest{
 				Context: ctx, ObjectID: file.objectID, StripeID: stripeID,
 				ChunkSize: geometry.ChunkSize, Version: targetVersion, Layout: geometry.Layout,
-				IOIndexes: indexes, Data: data,
+				IOIndexes: indexes, ReservationIDs: placementPlan.reservationIDsByStripe[id], Data: data,
 			}, nil
 		},
 	})
 	finishWriteStripeSet(writeErr)
-	if writeResponse.WrittenChunks > 0 {
-		attemptedWrite = true
-	}
 	if writeErr != nil {
 		return writeResponse.WrittenStripes, fmt.Errorf("persist Object %s Version %d: %w", file.objectID.String(), targetVersion, writeErr)
 	}

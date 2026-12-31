@@ -82,14 +82,15 @@ func (layer *Orchestration) validateResizeCapacity(ctx context.Context, old head
 	for i, item := range capacities {
 		available[i] = item.AvailableBytes
 	}
+	firstPhysicalChunkBytes := uint64(firstChunk)
 	for _, index := range firstIndexes.IOIndexes {
 		if index < 0 || index >= len(available) {
 			return fmt.Errorf("invalid I/O index %d for first stripe", index)
 		}
-		if available[index] < uint64(firstChunk) {
+		if available[index] < firstPhysicalChunkBytes {
 			return syscall.ENOSPC
 		}
-		available[index] -= uint64(firstChunk)
+		available[index] -= firstPhysicalChunkBytes
 	}
 	if newGeometry.StripeCount == 1 {
 		return nil
@@ -126,9 +127,10 @@ func (layer *Orchestration) validateResizeCapacity(ctx context.Context, old head
 	if regularLayout.Type == distribution.LayoutParity {
 		devicesPerStripe++
 	}
+	regularPhysicalChunkBytes := uint64(regularChunk)
 	chunksPerDevice := make([]uint64, len(available))
 	for i, bytes := range available {
-		chunksPerDevice[i] = bytes / uint64(regularChunk)
+		chunksPerDevice[i] = bytes / regularPhysicalChunkBytes
 	}
 	if maxDistributableStripeCount(chunksPerDevice, devicesPerStripe) < required {
 		return syscall.ENOSPC

@@ -104,7 +104,10 @@ func (layer *IO) InitializeDevice(request InitializeDeviceRequest) (InitializeDe
 	if status.WWN == "" {
 		status.WWN = request.Config.WWN
 	}
+	layer.capacityRefreshMu.Lock()
 	layer.device = &deviceState{config: request.Config, status: status}
+	layer.updateCapacity(status.Capacity, status.CapacityAvailable, status.CapacityRetrievedAt)
+	layer.capacityRefreshMu.Unlock()
 	layer.publishDeviceObservation(status)
 	return InitializeDeviceResponse{Status: cloneDeviceStatus(status)}, nil
 }
@@ -171,14 +174,18 @@ func (layer *IO) GetDeviceStatus(request GetDeviceStatusRequest) (GetDeviceStatu
 	if layer.device == nil {
 		return GetDeviceStatusResponse{}, errors.New("physical device is not initialized")
 	}
+	layer.capacityRefreshMu.Lock()
 	layer.device.mu.Lock()
 	refreshDevicePassive(request.Context, layer.device.config, &layer.device.status)
 	if err := request.Context.Err(); err != nil {
 		layer.device.mu.Unlock()
+		layer.capacityRefreshMu.Unlock()
 		return GetDeviceStatusResponse{}, err
 	}
 	status := cloneDeviceStatus(layer.device.status)
 	layer.device.mu.Unlock()
+	layer.updateCapacity(status.Capacity, status.CapacityAvailable, status.CapacityRetrievedAt)
+	layer.capacityRefreshMu.Unlock()
 	layer.publishDeviceObservation(status)
 	return GetDeviceStatusResponse{Status: status}, nil
 }
@@ -216,10 +223,13 @@ func (layer *IO) monitorDevice(ctx context.Context, wake <-chan struct{}, done c
 			if layer.device == nil {
 				continue
 			}
+			layer.capacityRefreshMu.Lock()
 			layer.device.mu.Lock()
 			refreshDeviceActive(ctx, layer.device.config, &layer.device.status, time.Now(), deviceRefreshInterval)
 			status := cloneDeviceStatus(layer.device.status)
 			layer.device.mu.Unlock()
+			layer.updateCapacity(status.Capacity, status.CapacityAvailable, status.CapacityRetrievedAt)
+			layer.capacityRefreshMu.Unlock()
 			layer.publishDeviceObservation(status)
 		}
 	}

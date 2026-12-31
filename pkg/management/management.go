@@ -20,7 +20,6 @@ type foregroundContextKey struct{}
 type Management struct {
 	stateMu                        sync.RWMutex
 	workerLifecycleMu              sync.Mutex
-	placementReservationMu         sync.Mutex
 	driveControlStateMu            sync.RWMutex
 	cleanupPermissionUpdateMu      sync.Mutex
 	orchestration                  *orchestration.Orchestration
@@ -29,8 +28,6 @@ type Management struct {
 	driveOrder                     []string
 	drives                         map[string]DriveConfig
 	driveControlStates             map[string]DriveControlState
-	driveReservations              map[string]map[string]uint64
-	placementReservationCompleted  map[string]time.Time
 	cleanupPermissionStore         *shared.CleanupPermissionStore
 	backgroundProcessesStarted     bool
 	scheduler                      *Scheduler
@@ -79,20 +76,18 @@ func New(request NewRequest) (*Management, error) {
 	}
 	dispatcher := NewBackgroundDispatcher()
 	layer := &Management{
-		orchestration:                 request.Orchestration,
-		distribution:                  request.Distribution,
-		ios:                           append([]*physicalio.IO(nil), request.IOs...),
-		driveOrder:                    driveOrder,
-		drives:                        drives,
-		driveControlStates:            make(map[string]DriveControlState, len(driveOrder)),
-		driveReservations:             make(map[string]map[string]uint64, len(driveOrder)),
-		placementReservationCompleted: make(map[string]time.Time),
-		cleanupPermissionStore:        permissionStore,
-		trace:                         newTraceRecorder(),
-		grpcSocketPath:                request.Config.GRPCSocketPath,
-		disableCleanupWorker:          request.Config.DisableCleanupWorker,
-		backgroundDispatcher:          dispatcher,
-		cacheSafetyPolicy:             policy,
+		orchestration:          request.Orchestration,
+		distribution:           request.Distribution,
+		ios:                    append([]*physicalio.IO(nil), request.IOs...),
+		driveOrder:             driveOrder,
+		drives:                 drives,
+		driveControlStates:     make(map[string]DriveControlState, len(driveOrder)),
+		cleanupPermissionStore: permissionStore,
+		trace:                  newTraceRecorder(),
+		grpcSocketPath:         request.Config.GRPCSocketPath,
+		disableCleanupWorker:   request.Config.DisableCleanupWorker,
+		backgroundDispatcher:   dispatcher,
+		cacheSafetyPolicy:      policy,
 	}
 	if request.Distribution != nil {
 		request.Distribution.SetTraceRecorder(layer.trace)

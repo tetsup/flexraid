@@ -103,6 +103,10 @@
       },
       {
         "package": "pkg/io",
+        "name": "IO.GetCapacitySnapshot"
+      },
+      {
+        "package": "pkg/io",
         "name": "IO.GetDeviceStatus"
       },
       {
@@ -120,6 +124,14 @@
       {
         "package": "pkg/io",
         "name": "IO.Read"
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.ReleaseCapacityReservation"
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.ReserveCapacity"
       },
       {
         "package": "pkg/io",
@@ -239,10 +251,6 @@
       },
       {
         "package": "pkg/management",
-        "name": "Management.CompletePlacementReservation"
-      },
-      {
-        "package": "pkg/management",
         "name": "Management.Create"
       },
       {
@@ -331,7 +339,7 @@
       },
       {
         "package": "pkg/management",
-        "name": "Management.ReleasePlacementCapacity"
+        "name": "Management.ReleasePlacementFile"
       },
       {
         "package": "pkg/management",
@@ -339,7 +347,7 @@
       },
       {
         "package": "pkg/management",
-        "name": "Management.ReservePlacementCapacity"
+        "name": "Management.ReservePlacementFiles"
       },
       {
         "package": "pkg/management",
@@ -671,19 +679,15 @@
       },
       {
         "package": "pkg/shared",
-        "name": "PlacementReservationCoordinator.CompletePlacementReservation"
-      },
-      {
-        "package": "pkg/shared",
         "name": "PlacementReservationCoordinator.PlacementCapacitySnapshot"
       },
       {
         "package": "pkg/shared",
-        "name": "PlacementReservationCoordinator.ReleasePlacementCapacity"
+        "name": "PlacementReservationCoordinator.ReleasePlacementFile"
       },
       {
         "package": "pkg/shared",
-        "name": "PlacementReservationCoordinator.ReservePlacementCapacity"
+        "name": "PlacementReservationCoordinator.ReservePlacementFiles"
       },
       {
         "package": "pkg/shared",

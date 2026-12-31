@@ -150,6 +150,13 @@ func TestWriteReadParityAndRepairCorruptChunk(t *testing.T) {
 	if !bytes.Equal(repaired.Data, wantChunks[1]) {
 		t.Fatalf("repaired physical chunk = %q, want raw payload %q", repaired.Data, wantChunks[1])
 	}
+	capacity, err := ios[4].GetCapacitySnapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if capacity.ReservedBytes != 0 {
+		t.Fatalf("successful read-repair retained a physical-file reservation: %+v", capacity)
+	}
 }
 
 func commitTestWatermark(t *testing.T, layer *Distribution, objectID shared.ObjectID) {

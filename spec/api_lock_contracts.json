@@ -398,6 +398,12 @@
       },
       {
         "package": "pkg/io",
+        "name": "IO.GetCapacitySnapshot",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/io",
         "name": "IO.GetDeviceStatus",
         "locks": [],
         "delegatesTo": null
@@ -423,6 +429,18 @@
       {
         "package": "pkg/io",
         "name": "IO.Read",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.ReleaseCapacityReservation",
+        "locks": [],
+        "delegatesTo": null
+      },
+      {
+        "package": "pkg/io",
+        "name": "IO.ReserveCapacity",
         "locks": [],
         "delegatesTo": null
       },
@@ -603,12 +621,6 @@
           "name": "Orchestration.Cleanup"
         },
         "note": "Delegates to Orchestration; no duplicate Object/Stripe/Version lock is acquired at the Management wrapper."
-      },
-      {
-        "package": "pkg/management",
-        "name": "Management.CompletePlacementReservation",
-        "locks": [],
-        "delegatesTo": null
       },
       {
         "package": "pkg/management",
@@ -805,7 +817,7 @@
       },
       {
         "package": "pkg/management",
-        "name": "Management.ReleasePlacementCapacity",
+        "name": "Management.ReleasePlacementFile",
         "locks": [],
         "delegatesTo": null
       },
@@ -821,7 +833,7 @@
       },
       {
         "package": "pkg/management",
-        "name": "Management.ReservePlacementCapacity",
+        "name": "Management.ReservePlacementFiles",
         "locks": [],
         "delegatesTo": null
       },
@@ -1883,25 +1895,19 @@
       },
       {
         "package": "pkg/shared",
-        "name": "PlacementReservationCoordinator.CompletePlacementReservation",
-        "locks": [],
-        "delegatesTo": null
-      },
-      {
-        "package": "pkg/shared",
         "name": "PlacementReservationCoordinator.PlacementCapacitySnapshot",
         "locks": [],
         "delegatesTo": null
       },
       {
         "package": "pkg/shared",
-        "name": "PlacementReservationCoordinator.ReleasePlacementCapacity",
+        "name": "PlacementReservationCoordinator.ReleasePlacementFile",
         "locks": [],
         "delegatesTo": null
       },
       {
         "package": "pkg/shared",
-        "name": "PlacementReservationCoordinator.ReservePlacementCapacity",
+        "name": "PlacementReservationCoordinator.ReservePlacementFiles",
         "locks": [],
         "delegatesTo": null
       },

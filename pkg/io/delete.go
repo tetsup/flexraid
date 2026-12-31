@@ -46,5 +46,8 @@ func (layer *IO) Delete(request DeleteRequest) (response DeleteResponse, err err
 	defer layer.recordAccess()
 	err = os.Remove(path)
 	response.Deleted = err == nil
+	if response.Deleted {
+		_ = layer.refreshCapacity(context.Background())
+	}
 	return response, err
 }

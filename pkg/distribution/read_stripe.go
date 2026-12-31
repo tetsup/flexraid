@@ -322,11 +322,32 @@ func (d *Distribution) repairStripe(request ReadStripeRequest, info *stripeInfo,
 				return
 			}
 		}
+		reservationID, pathErr := fileKey.Path()
+		if pathErr != nil {
+			continue
+		}
+		// [PhysicalChunkReservationSize]
+		reservationBytes := uint64(request.ChunkSize)
+		if reservationBytes < uint64(len(payload)) {
+			reservationBytes = uint64(len(payload))
+		}
+		if reservationBytes == 0 {
+			reservationBytes = 1
+		}
 		written := false
 		for next < len(request.RepairIOIndexes) {
 			index := request.RepairIOIndexes[next]
 			next++
-			_, err := d.ios[index].Write(physicalio.WriteRequest{Context: request.Context, Key: fileKey, Data: payload})
+			if reserveErr := d.ios[index].ReserveCapacity(request.Context, []physicalio.CapacityReservation{{ID: reservationID, Bytes: reservationBytes}}); reserveErr != nil {
+				if request.Context.Err() != nil {
+					return
+				}
+				continue
+			}
+			_, err := d.ios[index].Write(physicalio.WriteRequest{Context: request.Context, Key: fileKey, Data: payload, ReservationID: reservationID})
+			if err != nil {
+				d.ios[index].ReleaseCapacityReservation(reservationID)
+			}
 			d.recordChunkOperation("Write", err)
 			if err == nil {
 				location := chunkLocation{ioIndex: index, key: fileKey, sizeBytes: uint64(len(payload))}
@@ -357,8 +378,6 @@ func (d *Distribution) repairStripe(request ReadStripeRequest, info *stripeInfo,
 				}
 				written = true
 				break
-			}
-			if !errors.Is(err, os.ErrExist) {
 			}
 		}
 		if !written {
