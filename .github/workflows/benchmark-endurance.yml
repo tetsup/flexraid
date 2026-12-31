@@ -34,6 +34,7 @@ jobs:
             artifact_suffix: endurance-smoke
             filesystem_workload: false
             large_file_workload: false
+            cache_safety_workload: false
             large_file_write_bytes: 8589934592
             target_logical_bytes: 1073741824
             cache_limit_bytes: 268435456
@@ -43,10 +44,25 @@ jobs:
             sample_interval: 2s
             ops_per_second: 5
             timeout: 12m
+          - name: 3-minute CacheLimited hysteresis recovery endurance
+            artifact_suffix: cache-limited-recovery
+            filesystem_workload: false
+            large_file_workload: false
+            cache_safety_workload: true
+            large_file_write_bytes: 8589934592
+            target_logical_bytes: 1073741824
+            cache_limit_bytes: 67108864
+            max_physical_bytes: 3500000000
+            file_size: 16777216
+            duration: 3m
+            sample_interval: 100ms
+            ops_per_second: 0
+            timeout: 12m
           - name: 30-minute filesystem lifecycle endurance
             artifact_suffix: endurance
             filesystem_workload: true
             large_file_workload: false
+            cache_safety_workload: false
             large_file_write_bytes: 8589934592
             target_logical_bytes: 12884901888
             cache_limit_bytes: 2147483648
@@ -60,6 +76,7 @@ jobs:
             artifact_suffix: endurance-large-file
             filesystem_workload: false
             large_file_workload: true
+            cache_safety_workload: false
             large_file_write_bytes: 8589934592
             target_logical_bytes: 274877906944
             cache_limit_bytes: 2147483648
@@ -238,7 +255,7 @@ jobs:
             --duration "${{ matrix.duration }}" \
             --sample-interval "${{ matrix.sample_interval }}" \
             --ops-per-second "${{ matrix.ops_per_second }}" \
-            --read-percent 74 --write-percent 25 --replace-percent 1 ${{ matrix.filesystem_workload && '--filesystem-workload' || '' }} ${{ matrix.large_file_workload && '--large-file-workload' || '' }} ${{ matrix.large_file_workload && '--skip-large-file-verification' || '' }} --large-file-write-bytes '${{ matrix.large_file_write_bytes }}' --debug &
+            --read-percent 74 --write-percent 25 --replace-percent 1 ${{ matrix.filesystem_workload && '--filesystem-workload' || '' }} ${{ matrix.large_file_workload && '--large-file-workload' || '' }} ${{ matrix.large_file_workload && '--skip-large-file-verification' || '' }} ${{ matrix.cache_safety_workload && '--cache-safety-workload' || '' }} --large-file-write-bytes '${{ matrix.large_file_write_bytes }}' --debug &
           benchmark_pid=$!
           wait "$benchmark_pid"
           SCRIPT
