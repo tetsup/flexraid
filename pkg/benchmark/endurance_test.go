@@ -789,3 +789,20 @@ func TestCacheSafetyHysteresisBytes(t *testing.T) {
 		t.Fatalf("small hysteresis = %d, want 1", got)
 	}
 }
+
+func TestCacheSafetyMaxFillWrites(t *testing.T) {
+	for _, test := range []struct {
+		limit     int64
+		writeUnit int64
+		want      int64
+	}{
+		{limit: 64 << 20, writeUnit: 4 << 20, want: 64},
+		{limit: 65 << 20, writeUnit: 4 << 20, want: 68},
+		{limit: 4 << 20, writeUnit: 4 << 20, want: 4},
+		{limit: 0, writeUnit: 4 << 20, want: 0},
+	} {
+		if got := cacheSafetyMaxFillWrites(test.limit, test.writeUnit); got != test.want {
+			t.Errorf("cacheSafetyMaxFillWrites(%d, %d) = %d, want %d", test.limit, test.writeUnit, got, test.want)
+		}
+	}
+}

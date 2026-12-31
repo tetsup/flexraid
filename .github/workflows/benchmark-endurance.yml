@@ -44,7 +44,7 @@ jobs:
             sample_interval: 2s
             ops_per_second: 5
             timeout: 12m
-          - name: 3-minute CacheLimited hysteresis recovery endurance
+          - name: CacheLimited hysteresis recovery (one complete cycle)
             artifact_suffix: cache-limited-recovery
             filesystem_workload: false
             large_file_workload: false
@@ -54,7 +54,7 @@ jobs:
             cache_limit_bytes: 67108864
             max_physical_bytes: 3500000000
             file_size: 16777216
-            duration: 3m
+            duration: 0s
             sample_interval: 100ms
             ops_per_second: 0
             timeout: 12m

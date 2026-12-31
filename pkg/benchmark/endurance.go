@@ -184,8 +184,8 @@ func runEndurance(args []string) (runErr error) {
 	if opts.configPath == "" {
 		return errors.New("--config is required")
 	}
-	if opts.targetBytes <= 0 || opts.cacheLimitBytes <= 0 || opts.maxWorkerRSSBytes <= 0 || opts.maxPhysicalBytes < 0 || opts.fileSize <= 0 || opts.duration <= 0 || opts.sampleInterval <= 0 || opts.opsPerSecond < 0 || opts.opsPerSecond > 1000 {
-		return errors.New("target bytes, file size, duration and sample interval must be positive; operation rate must not be negative")
+	if opts.targetBytes <= 0 || opts.cacheLimitBytes <= 0 || opts.maxWorkerRSSBytes <= 0 || opts.maxPhysicalBytes < 0 || opts.fileSize <= 0 || opts.sampleInterval <= 0 || opts.opsPerSecond < 0 || opts.opsPerSecond > 1000 || (!opts.cacheSafetyWorkload && opts.duration <= 0) || (opts.cacheSafetyWorkload && opts.duration < 0) {
+		return errors.New("target bytes, file size and sample interval must be positive; duration must be positive except for the cycle-based cache-safety workload; operation rate must not be negative")
 	}
 	if modes := boolCount(opts.filesystemWorkload, opts.largeFileWorkload, opts.cacheSafetyWorkload); modes > 1 {
 		return errors.New("--filesystem-workload, --large-file-workload and --cache-safety-workload are mutually exclusive")
@@ -456,7 +456,7 @@ func runEndurance(args []string) (runErr error) {
 	if opts.cacheSafetyWorkload && !counters.physicalLimitHit.Load() {
 		phase.Store("cache-safety-fill")
 		currentOperation.Store("fill runtime cache through FUSE until CacheLimited")
-		if err := runCacheSafetyEnduranceWorkload(workerMountpoint, socketPath, worker.command.Process.Pid, opts.outputDir, opts.cacheLimitBytes, opts.duration, opts.sampleInterval, started, recorder, counters); err != nil {
+		if err := runCacheSafetyEnduranceWorkload(workerMountpoint, socketPath, worker.command.Process.Pid, opts.outputDir, opts.cacheLimitBytes, opts.sampleInterval, started, recorder, counters); err != nil {
 			return fmt.Errorf("cache safety endurance workload: %w", err)
 		}
 		phase.Store("cache-safety-complete")
@@ -705,7 +705,7 @@ func runEndurance(args []string) (runErr error) {
 	return nil
 }
 
-func runCacheSafetyEnduranceWorkload(mountpoint, socketPath string, workerPID int, outputDir string, limit int64, fillTimeout, sampleInterval time.Duration, started time.Time, recorder *enduranceRecorder, counters *enduranceCounters) error {
+func runCacheSafetyEnduranceWorkload(mountpoint, socketPath string, workerPID int, outputDir string, limit int64, sampleInterval time.Duration, started time.Time, recorder *enduranceRecorder, counters *enduranceCounters) error {
 	const writeUnit = int64(4 << 20)
 	filePath := filepath.Join(mountpoint, "cache-safety-fill.bin")
 	file, err := os.OpenFile(filePath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
@@ -721,9 +721,9 @@ func runCacheSafetyEnduranceWorkload(mountpoint, socketPath string, workerPID in
 		payload[index] = byte(index*31 + 17)
 	}
 	var offset int64
-	deadline := time.Now().Add(fillTimeout)
+	maxFillWrites := cacheSafetyMaxFillWrites(limit, writeUnit)
 fillLoop:
-	for time.Now().Before(deadline) {
+	for writeCount := int64(0); writeCount < maxFillWrites; writeCount++ {
 		phase, err := getEnduranceLifecyclePhase(socketPath)
 		if err != nil {
 			return fmt.Errorf("observe lifecycle while filling cache: %w", err)
@@ -746,7 +746,7 @@ fillLoop:
 			if err := recorder.Record(enduranceOperation{UnixTimeNS: time.Now().UnixNano(), Phase: "cache-safety-fill", Operation: "cache-limit-reached", Bytes: thresholdBytes, CacheBytesBefore: thresholdBytes, Status: "observed"}); err != nil {
 				return err
 			}
-			for time.Now().Before(deadline) {
+			for observation := 0; observation < 100; observation++ {
 				phase, err = getEnduranceLifecyclePhase(socketPath)
 				if err != nil {
 					return fmt.Errorf("wait for CacheLimited transition: %w", err)
@@ -769,7 +769,7 @@ fillLoop:
 				}
 				time.Sleep(sampleInterval)
 			}
-			return fmt.Errorf("cache reached %d bytes but Lifecycle did not enter CacheLimited within %s", thresholdBytes, fillTimeout)
+			return fmt.Errorf("cache reached %d bytes but Lifecycle did not enter CacheLimited within 100 observations", thresholdBytes)
 		}
 		writeStarted := time.Now()
 		n, writeErr := file.WriteAt(payload, offset)
@@ -810,7 +810,7 @@ fillLoop:
 		return err
 	}
 	if phase != "CacheLimited" {
-		return fmt.Errorf("cache did not reach CacheLimited within %s (phase=%s)", fillTimeout, phase)
+		return fmt.Errorf("cache did not reach CacheLimited after %d FUSE writes (phase=%s)", maxFillWrites, phase)
 	}
 	limitedBytes, err := getEnduranceCacheBytes(socketPath)
 	if err != nil {
@@ -830,8 +830,7 @@ fillLoop:
 		return fmt.Errorf("evict clean cache after CacheLimited: %w", err)
 	}
 	previousBytes := limitedBytes
-	recoveryDeadline := time.Now().Add(2 * time.Minute)
-	for time.Now().Before(recoveryDeadline) {
+	for observation := 0; observation < 100; observation++ {
 		if _, err := appendEnduranceSample(socketPath, workerPID, outputDir, started, "cache-safety-recovery", counters); err != nil {
 			return fmt.Errorf("sample CacheLimited recovery: %w", err)
 		}
@@ -873,7 +872,7 @@ fillLoop:
 		return err
 	}
 	if finalPhase != "Ready" || finalBytes > limit-maxInt64(limit/4, 1) {
-		return fmt.Errorf("CacheLimited did not recover: phase=%s cache=%d recovery_threshold=%d", finalPhase, finalBytes, limit-maxInt64(limit/4, 1))
+		return fmt.Errorf("CacheLimited did not recover within 100 observations: phase=%s cache=%d recovery_threshold=%d", finalPhase, finalBytes, limit-maxInt64(limit/4, 1))
 	}
 	// Confirm normal FUSE I/O resumes after the automatic transition.
 	recoveryOffset := limit * 2
@@ -937,6 +936,13 @@ func getEnduranceCacheBytes(socketPath string) (int64, error) {
 		return 0, err
 	}
 	return enduranceCachePayloadBytes(metrics), nil
+}
+
+func cacheSafetyMaxFillWrites(limit, writeUnit int64) int64 {
+	if limit <= 0 || writeUnit <= 0 {
+		return 0
+	}
+	return 4 * ((limit + writeUnit - 1) / writeUnit)
 }
 
 func cacheSafetyHysteresisBytes(enabled bool, limit int64) int64 {
