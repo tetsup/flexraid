@@ -3,7 +3,6 @@ package orchestration
 import (
 	"context"
 	"fmt"
-	"math"
 	"sort"
 	"syscall"
 
@@ -13,8 +12,9 @@ import (
 )
 
 type stripeReservationPlan struct {
-	indexesByStripe map[uint64][]int
-	reservationID   string
+	indexesByStripe        map[uint64][]int
+	reservationIDsByStripe map[uint64]map[int]string
+	reservations           []shared.PhysicalFileReservation
 }
 
 type placementDriveCandidate struct {
@@ -25,7 +25,7 @@ type placementDriveCandidate struct {
 // [GeometryBackedVersionPlacementPlan]
 // [PlacementReservationAdmission]
 // reserveDirtyStripePlacement plans every dirty Stripe before writing any of
-// them, then atomically reserves the aggregate physical bytes by Drive.
+// them, then atomically reserves the physical-file batch in each owning I/O layer.
 func (layer *Orchestration) reserveDirtyStripePlacement(
 	ctx context.Context,
 	file *runtimeFile,
@@ -45,8 +45,13 @@ func (layer *Orchestration) reserveDirtyStripePlacement(
 			remaining[index] = capacity.AllocatableBytes
 		}
 	}
-	requiredByDrive := make(map[string]uint64)
 	plan.indexesByStripe = make(map[uint64][]int)
+	plan.reservationIDsByStripe = make(map[uint64]map[int]string)
+	reservationID, err := shared.NewObjectID()
+	if err != nil {
+		return stripeReservationPlan{}, fmt.Errorf("generate placement reservation ID: %w", err)
+	}
+	reservationPrefix := reservationID.String()
 	flagStripeID, _, flagIDErr := zeroStripeFlagFileID(file.header)
 	if flagIDErr != nil {
 		return stripeReservationPlan{}, flagIDErr
@@ -72,32 +77,36 @@ func (layer *Orchestration) reserveDirtyStripePlacement(
 			if geometry.Layout.Type == distribution.LayoutParity {
 				required++
 			}
-			indexes, selectErr := selectReservedIOIndexes(capacities, remaining, required, uint64(geometry.ChunkSize))
+			// [PhysicalChunkReservationSize]
+			// Reserve the complete physical Chunk allocation unit even when the
+			// mirror's final raw payload is shorter than one filesystem block.
+			physicalFileBytes := uint64(geometry.ChunkSize)
+			indexes, selectErr := selectReservedIOIndexes(capacities, remaining, required, physicalFileBytes)
 			if selectErr != nil {
 				return stripeReservationPlan{}, fmt.Errorf("select Drives for stripe %d: %w", id, selectErr)
 			}
-			for _, index := range indexes {
-				wwn := capacities[index].WWN
-				if wwn == "" || math.MaxUint64-requiredByDrive[wwn] < uint64(geometry.ChunkSize) {
-					return stripeReservationPlan{}, fmt.Errorf("invalid or overflowing reservation for Drive index %d", index)
-				}
-				requiredByDrive[wwn] += uint64(geometry.ChunkSize)
-			}
 			plan.indexesByStripe[id] = indexes
+			stripeReservations := make(map[int]string, len(indexes))
+			for chunkIndex, ioIndex := range indexes {
+				if ioIndex < 0 || ioIndex >= len(capacities) || capacities[ioIndex].WWN == "" {
+					return stripeReservationPlan{}, fmt.Errorf("invalid I/O index %d for Stripe %d", ioIndex, id)
+				}
+				fileReservationID := fmt.Sprintf("%s:%d:%d", reservationPrefix, id, chunkIndex)
+				stripeReservations[chunkIndex] = fileReservationID
+				plan.reservations = append(plan.reservations, shared.PhysicalFileReservation{
+					IOIndex: ioIndex, ID: fileReservationID, Bytes: physicalFileBytes,
+				})
+			}
+			plan.reservationIDsByStripe[id] = stripeReservations
 			if id == item.end {
 				break
 			}
 		}
 	}
-	if len(requiredByDrive) == 0 {
+	if len(plan.reservations) == 0 {
 		return plan, nil
 	}
-	reservationID, err := shared.NewObjectID()
-	if err != nil {
-		return stripeReservationPlan{}, fmt.Errorf("generate placement reservation ID: %w", err)
-	}
-	plan.reservationID = reservationID.String()
-	if err := layer.placementReservations.ReservePlacementCapacity(ctx, plan.reservationID, requiredByDrive); err != nil {
+	if err := layer.placementReservations.ReservePlacementFiles(ctx, plan.reservations); err != nil {
 		return stripeReservationPlan{}, err
 	}
 	return plan, nil

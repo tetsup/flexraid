@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tetsup/flexraid/pkg/management"
 	"github.com/tetsup/flexraid/pkg/shared"
 	"github.com/tetsup/flexraid/pkg/storage"
 )
@@ -45,8 +46,8 @@ func TestEnduranceCachePayloadBytes(t *testing.T) {
 			"cached_chunk_bytes": float64(23),
 		},
 	}
-	if got := enduranceCachePayloadBytes(metrics); got != 130 {
-		t.Fatalf("enduranceCachePayloadBytes() = %d, want 130", got)
+	if got := enduranceCachePayloadBytes(metrics); got != 100 {
+		t.Fatalf("enduranceCachePayloadBytes() = %d, want Runtime Object Cache payload 100", got)
 	}
 }
 
@@ -749,5 +750,59 @@ func TestLargeFileEnduranceDeadlineBeforeFirstWriteStillCleansUp(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "large-file-image.raw")); !os.IsNotExist(err) {
 		t.Fatalf("deadline stop left image behind: %v", err)
+	}
+}
+
+func TestEnduranceLifecyclePhase(t *testing.T) {
+	for _, test := range []struct {
+		value any
+		want  string
+	}{
+		{value: float64(management.LifecycleReady), want: "Ready"},
+		{value: float64(management.LifecycleCacheLimited), want: "CacheLimited"},
+		{value: float64(3), want: "LifecyclePhase(3)"},
+	} {
+		got, err := enduranceLifecyclePhase(test.value)
+		if err != nil || got != test.want {
+			t.Errorf("enduranceLifecyclePhase(%v) = %q, %v; want %q", test.value, got, err, test.want)
+		}
+	}
+	if _, err := enduranceLifecyclePhase("Ready"); err == nil {
+		t.Fatal("expected a non-numeric Lifecycle value to fail")
+	}
+}
+
+func TestBoolCount(t *testing.T) {
+	if got := boolCount(false, true, false, true); got != 2 {
+		t.Fatalf("boolCount() = %d, want 2", got)
+	}
+}
+
+func TestCacheSafetyHysteresisBytes(t *testing.T) {
+	if got := cacheSafetyHysteresisBytes(false, 64<<20); got != 0 {
+		t.Fatalf("disabled hysteresis = %d, want 0", got)
+	}
+	if got := cacheSafetyHysteresisBytes(true, 64<<20); got != 16<<20 {
+		t.Fatalf("64 MiB hysteresis = %d, want 16 MiB", got)
+	}
+	if got := cacheSafetyHysteresisBytes(true, 3); got != 1 {
+		t.Fatalf("small hysteresis = %d, want 1", got)
+	}
+}
+
+func TestCacheSafetyMaxFillWrites(t *testing.T) {
+	for _, test := range []struct {
+		limit     int64
+		writeUnit int64
+		want      int64
+	}{
+		{limit: 64 << 20, writeUnit: 4 << 20, want: 64},
+		{limit: 65 << 20, writeUnit: 4 << 20, want: 68},
+		{limit: 4 << 20, writeUnit: 4 << 20, want: 4},
+		{limit: 0, writeUnit: 4 << 20, want: 0},
+	} {
+		if got := cacheSafetyMaxFillWrites(test.limit, test.writeUnit); got != test.want {
+			t.Errorf("cacheSafetyMaxFillWrites(%d, %d) = %d, want %d", test.limit, test.writeUnit, got, test.want)
+		}
 	}
 }

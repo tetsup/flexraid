@@ -23,6 +23,7 @@ type WriteRequest struct {
 	// Zero disables sparse-tail handling.
 	SparseTailOffset int
 	Sync             bool
+	ReservationID    string
 }
 
 // WriteResponse reports the number of bytes written.
@@ -55,6 +56,17 @@ func (layer *IO) Write(request WriteRequest) (response WriteResponse, err error)
 		err = pathErr
 		return response, err
 	}
+	if err = layer.beginPhysicalWrite(request.ReservationID, uint64(len(request.Data))); err != nil {
+		return response, err
+	}
+	physicalWriteAttempted := false
+	defer func() {
+		if physicalWriteAttempted {
+			layer.completePhysicalWrite(request.ReservationID)
+		} else if request.ReservationID != "" {
+			layer.cancelPhysicalWrite(request.ReservationID)
+		}
+	}()
 	layer.recordAccess()
 	defer layer.recordAccess()
 	if err = os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -66,6 +78,7 @@ func (layer *IO) Write(request WriteRequest) (response WriteResponse, err error)
 		err = openErr
 		return response, err
 	}
+	physicalWriteAttempted = true
 	writeData := request.Data
 	if request.Sparse {
 		writeData = nil

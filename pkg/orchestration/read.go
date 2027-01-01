@@ -11,11 +11,12 @@ import (
 )
 
 type ReadRequest struct {
-	Context  context.Context
-	Handle   *FileHandle
-	ObjectID shared.ObjectID
-	Offset   uint64
-	Size     uint32
+	Context              context.Context
+	Handle               *FileHandle
+	ObjectID             shared.ObjectID
+	Offset               uint64
+	Size                 uint32
+	DenyDistributionRead func() bool
 }
 
 type ReadResponse struct {
@@ -104,7 +105,7 @@ func (layer *Orchestration) readLocked(request ReadRequest, group *objectLockGro
 		if locateErr != nil {
 			return ReadResponse{}, locateErr
 		}
-		stripeData, readErr := layer.getStripeData(ctx, file, geometry, group)
+		stripeData, readErr := layer.getStripeData(ctx, file, geometry, request.DenyDistributionRead, group)
 		if readErr != nil {
 			return ReadResponse{}, fmt.Errorf("read object %s stripe %d: %w", file.objectID.String(), geometry.StripeID, readErr)
 		}
@@ -125,7 +126,7 @@ func (layer *Orchestration) readLocked(request ReadRequest, group *objectLockGro
 	return response, nil
 }
 
-func (layer *Orchestration) getStripeData(ctx context.Context, file *runtimeFile, geometry stripeGeometry, groups ...*objectLockGroup) ([]byte, error) {
+func (layer *Orchestration) getStripeData(ctx context.Context, file *runtimeFile, geometry stripeGeometry, denyDistributionRead func() bool, groups ...*objectLockGroup) ([]byte, error) {
 	key := uint64(geometry.StripeID)
 	var group *objectLockGroup
 	if len(groups) > 0 {
@@ -133,7 +134,7 @@ func (layer *Orchestration) getStripeData(ctx context.Context, file *runtimeFile
 	}
 	lock := stripeCacheLock(file, key, group)
 	lock.RLock()
-	entry, err := layer.readStripeCacheEntryLocked(ctx, file, geometry, file.header, false)
+	entry, err := layer.readStripeCacheEntryLocked(ctx, file, geometry, file.header, false, nil)
 	lock.RUnlock()
 	if err != nil {
 		return nil, err
@@ -144,7 +145,7 @@ func (layer *Orchestration) getStripeData(ctx context.Context, file *runtimeFile
 
 	lock.Lock()
 	defer lock.Unlock()
-	entry, err = layer.readStripeCacheEntryLocked(ctx, file, geometry, file.header, true, group)
+	entry, err = layer.readStripeCacheEntryLocked(ctx, file, geometry, file.header, true, denyDistributionRead, group)
 	if err != nil {
 		return nil, err
 	}

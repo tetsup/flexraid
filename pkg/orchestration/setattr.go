@@ -20,14 +20,15 @@ type SetAttrRequest struct {
 	ObjectID shared.ObjectID
 	Handle   *FileHandle
 
-	Mode     *uint32
-	UID      *uint32
-	GID      *uint32
-	Size     *uint64
-	Atime    *time.Time
-	Mtime    *time.Time
-	AtimeNow bool
-	MtimeNow bool
+	Mode            *uint32
+	UID             *uint32
+	GID             *uint32
+	Size            *uint64
+	Atime           *time.Time
+	Mtime           *time.Time
+	AtimeNow        bool
+	MtimeNow        bool
+	DenyCacheGrowth func() bool
 }
 
 type SetAttrResponse struct{}
@@ -139,7 +140,7 @@ func (layer *Orchestration) setAttrLocked(request SetAttrRequest, group *objectL
 				return response, err
 			}
 			staged.stripeCache = file.stripeCache
-			if err = layer.rebuildFileCacheFromStripes(ctx, staged, file, file.header, next, plan, ^uint64(0), nil, group); err != nil {
+			if err = layer.rebuildFileCacheFromStripes(ctx, staged, file, file.header, next, plan, ^uint64(0), nil, request.DenyCacheGrowth, group); err != nil {
 				return response, err
 			}
 		} else {
@@ -156,6 +157,9 @@ func (layer *Orchestration) setAttrLocked(request SetAttrRequest, group *objectL
 		}
 
 		staged.header = next
+		if request.DenyCacheGrowth != nil && request.DenyCacheGrowth() && stripeCacheWouldGrow(file.stripeCache, staged.stripeCache) {
+			return response, distribution.ErrCacheLimited
+		}
 		if handle == nil {
 			if _, err = layer.persistDirtyStripesLocked(ctx, staged, false, nil); err != nil {
 				return response, err
@@ -372,13 +376,10 @@ func (layer *Orchestration) persistDirtyStripesLocked(ctx context.Context, file 
 	if err != nil {
 		return 0, err
 	}
-	attemptedWrite := false
-	if placementPlan.reservationID != "" {
+	if len(placementPlan.reservations) > 0 {
 		defer func() {
-			if attemptedWrite {
-				layer.placementReservations.CompletePlacementReservation(placementPlan.reservationID)
-			} else {
-				layer.placementReservations.ReleasePlacementCapacity(placementPlan.reservationID)
+			for _, reservation := range placementPlan.reservations {
+				layer.placementReservations.ReleasePlacementFile(reservation.IOIndex, reservation.ID)
 			}
 		}()
 	}
@@ -470,14 +471,11 @@ func (layer *Orchestration) persistDirtyStripesLocked(ctx context.Context, file 
 			return distribution.WriteStripeRequest{
 				Context: ctx, ObjectID: file.objectID, StripeID: stripeID,
 				ChunkSize: geometry.ChunkSize, Version: targetVersion, Layout: geometry.Layout,
-				IOIndexes: indexes, Data: data,
+				IOIndexes: indexes, ReservationIDs: placementPlan.reservationIDsByStripe[id], Data: data,
 			}, nil
 		},
 	})
 	finishWriteStripeSet(writeErr)
-	if writeResponse.WrittenChunks > 0 {
-		attemptedWrite = true
-	}
 	if writeErr != nil {
 		return writeResponse.WrittenStripes, fmt.Errorf("persist Object %s Version %d: %w", file.objectID.String(), targetVersion, writeErr)
 	}

@@ -360,3 +360,10 @@ func TestWithForegroundMapsCallbackError(t *testing.T) {
 		t.Fatalf("RunForeground calls = %d, want exactly one callback admission", runner.calls)
 	}
 }
+
+func TestToErrnoMapsCacheLimitedToTryAgain(t *testing.T) {
+	err := fmt.Errorf("read stripe: %w", distribution.ErrCacheLimited)
+	if got := toErrno(err); got != syscall.EAGAIN {
+		t.Fatalf("toErrno(ErrCacheLimited) = %v, want EAGAIN", got)
+	}
+}

@@ -1,0 +1,1 @@
+{"release":{"result":"Released","fileID":"file-a","before":{"capacityAvailable":true,"physicalAvailableBytes":2000,"reservations":{"file-a":400,"file-b":300},"reservedBytes":700,"allocatableBytes":1300},"after":{"capacityAvailable":true,"physicalAvailableBytes":2000,"reservations":{"file-b":300},"reservedBytes":300,"allocatableBytes":1700}}}

@@ -106,12 +106,10 @@
       }
     },
     "phase": "Aborted",
-    "reservationsHeld": true,
+    "reservationsHeld": false,
     "previousVersionExists": true,
     "previousVersionRetained": true,
     "previousVersionReleased": false,
-    "partialWritesRemain": true,
-    "partialWritesAccounted": false,
-    "committedWritesAccounted": false
+    "partialWritesRemain": true
   }
 }

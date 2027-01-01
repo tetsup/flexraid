@@ -778,6 +778,126 @@ run_case \
   "spec/physical_layout.cue"
 
 run_case \
+  "placement-reservation-admission-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_reservation_admission_valid.json" \
+  "reservation: #PlacementReservationAdmission" \
+  "pass" \
+  "spec/drive_state.cue" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-reservation-rejection-atomic-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_reservation_rejection_atomic_valid.json" \
+  "reservation: #PlacementReservationAdmission" \
+  "pass" \
+  "spec/drive_state.cue" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-reservation-partial-admission-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_reservation_partial_admission_invalid.json" \
+  "reservation: #PlacementReservationAdmission" \
+  "reject" \
+  "spec/drive_state.cue" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-reservation-duplicate-id-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_reservation_duplicate_id_invalid.json" \
+  "reservation: #PlacementReservationAdmission" \
+  "reject" \
+  "spec/drive_state.cue" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-aborted-partial-write-capacity-accounted-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_aborted_partial_write_capacity_accounted_valid.json" \
+  "plan: #VersionPlacementPlan" \
+  "pass" \
+  "spec/drive_state.cue" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-committed-write-reservation-released-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_committed_write_reservation_released_valid.json" \
+  "plan: #VersionPlacementPlan" \
+  "pass" \
+  "spec/drive_state.cue" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-committed-write-reservation-retained-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_committed_write_reservation_retained_invalid.json" \
+  "plan: #VersionPlacementPlan" \
+  "reject" \
+  "spec/drive_state.cue" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-physical-chunk-reservation-size-short-mirror-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_physical_chunk_reservation_size_short_mirror_valid.json" \
+  "physicalChunk: #PhysicalChunkReservationSize" \
+  "pass" \
+  "spec/drive_state.cue" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-physical-chunk-reservation-size-underreserved-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_physical_chunk_reservation_size_underreserved_invalid.json" \
+  "physicalChunk: #PhysicalChunkReservationSize" \
+  "reject" \
+  "spec/drive_state.cue" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-physical-file-release-valid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_physical_file_release_valid.json" \
+  "release: #PhysicalFileReservationRelease" \
+  "pass" \
+  "spec/drive_state.cue" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-physical-file-release-other-entry-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_physical_file_release_other_entry_invalid.json" \
+  "release: #PhysicalFileReservationRelease" \
+  "reject" \
+  "spec/drive_state.cue" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
+  "placement-reservation-unavailable-io-invalid" \
+  "spec/placement.cue" \
+  "spec/testdata/placement_reservation_unavailable_drive_invalid.json" \
+  "reservation: #PlacementReservationAdmission" \
+  "reject" \
+  "spec/drive_state.cue" \
+  "spec/layout.cue" \
+  "spec/physical_layout.cue"
+
+run_case \
   "layout-flexraid-format-constants-valid" \
   "spec/layout.cue" \
   "spec/testdata/layout_flexraid_format_constants_valid.json" \
@@ -2708,6 +2828,168 @@ run_case \
   "spec/testdata/metrics_runtime_zero_stripe_range_end_before_start_invalid.json" \
   "event: #MetricsRuntimeIdentityEvent" \
   "reject"
+
+
+run_case \
+  "cache-limit-flexraid-threshold-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_limit_observation_limited.json" \
+  "observation: #CacheLimitObservation" \
+  "pass" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "cache-limit-host-memory-threshold-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_limit_observation_host_limited.json" \
+  "observation: #CacheLimitObservation" \
+  "pass" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "cache-limit-both-thresholds-recovered-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_limit_observation_recovered.json" \
+  "observation: #CacheLimitObservation" \
+  "pass" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "cache-limit-zero-hysteresis-stop-priority-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_limit_observation_zero_hysteresis_stop_priority.json" \
+  "observation: #CacheLimitObservation" \
+  "pass" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "cache-limit-hysteresis-band-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_limit_observation_hysteresis_band.json" \
+  "observation: #CacheLimitObservation" \
+  "pass" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "cache-limit-cache-recovered-host-not-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_limit_observation_cache_recovered_host_not.json" \
+  "observation: #CacheLimitObservation" \
+  "pass" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "cache-limit-host-recovered-cache-not-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_limit_observation_host_recovered_cache_not.json" \
+  "observation: #CacheLimitObservation" \
+  "pass" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "cache-safety-policy-default-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_safety_policy_default_valid.json" \
+  "policy: #CacheSafetyPolicy" \
+  "pass" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "cache-safety-policy-default-values-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_safety_policy_defaults_valid.json" \
+  "policy: #DefaultCacheSafetyPolicy" \
+  "pass" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "cache-safety-policy-invalid-width" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_safety_policy_invalid_width.json" \
+  "policy: #CacheSafetyPolicy" \
+  "reject" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "cache-growth-ready-allowed-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_growth_ready_allowed_valid.json" \
+  "admission: #CacheGrowthAdmission" \
+  "pass" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "cache-growth-cache-limited-denied-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_growth_cache_limited_denied_valid.json" \
+  "admission: #CacheGrowthAdmission" \
+  "pass" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "cache-limited-distribution-read-ready-valid" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_limited_distribution_read_ready_valid.json" \
+  "read: #CacheLimitedDistributionReadAdmission" \
+  "pass" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "cache-limited-distribution-read-denied" \
+  "spec/cache_lifecycle.cue" \
+  "spec/testdata/cache_limited_distribution_read_denied.json" \
+  "read: #CacheLimitedDistributionReadAdmission" \
+  "pass" \
+  "spec/lifecycle.cue"
+
+run_case \
+  "lifecycle-transition-ready-to-cache-limited-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_transition_ready_to_cache_limited_valid.json" \
+  "transition: #Transition" \
+  "pass"
+
+run_case \
+  "lifecycle-transition-cache-limited-to-ready-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_transition_cache_limited_to_ready_valid.json" \
+  "transition: #Transition" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-cache-limited-cached-read-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_cache_limited_cached_read_valid.json" \
+  "$admission_harness" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-cache-limited-posix-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_cache_limited_posix_valid.json" \
+  "$admission_harness" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-cache-limited-writeback-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_cache_limited_writeback_valid.json" \
+  "$admission_harness" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-cache-limited-cleanup-valid" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_cache_limited_cleanup_valid.json" \
+  "$admission_harness" \
+  "pass"
+
+run_case \
+  "lifecycle-admission-cache-limited-management-background-rejected" \
+  "spec/lifecycle.cue" \
+  "spec/testdata/lifecycle_admission_cache_limited_management_background_invalid.json" \
+  "$admission_harness" \
+  "pass"
 
 echo "CUE validation: ${passed} passed, ${failed} failed"
 if (( failed > 0 )); then

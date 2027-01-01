@@ -98,15 +98,12 @@ func applyDriveCleanupPolicy(state *DriveControlState, policy shared.DriveCleanu
 // MetricsMutation: drive-control-reference-changed
 func (layer *Management) storeDriveControlState(wwn string, state DriveControlState) {
 	layer.cleanupPermissionUpdateMu.Lock()
-	layer.placementReservationMu.Lock()
 	layer.driveControlStateMu.Lock()
-	layer.reconcileObservedReservationsLocked(wwn, state.Observation)
 	if layer.driveControlStates == nil {
 		layer.driveControlStates = make(map[string]DriveControlState)
 	}
 	layer.driveControlStates[wwn] = state
 	layer.driveControlStateMu.Unlock()
-	layer.placementReservationMu.Unlock()
 	layer.cleanupPermissionUpdateMu.Unlock()
 	layer.publishDriveControlReference(wwn, state)
 }
@@ -134,7 +131,6 @@ func (layer *Management) updateDriveControlStateCleanupPolicy(wwn string, policy
 
 // MetricsMutation: drive-control-reference-changed
 func (layer *Management) replaceDriveControlStateCleanupPolicy(wwn string, policy shared.DriveCleanupPermission) (DriveControlState, bool) {
-	layer.placementReservationMu.Lock()
 	layer.driveControlStateMu.Lock()
 	state, exists := layer.driveControlStates[wwn]
 	if exists {
@@ -142,7 +138,6 @@ func (layer *Management) replaceDriveControlStateCleanupPolicy(wwn string, polic
 		layer.driveControlStates[wwn] = state
 	}
 	layer.driveControlStateMu.Unlock()
-	layer.placementReservationMu.Unlock()
 	return state, exists
 }
 

@@ -14,15 +14,16 @@ import (
 )
 
 type WriteStripeRequest struct {
-	Context   context.Context
-	ObjectID  shared.ObjectID
-	StripeID  storage.StripeID
-	ChunkSize uint32
-	Version   storage.StripeVersion // Optional object-wide Version supplied by Orchestration.
-	Layout    Layout
-	IOIndexes []int
-	Data      []byte
-	Sync      bool
+	Context        context.Context
+	ObjectID       shared.ObjectID
+	StripeID       storage.StripeID
+	ChunkSize      uint32
+	Version        storage.StripeVersion // Optional object-wide Version supplied by Orchestration.
+	Layout         Layout
+	IOIndexes      []int
+	ReservationIDs map[int]string
+	Data           []byte
+	Sync           bool
 }
 type WriteStripeResponse struct {
 	Version storage.StripeVersion
@@ -225,7 +226,7 @@ func (d *Distribution) writeStripeLocked(request WriteStripeRequest, version sto
 		writeRequests[index] = chunkWriteRequest{
 			chunk:   no,
 			ioIndex: ioIndex,
-			request: physicalio.WriteRequest{Context: request.Context, Key: fileKey, Data: encoded, Sparse: sparse, Sync: request.Sync},
+			request: physicalio.WriteRequest{Context: request.Context, Key: fileKey, Data: encoded, Sparse: sparse, Sync: request.Sync, ReservationID: reservationIDForChunk(request.ReservationIDs, no, method.numChunks)},
 		}
 	}
 	writeResults := writeChunksConcurrently(writeRequests, func(writeRequest chunkWriteRequest) error {
@@ -365,4 +366,15 @@ func allZeroBytes(data []byte) bool {
 		}
 	}
 	return true
+}
+
+func reservationIDForChunk(reservations map[int]string, no chunkNo, dataChunkCount uint8) string {
+	if reservations == nil {
+		return ""
+	}
+	index := int(no.index())
+	if no.isParity() {
+		index = int(dataChunkCount)
+	}
+	return reservations[index]
 }

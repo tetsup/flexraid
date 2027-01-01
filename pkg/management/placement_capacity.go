@@ -3,177 +3,125 @@ package management
 import (
 	"context"
 	"fmt"
-	"math"
 	"sort"
 	"syscall"
-	"time"
 
 	physicalio "github.com/tetsup/flexraid/pkg/io"
 	"github.com/tetsup/flexraid/pkg/shared"
 )
 
-// drivePlacementCapacity is the Management-owned capacity projection for one Drive.
-type drivePlacementCapacity struct {
-	OperationalState        DriveOperationalState
-	PlacementAvailableBytes uint64
-	ReservedBytes           uint64
-	AllocatableBytes        uint64
-	Reservations            map[string]uint64
-}
-
-// [DrivePlacementCapacity] [DriveReservationLedger]
-func (layer *Management) placementCapacitySnapshot() map[string]drivePlacementCapacity {
-	layer.placementReservationMu.Lock()
-	defer layer.placementReservationMu.Unlock()
-	layer.driveControlStateMu.RLock()
-	defer layer.driveControlStateMu.RUnlock()
-
-	result := make(map[string]drivePlacementCapacity, len(layer.driveOrder))
-	for _, wwn := range layer.driveOrder {
-		state, exists := layer.driveControlStates[wwn]
-		capacity := drivePlacementCapacity{
-			OperationalState: DriveOperationalUnavailable,
-			Reservations:     cloneReservations(layer.driveReservations[wwn]),
-		}
-		if exists {
-			capacity.OperationalState = state.OperationalState
-			if state.OperationalState == DriveOperationalAvailable {
-				capacity.PlacementAvailableBytes = state.PlacementAvailableBytes
-			}
-		}
-		capacity.ReservedBytes = sumReservations(capacity.Reservations)
-		if capacity.PlacementAvailableBytes > capacity.ReservedBytes {
-			capacity.AllocatableBytes = capacity.PlacementAvailableBytes - capacity.ReservedBytes
-		}
-		result[wwn] = capacity
+// [DrivePlacementCapacity]
+// PlacementCapacitySnapshot projects the capacity ledgers owned by each I/O layer.
+func (layer *Management) PlacementCapacitySnapshot(ctx context.Context) ([]shared.DrivePlacementCapacity, error) {
+	if ctx == nil {
+		return nil, fmt.Errorf("placement capacity context is required")
 	}
-	return result
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(layer.ios) != len(layer.driveOrder) {
+		return nil, fmt.Errorf("I/O source count %d does not match configured Drive count %d", len(layer.ios), len(layer.driveOrder))
+	}
+	if err := layer.refreshDriveControlStates(ctx); err != nil {
+		return nil, fmt.Errorf("refresh Drive capacity observations: %w", err)
+	}
+	states := layer.driveControlStateSnapshot()
+	result := make([]shared.DrivePlacementCapacity, 0, len(layer.driveOrder))
+	for index, wwn := range layer.driveOrder {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		snapshot, err := layer.ios[index].GetCapacitySnapshot(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("get capacity snapshot for Drive %q: %w", wwn, err)
+		}
+		state := states[wwn]
+		capacity := shared.DrivePlacementCapacity{
+			WWN: wwn, OperationalState: string(state.OperationalState),
+			ReservedBytes: snapshot.ReservedBytes,
+		}
+		if state.OperationalState == DriveOperationalAvailable && snapshot.CapacityAvailable {
+			capacity.PlacementAvailableBytes = snapshot.Capacity.AvailableBytes
+			capacity.AllocatableBytes = snapshot.AllocatableBytes
+		}
+		result = append(result, capacity)
+	}
+	return result, nil
 }
 
 // [PlacementReservationAdmission]
-// reservePlacementCapacity admits every Drive in a plan or changes none of them.
-func (layer *Management) reservePlacementCapacity(ctx context.Context, reservationID string, requiredBytesByDrive map[string]uint64) error {
+// ReservePlacementFiles reserves a complete physical-file batch. Each I/O layer
+// validates and commits its own subset atomically; prior subsets are rolled back
+// if a later layer rejects the batch.
+func (layer *Management) ReservePlacementFiles(ctx context.Context, reservations []shared.PhysicalFileReservation) error {
 	if ctx == nil {
 		return fmt.Errorf("placement reservation context is required")
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if len(reservations) == 0 {
+		return fmt.Errorf("at least one physical file reservation is required")
+	}
+	if len(layer.ios) != len(layer.driveOrder) {
+		return fmt.Errorf("I/O source count %d does not match configured Drive count %d", len(layer.ios), len(layer.driveOrder))
+	}
 	if err := layer.refreshDriveControlStates(ctx); err != nil {
 		return fmt.Errorf("refresh Drive capacity observations: %w", err)
 	}
-	if reservationID == "" {
-		return fmt.Errorf("placement reservation ID is required")
+	states := layer.driveControlStateSnapshot()
+	byIO := make(map[int][]physicalio.CapacityReservation)
+	seen := make(map[string]struct{}, len(reservations))
+	indexes := make([]int, 0, len(reservations))
+	for _, reservation := range reservations {
+		if reservation.ID == "" || reservation.Bytes == 0 {
+			return fmt.Errorf("physical file reservation requires a non-empty ID and positive size")
+		}
+		if _, exists := seen[reservation.ID]; exists {
+			return fmt.Errorf("duplicate physical file reservation %q", reservation.ID)
+		}
+		seen[reservation.ID] = struct{}{}
+		if reservation.IOIndex < 0 || reservation.IOIndex >= len(layer.ios) {
+			return fmt.Errorf("physical file reservation references invalid I/O index %d", reservation.IOIndex)
+		}
+		if states[layer.driveOrder[reservation.IOIndex]].OperationalState != DriveOperationalAvailable {
+			return fmt.Errorf("Drive %q is unavailable for placement: %w", layer.driveOrder[reservation.IOIndex], syscall.ENOSPC)
+		}
+		if _, exists := byIO[reservation.IOIndex]; !exists {
+			indexes = append(indexes, reservation.IOIndex)
+		}
+		byIO[reservation.IOIndex] = append(byIO[reservation.IOIndex], physicalio.CapacityReservation{ID: reservation.ID, Bytes: reservation.Bytes})
 	}
-	if len(requiredBytesByDrive) == 0 {
-		return fmt.Errorf("placement reservation requires at least one Drive")
-	}
-
-	wwns := make([]string, 0, len(requiredBytesByDrive))
-	for wwn, required := range requiredBytesByDrive {
-		if wwn == "" || required == 0 {
-			return fmt.Errorf("placement reservation requires a non-empty WWN and positive byte count")
+	sort.Ints(indexes)
+	reservedIndexes := make([]int, 0, len(indexes))
+	for _, index := range indexes {
+		if err := ctx.Err(); err != nil {
+			layer.releasePlacementFiles(reservedIndexes, byIO)
+			return err
 		}
-		wwns = append(wwns, wwn)
-	}
-	sort.Strings(wwns)
-
-	layer.placementReservationMu.Lock()
-	defer layer.placementReservationMu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	layer.driveControlStateMu.RLock()
-	defer layer.driveControlStateMu.RUnlock()
-
-	for _, reservations := range layer.driveReservations {
-		if _, exists := reservations[reservationID]; exists {
-			return fmt.Errorf("placement reservation %q already exists", reservationID)
+		if err := layer.ios[index].ReserveCapacity(ctx, byIO[index]); err != nil {
+			layer.releasePlacementFiles(reservedIndexes, byIO)
+			return fmt.Errorf("reserve physical files on Drive %q: %w", layer.driveOrder[index], err)
 		}
-	}
-	for _, wwn := range wwns {
-		if _, configured := layer.drives[wwn]; !configured {
-			return fmt.Errorf("placement reservation references unconfigured Drive %q", wwn)
-		}
-		state, observed := layer.driveControlStates[wwn]
-		if !observed || state.OperationalState != DriveOperationalAvailable {
-			return fmt.Errorf("Drive %q is unavailable for placement: %w", wwn, syscall.ENOSPC)
-		}
-		reserved := sumReservations(layer.driveReservations[wwn])
-		available := state.PlacementAvailableBytes
-		if reserved >= available || requiredBytesByDrive[wwn] > available-reserved {
-			return fmt.Errorf("Drive %q has insufficient allocatable capacity: %w", wwn, syscall.ENOSPC)
-		}
-	}
-
-	for _, wwn := range wwns {
-		if layer.driveReservations[wwn] == nil {
-			layer.driveReservations[wwn] = make(map[string]uint64)
-		}
-		layer.driveReservations[wwn][reservationID] = requiredBytesByDrive[wwn]
-		if layer.driveReservationBaseline[wwn] == nil {
-			layer.driveReservationBaseline[wwn] = make(map[string]uint64)
-		}
-		layer.driveReservationBaseline[wwn][reservationID] = layer.driveControlStates[wwn].PlacementAvailableBytes
+		reservedIndexes = append(reservedIndexes, index)
 	}
 	return nil
 }
 
-// releasePlacementCapacity removes one plan's reservation from every Drive.
-// Missing reservations are harmless, making completion and abort cleanup idempotent.
-func (layer *Management) releasePlacementCapacity(reservationID string) bool {
-	if reservationID == "" {
+func (layer *Management) releasePlacementFiles(indexes []int, reservations map[int][]physicalio.CapacityReservation) {
+	for _, index := range indexes {
+		for _, reservation := range reservations[index] {
+			layer.ios[index].ReleaseCapacityReservation(reservation.ID)
+		}
+	}
+}
+
+// ReleasePlacementFile releases one physical file's reservation from its owner.
+func (layer *Management) ReleasePlacementFile(ioIndex int, reservationID string) bool {
+	if ioIndex < 0 || ioIndex >= len(layer.ios) || layer.ios[ioIndex] == nil {
 		return false
 	}
-	layer.placementReservationMu.Lock()
-	defer layer.placementReservationMu.Unlock()
-
-	removed := false
-	for wwn, reservations := range layer.driveReservations {
-		if _, exists := reservations[reservationID]; exists {
-			delete(reservations, reservationID)
-			delete(layer.driveReservationBaseline[wwn], reservationID)
-			removed = true
-		}
-	}
-	delete(layer.placementReservationCompleted, reservationID)
-	return removed
-}
-
-// [VersionPlacementPlan]
-// CompletePlacementReservation marks the write attempt complete. Its reservation
-// remains held until each Drive supplies a newer capacity observation.
-func (layer *Management) CompletePlacementReservation(reservationID string) {
-	if reservationID == "" {
-		return
-	}
-	layer.placementReservationMu.Lock()
-	defer layer.placementReservationMu.Unlock()
-	for _, reservations := range layer.driveReservations {
-		if _, exists := reservations[reservationID]; exists {
-			layer.placementReservationCompleted[reservationID] = time.Now()
-			return
-		}
-	}
-}
-
-func cloneReservations(source map[string]uint64) map[string]uint64 {
-	result := make(map[string]uint64, len(source))
-	for reservationID, bytes := range source {
-		result[reservationID] = bytes
-	}
-	return result
-}
-
-func sumReservations(reservations map[string]uint64) uint64 {
-	var total uint64
-	for _, bytes := range reservations {
-		if math.MaxUint64-total < bytes {
-			return math.MaxUint64
-		}
-		total += bytes
-	}
-	return total
+	return layer.ios[ioIndex].ReleaseCapacityReservation(reservationID)
 }
 
 // refreshDriveControlStates updates placement inputs from passive I/O observations.
@@ -210,72 +158,4 @@ func (layer *Management) refreshDriveControlStates(ctx context.Context) error {
 		layer.storeDriveControlState(wwn, deriveDriveControlState(wwn, observation.Status, policy))
 	}
 	return nil
-}
-
-// [VersionPlacementPlan]
-// reconcileObservedReservationsLocked releases completed reservations only
-// after this Drive reports a capacity snapshot newer than the write completion.
-// The caller holds placementReservationMu and driveControlStateMu for writing.
-func (layer *Management) reconcileObservedReservationsLocked(wwn string, observation DriveRuntimeObservation) {
-	if !observation.FilesystemCapacityAvailable || observation.CapacityRetrievedAt.IsZero() {
-		return
-	}
-	for reservationID, completedAt := range layer.placementReservationCompleted {
-		if !observation.CapacityRetrievedAt.After(completedAt) {
-			continue
-		}
-		baseline, hasBaseline := layer.driveReservationBaseline[wwn][reservationID]
-		if !hasBaseline || observation.Capacity.AvailableBytes >= baseline {
-			continue
-		}
-		delete(layer.driveReservations[wwn], reservationID)
-		delete(layer.driveReservationBaseline[wwn], reservationID)
-		stillReserved := false
-		for _, reservations := range layer.driveReservations {
-			if _, exists := reservations[reservationID]; exists {
-				stillReserved = true
-				break
-			}
-		}
-		if !stillReserved {
-			delete(layer.placementReservationCompleted, reservationID)
-		}
-	}
-}
-
-// [DrivePlacementCapacity]
-// PlacementCapacitySnapshot returns a fresh, ordered projection for configured Drives.
-func (layer *Management) PlacementCapacitySnapshot(ctx context.Context) ([]shared.DrivePlacementCapacity, error) {
-	if ctx == nil {
-		return nil, fmt.Errorf("placement capacity context is required")
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if err := layer.refreshDriveControlStates(ctx); err != nil {
-		return nil, fmt.Errorf("refresh Drive capacity observations: %w", err)
-	}
-	snapshot := layer.placementCapacitySnapshot()
-	result := make([]shared.DrivePlacementCapacity, 0, len(layer.driveOrder))
-	for _, wwn := range layer.driveOrder {
-		capacity := snapshot[wwn]
-		result = append(result, shared.DrivePlacementCapacity{
-			WWN: wwn, OperationalState: string(capacity.OperationalState),
-			PlacementAvailableBytes: capacity.PlacementAvailableBytes,
-			ReservedBytes:           capacity.ReservedBytes, AllocatableBytes: capacity.AllocatableBytes,
-		})
-	}
-	return result, nil
-}
-
-// [PlacementReservationAdmission]
-// ReservePlacementCapacity atomically reserves a complete multi-Drive plan.
-func (layer *Management) ReservePlacementCapacity(ctx context.Context, reservationID string, requiredBytesByDrive map[string]uint64) error {
-	return layer.reservePlacementCapacity(ctx, reservationID, requiredBytesByDrive)
-}
-
-// [VersionPlacementPlan]
-// ReleasePlacementCapacity releases a plan reservation after its physical usage is accounted.
-func (layer *Management) ReleasePlacementCapacity(reservationID string) bool {
-	return layer.releasePlacementCapacity(reservationID)
 }

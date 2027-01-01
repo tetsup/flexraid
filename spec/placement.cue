@@ -93,6 +93,9 @@ import "list"
 }
 
 // [VersionPlacementPlan]
+// Reservations are per physical file in the owning I/O ledger. A physical
+// Write consumes its own token after refreshing actual capacity; unattempted
+// tokens are released individually when the placement operation exits.
 #VersionPlacementPlan: {
 	version:    int & >=0
 	objectPlan: #ObjectPlacementPlan
@@ -100,13 +103,10 @@ import "list"
 	aggregateCapacity:        #StripePlacementCapacity
 	phase:                    "Planned" | "Reserved" | "Writing" | "Committed" | "Aborted"
 	reservationsHeld:         bool
-	committedWritesAccounted: bool
-
 	previousVersionExists:   bool
 	previousVersionRetained: bool
 	previousVersionReleased: bool
 	partialWritesRemain:     bool
-	partialWritesAccounted:  bool
 
 	// Every logical Stripe in the Object plan has exactly one physical
 	// placement in this Version plan.
@@ -118,8 +118,10 @@ import "list"
 		_driveCount: true & (len(placement.requiredBytesByDrive) == objectPlan.stripes[stripeID].layout.driveCount)
 	}
 
-	// The aggregate reservation must equal the sum of the physical allocation
-	// required by every Stripe in this Version, per Drive.
+	// The aggregate placement requirement must equal the sum of each Stripe
+	// raw payload allocation in this Version, per Drive. Physical Chunk files
+	// store raw bytes without a per-file header; reservations use the complete
+	// physical Chunk allocation unit even for a short mirror payload.
 	for _, stripe in stripePlacements {
 		for wwn, _ in stripe.requiredBytesByDrive {
 			aggregateCapacity: {requiredBytesByDrive: "\(wwn)": int & >0}
@@ -141,14 +143,10 @@ import "list"
 	if phase == "Reserved" || phase == "Writing" {
 		reservationsHeld: true
 	}
-	if phase == "Committed" && committedWritesAccounted {
+	// Each attempted physical Write refreshes actual capacity and consumes
+	// its own reservation. Unattempted files are released when the plan exits.
+	if phase == "Committed" || phase == "Aborted" {
 		reservationsHeld: false
-	}
-	if phase == "Committed" && !committedWritesAccounted {
-		reservationsHeld: true
-	}
-	if phase != "Committed" {
-		committedWritesAccounted: false
 	}
 	if previousVersionExists && (phase == "Planned" || phase == "Reserved" || phase == "Writing" || phase == "Aborted") {
 		previousVersionRetained: true
@@ -168,12 +166,6 @@ import "list"
 		phase:                   "Committed"
 		previousVersionExists:   true
 		previousVersionRetained: false
-	}
-	if phase == "Aborted" && partialWritesRemain && !partialWritesAccounted {
-		reservationsHeld: true
-	}
-	if phase == "Aborted" && (!partialWritesRemain || partialWritesAccounted) {
-		reservationsHeld: false
 	}
 }
 
@@ -216,70 +208,98 @@ import "list"
 	}
 }
 
-// [DriveReservationLedger]
-// Outstanding reservations are identified by plan ID; their sum is the
-// source of truth for reserved capacity.
-#DriveReservationLedger: close({
-	control: #DrivePlacementProjection
-	reservations: [string]: int & >0
-	reservedBytes:    int & >=0
-	allocatableBytes: int & >=0
+// [IOPhysicalFileReservationLedger]
+// Each I/O instance owns one ledger keyed by individual physical file reservation IDs.
+#IOPhysicalFileReservationLedger: close({
+	capacityAvailable:      bool
+	physicalAvailableBytes: int & >=0
+	reservations:           [string]: int & >0
+	reservedBytes:          int & >=0
+	allocatableBytes:       int & >=0
 
 	let reservationValues = [for _, bytes in reservations {bytes}]
 	reservedBytes: list.Sum(reservationValues)
-	if control.operationalState == "Unavailable" {
-		control: {placementAvailableBytes: 0}
+	if !capacityAvailable {
+		allocatableBytes: 0
 	}
-	if control.placementAvailableBytes >= reservedBytes {
-		allocatableBytes: control.placementAvailableBytes - reservedBytes
+	if capacityAvailable && physicalAvailableBytes >= reservedBytes {
+		allocatableBytes: physicalAvailableBytes - reservedBytes
 	}
-	if control.placementAvailableBytes < reservedBytes {
+	if capacityAvailable && physicalAvailableBytes < reservedBytes {
 		allocatableBytes: 0
 	}
 })
 
 // [PlacementReservationAdmission]
-// Admission is all-or-nothing across every Drive in one placement plan.
-// Rejection leaves every ledger unchanged; acceptance adds the plan ID to
-// every requested Drive while preserving all existing reservations.
+// A batch of physical files is admitted atomically by one owning I/O ledger.
+// Rejection leaves the complete ledger unchanged; accepted reservations can
+// subsequently be released one physical file at a time.
 #PlacementReservationAdmission: {
-	before: {[string]: #DriveReservationLedger}
-	after: {[string]: #DriveReservationLedger}
-	reservationID: string & !=""
-	requiredBytesByDrive: [string]: int & >0
+	before: #IOPhysicalFileReservationLedger
+	after:  #IOPhysicalFileReservationLedger
+	physicalFiles: [string]: int & >0
 	result: "Reserved" | "Rejected"
 
-	let invalidRequests = [
-		for wwn, required in requiredBytesByDrive
-		if before[wwn] == _|_ || before[wwn].allocatableBytes < required {wwn},
-	]
-	let duplicateReservationIDs = [
-		for _, drive in before
-		if drive.reservations[reservationID] != _|_ {true},
+	let requestedValues = [for _, bytes in physicalFiles {bytes}]
+	let requestedBytes = list.Sum(requestedValues)
+	let duplicateIDs = [
+		for id, _ in physicalFiles
+		if before.reservations[id] != _|_ {id},
 	]
 
 	if result == "Reserved" {
-		_eligible:     true & (len(invalidRequests) == 0 && len(duplicateReservationIDs) == 0)
-		_sameDriveSet: true & (len(after) == len(before))
-		for wwn, prior in before {
-			if requiredBytesByDrive[wwn] == _|_ {
-				after: "\(wwn)": prior
-			}
-			if requiredBytesByDrive[wwn] != _|_ {
-				after: "\(wwn)": {
-					control: prior.control
-					reservations: {
-						for id, bytes in prior.reservations {
-							"\(id)": bytes
-						}
-						"\(reservationID)": requiredBytesByDrive[wwn]
-					}
-					reservedBytes: prior.reservedBytes + requiredBytesByDrive[wwn]
-				}
+		_eligible: true & (before.capacityAvailable && requestedBytes <= before.allocatableBytes && len(duplicateIDs) == 0)
+		after: {
+			capacityAvailable:      before.capacityAvailable
+			physicalAvailableBytes: before.physicalAvailableBytes
+			reservations: {
+				for id, bytes in before.reservations {"\(id)": bytes}
+				for id, bytes in physicalFiles {"\(id)": bytes}
 			}
 		}
 	}
 	if result == "Rejected" {
+		after: before
+	}
+}
+
+// [PhysicalChunkReservationSize]
+// Reserve at least one complete physical Chunk allocation unit. The raw file
+// contains only payload bytes; there is no per-file length prefix.
+#PhysicalChunkReservationSize: {
+	chunkSize:       int & >=4096
+	payloadBytes:    int & >=0
+	reservationBytes: int & >0
+
+	if payloadBytes <= chunkSize {
+		reservationBytes: chunkSize
+	}
+	if payloadBytes > chunkSize {
+		reservationBytes: payloadBytes
+	}
+}
+
+// [PhysicalFileReservationRelease]
+// Releasing one physical file removes only that ID and leaves every other
+// reservation untouched. An unknown ID is an idempotent no-op.
+#PhysicalFileReservationRelease: {
+	before: #IOPhysicalFileReservationLedger
+	after:  #IOPhysicalFileReservationLedger
+	fileID: string & !=""
+	result: "Released" | "NotFound"
+
+	if result == "Released" {
+		_exists: true & (before.reservations[fileID] != _|_)
+		after: {
+			capacityAvailable:      before.capacityAvailable
+			physicalAvailableBytes: before.physicalAvailableBytes
+			reservations: {
+				for id, bytes in before.reservations if id != fileID {"\(id)": bytes}
+			}
+		}
+	}
+	if result == "NotFound" {
+		_notFound: true & (before.reservations[fileID] == _|_)
 		after: before
 	}
 }
@@ -349,7 +369,7 @@ import "list"
 }
 
 // [GeometryBackedVersionPlacementPlan]
-// Version-specific physical Drive assignments and capacity reservations must
+// Version-specific physical Drive assignments and payload-capacity requirements must
 // cover exactly the logical Stripe set derived by GeometryBackedObjectPlacementPlan.
 #GeometryBackedVersionPlacementPlan: {
 	geometryPlan: #GeometryBackedObjectPlacementPlan

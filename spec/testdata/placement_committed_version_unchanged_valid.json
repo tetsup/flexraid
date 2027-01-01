@@ -111,9 +111,7 @@
       "previousVersionExists": true,
       "previousVersionRetained": true,
       "previousVersionReleased": false,
-      "partialWritesRemain": false,
-      "partialWritesAccounted": false,
-      "committedWritesAccounted": true
+      "partialWritesRemain": false
     },
     "candidate": {
       "version": 8,
@@ -226,9 +224,7 @@
       "previousVersionExists": true,
       "previousVersionRetained": true,
       "previousVersionReleased": false,
-      "partialWritesRemain": false,
-      "partialWritesAccounted": false,
-      "committedWritesAccounted": true
+      "partialWritesRemain": false
     }
   }
 }

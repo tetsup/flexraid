@@ -19,6 +19,7 @@ func (layer *Orchestration) readStripeCacheEntryLocked(
 	geometry stripeGeometry,
 	header header,
 	loadOnMiss bool,
+	denyDistributionRead func() bool,
 	groups ...*objectLockGroup,
 ) (result *stripeCacheEntry, err error) {
 	finishLookup := layer.startTraceSpan("StripeCacheLookup")
@@ -55,10 +56,13 @@ func (layer *Orchestration) readStripeCacheEntryLocked(
 	file.stripeCacheMu.Unlock()
 
 	finishMiss := layer.startTraceSpan("StripeCacheMissRead")
-	data, version, repaired, err := layer.readStripeValidatedWithVersion(ctx, file.objectID, header, geometry)
+	data, version, repaired, err := layer.readStripeValidatedWithPolicy(ctx, file.objectID, header, geometry, denyDistributionRead)
 	finishMiss(err)
 	if err != nil {
 		return nil, err
+	}
+	if denyDistributionRead != nil && denyDistributionRead() {
+		return nil, distribution.ErrCacheLimited
 	}
 	entry := &stripeCacheEntry{data: append([]byte(nil), data...), version: version, state: stripeCacheClean}
 

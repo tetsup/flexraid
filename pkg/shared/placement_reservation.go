@@ -2,9 +2,8 @@ package shared
 
 import "context"
 
-// [DrivePlacementCapacity] [DriveReservationLedger]
-// DrivePlacementCapacity is the capacity projection used by placement admission.
-// AvailableBytes is the observed usable capacity before outstanding reservations.
+// [DrivePlacementCapacity]
+// DrivePlacementCapacity is the I/O-owned capacity projection used by placement admission.
 type DrivePlacementCapacity struct {
 	WWN                     string
 	OperationalState        string
@@ -14,11 +13,17 @@ type DrivePlacementCapacity struct {
 }
 
 // [PlacementReservationAdmission]
-// PlacementReservationCoordinator exposes Management-owned placement admission
-// to the layer that constructs physical placement plans.
+// PhysicalFileReservation identifies one planned physical chunk file.
+type PhysicalFileReservation struct {
+	IOIndex int
+	ID      string
+	Bytes   uint64
+}
+
+// [PlacementReservationAdmission]
+// PlacementReservationCoordinator forwards file reservations to their owning I/O layers.
 type PlacementReservationCoordinator interface {
 	PlacementCapacitySnapshot(context.Context) ([]DrivePlacementCapacity, error)
-	ReservePlacementCapacity(context.Context, string, map[string]uint64) error
-	CompletePlacementReservation(string)
-	ReleasePlacementCapacity(string) bool
+	ReservePlacementFiles(context.Context, []PhysicalFileReservation) error
+	ReleasePlacementFile(int, string) bool
 }

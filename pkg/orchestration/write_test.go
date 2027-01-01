@@ -204,6 +204,34 @@ func TestRepeatedWriteReadsDirtyStripeCacheWithoutDistributionReload(t *testing.
 	}
 }
 
+func TestWriteInCacheLimitedAllowsExistingCacheButRejectsCacheGrowth(t *testing.T) {
+	fixture, _ := newMultiStripeWriteFixture(t, 16*1024, 3, 777)
+	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))
+	file := fixture.layer.objects[fixture.fileID].file
+	denyGrowth := func() bool { return true }
+
+	if _, err := fixture.layer.Write(WriteRequest{
+		Handle: writer, ObjectID: fixture.fileID, Offset: 8, Data: []byte("existing"),
+		DenyCacheGrowth: denyGrowth,
+	}); err != nil {
+		t.Fatalf("Write to existing cached Stripe in CacheLimited: %v", err)
+	}
+	if len(file.stripeCache) != 1 {
+		t.Fatalf("cache entries after existing-entry Write = %d, want 1", len(file.stripeCache))
+	}
+
+	missingStripeOffset := uint64(cfg.MinimumChunkSize)*3 - cfg.HeaderReservedSize + 10
+	if _, err := fixture.layer.Write(WriteRequest{
+		Handle: writer, ObjectID: fixture.fileID, Offset: missingStripeOffset, Data: []byte("new stripe"),
+		DenyCacheGrowth: denyGrowth,
+	}); !errors.Is(err, distribution.ErrCacheLimited) {
+		t.Fatalf("Write requiring a new cache entry error = %v, want ErrCacheLimited", err)
+	}
+	if len(file.stripeCache) != 1 || file.stripeCache[1] != nil {
+		t.Fatalf("cache grew after rejected Write: entries=%d stripe1=%v", len(file.stripeCache), file.stripeCache[1])
+	}
+}
+
 func TestWriteUpdatesSharedCacheVisibleToOtherHandle(t *testing.T) {
 	fixture := newWriteFixture(t)
 	writer := openWriteHandle(t, fixture.layer, fixture.fileID, uint32(syscall.O_RDWR))

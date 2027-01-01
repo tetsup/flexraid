@@ -911,7 +911,7 @@ func TestSchedulerRunsBookkeepingBetweenExclusiveUnits(t *testing.T) {
 		close(bookkeepingStarted)
 		<-releaseBookkeeping
 		return nil
-	}, true)
+	}, true, false)
 	if err != nil {
 		t.Fatalf("Bookkeeping was rejected during Exclusive drain: %v", err)
 	}
@@ -1026,7 +1026,7 @@ func TestSchedulerDoesNotDelayBackgroundAfterForegroundCompletion(t *testing.T) 
 		close(foregroundStarted)
 		<-releaseForeground
 		return nil
-	}, false)
+	}, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}

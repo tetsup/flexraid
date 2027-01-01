@@ -23,7 +23,11 @@ func TestLoadConfig(t *testing.T) {
 		"  - root: /data/disk3\n    mountpoint: /mnt/disk3\n    wwn: 0x5000000000000003\n" +
 		"  - root: /data/disk4\n    mountpoint: /mnt/disk4\n    wwn: 0x5000000000000004\n" +
 		"mountpoint: /mnt/flexraid\n" +
-		"grpc_socket_path: /run/flexraid/worker.sock\n"
+		"grpc_socket_path: /run/flexraid/worker.sock\n" +
+		"flexraid_cache_limit_bytes: 3221225472\n" +
+		"cache_hysteresis_bytes: 134217728\n" +
+		"host_memory_minimum_bytes: 1073741824\n" +
+		"host_memory_hysteresis_bytes: 536870912\n"
 	got, err := LoadConfig(writeManagementConfig(t, yaml))
 	if err != nil {
 		t.Fatal(err)
@@ -40,6 +44,12 @@ func TestLoadConfig(t *testing.T) {
 	}
 	if got.Mountpoint != "/mnt/flexraid" {
 		t.Fatalf("filesystem mountpoint = %q", got.Mountpoint)
+	}
+	if got.CacheSafetyPolicy == nil || got.CacheSafetyPolicy.FlexRAIDCacheLimitBytes != 3<<30 ||
+		got.CacheSafetyPolicy.CacheHysteresisBytes != 128<<20 ||
+		got.CacheSafetyPolicy.HostMemoryMinimumBytes != 1<<30 ||
+		got.CacheSafetyPolicy.HostMemoryHysteresisBytes != 512<<20 {
+		t.Fatalf("cache safety policy = %+v", got.CacheSafetyPolicy)
 	}
 }
 
@@ -138,5 +148,20 @@ func TestLoadConfigCanDisableGRPC(t *testing.T) {
 	}
 	if got.GRPCSocketPath != "" {
 		t.Fatalf("GRPCSocketPath = %q, want empty when gRPC is disabled", got.GRPCSocketPath)
+	}
+}
+
+func TestLoadConfigRejectsInvalidCacheSafetyPolicy(t *testing.T) {
+	yaml := "disks:\n" +
+		"  - root: /data/disk1\n    mountpoint: /mnt/disk1\n    wwn: w1\n" +
+		"  - root: /data/disk2\n    mountpoint: /mnt/disk2\n    wwn: w2\n" +
+		"  - root: /data/disk3\n    mountpoint: /mnt/disk3\n    wwn: w3\n" +
+		"  - root: /data/disk4\n    mountpoint: /mnt/disk4\n    wwn: w4\n" +
+		"mountpoint: /mnt/flexraid\n" +
+		"grpc_socket_path: /run/flexraid/worker.sock\n" +
+		"flexraid_cache_limit_bytes: 1024\n" +
+		"cache_hysteresis_bytes: 1024\n"
+	if _, err := LoadConfig(writeManagementConfig(t, yaml)); err == nil || !strings.Contains(err.Error(), "cache hysteresis") {
+		t.Fatalf("LoadConfig error = %v, want invalid cache hysteresis", err)
 	}
 }

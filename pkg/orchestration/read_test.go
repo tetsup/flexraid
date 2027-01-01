@@ -108,7 +108,7 @@ func TestStripeCacheReadUsesDistributionOnlyOnCacheMiss(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	first, err := fixture.layer.getStripeData(context.Background(), file, geometry)
+	first, err := fixture.layer.getStripeData(context.Background(), file, geometry, nil)
 	if err != nil {
 		t.Fatalf("first cache miss read: %v", err)
 	}
@@ -119,7 +119,7 @@ func TestStripeCacheReadUsesDistributionOnlyOnCacheMiss(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lastStripe, err := fixture.layer.getStripeData(context.Background(), file, lastGeometry)
+	lastStripe, err := fixture.layer.getStripeData(context.Background(), file, lastGeometry, nil)
 	if err != nil {
 		t.Fatalf("partial final Stripe cache miss: %v", err)
 	}
@@ -133,7 +133,7 @@ func TestStripeCacheReadUsesDistributionOnlyOnCacheMiss(t *testing.T) {
 		t.Fatal("cache miss did not read the Stripe from Distribution")
 	}
 
-	second, err := fixture.layer.getStripeData(context.Background(), file, geometry)
+	second, err := fixture.layer.getStripeData(context.Background(), file, geometry, nil)
 	if err != nil {
 		t.Fatalf("cache hit read: %v", err)
 	}
@@ -144,6 +144,29 @@ func TestStripeCacheReadUsesDistributionOnlyOnCacheMiss(t *testing.T) {
 	metricsAfterHit := distributionOperationsForTest(t, fixture.layer)
 	if got := metricsAfterHit["ReadStripe"].SuccessCount; got != readCount {
 		t.Fatalf("Distribution ReadStripe count increased on cache hit: got %d, want %d", got, readCount)
+	}
+}
+
+func TestCacheLimitedReadAllowsHitsAndRejectsDistributionMisses(t *testing.T) {
+	fixture, _ := newMultiStripeWriteFixture(t, 16*1024, 3, 777)
+	file := fixture.layer.objects[fixture.fileID].file
+	cachedGeometry, err := geometryFor(file.header, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.layer.getStripeData(context.Background(), file, cachedGeometry, nil); err != nil {
+		t.Fatalf("prime Stripe cache: %v", err)
+	}
+	if _, err := fixture.layer.getStripeData(context.Background(), file, cachedGeometry, func() bool { return true }); err != nil {
+		t.Fatalf("CacheLimited cache hit: %v", err)
+	}
+
+	missingGeometry, err := geometryFor(file.header, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.layer.getStripeData(context.Background(), file, missingGeometry, func() bool { return true }); !errors.Is(err, distribution.ErrCacheLimited) {
+		t.Fatalf("CacheLimited cache miss error = %v, want ErrCacheLimited", err)
 	}
 }
 

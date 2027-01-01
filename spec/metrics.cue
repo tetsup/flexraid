@@ -467,7 +467,7 @@ import "list"
 		"drive-control-reference-changed": #MetricsMutation & {
 			eventKind: "drive-control-reference-changed"
 			detectionPoint: "Management drive operational-state or cleanup-policy reference replacement"
-			eventSource: "Management storeDriveControlState / replaceDriveControlStateCleanupPolicy after releasing cleanupPermissionUpdateMu, placementReservationMu, and driveControlStateMu"
+			eventSource: "Management storeDriveControlState / replaceDriveControlStateCleanupPolicy after releasing cleanupPermissionUpdateMu and driveControlStateMu"
 			sourceIdentity: "configured WWN"
 			payloadKind: "DriveControlReference"
 			affectedFields: ["driveControlReferences"]

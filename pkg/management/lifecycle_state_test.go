@@ -233,6 +233,56 @@ func TestInvalidEventsDoNotMutateInputState(t *testing.T) {
 	}
 }
 
+func TestLifecycleCacheLimitedAdmitsNormalOperationsAndBookkeeping(t *testing.T) {
+	state := LifecycleState{Phase: LifecycleCacheLimited}
+	for _, test := range []struct {
+		name     string
+		input    NormalOperationRequested
+		admitted bool
+	}{
+		{name: "cache read", input: NormalOperationRequested{ID: "read", CacheRead: true}, admitted: true},
+		{name: "bookkeeping", input: NormalOperationRequested{ID: "release", Bookkeeping: true}, admitted: true},
+		{name: "ordinary POSIX write", input: NormalOperationRequested{ID: "write"}, admitted: true},
+		{name: "ordinary POSIX metadata", input: NormalOperationRequested{ID: "rename"}, admitted: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, outputs, err := (LifecycleMachine{}).Transition(state, test.input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := hasOutput[AdmitNormalOperation](outputs); got != test.admitted {
+				t.Fatalf("admitted = %v, want %v (outputs=%#v)", got, test.admitted, outputs)
+			}
+		})
+	}
+}
+
+func TestLifecycleCacheSafetyTransitionsUseImmediateEntryAndHystereticRecovery(t *testing.T) {
+	machine := LifecycleMachine{}
+	ready := LifecycleState{Phase: LifecycleReady, BackgroundQueuesEmpty: true}
+	limited, outputs, err := machine.Transition(ready, CacheSafetyObserved{LimitReached: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if limited.Phase != LifecycleCacheLimited || !hasOutput[LifecycleChanged](outputs) {
+		t.Fatalf("limit observation phase = %v, outputs = %#v", limited.Phase, outputs)
+	}
+	stillLimited, _, err := machine.Transition(limited, CacheSafetyObserved{LimitsRecovered: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stillLimited.Phase != LifecycleCacheLimited {
+		t.Fatalf("phase without both recovery conditions = %v, want CacheLimited", stillLimited.Phase)
+	}
+	recovered, outputs, err := machine.Transition(stillLimited, CacheSafetyObserved{LimitsRecovered: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recovered.Phase != LifecycleReady || !hasOutput[LifecycleChanged](outputs) {
+		t.Fatalf("recovered phase = %v, outputs = %#v", recovered.Phase, outputs)
+	}
+}
+
 func TestLifecycleOperationAdmissionByPhase(t *testing.T) {
 	tests := []struct {
 		name             string
@@ -244,6 +294,7 @@ func TestLifecycleOperationAdmissionByPhase(t *testing.T) {
 	}{
 		{name: "initializing", phase: LifecycleInitializing, maintenanceOK: true, stopOK: true},
 		{name: "ready", phase: LifecycleReady, normalAdmitted: true, backgroundStarts: true, maintenanceOK: true, stopOK: true},
+		{name: "cache-limited", phase: LifecycleCacheLimited, normalAdmitted: true, backgroundStarts: true, maintenanceOK: true, stopOK: true},
 		{name: "draining", phase: LifecycleDraining, maintenanceOK: true, stopOK: true},
 		{name: "maintenance", phase: LifecycleMaintenance, maintenanceOK: true, stopOK: true},
 		{name: "failed", phase: LifecycleFailed, stopOK: true},

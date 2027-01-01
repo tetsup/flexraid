@@ -3,11 +3,11 @@ package spec
 import "list"
 
 // [LifecyclePhase]
-#LifecyclePhase: "Initializing" | "Ready" | "Draining" | "Maintenance" | "Failed"
+#LifecyclePhase: "Initializing" | "Ready" | "CacheLimited" | "Draining" | "Maintenance" | "Failed"
 
 // [OperationNature]
 // The nature of work is the canonical key for execution requirements and admission.
-#OperationNature: "POSIX" | "Bookkeeping" | "Status" | "Observation" | "Audit" | "MaintenanceRequest" | "Reinitialize" | "Stop" | "CleanupExecution" | "CleanupPolicyMutation" | "TaskControl" | "OrchestrationWriteback" | "OrchestrationCleanup" | "ManagementBackgroundWork" | "Recovery" | "Scrub"
+#OperationNature: "POSIX" | "CacheRead" | "Bookkeeping" | "Status" | "Observation" | "Audit" | "MaintenanceRequest" | "Reinitialize" | "Stop" | "CleanupExecution" | "CleanupPolicyMutation" | "TaskControl" | "OrchestrationWriteback" | "OrchestrationCleanup" | "ManagementBackgroundWork" | "Recovery" | "Scrub"
 
 // [ExecutionMode]
 #ExecutionMode: "Background" | "Foreground"
@@ -39,8 +39,13 @@ import "list"
 })
 
 // [ExecutionAdmission]
-// New Foreground requests are rejected after Exclusive / Stop closes admission,
-// except Bookkeeping operations. Requests registered before closure remain
+// The scheduler-level gate admits work in Ready and CacheLimited; the generated
+// Phase × OperationNature matrix remains the operation-specific authority.
+// In CacheLimited, ordinary POSIX / CacheRead / Bookkeeping Foreground work and
+// the CacheLimited-enabled Background profiles pass that matrix. Cache growth is
+// enforced separately at cache mutation boundaries. New Foreground
+// requests are rejected after Exclusive / Stop closes admission, except
+// Bookkeeping operations. Requests registered before closure remain
 // admissible even if their queue publication races behind the Exclusive request.
 // In Ready, each Background unit checks Foreground demand immediately before
 // dispatch. If Foreground is active or waiting, retry the check after one second;
@@ -56,14 +61,14 @@ import "list"
 	canStart:              bool
 	canRunAccepted:        bool
 	if mode == "Foreground" {
-		canAccept: phase == "Ready" && (!state.exclusiveAdmissionClosed || bookkeeping) ||
+		canAccept: (phase == "Ready" || phase == "CacheLimited") && (!state.exclusiveAdmissionClosed || bookkeeping) ||
 				bookkeeping && phase != "Initializing"
 		canStart:       canAccept && !state.activeExclusive
 		canRunAccepted: (canAccept || acceptedBeforeClosure &&
 			(phase == "Draining" || phase == "Maintenance")) && !state.activeExclusive
 	}
 	if mode == "Background" {
-		canAccept: phase == "Ready" && !state.exclusiveAdmissionClosed
+		canAccept: (phase == "Ready" || phase == "CacheLimited") && !state.exclusiveAdmissionClosed
 		canStart:  (canAccept ||
 			phase == "Draining" && state.exclusiveAdmissionClosed &&
 			(state.queuedExclusiveRequests > 0 || state.stopRequested) && !state.backgroundQueuesEmpty) &&
@@ -119,7 +124,7 @@ import "list"
 	backgroundDispatchOwner:    "Management"
 	backgroundSelection:        "PriorityPerSafeUnit"
 	backgroundInitialPriority: ["OrchestrationWriteback", "OrchestrationCleanup"]
-	backgroundForegroundRetryIntervalMs: 1000
+	backgroundForegroundRetryIntervalMs:     1000
 	backgroundInterUnitDelayMs:              0
 	backgroundIdleRecheckIntervalMs:         1000
 	backgroundQueuesIndependent:             true
@@ -142,7 +147,7 @@ import "list"
 	backgroundMayStartWithForegroundWaiting: false
 	backgroundMayStartWithForegroundActive:  false
 	backgroundMayStartAfterExclusiveClosure: false
-	foregroundStartsDuringBackgroundUnit:   true
+	foregroundStartsDuringBackgroundUnit:    true
 	exclusiveWaitsForActiveForeground:       true
 	exclusiveWaitsForActiveBackgroundUnit:   true
 })
@@ -161,8 +166,14 @@ import "list"
 // [OperationProfiles]
 // Every nature has exactly one execution profile; operations inherit it through their nature.
 #OperationProfiles: close({
+	// [CacheLimitedAdmission] Ordinary POSIX operations retain Ready admission in CacheLimited.
 	POSIX: #ExecutionProfile & {
-		condition: ["Ready"]
+		condition: ["Ready", "CacheLimited"]
+		mode:     "Foreground"
+		response: "Synchronous"
+	}
+	CacheRead: #ExecutionProfile & {
+		condition: ["Ready", "CacheLimited"]
 		mode:     "Foreground"
 		response: "Synchronous"
 	}
@@ -217,11 +228,11 @@ import "list"
 		response: "Synchronous"
 	}
 	OrchestrationWriteback: #ExecutionProfile & {
-		condition: ["Ready"]
+		condition: ["Ready", "CacheLimited"]
 		mode: "Background"
 	}
 	OrchestrationCleanup: #ExecutionProfile & {
-		condition: ["Ready"]
+		condition: ["Ready", "CacheLimited"]
 		mode: "Background"
 	}
 	ManagementBackgroundWork: #ExecutionProfile & {
@@ -248,8 +259,11 @@ import "list"
 })
 
 // [OperationCatalog]
+// FilesystemRead is distinct from other POSIX filesystem operations so CacheLimited
+// can admit Read requests; Distribution denies cache-miss reads per Stripe.
 #OperationCatalog: close({
-	Filesystem: #OperationDefinition & {nature: "POSIX"}
+	FilesystemOther: #OperationDefinition & {nature: "POSIX"}
+	FilesystemRead: #OperationDefinition & {nature: "CacheRead"}
 	KernelBookkeeping: #OperationDefinition & {nature: "Bookkeeping"}
 	Status: #OperationDefinition & {nature: "Status"}
 	DetailedStatus: #OperationDefinition & {nature: "Observation"}
@@ -278,7 +292,7 @@ operationCatalog: #OperationCatalog
 // [AdmissionMatrix]
 // The Phase × nature matrix is generated from the canonical execution conditions.
 #AdmissionMatrix: close({[#LifecyclePhase]: close({[#OperationNature]: bool})})
-#LifecyclePhases: ["Initializing", "Ready", "Draining", "Maintenance", "Failed"]
+#LifecyclePhases: ["Initializing", "Ready", "CacheLimited", "Draining", "Maintenance", "Failed"]
 lifecyclePhases:   #LifecyclePhases
 operationProfiles: #OperationProfiles
 admissionMatrix: #AdmissionMatrix & {
@@ -300,8 +314,8 @@ admissionMatrix: #AdmissionMatrix & {
 	errno?:    #Errno
 
 	if accepted {errno?: _|_}
-	if !accepted && phase == "Failed" && (operation == "POSIX" || operation == "CleanupExecution") {errno: "EIO"}
-	if !accepted && !(phase == "Failed" && (operation == "POSIX" || operation == "CleanupExecution")) {errno: "EBUSY"}
+	if !accepted && phase == "Failed" && (operation == "POSIX" || operation == "CacheRead" || operation == "CleanupExecution") {errno: "EIO"}
+	if !accepted && !(phase == "Failed" && (operation == "POSIX" || operation == "CacheRead" || operation == "CleanupExecution")) {errno: "EBUSY"}
 })
 
 // [MapIntegrityCounter]
@@ -340,6 +354,13 @@ admissionMatrix: #AdmissionMatrix & {
 	{from: "Initializing", to: "Failed", trigger: "InitializationFailedSystemFailure"} |
 	{from: "Initializing", to: "Maintenance", trigger: "InitializationFailedRecoverable"} |
 	{from: "Initializing", to: "Maintenance", trigger: "StopAtInitializationBoundary"} |
+	{from: "Ready", to: "CacheLimited", trigger: "CacheSafetyLimitReached"} |
+	{from: "CacheLimited", to: "Ready", trigger: "CacheLimitsRecovered"} |
+	{from: "CacheLimited", to: "Draining", trigger: "ExclusiveRequested"} |
+	{from: "CacheLimited", to: "Draining", trigger: "MaintenanceRequested"} |
+	{from: "CacheLimited", to: "Failed", trigger: "NoAvailableDrive"} |
+	{from: "CacheLimited", to: "Failed", trigger: "MapIntegrityThresholdExceeded"} |
+	{from: "CacheLimited", to: "Failed", trigger: "FatalError"} |
 	{from: "Ready", to: "Draining", trigger: "ExclusiveRequested"} |
 	{from: "Ready", to: "Draining", trigger: "MaintenanceRequested"} |
 	{from: "Ready", to: "Failed", trigger: "NoAvailableDrive"} |
@@ -401,6 +422,13 @@ transitions: #TransitionSet & [
 	{from: "Initializing", to: "Failed", trigger: "InitializationFailedSystemFailure"},
 	{from: "Initializing", to: "Maintenance", trigger: "InitializationFailedRecoverable"},
 	{from: "Initializing", to: "Maintenance", trigger: "StopAtInitializationBoundary"},
+	{from: "Ready", to: "CacheLimited", trigger: "CacheSafetyLimitReached"},
+	{from: "CacheLimited", to: "Ready", trigger: "CacheLimitsRecovered"},
+	{from: "CacheLimited", to: "Draining", trigger: "ExclusiveRequested"},
+	{from: "CacheLimited", to: "Draining", trigger: "MaintenanceRequested"},
+	{from: "CacheLimited", to: "Failed", trigger: "NoAvailableDrive"},
+	{from: "CacheLimited", to: "Failed", trigger: "MapIntegrityThresholdExceeded"},
+	{from: "CacheLimited", to: "Failed", trigger: "FatalError"},
 	{from: "Ready", to: "Draining", trigger: "ExclusiveRequested"},
 	{from: "Ready", to: "Draining", trigger: "MaintenanceRequested"},
 	{from: "Ready", to: "Failed", trigger: "NoAvailableDrive"},
@@ -433,11 +461,16 @@ transitions: #TransitionSet & [
 // Reinitialize: Maintenance -> Initializing only; Ready follows only on successful initialization.
 // Stop: request Worker shutdown at a safe boundary; Foreground / Synchronous in every phase.
 // During Initializing, only Status and Stop are admitted; the FUSE mount is deferred until Ready.
+// CacheLimited admits ordinary POSIX operations with the same lifecycle execution profile as Ready.
+// Cache growth is independently denied at cache mutation boundaries, including new entries and
+// increased retained payload; Read / Write cache misses are rejected before Distribution I/O.
+// Existing cache entries, metadata operations, writes that do not grow cache, Writeback, and Cleanup remain available.
 // TaskControl: cancel a foreground Task at a safe boundary; task progress queries are Observation.
 // CleanupExecution: synchronous Foreground request to Cleanup; it does not select Background candidates,
 // bypass Object lock ownership, or become a Management Task.
 // CleanupPolicyMutation: update permission flags only; it does not invoke Cleanup. Policy reads are Observation.
-// OrchestrationWriteback / OrchestrationCleanup / ManagementBackgroundWork: Background mode in Ready.
+// OrchestrationWriteback / OrchestrationCleanup: Background mode in Ready and CacheLimited.
+// ManagementBackgroundWork remains Ready-only because its work is not universally cache-neutral.
 // Writeback and Cleanup have independent queues and worker state. Management owns the shared
 // Background dispatcher and selects one worker for each safe unit; the initial priority is
 // Writeback before Cleanup. Metric-driven arbitration criteria are not specified here.
@@ -451,6 +484,8 @@ transitions: #TransitionSet & [
 // execution mode with separately managed progress/completion/cancellation; it is not a third mode.
 // Each catalog entry declares only its nature. Execution condition and mode are derived from its profile.
 // AdmissionMatrix is the Phase × nature projection of those same conditions, not a second policy.
+// CacheLimited is entered when either the FlexRAID cache cap is reached or available host RAM
+// reaches its configured minimum; Ready resumes only after both conditions clear.
 // Controller-only commands (frcon serve/system start/system stop/config show/validate/reload)
 // do not target a Worker Lifecycle and are outside this matrix. Worker process start is likewise
 // outside the matrix; it creates a Worker whose first phase is Initializing.

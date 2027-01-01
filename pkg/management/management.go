@@ -20,7 +20,6 @@ type foregroundContextKey struct{}
 type Management struct {
 	stateMu                        sync.RWMutex
 	workerLifecycleMu              sync.Mutex
-	placementReservationMu         sync.Mutex
 	driveControlStateMu            sync.RWMutex
 	cleanupPermissionUpdateMu      sync.Mutex
 	orchestration                  *orchestration.Orchestration
@@ -29,9 +28,6 @@ type Management struct {
 	driveOrder                     []string
 	drives                         map[string]DriveConfig
 	driveControlStates             map[string]DriveControlState
-	driveReservations              map[string]map[string]uint64
-	driveReservationBaseline       map[string]map[string]uint64
-	placementReservationCompleted  map[string]time.Time
 	cleanupPermissionStore         *shared.CleanupPermissionStore
 	backgroundProcessesStarted     bool
 	scheduler                      *Scheduler
@@ -44,6 +40,7 @@ type Management struct {
 	grpcSocketPath                 string
 	disableCleanupWorker           bool
 	backgroundDispatcher           *BackgroundDispatcher
+	cacheSafetyPolicy              CacheSafetyPolicy
 	backgroundRunCancel            context.CancelFunc
 	backgroundRunDone              chan struct{}
 }
@@ -51,6 +48,13 @@ type Management struct {
 func New(request NewRequest) (*Management, error) {
 	if request.Orchestration == nil && request.Initialization == nil && request.Config.GRPCSocketPath == "" {
 		return nil, fmt.Errorf("Orchestration layer or initialization task is required")
+	}
+	policy := DefaultCacheSafetyPolicy()
+	if request.Config.CacheSafetyPolicy != nil {
+		policy = *request.Config.CacheSafetyPolicy
+	}
+	if err := policy.validate(); err != nil {
+		return nil, fmt.Errorf("invalid cache safety policy: %w", err)
 	}
 	drives, err := validateDriveConfig(request.Config.Disks)
 	if err != nil {
@@ -72,20 +76,18 @@ func New(request NewRequest) (*Management, error) {
 	}
 	dispatcher := NewBackgroundDispatcher()
 	layer := &Management{
-		orchestration:                 request.Orchestration,
-		distribution:                  request.Distribution,
-		ios:                           append([]*physicalio.IO(nil), request.IOs...),
-		driveOrder:                    driveOrder,
-		drives:                        drives,
-		driveControlStates:            make(map[string]DriveControlState, len(driveOrder)),
-		driveReservations:             make(map[string]map[string]uint64, len(driveOrder)),
-		driveReservationBaseline:      make(map[string]map[string]uint64, len(driveOrder)),
-		placementReservationCompleted: make(map[string]time.Time),
-		cleanupPermissionStore:        permissionStore,
-		trace:                         newTraceRecorder(),
-		grpcSocketPath:                request.Config.GRPCSocketPath,
-		disableCleanupWorker:          request.Config.DisableCleanupWorker,
-		backgroundDispatcher:          dispatcher,
+		orchestration:          request.Orchestration,
+		distribution:           request.Distribution,
+		ios:                    append([]*physicalio.IO(nil), request.IOs...),
+		driveOrder:             driveOrder,
+		drives:                 drives,
+		driveControlStates:     make(map[string]DriveControlState, len(driveOrder)),
+		cleanupPermissionStore: permissionStore,
+		trace:                  newTraceRecorder(),
+		grpcSocketPath:         request.Config.GRPCSocketPath,
+		disableCleanupWorker:   request.Config.DisableCleanupWorker,
+		backgroundDispatcher:   dispatcher,
+		cacheSafetyPolicy:      policy,
 	}
 	if request.Distribution != nil {
 		request.Distribution.SetTraceRecorder(layer.trace)
@@ -121,6 +123,7 @@ func New(request NewRequest) (*Management, error) {
 			BackgroundTaskFunc(layer.nextBackgroundUnit),
 			layer.lifecycleHooks(),
 		)
+		layer.scheduler.SetCacheSafetyCheck(layer.observeCacheSafety)
 	}
 
 	if err := layer.initializeMetricsQueue(request.Distribution); err != nil {
@@ -179,7 +182,7 @@ func (layer *Management) runForeground(ctx context.Context, run ForegroundOperat
 	return layer.runForegroundMode(ctx, run, false)
 }
 
-func (layer *Management) runForegroundMode(ctx context.Context, run ForegroundOperation, bookkeeping bool) error {
+func (layer *Management) runForegroundMode(ctx context.Context, run ForegroundOperation, bookkeeping bool, cacheRead ...bool) error {
 	if run == nil {
 		return fmt.Errorf("foreground operation is required")
 	}
@@ -201,7 +204,8 @@ func (layer *Management) runForegroundMode(ctx context.Context, run ForegroundOp
 		return fmt.Errorf("foreground operation context is required")
 	}
 	id := fmt.Sprintf("management-foreground-%d", layer.foregroundSequence.Add(1))
-	handle, err := layer.scheduler.submitForeground(ctx, id, run, bookkeeping)
+	isCacheRead := len(cacheRead) > 0 && cacheRead[0]
+	handle, err := layer.scheduler.submitForeground(ctx, id, run, bookkeeping, isCacheRead)
 	if err != nil {
 		return err
 	}
@@ -226,11 +230,17 @@ func (layer *Management) Cleanup(request orchestration.CleanupRequest) (response
 func (layer *Management) Create(request orchestration.CreateRequest) (response orchestration.CreateResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Create", started, err) }()
+	if layer.Phase() == LifecycleCacheLimited {
+		return orchestration.CreateResponse{}, distribution.ErrCacheLimited
+	}
 	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNaturePOSIX)
 	if admissionErr != nil {
 		return orchestration.CreateResponse{}, admissionErr
 	}
 	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+		if layer.Phase() == LifecycleCacheLimited {
+			return distribution.ErrCacheLimited
+		}
 		request.Context = operationContext
 		response, err = orchestrationLayer.Create(request)
 		return err
@@ -286,11 +296,17 @@ func (layer *Management) GetAttr(request orchestration.GetAttrRequest) (response
 func (layer *Management) Link(request orchestration.LinkRequest) (response orchestration.LinkResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Link", started, err) }()
+	if layer.Phase() == LifecycleCacheLimited {
+		return orchestration.LinkResponse{}, distribution.ErrCacheLimited
+	}
 	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNaturePOSIX)
 	if admissionErr != nil {
 		return orchestration.LinkResponse{}, admissionErr
 	}
 	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+		if layer.Phase() == LifecycleCacheLimited {
+			return distribution.ErrCacheLimited
+		}
 		request.Context = operationContext
 		response, err = orchestrationLayer.Link(request)
 		return err
@@ -316,11 +332,17 @@ func (layer *Management) Lookup(request orchestration.LookupRequest) (response o
 func (layer *Management) Mkdir(request orchestration.MkdirRequest) (response orchestration.MkdirResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Mkdir", started, err) }()
+	if layer.Phase() == LifecycleCacheLimited {
+		return orchestration.MkdirResponse{}, distribution.ErrCacheLimited
+	}
 	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNaturePOSIX)
 	if admissionErr != nil {
 		return orchestration.MkdirResponse{}, admissionErr
 	}
 	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+		if layer.Phase() == LifecycleCacheLimited {
+			return distribution.ErrCacheLimited
+		}
 		request.Context = operationContext
 		response, err = orchestrationLayer.Mkdir(request)
 		return err
@@ -361,15 +383,16 @@ func (layer *Management) Release(request orchestration.ReleaseRequest) (response
 func (layer *Management) Read(request orchestration.ReadRequest) (response orchestration.ReadResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Read", started, err) }()
-	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNaturePOSIX)
+	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNatureCacheRead)
 	if admissionErr != nil {
 		return orchestration.ReadResponse{}, admissionErr
 	}
-	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+	err = layer.runForegroundMode(request.Context, func(operationContext context.Context) error {
 		request.Context = operationContext
+		request.DenyDistributionRead = func() bool { return layer.Phase() == LifecycleCacheLimited }
 		response, err = orchestrationLayer.Read(request)
 		return err
-	})
+	}, false, true)
 	return response, err
 }
 
@@ -442,6 +465,7 @@ func (layer *Management) SetAttr(request orchestration.SetAttrRequest) (response
 	}
 	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
 		request.Context = operationContext
+		request.DenyCacheGrowth = func() bool { return layer.Phase() == LifecycleCacheLimited }
 		response, err = orchestrationLayer.SetAttr(request)
 		return err
 	})
@@ -466,11 +490,17 @@ func (layer *Management) StatFs(request orchestration.StatFsRequest) (response o
 func (layer *Management) Symlink(request orchestration.SymlinkRequest) (response orchestration.SymlinkResponse, err error) {
 	started := time.Now()
 	defer func() { layer.recordOperation("Symlink", started, err) }()
+	if layer.Phase() == LifecycleCacheLimited {
+		return orchestration.SymlinkResponse{}, distribution.ErrCacheLimited
+	}
 	orchestrationLayer, admissionErr := layer.orchestrationFor(operationNaturePOSIX)
 	if admissionErr != nil {
 		return orchestration.SymlinkResponse{}, admissionErr
 	}
 	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
+		if layer.Phase() == LifecycleCacheLimited {
+			return distribution.ErrCacheLimited
+		}
 		request.Context = operationContext
 		response, err = orchestrationLayer.Symlink(request)
 		return err
@@ -487,6 +517,7 @@ func (layer *Management) Truncate(request orchestration.TruncateRequest) (respon
 	}
 	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
 		request.Context = operationContext
+		request.DenyCacheGrowth = func() bool { return layer.Phase() == LifecycleCacheLimited }
 		response, err = orchestrationLayer.Truncate(request)
 		return err
 	})
@@ -517,6 +548,7 @@ func (layer *Management) Write(request orchestration.WriteRequest) (response orc
 	}
 	err = layer.runForeground(request.Context, func(operationContext context.Context) error {
 		request.Context = operationContext
+		request.DenyCacheGrowth = func() bool { return layer.Phase() == LifecycleCacheLimited }
 		response, err = orchestrationLayer.Write(request)
 		return err
 	})

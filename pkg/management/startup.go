@@ -234,6 +234,11 @@ func (layer *Management) lifecycleHooks() StateHookRegistry {
 				return layer.StopBackgroundProcesses(ctx)
 			},
 		},
+		LifecycleCacheLimited: {
+			OnExit: func(ctx context.Context) error {
+				return layer.StopBackgroundProcesses(ctx)
+			},
+		},
 	}
 }
 

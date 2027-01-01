@@ -1,0 +1,1 @@
+{"observation":{"cacheUsageBytes":1024,"flexraidCacheLimitBytes":1024,"cacheHysteresisBytes":0,"hostMemoryAvailableBytes":4096,"hostMemoryMinimumBytes":4096,"hostMemoryHysteresisBytes":0,"cacheLimitReached":true,"hostMemoryMinimumReached":true,"cacheLimited":true,"cacheRecovered":true,"hostMemoryRecovered":true,"cacheLimitsRecovered":false}}

@@ -6,15 +6,17 @@ import (
 	"os"
 	"time"
 
+	"github.com/tetsup/flexraid/pkg/distribution"
 	"github.com/tetsup/flexraid/pkg/shared"
 	cfg "github.com/tetsup/flexraid/pkg/shared/config"
 )
 
 type TruncateRequest struct {
-	Context  context.Context
-	Handle   *FileHandle
-	ObjectID shared.ObjectID
-	Size     uint64
+	Context         context.Context
+	Handle          *FileHandle
+	ObjectID        shared.ObjectID
+	Size            uint64
+	DenyCacheGrowth func() bool
 }
 type TruncateResponse struct{}
 
@@ -89,8 +91,11 @@ func (layer *Orchestration) truncateLocked(request TruncateRequest, group *objec
 		next.Layout.ChunkSize = cfg.MinimumChunkSize
 	}
 	staged := &runtimeFile{objectID: file.objectID, header: file.header, openCount: file.openCount, stripeCache: file.stripeCache, zeroStripeRanges: file.zeroStripeRanges}
-	if err := layer.rebuildFileCacheFromStripes(ctx, staged, file, file.header, next, plan, ^uint64(0), nil, group); err != nil {
+	if err := layer.rebuildFileCacheFromStripes(ctx, staged, file, file.header, next, plan, ^uint64(0), nil, request.DenyCacheGrowth, group); err != nil {
 		return TruncateResponse{}, err
+	}
+	if request.DenyCacheGrowth != nil && request.DenyCacheGrowth() && stripeCacheWouldGrow(file.stripeCache, staged.stripeCache) {
+		return TruncateResponse{}, distribution.ErrCacheLimited
 	}
 	replaceStripeCacheEntries(file, staged.stripeCache, nil, group)
 	file.header = next

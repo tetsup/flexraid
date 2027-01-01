@@ -26,10 +26,11 @@ func New(request NewRequest) NewResponse {
 		preservationRoot = request.Root
 	}
 	layer := &IO{
-		root:             request.Root,
-		preservationRoot: preservationRoot,
-		logger:           logger,
-		deviceProbe:      probeDevice,
+		root:                 request.Root,
+		preservationRoot:     preservationRoot,
+		logger:               logger,
+		capacityReservations: make(map[string]capacityReservationEntry),
+		deviceProbe:          probeDevice,
 	}
 	logResult(logger, "New", nil, "root", request.Root, "preservation_root", preservationRoot)
 	return NewResponse{Layer: layer}

@@ -266,12 +266,10 @@
       },
       "phase": "Planned",
       "reservationsHeld": false,
-      "committedWritesAccounted": false,
       "previousVersionExists": false,
       "previousVersionRetained": false,
       "previousVersionReleased": false,
-      "partialWritesRemain": false,
-      "partialWritesAccounted": false
+      "partialWritesRemain": false
     }
   }
 }

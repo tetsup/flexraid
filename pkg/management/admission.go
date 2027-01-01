@@ -13,6 +13,7 @@ type operationNature string
 
 const (
 	operationNaturePOSIX                 operationNature = "POSIX"
+	operationNatureCacheRead             operationNature = "CacheRead"
 	operationNatureBookkeeping           operationNature = "Bookkeeping"
 	operationNatureStatus                operationNature = "Status"
 	operationNatureObservation           operationNature = "Observation"
@@ -31,18 +32,19 @@ const (
 
 // lifecycleAdmission mirrors spec/lifecycle.cue's generated Phase × OperationNature matrix.
 var lifecycleAdmission = map[operationNature]map[LifecyclePhase]bool{
-	operationNaturePOSIX:                 {LifecycleReady: true},
-	operationNatureBookkeeping:           {LifecycleReady: true, LifecycleDraining: true, LifecycleMaintenance: true, LifecycleFailed: true},
-	operationNatureStatus:                {LifecycleInitializing: true, LifecycleReady: true, LifecycleDraining: true, LifecycleMaintenance: true, LifecycleFailed: true},
-	operationNatureObservation:           {LifecycleReady: true, LifecycleDraining: true, LifecycleMaintenance: true, LifecycleFailed: true},
+	operationNaturePOSIX:                 {LifecycleReady: true, LifecycleCacheLimited: true},
+	operationNatureCacheRead:             {LifecycleReady: true, LifecycleCacheLimited: true},
+	operationNatureBookkeeping:           {LifecycleReady: true, LifecycleCacheLimited: true, LifecycleDraining: true, LifecycleMaintenance: true, LifecycleFailed: true},
+	operationNatureStatus:                {LifecycleInitializing: true, LifecycleReady: true, LifecycleCacheLimited: true, LifecycleDraining: true, LifecycleMaintenance: true, LifecycleFailed: true},
+	operationNatureObservation:           {LifecycleReady: true, LifecycleCacheLimited: true, LifecycleDraining: true, LifecycleMaintenance: true, LifecycleFailed: true},
 	operationNatureAudit:                 {LifecycleReady: true, LifecycleMaintenance: true, LifecycleFailed: true},
-	operationNatureMaintenanceRequest:    {LifecycleReady: true, LifecycleDraining: true, LifecycleMaintenance: true, LifecycleFailed: true},
+	operationNatureMaintenanceRequest:    {LifecycleReady: true, LifecycleCacheLimited: true, LifecycleDraining: true, LifecycleMaintenance: true, LifecycleFailed: true},
 	operationNatureReinitialize:          {LifecycleMaintenance: true},
-	operationNatureStop:                  {LifecycleInitializing: true, LifecycleReady: true, LifecycleDraining: true, LifecycleMaintenance: true, LifecycleFailed: true},
+	operationNatureStop:                  {LifecycleInitializing: true, LifecycleReady: true, LifecycleCacheLimited: true, LifecycleDraining: true, LifecycleMaintenance: true, LifecycleFailed: true},
 	operationNatureCleanupExecution:      {LifecycleReady: true},
-	operationNatureCleanupPolicyMutation: {LifecycleReady: true, LifecycleDraining: true, LifecycleMaintenance: true, LifecycleFailed: true},
-	operationNatureTaskControl:           {LifecycleReady: true, LifecycleDraining: true, LifecycleMaintenance: true, LifecycleFailed: true},
-	operationNatureOrchestrationCleanup:  {LifecycleReady: true},
+	operationNatureCleanupPolicyMutation: {LifecycleReady: true, LifecycleCacheLimited: true, LifecycleDraining: true, LifecycleMaintenance: true, LifecycleFailed: true},
+	operationNatureTaskControl:           {LifecycleReady: true, LifecycleCacheLimited: true, LifecycleDraining: true, LifecycleMaintenance: true, LifecycleFailed: true},
+	operationNatureOrchestrationCleanup:  {LifecycleReady: true, LifecycleCacheLimited: true},
 	operationNatureManagementBackground:  {LifecycleReady: true},
 	operationNatureRecovery:              {LifecycleMaintenance: true},
 	operationNatureScrub:                 {LifecycleMaintenance: true},

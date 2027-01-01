@@ -147,3 +147,34 @@ func TestLifecycleTransitionExecutorDoesNotEnterTargetAfterFailedOnExit(t *testi
 		t.Fatal("target OnEnter ran after source OnExit failed")
 	}
 }
+
+func TestLifecycleOperationalPhaseSwitchDoesNotRestartPhaseServices(t *testing.T) {
+	var enters, exits int
+	executor := LifecycleTransitionExecutor{Hooks: StateHookRegistry{
+		LifecycleReady: {
+			OnEnter: func(context.Context) error { enters++; return nil },
+			OnExit:  func(context.Context) error { exits++; return nil },
+		},
+		LifecycleCacheLimited: {
+			OnExit: func(context.Context) error { exits++; return nil },
+		},
+	}}
+	state := LifecycleState{Phase: LifecycleReady}
+	state, _, err := executor.Transition(context.Background(), LifecycleMachine{}, state, CacheSafetyObserved{LimitReached: true})
+	if err != nil || state.Phase != LifecycleCacheLimited {
+		t.Fatalf("enter CacheLimited = %v, %v", state.Phase, err)
+	}
+	state, _, err = executor.Transition(context.Background(), LifecycleMachine{}, state, CacheSafetyObserved{LimitsRecovered: true})
+	if err != nil || state.Phase != LifecycleReady {
+		t.Fatalf("return Ready = %v, %v", state.Phase, err)
+	}
+	if enters != 0 || exits != 0 {
+		t.Fatalf("operational phase switch invoked hooks: enters=%d exits=%d", enters, exits)
+	}
+	state, _, err = executor.Transition(context.Background(), LifecycleMachine{}, state, ExclusiveRequested{
+		Request: ExclusiveRequest{ID: "maintenance", Kind: ExclusiveMaintenance}, BackgroundQueuesEmpty: true,
+	})
+	if err != nil || state.Phase != LifecycleMaintenance || exits != 1 {
+		t.Fatalf("leave Ready for Maintenance = phase %v exits=%d err=%v", state.Phase, exits, err)
+	}
+}

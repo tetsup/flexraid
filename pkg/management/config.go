@@ -16,6 +16,7 @@ type Config struct {
 	Mountpoint           string
 	GRPCSocketPath       string
 	DisableCleanupWorker bool
+	CacheSafetyPolicy    *CacheSafetyPolicy
 }
 
 // LoadConfig reads and validates the structural contents of the Management configuration.
@@ -111,6 +112,31 @@ func LoadConfig(path string) (Config, error) {
 			result.DisableCleanupWorker = value
 			continue
 		}
+		if indent == 0 && (strings.HasPrefix(line, "flexraid_cache_limit_bytes:") ||
+			strings.HasPrefix(line, "cache_hysteresis_bytes:") ||
+			strings.HasPrefix(line, "host_memory_minimum_bytes:") ||
+			strings.HasPrefix(line, "host_memory_hysteresis_bytes:")) {
+			if result.CacheSafetyPolicy == nil {
+				policy := DefaultCacheSafetyPolicy()
+				result.CacheSafetyPolicy = &policy
+			}
+			key, rawValue, _ := strings.Cut(line, ":")
+			value, err := strconv.ParseUint(strings.TrimSpace(unquoteConfig(strings.TrimSpace(rawValue))), 10, 64)
+			if err != nil {
+				return Config{}, fmt.Errorf("line %d: invalid %s: %w", lineNo, key, err)
+			}
+			switch key {
+			case "flexraid_cache_limit_bytes":
+				result.CacheSafetyPolicy.FlexRAIDCacheLimitBytes = value
+			case "cache_hysteresis_bytes":
+				result.CacheSafetyPolicy.CacheHysteresisBytes = value
+			case "host_memory_minimum_bytes":
+				result.CacheSafetyPolicy.HostMemoryMinimumBytes = value
+			case "host_memory_hysteresis_bytes":
+				result.CacheSafetyPolicy.HostMemoryHysteresisBytes = value
+			}
+			continue
+		}
 		if indent == 0 && strings.HasPrefix(line, "grpc_enabled:") {
 			value, err := strconv.ParseBool(unquoteConfig(strings.TrimSpace(strings.TrimPrefix(line, "grpc_enabled:"))))
 			if err != nil {
@@ -158,6 +184,11 @@ func LoadConfig(path string) (Config, error) {
 	}
 	if result.GRPCSocketPath == "" {
 		return Config{}, fmt.Errorf("grpc_socket_path is required")
+	}
+	if result.CacheSafetyPolicy != nil {
+		if err := result.CacheSafetyPolicy.validate(); err != nil {
+			return Config{}, fmt.Errorf("invalid cache safety policy: %w", err)
+		}
 	}
 	if !grpcEnabled {
 		result.GRPCSocketPath = ""

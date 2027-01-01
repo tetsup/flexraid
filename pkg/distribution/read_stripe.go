@@ -14,11 +14,12 @@ import (
 )
 
 type ReadStripeRequest struct {
-	Context         context.Context
-	ObjectID        shared.ObjectID
-	StripeID        storage.StripeID
-	ChunkSize       uint32
-	RepairIOIndexes []int
+	Context            context.Context
+	ObjectID           shared.ObjectID
+	StripeID           storage.StripeID
+	ChunkSize          uint32
+	RepairIOIndexes    []int
+	DenyPersistentRead func() bool
 }
 type ReadStripeResponse struct {
 	Data     []byte
@@ -39,6 +40,9 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 	}
 	if err = request.Context.Err(); err != nil {
 		return response, err
+	}
+	if request.DenyPersistentRead != nil && request.DenyPersistentRead() {
+		return response, ErrCacheLimited
 	}
 	key := stripeIDKey{objectID: request.ObjectID, stripeID: request.StripeID}
 	d.mapMu.RLock()
@@ -68,6 +72,11 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 	unlockMap()
 	exclusive := len(request.RepairIOIndexes) > 0
 	unlockVersion := d.lockVersion(key, versionNo, exclusive)
+	if request.DenyPersistentRead != nil && request.DenyPersistentRead() {
+		unlockVersion()
+		unlockStripe()
+		return response, ErrCacheLimited
+	}
 	markUnrecoverableAfterUnlock := false
 	defer func() {
 		if markUnrecoverableAfterUnlock {
@@ -95,6 +104,9 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 			continue
 		}
 		if location.data == nil {
+			if request.DenyPersistentRead != nil && request.DenyPersistentRead() {
+				return response, ErrCacheLimited
+			}
 			read, readErr := d.ios[location.ioIndex].Read(physicalio.ReadRequest{Context: request.Context, Key: location.key})
 			d.recordChunkOperation("Read", readErr)
 			if readErr != nil {
@@ -156,6 +168,9 @@ func (d *Distribution) ReadStripe(request ReadStripeRequest) (response ReadStrip
 			markUnrecoverableAfterUnlock = true
 			return response, ErrDataCorrupted
 		}
+	}
+	if request.DenyPersistentRead != nil && request.DenyPersistentRead() {
+		return response, ErrCacheLimited
 	}
 	finishRestore := d.startTraceSpan("StripeRestore")
 	restored, restoreErr := restoreStripe(chunks)
@@ -307,11 +322,32 @@ func (d *Distribution) repairStripe(request ReadStripeRequest, info *stripeInfo,
 				return
 			}
 		}
+		reservationID, pathErr := fileKey.Path()
+		if pathErr != nil {
+			continue
+		}
+		// [PhysicalChunkReservationSize]
+		reservationBytes := uint64(request.ChunkSize)
+		if reservationBytes < uint64(len(payload)) {
+			reservationBytes = uint64(len(payload))
+		}
+		if reservationBytes == 0 {
+			reservationBytes = 1
+		}
 		written := false
 		for next < len(request.RepairIOIndexes) {
 			index := request.RepairIOIndexes[next]
 			next++
-			_, err := d.ios[index].Write(physicalio.WriteRequest{Context: request.Context, Key: fileKey, Data: payload})
+			if reserveErr := d.ios[index].ReserveCapacity(request.Context, []physicalio.CapacityReservation{{ID: reservationID, Bytes: reservationBytes}}); reserveErr != nil {
+				if request.Context.Err() != nil {
+					return
+				}
+				continue
+			}
+			_, err := d.ios[index].Write(physicalio.WriteRequest{Context: request.Context, Key: fileKey, Data: payload, ReservationID: reservationID})
+			if err != nil {
+				d.ios[index].ReleaseCapacityReservation(reservationID)
+			}
 			d.recordChunkOperation("Write", err)
 			if err == nil {
 				location := chunkLocation{ioIndex: index, key: fileKey, sizeBytes: uint64(len(payload))}
@@ -342,8 +378,6 @@ func (d *Distribution) repairStripe(request ReadStripeRequest, info *stripeInfo,
 				}
 				written = true
 				break
-			}
-			if !errors.Is(err, os.ErrExist) {
 			}
 		}
 		if !written {

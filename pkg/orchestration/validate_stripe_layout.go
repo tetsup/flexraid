@@ -85,6 +85,10 @@ func (layer *Orchestration) readStripeValidated(ctx context.Context, objectID sh
 }
 
 func (layer *Orchestration) readStripeValidatedWithVersion(ctx context.Context, objectID shared.ObjectID, h header, geometry stripeGeometry) (data []byte, version storage.StripeVersion, repaired bool, err error) {
+	return layer.readStripeValidatedWithPolicy(ctx, objectID, h, geometry, nil)
+}
+
+func (layer *Orchestration) readStripeValidatedWithPolicy(ctx context.Context, objectID shared.ObjectID, h header, geometry stripeGeometry, denyPersistentRead func() bool) (data []byte, version storage.StripeVersion, repaired bool, err error) {
 	defer func() { layer.recordReadError(objectID, err) }()
 	info, err := layer.distribution.GetStripeInfo(distribution.GetStripeInfoRequest{
 		Context: ctx, ObjectID: objectID, StripeID: geometry.StripeID,
@@ -101,6 +105,7 @@ func (layer *Orchestration) readStripeValidatedWithVersion(ctx context.Context, 
 	}
 	stripe, err := layer.distribution.ReadStripe(distribution.ReadStripeRequest{
 		Context: ctx, ObjectID: objectID, StripeID: geometry.StripeID, ChunkSize: geometry.ChunkSize,
+		DenyPersistentRead: denyPersistentRead,
 	})
 	if err != nil {
 		return nil, 0, false, err

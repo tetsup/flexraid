@@ -110,8 +110,6 @@
     "previousVersionExists": true,
     "previousVersionRetained": false,
     "previousVersionReleased": true,
-    "partialWritesRemain": true,
-    "partialWritesAccounted": false,
-    "committedWritesAccounted": false
+    "partialWritesRemain": true
   }
 }

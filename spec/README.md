@@ -25,7 +25,7 @@ produce, recover, and maintain those states.
 - `logical_object.cue`: composition of selected Distribution Versions with the recovered logical-file layout.
 - `lifecycle.cue`: Lifecycle phases and transitions; OperationNature catalog (including lifecycle-only Status); parallel execution condition / Background-or-Foreground mode / Foreground response profile; Management-owned Foreground-priority admission between Background processing units; callback-scoped Foreground registration; Exclusive / Stop admission closure and drain; Bookkeeping execution between Exclusive units; AdmissionMatrix derived from the same execution conditions; phase-specific Snapshot integrity; per-Map-entry consecutive integrity-anomaly counters; and system-wide Failed conditions.
 - `drive_state.cue`: per-drive physical observations, observation certainty, and derived I/O / Cleanup control permissions.
-- `placement.cue`: Object placement policy, per-Stripe physical placement capacity checks, per-Version capacity reservations, atomic multi-Drive reservation admission, and write outcome separation.
+- `placement.cue`: Object placement policy, per-Stripe physical placement capacity checks, per-physical-file I/O capacity reservations and atomic per-I/O batch admission, and write outcome separation.
 - `test.sh`: valid/invalid fixture runner and exported API lock-catalog validator used locally and by CI.
 - `testdata/`: input fixtures for the specifications.
 
@@ -411,9 +411,24 @@ starts immediately. It continues between safe units without a delay while no
 Foreground request is active or waiting. If all queues report no work, idle queues are rechecked once per
 second. Exclusive / Stop drains the active Background unit.
 
-`#ObjectStripeRead` is the shared read-through rule: use a Stripe's cache
+`#ObjectStripeRead` is the normal read-through rule: use a Stripe's cache
 entry when present, otherwise read it from persistent storage, and retain the
-resolved Stripe in cache. Every operation-specific contract validates
+resolved Stripe in cache. In CacheLimited, Read follows the same per-Stripe
+cache lookup path. A cache hit is returned normally; when a Stripe misses, the
+subsequent Distribution read is rejected before persistent I/O or cache fill.
+No whole-range preflight is performed. `#CacheLimitObservation` enters
+CacheLimited immediately when either safety threshold is reached (OR). Recovery
+uses independent hysteresis widths and requires both recovery thresholds (AND):
+cache usage at or below the cache limit minus its width, and available host RAM
+at or above its minimum plus its width. The stop-side decision never waits for
+a recovery timer or hysteresis. `#DefaultCacheSafetyPolicy` targets a
+GitHub-hosted Linux runner with 16 GiB RAM: 2 GiB cache limit with 256 MiB
+hysteresis, and 2 GiB available-RAM minimum with 1 GiB hysteresis. All four
+values are independently configurable. The current Scheduler implementation
+performs the observation from its existing periodic poll branch; the poll
+interval is an implementation detail, not a CacheSafety contract, and need not
+remain coupled to Background worker cadence. An unavailable safety observation fails closed and does not reopen cache growth. `#CacheGrowthAdmission` disallows cache
+growth while CacheLimited. Every operation-specific contract validates
 selected Versions against the Distribution selection derived from the Stripe
 0 watermark. `#CacheEvictionEligibility` and `#CacheMemoryBound` separately
 define when entries may be evicted and the implementation-independent memory
@@ -442,9 +457,10 @@ The cache fixtures exercise the contract boundaries independently:
 
 `placement.cue` separates the Object-wide placement policy from the physical
 Drive assignment of each Stripe and the capacity reservation for a Version.
-`#DrivePlacementCapacity` consumes the `#DrivePlacementProjection` exposed by
-`#DriveControlState` and derives allocatable capacity from its
-`placementAvailableBytes` and outstanding reservations. An Unavailable Drive contributes
+`#DrivePlacementCapacity` combines the `#DrivePlacementProjection` exposed by
+`#DriveControlState` with the reserved and allocatable totals read from the
+owning I/O instance. The I/O instance derives allocatable capacity from its
+latest physical AvailableBytes and its own outstanding physical-file reservations. An Unavailable Drive contributes
 zero placement capacity; a Drive with zero allocatable bytes cannot satisfy a
 positive allocation. A concrete Stripe placement must name only Available
 Drives and must fit each Drive's unreserved capacity. Capacity is checked
@@ -458,19 +474,17 @@ maximum ChunkSize for StripeID 2 onward; it does not select physical Drives.
 `#GeometryBackedObjectPlacementPlan` requires this logical plan to match the
 calculated geometry's N, mode, Stripe count, and Chunk sizes.
 `#GeometryBackedVersionPlacementPlan` then requires Version-specific physical
-placements to cover exactly that logical Stripe set. `#VersionPlacementPlan`
-maps each Stripe to its physical Drive set and allows a new Version to use a
-placement distinct from earlier Versions.
-The aggregate per-Drive requirement must equal the sum of that Version's
-per-Stripe physical requirements. `#CommittedVersionPlacementImmutable` prevents changing
-the Object layout or Stripe-to-Drive assignments of an already committed
-Version while allowing a new Version number to use a different Drive set. The
-aggregate per-Drive requirement is reserved while
-the Version is Reserved or Writing, so concurrent plans cannot spend the same
-observed free capacity. The reservation ledger must be updated atomically with
-plan admission; a stale capacity observation alone is not a reservation. The
-capacity values embedded in a placement plan are the evidence snapshot used
-when that plan was evaluated, not a live Drive status feed.
+placements to cover exactly that logical Stripe set. `#VersionPlacementPlan` maps each Stripe to its physical Drive set and allows a
+new Version to use a placement distinct from earlier Versions. The aggregate
+per-Drive requirement must equal the sum of that Version's per-Stripe Chunk
+payload requirements. It is used to choose feasible Drive assignments; it is
+not the reservation ledger. Each physical file reserves its physical Chunk
+allocation size, including a full 4 KiB allocation unit for a short mirror
+payload. Raw file bytes contain no per-file length prefix. `#CommittedVersionPlacementImmutable` prevents
+changing the Object layout or Stripe-to-Drive assignments of an already
+committed Version while allowing a new Version number to use a different
+Drive set. The capacity values embedded in a placement plan are the evidence
+snapshot used when that plan was evaluated, not a live Drive status feed.
 
 `#PlacementResizeTransition` models the old and newly derived geometry for a
 file-size change. Its `changes` map covers the union of the old and new Stripe
@@ -482,25 +496,35 @@ physical data is released. Runtime resize paths
 recompute the plan for size-changing Write / SetAttr / Truncate operations and
 rebuild only the ranges that require it; same-size overwrites do not replan.
 
-`#DriveReservationLedger` records outstanding reservations by plan identity
-and derives its reserved total from those entries. `#PlacementReservationAdmission`
-checks a complete multi-Drive request against the pre-admission ledgers and
-constrains the resulting ledgers as one transition: every requested Drive is
-reserved, or none is. A rejected request leaves all Drive ledgers unchanged;
-a reservation identity cannot be reused while it is outstanding. This defines
-the atomicity contract, while the runtime implementation supplies the
-synchronization that makes the transition atomic under concurrent plans.
+`#IOPhysicalFileReservationLedger` models the single reservation Map owned by
+one I/O instance. Each entry represents one physical file, `reservedBytes` is
+derived from the Map, and `allocatableBytes` is recomputed from the latest
+physical AvailableBytes minus the reserved total. The I/O capacity mutex
+protects the Map and derived values; a separate refresh mutex serializes
+filesystem observations and Write completion. The lock order is refresh then
+capacity, and the capacity mutex is never held while waiting for a refresh.
+Management does not keep a second reservation ledger.
+`#PlacementReservationAdmission` validates a batch of physical-file
+reservations against one I/O ledger. Duplicate IDs, unavailable capacity, or
+insufficient capacity reject the entire batch without mutation.
+`#PhysicalChunkReservationSize` requires at least one full Chunk allocation
+unit even when a Mirror payload is shorter. `#PhysicalFileReservationRelease`
+validates one-ID release and idempotent no-op behavior without changing
+unrelated file reservations.
+After admission, a reservation is released or consumed one physical file at a
+time. A physical Write refreshes the actual filesystem capacity and removes
+that file's reservation in the same ledger critical section; Delete refreshes
+the actual capacity and recomputes allocatable bytes. Orchestration plans all
+physical files for a Version before writing, groups reservations by owning I/O,
+and Management forwards each batch to its I/O owner. If a later I/O rejects
+its batch, previously accepted per-file reservations are rolled back. Read
+repair also reserves each target physical file before attempting its write. No
+Management-owned reservation map or plan-level completion state is retained.
 
 The previous committed Version remains retained while a new Version is planned,
 reserved, or written. It may be released only after the new Version commits.
 Existing committed Version placement is immutable: changing its physical Drive
 assignment is a separate relocation lifecycle, not an in-place plan mutation.
-After commit, the reservation remains held until the new physical allocation
-is reflected in a fresh AvailableBytes observation; it is then transferred from
-reserved capacity to observed used capacity. On abort, unused reservations
-may be released. If partial physical writes remain, their reservation must stay
-held until those bytes are removed or their consumption is reflected in a
-fresh capacity observation; they must never become allocatable twice.
 
 Planning-time insufficient capacity and execution-time write failure are
 different outcomes. A plan that does not fit must be rejected before writing.
@@ -709,13 +733,32 @@ Drive is sufficient to avoid the Drive-count failure condition; degraded
 redundancy alone is not a Failed condition. Intermittent anomalies below the
 threshold remain metrics rather than Lifecycle triggers.
 
-Lifecycle transitions use one Maintenance request from either Ready or Failed.
-Ready enters Draining and waits for admitted work to finish; Failed enters the
-same Draining phase but completes it immediately because work is already
-stopped. Both then enter Maintenance. Returning to service always follows
-Maintenance → Initializing → Ready; Ready is reached only after initialization
-completes. An initialization failure enters Failed when a system-wide Failed
-condition holds, otherwise it returns to Maintenance as a recoverable failure.
+Lifecycle transitions use one Maintenance request from Ready, CacheLimited, or
+Failed. Ready and CacheLimited enter Draining and wait for admitted work to
+finish; Failed enters the same Draining phase but completes it immediately
+because work is already stopped. Both then enter Maintenance. Returning to
+service always follows Maintenance → Initializing → Ready; Ready is reached
+only after initialization completes. An initialization failure enters Failed
+when a system-wide Failed condition holds, otherwise it returns to Maintenance
+as a recoverable failure.
+
+CacheLimited is a runtime safety state separate from Ready. It is entered when
+either Runtime Object Cache usage reaches the configured FlexRAID cache limit
+or available host RAM reaches its configured minimum. It returns to Ready only when cache usage is at or below the cache limit
+minus its configured hysteresis width and available RAM is at or above its
+minimum plus its independently configured hysteresis width. Entry is immediate; only
+recovery uses hysteresis. Defaults target a 16 GiB GitHub-hosted Linux runner:
+2 GiB cache limit / 256 MiB cache hysteresis and 2 GiB available-RAM minimum /
+1 GiB RAM hysteresis.
+Cache growth is denied in CacheLimited. Read continues through the normal
+per-Stripe cache lookup path: cache hits are returned, while a cache miss is
+rejected at the Distribution read boundary before persistent I/O or cache fill.
+No whole-range preflight is required. All other POSIX filesystem operations retain
+Ready admission; an operation that would add a cache entry or increase retained cache
+payload is rejected at the cache mutation boundary. Existing cache entries remain usable
+and mutable where the operation does not increase retained cache payload. Background Writeback and Cleanup continue so
+dirty cache can be persisted and obsolete entries can be released. Bookkeeping and
+lifecycle Status remain available.
 
 Lifecycle operations are classified by `OperationNature`, based on their effect and
 safety boundary rather than CLI namespace. `#OperationCatalog` maps each concrete

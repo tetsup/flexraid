@@ -1,0 +1,1 @@
+{"transition":{"from":"Ready","to":"CacheLimited","trigger":"CacheSafetyLimitReached"}}
